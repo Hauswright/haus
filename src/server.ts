@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
 import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, STORE, type Message, type Task } from './store.js';
-import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, type AiKey } from './keys.js';
+import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
@@ -413,7 +413,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/ai/name') {
         const j = b as { name?: unknown } | undefined;
         if (!room.selfName()) { json(res, 403, { error: NO_SELF_NAME }); return; }
-        const r = j ? keys.chooseName(key!.id, j.name, f => f === fold(room.person())) : 'send JSON';
+        const r = j ? keys.chooseName(key!.id, j.name, f => skel(f) === skel(room.person())) : 'send JSON';
         if (typeof r === 'string') { json(res, /already|only they can/.test(r) ? 409 : 400, { error: r }); return; }
         // The name it already has: nothing changes and its one choice is still open.
         if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName() }); return; }
@@ -670,7 +670,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         // Rename a connection: yours alone to do once an AI has a name. Everything kept under the old name follows.
         if (j && typeof j.rename === 'string') {
-          const r = keys.renameByPerson(kid[1], j.rename, f => room.person() !== 'the person' && f === fold(room.person()));
+          const r = keys.renameByPerson(kid[1], j.rename, f => room.person() !== 'the person' && skel(f) === skel(room.person()));
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : /never gives a name out twice/.test(r) ? 409 : 400, { error: r }); return; }
           renamed(r.key.id, r.old, r.key.name, 'person');
           json(res, 200, { renamed: r.key.id, name: r.key.name, formerly: r.old, ais: ais() }); return;

@@ -41,6 +41,24 @@ const COMMON_WORDS = new Set(('the a an and or but if so it this that these thos
   + 'question questions draft drafts status here there now today done open help error test true false null we they he she who what why how when where is are do does can will not for from with about '
   + 'my your our their me us them be been was were has have had to of in on at by as up out new old next last first good bad work step steps list item thing things team bot model agent tool tools reply answer').split(' '));
 /** Why an AI may not give itself this name (folded), or '' when it may. */
+// Two names that look alike are one name (round 11 follow-up, Gemini's review): on top of fold() (compatibility
+// forms, letter case, spaces) a name is compared by its skeleton: Cyrillic and Greek letters that look Latin are
+// read as Latin, 0 as o and 1 as l, and everything that is not a letter or digit (punctuation, separators, spaces)
+// is dropped. So "Hеlper" (Cyrillic e), "Help-er" and "H e l p e r" all read as "helper". Ownership never rests on
+// this: what the room keeps is tied to the key id. The skeleton only keeps a chip from passing for another AI.
+const LOOKS: Record<string, string> = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ї': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'һ': 'h', 'ԛ': 'q', 'ԝ': 'w', 'ӏ': 'l', 'ɡ': 'g',
+  'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'χ': 'x', 'ω': 'w', 'ı': 'i', '0': 'o', '1': 'l', '|': 'l' };
+export const skel = (s: string): string => [...fold(s)].map(c => LOOKS[c] ?? c).join('').replace(/[^\p{L}\p{N}]/gu, '');
+// A name whose letters come from more than one script ("Hеlper": Latin with one Cyrillic e) is refused: no honest
+// name needs it. Japanese may mix Han, Hiragana and Katakana; digits, spaces and emoji are not letters and don't count.
+const SCRIPTS: [string, RegExp][] = [['Latin', /\p{Script=Latin}/u], ['Cyrillic', /\p{Script=Cyrillic}/u], ['Greek', /\p{Script=Greek}/u],
+  ['Japanese', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u], ['Hangul', /\p{Script=Hangul}/u], ['Arabic', /\p{Script=Arabic}/u], ['Hebrew', /\p{Script=Hebrew}/u]];
+export function mixedScripts(name: string): boolean {
+  const seen = new Set<string>();
+  for (const c of name.normalize('NFKC')) if (/\p{L}/u.test(c)) seen.add(SCRIPTS.find(([, re]) => re.test(c))?.[0] ?? 'other');
+  return seen.size > 1;
+}
+export const MIXED_NAME = 'that name mixes letters from more than one alphabet, so it can pass for another name; pick one in a single alphabet';
 export function ownNameRefused(folded: string): string {
   const words = folded.split(/[ .'-]+/).filter(Boolean);
   if (words.some(w => MODEL_WORDS.test(w))) return 'that name reads as a model or its maker (Claude, Opus, Gemini, GPT ...). Haus can\'t check which model you are, so it does not let a name claim one; pick a name of your own';
@@ -79,8 +97,8 @@ export class AiKeys {
       if (!j || j.v !== 1 || !Array.isArray(j.keys)) throw new Error('not a key file');
       const seen = new Set<string>();
       for (const k of j.keys as AiKey[]) {
-        if (!valid(k) || seen.has(k.id) || seen.has(fold(k.name)) || this.#keys.length >= KEYS.max) continue;
-        seen.add(k.id); seen.add(fold(k.name));
+        if (!valid(k) || seen.has(k.id) || seen.has(skel(k.name)) || this.#keys.length >= KEYS.max) continue;
+        seen.add(k.id); seen.add(skel(k.name));
         const was = Array.isArray(k.was) ? k.was.filter(w => w && typeof w.name === 'string' && !!w.name && w.name.length <= KEYS.maxName && Number.isFinite(w.at) && (w.by === 'ai' || w.by === 'person')).slice(-KEYS.maxWas).map(w => ({ name: w.name, at: w.at, by: w.by })) : [];
         this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0, ...(Number.isFinite(k.chose) ? { chose: k.chose } : {}), ...(was.length ? { was } : {}),
           ...(validCap(k.cap) ? { cap: k.cap } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
@@ -116,12 +134,12 @@ export class AiKeys {
    *  to the key, not only to the name it shows. */
   refOf(name: string): { id: string; at: number } | undefined { const k = this.#keys.find(x => x.name === name); return k ? { id: k.id, at: k.at } : undefined; }
   /** Did a connection that is gone have a name that reads like this (folded)? Such a name is never given out again. */
-  retired(folded: string): boolean { return !!folded && this.#retired.some(r => r.names.some(n => fold(n) === folded)); }
+  retired(name: string): boolean { const s = skel(name); return !!s && this.#retired.some(r => r.names.some(n => skel(n) === s)); }
   /** The connections the person revoked, newest first: their ids and names (nothing secret). */
   gone(): Retired[] { return this.#retired.map(r => ({ id: r.id, names: [...r.names], at: r.at })).reverse(); }
   byId(id: string): AiKey | undefined { let k = this.#keys.find(x => x.id === id); if (!k) { this.#fresh(); k = this.#keys.find(x => x.id === id); } return k; }
   /** The connection whose name reads like this one. */
-  byName(name: string): AiKey | undefined { const f = fold(plain(name, KEYS.maxName * 4)); return f ? this.#keys.find(x => fold(x.name) === f) : undefined; }
+  byName(name: string): AiKey | undefined { const f = skel(plain(name, KEYS.maxName * 4)); return f ? this.#keys.find(x => skel(x.name) === f) : undefined; }
   /** Whose key is this? Compared in constant time against the one key its id names. */
   find(bearer: string): AiKey | undefined {
     if (!KEY_FORMAT.test(bearer)) return undefined;
@@ -139,14 +157,15 @@ export class AiKeys {
     let wanted = kind === 'other' ? plain(name, KEYS.maxName * 4).replace(/\s+/g, ' ').trim() : KINDS[kind];
     if (!wanted) return 'give this AI a name';
     if (wanted.length > KEYS.maxName) return `a name is ${KEYS.maxName} characters at most`;
+    if (mixedScripts(wanted)) return MIXED_NAME;
     if (reservedName(fold(wanted)) || /\((unverified|ai)\)/i.test(fold(wanted))) return 'that name reads as you, as Haus or as a label Haus adds itself; pick another';
     const had = (kind !== 'other' && this.#keys.find(k => k.kind === kind)) || this.byName(wanted);
     if (had) return { key: { ...had }, made: false };
-    const took = (n: string) => this.retired(fold(n)) || this.#keys.some(k => fold(k.name) === fold(n) || k.was?.some(w => fold(w.name) === fold(n)));
+    const took = (n: string) => this.retired(n) || this.#keys.some(k => skel(k.name) === skel(n) || k.was?.some(w => skel(w.name) === skel(n)));
     // The same AI app connected again after a revoke is a new connection: it gets the next free name, never the old one.
     if (kind !== 'other') for (let n = 2; took(wanted) && n < 1000; n++) wanted = `${KINDS[kind]} ${n}`;
-    if (this.retired(fold(wanted))) return `${RETIRED_NAME} for this AI`;
-    const once = this.#keys.find(k => k.was?.some(w => fold(w.name) === fold(wanted)));
+    if (this.retired(wanted)) return `${RETIRED_NAME} for this AI`;
+    const once = this.#keys.find(k => k.was?.some(w => skel(w.name) === skel(wanted)));
     if (once) return `${once.name} went by that name before; pick another for this AI`;
     if (this.#keys.length >= KEYS.max) return `Haus keeps ${KEYS.max} AI connections at most. Revoke one you no longer use first.`;
     const id = randomBytes(8).toString('hex');
@@ -175,11 +194,12 @@ export class AiKeys {
       const no = ownNameRefused(f);
       if (no) return no;
     }
-    if (this.retired(f)) return RETIRED_NAME;
+    if (mixedScripts(n)) return MIXED_NAME;
+    if (this.retired(n)) return RETIRED_NAME;
     if (reservedName(f) || /^(ai|assistant|user|human|everyone|nobody|anyone|all)$/.test(f) || /\((unverified|ai)\)/i.test(f) || taken(f)) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick another';
-    if (Object.entries(KINDS).some(([kind, name]) => fold(name) === f && kind !== k.kind)) return 'that is the name Haus gives another kind of AI app; pick another';
-    const other = this.#keys.find(x => x !== k && (fold(x.name) === f || x.was?.some(w => fold(w.name) === f)));
-    if (other) return `${fold(other.name) === f ? 'another connected AI has' : `${other.name} went by`} a name that reads like that; pick another`;
+    if (Object.entries(KINDS).some(([kind, name]) => skel(name) === skel(n) && kind !== k.kind)) return 'that is the name Haus gives another kind of AI app; pick another';
+    const sk = skel(n), other = this.#keys.find(x => x !== k && (skel(x.name) === sk || x.was?.some(w => skel(w.name) === sk)));
+    if (other) return `${skel(other.name) === sk ? 'another connected AI has' : `${other.name} went by`} a name that reads like that; pick another`;
     const old = k.name;
     if (by === 'ai') k.chose = Date.now();
     if (n !== old) { k.was = [...(k.was ?? []), { name: old, at: Date.now(), by }].slice(-KEYS.maxWas); k.name = n; }
