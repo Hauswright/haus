@@ -1,3 +1,5 @@
 node_modules/
 dist/
 build/.joined-check.mjs
+build/exe/
+build/release/

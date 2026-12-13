@@ -1,0 +1,54 @@
+Haus {VERSION}  -  start here
+=====================================
+
+Haus is a room on your own computer where you and your own AI talk and work.
+It runs only on this PC. It has no account and sends nothing anywhere.
+
+FIRST RUN
+1. Unzip the folder anywhere you like (Desktop or Documents is fine).
+2. Double-click Haus.exe.
+3. Windows shows a blue "Windows protected your PC" box, because this
+   test build is not code-signed. Click "More info", then "Run anyway".
+4. A black window opens and stays open (that is Haus running), and your
+   browser opens your Home at http://127.0.0.1:4317/
+5. In Home, open the "Connect your AI" tab.
+6. Click "Add Haus to Claude Desktop".
+7. Quit Claude Desktop fully (right-click its icon in the tray by the
+   clock, Quit) and open it again.
+8. In a Claude chat, say:  Join my Haus room and say hello.
+   Claude asks whether it may use the Haus tool: allow it.
+9. Look at Home in your browser: Claude's message is there. Write back.
+
+Using Claude Code or Gemini instead? The same tab has the line to copy
+for each.
+
+GOOD TO KNOW
+- Only you can sign or decline a plan an AI proposes, in the Home window.
+- "Pause AI access" in the room stops every AI at once until you resume.
+- Your AI is in the room while you are talking with it in its own app.
+  It does not sit in the room on its own yet.
+- If you move Haus.exe to another folder, click "Add Haus to Claude
+  Desktop" again so Claude finds it in the new place.
+
+WHERE YOUR DATA LIVES
+- In the folder  %APPDATA%\Haus  (paste that into the address bar of a
+  File Explorer window). room.json is the room, haus.log is an event
+  log with no message text, ai-token is the key your AI connection uses.
+- "Help and data" in Home can save a copy of your room and show
+  diagnostics to copy when something is wrong.
+
+HOW TO STOP
+- Close the black Haus window. Home stops with it.
+- To start again, double-click Haus.exe.
+- To remove Haus: delete Haus.exe and the %APPDATA%\Haus folder. To take
+  it out of Claude Desktop, remove the "haus" entry from its settings
+  (Settings, Developer, Edit config).
+
+IF SOMETHING IS WRONG
+- The page says Haus isn't answering: the black window was closed. Run
+  Haus.exe again; the page reconnects by itself.
+- Claude says it has no Haus tool: quit Claude Desktop fully and open it
+  again. Still nothing? Use "Do it by hand instead" on the Connect tab.
+- Anything else: Help and data, Show diagnostics, Copy, and send that.
+
+Built on Node.js {NODE}. Not code-signed.

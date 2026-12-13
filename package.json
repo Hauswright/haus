@@ -1,19 +1,24 @@
 {
   "name": "haus-home",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Home v0: the security core of the Haus room (step 1). No dependencies.",
+  "description": "Haus: a Home on your own computer where you and your own AIs talk. No dependencies at run time.",
   "scripts": {
     "build": "npx tsc -p .",
     "test": "npx tsc -p . && node --no-warnings --test test/*.test.mjs",
-    "home": "npx tsc -p . && node dist/serve.js"
+    "start": "npx tsc -p . && node dist/main.js",
+    "home": "npx tsc -p . && node dist/serve.js",
+    "browser-check": "npx tsc -p . && node tools/browser-check.mjs",
+    "build:exe": "node tools/build-exe.mjs"
   },
   "engines": {
     "node": ">=22.5"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6",
     "typescript": "6.0.2"
   }
 }
