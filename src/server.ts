@@ -138,6 +138,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { who?: unknown; title?: unknown; steps?: unknown } | undefined;
         answer(res, j ? room.propose(String(j.who ?? who), j.title, j.steps) : 'send JSON'); return;
       }
+      if (req.method === 'POST' && path === '/ai/setup') {
+        const j = b as { who?: unknown; look?: unknown; control?: unknown; why?: unknown } | undefined;
+        if (!j || typeof j.look !== 'object' || j.look === null || Array.isArray(j.look)) { json(res, 400, { error: 'send look (an object), control and why' }); return; }
+        const v = validate(STARTERS[0], j.look);
+        const r = room.proposeSetup(String(j.who ?? who), { ...v.look }, j.control, j.why);
+        if (typeof r !== 'string') tell('setup', r);
+        answer(res, typeof r === 'string' ? r : { ...r, dropped: v.dropped }); return;
+      }
       json(res, 404, { error: 'no such route' }); return;
     }
 
@@ -148,7 +156,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       if (req.method === 'GET' && path === '/api/room') {
-        json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(),
+        json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           dataDir: opts.dir ?? dataDir(), connect: connectInfo(opts.exePath) }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
@@ -178,6 +186,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!j || typeof j.paused !== 'boolean') { json(res, 400, { error: 'say paused: true or false' }); return; }
         room.setPaused(j.paused); log(j.paused ? 'ai-paused' : 'ai-resumed');
         json(res, 200, { paused: room.paused() }); return;
+      }
+      // Your answer to your AI's setup suggestion. Approving applies its look and control level.
+      if (req.method === 'POST' && path === '/api/setup') {
+        const j = b as { approve?: unknown } | undefined;
+        if (!j || typeof j.approve !== 'boolean') { json(res, 400, { error: 'say approve: true or false' }); return; }
+        const r = room.decideSetup(j.approve);
+        if (typeof r !== 'string') { tell('setup', r); if (j.approve) tell('look', look()); log(j.approve ? 'setup-approved' : 'setup-declined'); }
+        answer(res, r, 409); return;
       }
       // The look chosen on the setup page, carried into the room. It passes the same gate as every look change.
       if (req.method === 'POST' && path === '/api/look') {

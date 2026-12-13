@@ -226,3 +226,20 @@ test('the Claude Desktop button writes only the Haus entry, and says so when the
   assert.equal(readFileSync(merged.json.results[0].backup, 'utf8'), '{ "theme": "dark" }');
   assert.equal(readdirSync(join(dir, 'Claude')).length, 2);
 });
+
+test('your AI suggests a setup; nothing applies until you approve it in the browser', async () => {
+  const before = (await me('GET', '/api/room')).json;
+  const s = await ai('POST', '/ai/setup', { look: { name: 'Night desk', bg: '#101418', accent: '#ff00ff', font: 'serif', bogus: 1 }, control: 2, why: 'You work late and like calm screens.' });
+  assert.equal(s.status, 200); assert.ok(s.json.dropped.includes('bogus'));
+  let room = (await me('GET', '/api/room')).json;
+  assert.equal(room.setup.state, 'waiting');
+  assert.deepEqual(room.look, before.look, 'not applied yet');
+  assert.equal((await ai('POST', '/api/setup', { approve: true })).status, 401, 'the AI cannot approve its own suggestion');
+  assert.equal((await ai('POST', '/ai/setup', { look: {}, control: 9, why: '' })).status, 400);
+  assert.equal((await me('POST', '/api/setup', { approve: true }, { origin: 'http://evil.example' })).status, 403);
+  const ok = await me('POST', '/api/setup', { approve: true });
+  assert.equal(ok.json.state, 'approved');
+  room = (await me('GET', '/api/room')).json;
+  assert.equal(room.look.name, 'Night desk'); assert.equal(room.look.font, 'serif'); assert.equal(room.control, 2);
+  assert.equal((await me('POST', '/api/setup', { approve: false })).status, 409, 'decided once');
+});

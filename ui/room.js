@@ -17,6 +17,7 @@ const thread = $('#thread');
 const plans = new Map();      // plan id -> plan
 const cards = new Map();      // plan id -> its card in the thread
 const shown = new Set();      // message ids already in the thread
+let currentLook = null, setupNow = null;
 let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true;
 
 async function api(path, body) {
@@ -41,7 +42,9 @@ function welcome() {
     el('p', { text: 'This room is where you and your own AIs talk and work. It lives on this computer only.' }),
     el('ol', {},
       el('li', {}, el('span', { text: 'First, bring your AI in: ' }), el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } })),
-      el('li', {}, el('span', { text: 'Then, in your AI\'s own app, say: ' }), el('q', { text: 'Join my Haus room and say hello.' })),
+      el('li', {}, el('span', { text: 'Then, in your AI\'s own app, say: ' }), el('q', { text: 'Set up my Haus Home for me.' }),
+        el('span', { text: ' It suggests a look and how freely it may act, from what it knows about you. You see it here first. Or ' }),
+        el('a', { href: '/setup', text: 'pick it yourself' }), el('span', { text: '.' })),
       el('li', { text: 'Write here whenever you like. Your AI reads the room when it checks Haus, and asks you to sign a plan before it changes anything.' })),
   ));
 }
@@ -133,7 +136,7 @@ function fill(j) {
   for (const m of j.messages ?? []) addMessage(m);
   for (const [id, card] of cards) if (plans.has(id)) fillPlan(card, card._m);
   thread.removeAttribute('aria-busy');
-  welcome(); title(); setPaused(j.paused); setPresence(j.ai); setLook(j.look);
+  welcome(); title(); setPaused(j.paused); setPresence(j.ai); currentLook = j.look; setLook(j.look); setSetup(j.setup);
   if (j.connect) {
     const cfg = JSON.stringify(j.connect.desktop, null, 2);
     $('#desktop-json').textContent = cfg; $('#gemini-json').textContent = cfg; $('#code-cmd').textContent = j.connect.code;
@@ -166,7 +169,8 @@ function listen() {
   on('plan', setPlan);
   on('pause', (d) => setPaused(d.paused));
   on('presence', setPresence);
-  on('look', setLook);
+  on('look', (l) => { currentLook = l; setLook(l); });
+  on('setup', setSetup);
   es.onerror = () => { es.close(); reconnect(); };
 }
 // The line dropped (Haus closed, or the computer slept): read the room again, then listen again. Slower each try.
@@ -257,3 +261,33 @@ $('#diag-show').addEventListener('click', async () => {
 
 show(location.hash.slice(1), false);
 load().then((ok) => { if (ok) listen(); else reconnect(); });
+
+// ---- your AI's setup suggestion: preview, then approve or decline. Nothing applies before you approve. ----
+const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space'];
+function setSetup(p) {
+  setupNow = p;
+  $('#setup-card')?.remove();
+  if (!p || p.state !== 'waiting') { setLook(currentLook); return; }
+  let previewing = false;
+  const note = el('span', { class: 'state', role: 'status' });
+  const prev = el('button', { type: 'button', class: 'ghost', text: 'Preview', 'aria-pressed': 'false', on: { click: () => {
+    previewing = !previewing; prev.setAttribute('aria-pressed', String(previewing)); prev.textContent = previewing ? 'Back to now' : 'Preview';
+    setLook(previewing ? p.look : currentLook);
+  } } });
+  const decide = (approve) => async () => {
+    for (const b of card.querySelectorAll('button')) b.disabled = true;
+    try { const r = await api('/api/setup', { approve }); if (!approve) setLook(currentLook); setSetup(r); }
+    catch (e) { note.textContent = e.message; for (const b of card.querySelectorAll('button')) b.disabled = false; }
+  };
+  const card = el('section', { class: 'msg plan setup-card', id: 'setup-card', 'aria-label': 'Setup suggestion from your AI' },
+    el('b', { text: `${p.by} suggests a setup for you` }),
+    el('p', { text: p.why || 'No reason given.' }),
+    el('ul', {}, el('li', { text: `Look: ${p.look.name ?? 'custom'}` }), el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control}` })),
+    el('div', { class: 'row' }, prev,
+      el('button', { type: 'button', class: 'solid', text: 'Use this setup', on: { click: decide(true) } }),
+      el('button', { type: 'button', class: 'ghost', text: 'No thanks', on: { click: decide(false) } }),
+      el('a', { href: '/setup', class: 'tab link', text: 'Pick it myself' }), note));
+  const w = $('#welcome');
+  if (w) w.after(card); else thread.append(card);
+  card.scrollIntoView({ block: 'nearest' });
+}

@@ -39,6 +39,15 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 8000 } }, required: ['text'] } },
   { name: 'haus_propose_plan', description: 'Propose a plan the person signs before you act. Only they can sign it, in Haus. Then check it with haus_check_plan.',
     inputSchema: { type: 'object', properties: { title: { type: 'string', maxLength: 200 }, steps: { type: 'array', items: { type: 'string', maxLength: 300 }, minItems: 1, maxItems: 20 } }, required: ['title', 'steps'] } },
+  { name: 'haus_propose_setup', description: 'Suggest how the person\'s Haus Home should look and how freely you may act, from what you already know about them (their taste, when they work, how much they like on screen). They see a preview and approve or decline it in Haus; nothing applies before that. Fill only the look fields you have a reason for and say why in one or two honest sentences. control: 0 ask me first, 1 suggest, 2 act and tell me, 3 free in my space.',
+    inputSchema: { type: 'object', properties: {
+      look: { type: 'object', properties: {
+        name: { type: 'string', maxLength: 40 }, bg: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }, surface: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
+        ink: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }, muted: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }, accent: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
+        accent2: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }, radius: { type: 'number', minimum: 0, maximum: 22 }, density: { type: 'integer', minimum: 0, maximum: 2 },
+        border: { type: 'number', minimum: 0, maximum: 3 }, font: { type: 'string', enum: ['grotesk', 'humanist', 'serif', 'geometric', 'rounded', 'condensed'] },
+        scale: { type: 'number', minimum: 0.85, maximum: 1.35 }, motion: { type: 'integer', minimum: 0, maximum: 2 }, glow: { type: 'number', minimum: 0, maximum: 1 } } },
+      control: { type: 'integer', minimum: 0, maximum: 3 }, why: { type: 'string', maxLength: 400 } }, required: ['look', 'control', 'why'] } },
   { name: 'haus_check_plan', description: 'See whether the person has signed or declined a plan you proposed.',
     inputSchema: { type: 'object', properties: { id: { type: 'string', pattern: '^[a-f0-9]{12}$' } }, required: ['id'] } },
   { name: 'haus_diagnostics', description: 'Version, system and the last events from the Haus log (never message text). Use it when something in Haus seems broken.',
@@ -67,6 +76,10 @@ async function useTool(name: string, a: any): Promise<any> {
     case 'haus_propose_plan': {
       const p = await call('/ai/plans', { method: 'POST', body: { who, title: a?.title, steps: a?.steps } });
       return text(`plan ${p.id} is waiting for their signature in Haus (${BASE}/). Check it with haus_check_plan.`);
+    }
+    case 'haus_propose_setup': {
+      const r = await call('/ai/setup', { method: 'POST', body: { who, look: a?.look, control: a?.control, why: a?.why } });
+      return text(`Your suggestion is waiting in Haus for their approval (${BASE}/).${r.dropped?.length ? ` Haus left out: ${r.dropped.join(', ')} (outside what it can draw readably).` : ''} Colours are adjusted so text stays readable.`);
     }
     case 'haus_check_plan': { const p = await call(`/ai/plans/${String(a?.id ?? '')}`); return text(`plan ${p.id}: ${p.state}`); }
     case 'haus_diagnostics':

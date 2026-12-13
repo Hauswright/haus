@@ -11,7 +11,10 @@ export type Who = 'you' | string;            // 'you' = the person at this compu
 export interface Message { id: number; who: Who; ai: boolean; text: string; at: number; plan?: string }
 export type PlanState = 'waiting' | 'signed' | 'declined';
 export interface Plan { id: string; by: string; title: string; steps: string[]; at: number; state: PlanState; decidedAt?: number }
-export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean }
+export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number }
+// Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
+// know you customize your setup"). Nothing applies until you approve it in the browser.
+export interface SetupProposal { by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined' }
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } };
 
 export function dataDir(): string {
@@ -90,6 +93,21 @@ export class Room {
   lastId(): number { return this.#s.next - 1; }
   setLook(look: Record<string, unknown> | undefined) { if (look) this.#s.look = look; else delete this.#s.look; this.#save(); }
   look() { return this.#s.look; }
+  proposeSetup(by: string, look: Record<string, unknown>, control: unknown, why: unknown): SetupProposal | string {
+    const c = Number(control);
+    if (!Number.isInteger(c) || c < 0 || c > 3) return 'control is 0 (ask first), 1 (suggest), 2 (act and tell) or 3 (free in my space)';
+    this.#s.setup = { by: name(by), look, control: c, why: plain(why, 400), at: Date.now(), state: 'waiting' };
+    this.#save(); return this.#s.setup;
+  }
+  decideSetup(approve: boolean): SetupProposal | string {
+    const p = this.#s.setup;
+    if (!p || p.state !== 'waiting') return 'no suggestion is waiting';
+    p.state = approve ? 'approved' : 'declined';
+    if (approve) { this.#s.look = p.look; this.#s.control = p.control; }
+    this.#save(); return p;
+  }
+  setup() { return this.#s.setup; }
+  control() { return this.#s.control ?? 0; }
   /** The AI pause (kill switch): while it is on, the service answers no AI request. Kept across restarts. */
   paused(): boolean { return this.#s.paused === true; }
   setPaused(on: boolean) { if (this.paused() === on) return; this.#s.paused = on; this.#save(); this.#emit({ kind: 'pause', data: { paused: on } }); }
