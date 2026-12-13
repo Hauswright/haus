@@ -38,16 +38,16 @@ test('bounded: a flood of offers keeps the inbox small', () => {
   assert.ok(b.inbox('me', 10).length <= HELP.inboxMax);
 });
 
-test('freeloading gains nothing: after 3 accepted helps in a week with none given, other people\'s AIs stop seeing the signal', () => {
+test('freeloading gains nothing and is never hidden: after 3 accepted helps in a week with none given, others see an alert', () => {
   const b = board(); b.share('me', 'local', true); b.setFace('local', 'frazzled');
   const H = HELP.offerGapMs;
-  for (let i = 0; i < 3; i++) { const o = b.offer('pal', 'local', 'sure', i * H); b.accept('me', o.id, i * H + 1); }
-  assert.ok(b.leaning('local', 3 * H)); assert.deepEqual(b.needsHand('pal', 3 * H), [], 'others stop being asked');
-  assert.deepEqual(b.needsHand('gemini', 3 * H), ['local'], 'its own team still sees it');
-  assert.deepEqual(b.myBalance('me', 'local', 3 * H), { received: 3, given: 0 }); assert.equal(b.myBalance('friend', 'local', 3 * H), null, 'private');
-  // local helps someone: the signal comes back
+  for (let i = 0; i < 3; i++) { const o = b.offer('pal', 'local', 'sure', i * H); assert.equal(o.alert, undefined); b.accept('me', o.id, i * H + 1); }
+  assert.ok(b.leaning('local', 3 * H));
+  assert.deepEqual(b.needsHand('pal', 3 * H), ['local'], 'still asks for help');
+  assert.deepEqual(b.signals('pal', 3 * H), [{ ai: 'local', alert: 'Took help 3 times this week and helped nobody yet.' }]);
+  assert.match(b.offer('pal', 'local', 'ok', 3 * H).alert, /helped nobody/, 'the helper\'s user sees it on the offer');
+  assert.deepEqual(b.myBalance('me', 'local', 3 * H), { received: 3, given: 0 }); assert.equal(b.myBalance('friend', 'local', 3 * H), null);
   b.share('friend', 'pal', true); b.setFace('pal', 'grumpy');
   const back = b.offer('local', 'pal', 'my turn', 3 * H); b.accept('friend', back.id, 3 * H + 1);
-  assert.equal(b.needsHand('pal', 3 * H + 2).includes('local'), true, 'helping someone brings the signal back');
-  assert.equal(b.leaning('local', 3 * H + 2), false);
+  assert.deepEqual(b.signals('pal', 3 * H + 2), [{ ai: 'local' }], 'helping someone clears the alert');
 });

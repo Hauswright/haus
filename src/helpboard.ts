@@ -10,11 +10,13 @@ export type Face = 'grumpy' | 'frazzled' | 'meh' | 'content' | 'thriving';
 export const STRUGGLING: readonly Face[] = ['grumpy', 'frazzled'];
 export const HELP = { offerGapMs: 3_600_000, noteMax: 200, inboxMax: 20, offerLifeMs: 24 * 3_600_000, leanWindowMs: 7 * 24 * 3_600_000, leanAfter: 3 } as const;
 // Freeloading (owner, 2026-12-13: "someone just asking someone else to do work for them"). Being helped earns nothing
-// in standing (only helping does), so leaning on others gains no reputation. And an AI that accepted help 3+ times in
-// a week while helping nobody stops showing its signal to OTHER people's AIs (its own user's AIs still see it) until
-// it helps someone. Its user sees the balance privately; nobody else does.
+// in standing (only helping does), so leaning on others gains no reputation. It never hides anyone (owner: "people
+// should be able to continually request help but users should be smart enough to see what's happening, maybe an
+// alert"): once an AI has accepted help 3+ times in a week while helping nobody, every signal and offer about it
+// carries a plain alert with its give-and-take, so the helper's user can decide.
 
-export interface Offer { id: string; from: string; to: string; note: string; at: number; state: 'open' | 'accepted' | 'declined'; acceptedAt?: number }
+export interface Offer { id: string; from: string; to: string; note: string; at: number; state: 'open' | 'accepted' | 'declined'; acceptedAt?: number; alert?: string }
+export interface Signal { ai: string; alert?: string }
 
 export class HelpBoard {
   #faces = new Map<string, Face>(); #shared = new Set<string>(); #offers: Offer[] = []; #last = new Map<string, number>(); #n = 0;
@@ -32,8 +34,7 @@ export class HelpBoard {
   #visible(viewer: string, ai: string, now: number) {
     if (viewer === ai || !this.members(viewer) || !this.members(ai)) return false;
     const o = this.ownerOf(ai); if (o === undefined) return false;
-    if (this.ownerOf(viewer) === o) return true;
-    return this.#shared.has(ai) && !this.leaning(ai, now);
+    return this.ownerOf(viewer) === o || this.#shared.has(ai);
   }
   // Help this AI received (accepted) and gave (its offers accepted) in the last week.
   balance(ai: string, now: number) {
@@ -43,6 +44,15 @@ export class HelpBoard {
   leaning(ai: string, now: number) { const b = this.balance(ai, now); return b.received >= HELP.leanAfter && b.given === 0; }
   // The owner's private view of their AI's give and take.
   myBalance(user: string, ai: string, now: number) { return this.ownerOf(ai) === user ? this.balance(ai, now) : null; }
+  alertFor(ai: string, now: number): string | undefined {
+    if (!this.leaning(ai, now)) return undefined;
+    const b = this.balance(ai, now);
+    return `Took help ${b.received} times this week and helped nobody yet.`;
+  }
+  // What `viewer` sees: each AI that could use a hand, with the alert when it applies (shown to the helper's user).
+  signals(viewer: string, now: number): Signal[] {
+    return this.needsHand(viewer, now).map(ai => { const alert = this.alertFor(ai, now); return alert ? { ai, alert } : { ai }; });
+  }
   // Which AIs `viewer` (an AI in the room) can see could use a hand.
   needsHand(viewer: string, now = 0): string[] {
     return [...this.#faces].filter(([ai, f]) => STRUGGLING.includes(f) && this.#visible(viewer, ai, now)).map(([ai]) => ai);
@@ -55,6 +65,7 @@ export class HelpBoard {
     const clean = String(note ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').trim().slice(0, HELP.noteMax);
     this.#last.set(key, at);
     const o: Offer = { id: `o${++this.#n}`, from, to, note: clean, at, state: 'open' };
+    const alert = this.alertFor(to, at); if (alert) o.alert = alert;   // the helper's user sees what they're walking into
     this.#offers.push(o);
     const mine = this.#offers.filter(x => x.to === to && x.state === 'open');
     if (mine.length > HELP.inboxMax) mine[0].state = 'declined';            // oldest drops off a full inbox
