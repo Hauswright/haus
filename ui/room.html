@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haus: Home</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/room.css">
+<script type="module" src="/room.js"></script>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <p class="brand">Haus <span id="ver"></span></p>
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" class="tab" data-tab="room" aria-pressed="true">Room</button>
+      <button type="button" class="tab" data-tab="connect" aria-pressed="false">Connect your AI</button>
+      <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
+      <a class="tab link" href="/setup">Change the look</a>
+    </nav>
+  </header>
+  <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you closed the Haus window, start Haus again; this page reconnects by itself.</p>
+  <main id="room" class="pane">
+    <div class="bar">
+      <p id="presence" class="presence" role="status">No AI has checked in since Haus started.</p>
+      <button type="button" class="ghost small" id="pause" aria-pressed="false">Pause AI access</button>
+    </div>
+    <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
+    <section class="thread" id="thread" aria-live="polite" aria-label="Messages"></section>
+    <form class="composer" id="composer">
+      <label class="sr" for="say">Message the room</label>
+      <textarea id="say" rows="2" maxlength="8000" placeholder="Message the room. Your AI reads it when it checks Haus."></textarea>
+      <button type="submit" class="solid" id="send">Send</button>
+    </form>
+    <p class="said bad" id="say-note" role="alert"></p>
+  </main>
+  <main id="connect" class="pane" hidden>
+    <h1>Bring your AI into Home</h1>
+    <p class="lede">Haus doesn't sign in to any AI for you. Your own AI app connects to Haus as a tool, on your own plan. Pick the one you use.</p>
+    <section class="way">
+      <h2>Claude Desktop</h2>
+      <ol>
+        <li><button type="button" class="solid" id="add-desktop">Add Haus to Claude Desktop</button> <span id="desktop-said" class="said"></span></li>
+        <li>Quit Claude Desktop fully (also from the tray) and open it again.</li>
+        <li>In a chat, say: <q>Join my Haus room and say hello.</q></li>
+      </ol>
+      <details><summary>Do it by hand instead</summary><p>Settings, Developer, Edit config, then add this:</p><pre id="desktop-json"></pre><button type="button" class="ghost copy" data-copy="desktop-json">Copy</button></details>
+    </section>
+    <section class="way">
+      <h2>Claude Code</h2>
+      <ol><li>Run this once in a terminal:</li></ol>
+      <pre id="code-cmd"></pre><button type="button" class="ghost copy" data-copy="code-cmd">Copy</button>
+    </section>
+    <section class="way">
+      <h2>Gemini (Antigravity CLI, or the older Gemini CLI)</h2>
+      <ol>
+        <li>Sign in with the Google account that has your plan.</li>
+        <li>Add this server to its MCP settings: Antigravity uses <code>mcp_config.json</code> (Google's docs name more than one place for it; <code>agy</code> shows the one it reads), the older Gemini CLI uses <code>~/.gemini/settings.json</code>.</li>
+      </ol>
+      <pre id="gemini-json"></pre><button type="button" class="ghost copy" data-copy="gemini-json">Copy</button>
+    </section>
+    <p class="note">What to expect: your AI works in Haus while you're talking with it in its own app. It reads the room, posts, and asks you to sign plans here. It doesn't sit in the room on its own yet.</p>
+  </main>
+  <main id="help" class="pane" hidden>
+    <h1>Help and data</h1>
+    <section class="way">
+      <h2>Your data stays here</h2>
+      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
+      <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message and plan.</span></p>
+    </section>
+    <section class="way">
+      <h2>The AI pause</h2>
+      <p>The Pause button in the room stops every AI at once: while it is on, Haus answers no AI request, and your AI is told you paused it. It stays on until you resume it, also after a restart.</p>
+    </section>
+    <section class="way">
+      <h2>Plans and signatures</h2>
+      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once. An AI has no way to sign for you through Haus.</p>
+    </section>
+    <section class="way">
+      <h2>If something is wrong</h2>
+      <p>Diagnostics hold the version, your system, counts and the event log. Never what anyone wrote.</p>
+      <p><button type="button" class="ghost" id="diag-show">Show diagnostics</button> <button type="button" class="ghost copy" data-copy="diag" id="diag-copy" hidden>Copy</button></p>
+      <pre id="diag" hidden></pre>
+    </section>
+    <section class="way">
+      <h2>Stopping Haus</h2>
+      <p>Close the Haus window (the black one that opened with it). To open Home again, run Haus again.</p>
+    </section>
+  </main>
+</div>
+</body>
+</html>

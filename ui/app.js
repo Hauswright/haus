@@ -95,6 +95,14 @@ function paint() {
   syncTailor(l);
   const meta = document.querySelector('meta[name=theme-color]');
   if (meta) meta.content = l.bg;
+  if (carry) { clearTimeout(carryTimer); carryTimer = setTimeout(saveLook, CARRY_MS); }
+}
+
+// The look is carried into your room: each change is saved to this computer's Home (when the local service is there).
+const CARRY_MS = 400;
+let carry = false, carryTimer = 0;
+function saveLook() {
+  fetch('/api/look', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ look: keeper.look }) }).catch(() => { });
 }
 
 function change(patch) { keeper.set(patch); paint(); }
@@ -509,3 +517,6 @@ void validate;
   draw(); tick();
   setInterval(tick, reduce ? T * 3 : T);
 }
+
+// Start from the look your room already has (the preview page, opened as a file, has no Home to ask).
+fetch('/api/room').then(r => (r.ok ? r.json() : null)).then(j => { if (j && j.look) { keeper.set(j.look); paint(); } carry = !!j; }).catch(() => { });
