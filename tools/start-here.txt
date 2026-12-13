@@ -75,12 +75,12 @@ IF SOMETHING IS WRONG
   the page reconnects by itself.
 - Claude says it has no Haus tool: quit Claude Desktop fully and open it
   again. Still nothing? Use "Do it by hand instead" on the Connect tab.
-- Claude has the Haus tool but it never answers: get haus-mcp.exe from
-  the same place as this zip, put it next to Haus.exe, click "Add Haus
-  to Claude Desktop" again and restart Claude Desktop. (haus-mcp.exe is
-  the same program built the old way, with a console; Haus uses it for
-  AI apps whenever it sits next to Haus.exe.) Please report it: this
-  build has not been run on Windows before.
+- Keep haus-mcp.exe in the same folder as Haus.exe. It is the same
+  program with a console; your AI app starts it to reach Haus. If you
+  move the folder, click "Add Haus to Claude Desktop" again.
+- Claude has the Haus tool but it never answers: please report it with
+  Help and data, Show diagnostics. This build has not been run on
+  Windows before.
 - Anything else: Help and data, Show diagnostics, Copy, and send that.
 
 Built on Node.js {NODE} (its licence: Licences.txt). Not code-signed.

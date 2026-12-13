@@ -12,7 +12,7 @@
 //      build-time tool). After it, the Subsystem field of the PE header is set to 2 (Windows GUI): no console window.
 //      haus-mcp.exe is the same program with Subsystem 3 (console), kept as a fallback for AI apps.
 //   4. write build/release/<version>/ : Haus.exe, "Start here.txt", "Licences.txt", the zip of those three,
-//      haus-mcp.exe beside the zip, and SHA256.txt
+//      haus-mcp.exe inside the zip too (Claude's call, v0.2.00: a GUI exe's stdio under AI apps is read, not measured), and SHA256.txt
 // The exe is NOT code-signed (that is the owner's decision): Windows SmartScreen will warn on first run.
 // Flags: --no-test (skip 3a's run), --no-windows (skip 3b and 4).
 import { execFileSync, spawn } from 'node:child_process';
@@ -156,7 +156,7 @@ if (!flags.has('--no-windows')) {
   const licence = Buffer.from(`Haus.exe contains Node.js ${nodeVersion} (nodejs.org). The licence of Node.js and of the software built into it follows, unchanged.\r\n\r\n` + nodeLicence(cache).replace(/\r?\n/g, '\r\n'));
   writeFileSync(join(release, 'Licences.txt'), licence);
   const zipName = `Haus-${VERSION}-win-x64.zip`;
-  const zipped = zip([{ name: 'Haus.exe', data: done }, { name: 'Start here.txt', data: Buffer.from(start) }, { name: 'Licences.txt', data: licence }]);
+  const zipped = zip([{ name: 'Haus.exe', data: done }, { name: 'haus-mcp.exe', data: consoleExe }, { name: 'Start here.txt', data: Buffer.from(start) }, { name: 'Licences.txt', data: licence }]);
   writeFileSync(join(release, zipName), zipped);
   writeFileSync(join(release, 'SHA256.txt'), `${sha256(done)}  Haus.exe\r\n${sha256(zipped)}  ${zipName}\r\n${sha256(consoleExe)}  haus-mcp.exe\r\n`);
   say(`zip      ${mb(zipped.length)}  ${join(release, zipName)}`);
