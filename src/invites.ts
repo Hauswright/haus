@@ -1,7 +1,7 @@
 // Invites (T7, review fixes 8 and 10). The secret rides in the link's #fragment, which browsers and link previews
 // never send to a server. It is stored only as a hash, has an expiry and a use count, and is used up only when the
 // joiner registers a passkey or device key, never by merely opening the link.
-import { randomSecret, sha256 } from './ids.js';
+import { randomSecret, sha256, intIn } from './ids.js';
 import type { Role } from './policy.js';
 
 export interface InviteRecord { hash: string; role: Role; usesLeft: number; expiresAt: number; needsApproval: boolean; revoked: boolean; createdBy: string }
@@ -13,11 +13,13 @@ export class Invites {
   create(o: { createdBy: string; creatorRole: Role; hostAddress: string; hostKeyFingerprint: string; role?: Role; uses?: number; ttlMs?: number; needsApproval?: boolean }, now = Date.now()) {
     if (o.creatorRole !== 'admin') throw new Error('only an admin creates invites');
     const role: Role = o.role ?? 'member';
+    if (role !== 'member' && role !== 'admin') throw new Error('role must be member or admin');
+    const uses = intIn(o.uses, 1, 50, 1);
+    const ttl = intIn(o.ttlMs, 1, MAX_INVITE_LIFE_MS, 24 * 3600 * 1000);
+    // An admin invite always needs another admin's approval; the creator can't switch that off.
+    const needsApproval = role === 'admin' ? true : o.needsApproval === true;
     const secret = randomSecret();
-    this.#byHash.set(sha256(secret), {
-      hash: sha256(secret), role, usesLeft: Math.max(1, Math.min(o.uses ?? 1, 50)),
-      expiresAt: now + Math.min(o.ttlMs ?? 24 * 3600 * 1000, MAX_INVITE_LIFE_MS), needsApproval: o.needsApproval ?? role === 'admin', revoked: false, createdBy: o.createdBy,
-    });
+    this.#byHash.set(sha256(secret), { hash: sha256(secret), role, usesLeft: uses, expiresAt: now + ttl, needsApproval, revoked: false, createdBy: o.createdBy });
     // The host's key fingerprint travels in the link so the app can pin it (no certificate company needed).
     const link = `haus://${encodeURIComponent(o.hostAddress)}?k=${encodeURIComponent(o.hostKeyFingerprint)}#${secret}`;
     return { link, secret };
@@ -44,9 +46,13 @@ export class Invites {
 }
 
 // The fingerprint shown as words, for people to compare with the host out loud (look-alike room defence).
-const WORDS = ['amber','basalt','cobalt','delta','ember','fjord','granite','harbor','iris','jade','kestrel','lumen','meridian','nova','onyx','prism'];
-export function fingerprintWords(fingerprintHex: string, count = 6): string {
+// 256 short generated words (16 x 4 x 4), one per byte; 8 words = 64 bits, too many to grind a look-alike key.
+const C1 = 'bdfghjklmnprstvz', V = 'aeio', C2 = 'nrsl';
+const WORD = (b: number) => C1[b >> 4] + V[(b >> 2) & 3] + C2[b & 3];
+export const FINGERPRINT_WORDS = 8;
+export function fingerprintWords(fingerprintHex: string): string {
+  if (!/^[0-9a-f]{16,}$/i.test(fingerprintHex)) throw new Error('fingerprint must be at least 64 bits of hex');
   const out: string[] = [];
-  for (let i = 0; i < count && i < fingerprintHex.length; i++) out.push(WORDS[parseInt(fingerprintHex[i], 16)] ?? '?');
+  for (let i = 0; i < FINGERPRINT_WORDS; i++) out.push(WORD(parseInt(fingerprintHex.slice(i * 2, i * 2 + 2), 16)));
   return out.join('-');
 }

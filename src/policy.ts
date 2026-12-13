@@ -25,8 +25,12 @@ export type Area = 'own-space' | 'shared' | 'protected';
 export const PROTECTED = [
   'permissions', 'roles', 'sign-in', 'sessions', 'secrets', 'keys', 'security-settings', 'spend-caps', 'billing',
   'data-retention', 'data-export', 'audit-log', 'bot-powers', 'ai-levels', 'token-scopes', 'guardrails',
-  'security-notices', 'approval-notices', 'deployer',
+  'security-notices', 'approval-notices', 'deployer', 'tokens', 'invites', 'passport', 'spend-cap', 'members', 'broker',
 ] as const;
+// Things an AI or a person may change in their own space, and shared things. Any other name is denied (default deny).
+export const OWN_SPACE_THINGS = ['theme', 'layout', 'shortcuts', 'notifications', 'pinned-views', 'panels', 'font', 'sounds', 'density'] as const;
+export const SHARED_THINGS = ['channel', 'thread-settings', 'room-feature', 'room-theme', 'pinned-messages'] as const;
+const ORIGINS: readonly string[] = ['own-user', 'self', 'other-human', 'other-ai', 'addon', 'fetched', 'voice', 'general-thread'];
 export type ProtectedThing = typeof PROTECTED[number];
 
 export interface Action {
@@ -39,12 +43,28 @@ export interface Action {
 export type Verdict = 'allow' | 'allow-and-tell' | 'needs-user-tap' | 'needs-admin-tap' | 'deny';
 export interface Decision { verdict: Verdict; reason: string }
 
-const isProtected = (thing: string) => (PROTECTED as readonly string[]).includes(thing);
+// Names are normalised (case, spaces, unicode form) and matched on their first part, so "Permissions ",
+// "keys/claude" or "audit-log:export" are all protected.
+export function normaliseThing(thing: unknown): string | null {
+  if (typeof thing !== 'string') return null;
+  const t = thing.normalize('NFKC').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._:/-]{0,63}$/.test(t) ? t : null;
+}
+const head = (t: string) => t.split(/[/:.]/)[0];
+const isProtected = (t: string) => (PROTECTED as readonly string[]).includes(head(t));
 
 export function decide(actor: Actor, action: Action): Decision {
+  const thing = normaliseThing(action?.thing);
+  if (thing === null) return { verdict: 'deny', reason: 'unreadable thing name' };
+  if (!ORIGINS.includes(action.origin as string)) return { verdict: 'deny', reason: 'unknown origin' };
   // A protected thing is protected whatever area the caller claims (no relabelling around the gate).
-  const area: Area = isProtected(action.thing) ? 'protected' : action.area;
+  let area: Area;
+  if (isProtected(thing)) area = 'protected';
+  else if ((OWN_SPACE_THINGS as readonly string[]).includes(head(thing)) && action.area === 'own-space') area = 'own-space';
+  else if ((SHARED_THINGS as readonly string[]).includes(head(thing)) && action.area === 'shared') area = 'shared';
+  else return { verdict: 'deny', reason: `unknown thing "${thing}" for ${String(action.area)}: default deny` };
   const trusted = action.origin === 'own-user' || action.origin === 'self';
+  if (!['human', 'ai', 'visitor-ai', 'addon'].includes(actor?.kind)) return { verdict: 'deny', reason: 'unknown actor kind' };
 
   if (actor.kind === 'addon' || actor.kind === 'visitor-ai') {
     // Add-ons work only through their token scopes (tokens.ts); visitor AIs live in the general thread only.
@@ -71,8 +91,8 @@ export function decide(actor: Actor, action: Action): Decision {
   // ai
   if (!actor.forUser || actor.forUser !== action.ownerId) return { verdict: 'deny', reason: 'an AI acts only for its own user' };
   if (!trusted) return { verdict: 'needs-user-tap', reason: `instruction came from ${action.origin}: a proposal only` };
-  const level = actor.level ?? 0;
-  if (level <= 1) return { verdict: 'needs-user-tap', reason: `level ${level}: the user taps first` };
-  if (level === 2) return { verdict: 'allow-and-tell', reason: 'level 2: act, then tell with undo' };
-  return { verdict: 'allow', reason: 'level 3: free in the user’s own space (logged, daily summary)' };
+  // Only exactly 2 or 3 unlock acting; any other value (missing, NaN, 7) means ask first.
+  if (actor.level === 2) return { verdict: 'allow-and-tell', reason: 'level 2: act, then tell with undo' };
+  if (actor.level === 3) return { verdict: 'allow', reason: 'level 3: free in the user’s own space (logged, daily summary)' };
+  return { verdict: 'needs-user-tap', reason: `level ${String(actor.level)}: the user taps first` };
 }

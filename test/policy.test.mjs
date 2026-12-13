@@ -58,3 +58,21 @@ test('humans: own space yes, others no, tainted origin no', () => {
   assert.equal(decide({ ...ana, id: 'bob' }, own('self')).verdict, 'deny');
   assert.equal(decide(ana, own('fetched')).verdict, 'deny');
 });
+
+test('protected names cannot be dodged by case, spaces, sub-names, arrays or missing list entries', () => {
+  for (const thing of ['Permissions', 'permissions ', ' PERMISSIONS', 'keys/claude', 'audit-log:export', 'tokens', 'invites', 'passport', 'spend-cap', 'ｐｅｒｍｉｓｓｉｏｎｓ'])
+    assert.equal(decide(ai(3), own('own-user', thing)).verdict, 'needs-admin-tap', thing);
+  for (const thing of [['permissions'], { toString: () => 'theme' }, 42, null, '', 'x'.repeat(65)])
+    assert.equal(decide(ai(3), own('own-user', thing)).verdict, 'deny', String(thing));
+});
+
+test('default deny: unknown things, areas, origins and actor kinds', () => {
+  assert.equal(decide(ai(3), own('own-user', 'webhooks')).verdict, 'deny');
+  assert.equal(decide(ai(3), { area: 'shared', thing: 'theme', origin: 'own-user' }).verdict, 'deny', 'own-space thing claimed as shared');
+  assert.equal(decide(ai(3), own('admin')).verdict, 'deny');
+  assert.equal(decide({ id: 'x', kind: 'root', forUser: 'ana', level: 3 }, own()).verdict, 'deny');
+});
+
+test('only exactly level 2 or 3 lets an AI act', () => {
+  for (const level of [undefined, NaN, 7, -1, '3', 2.5, Infinity]) assert.equal(decide({ ...ai(3), level }, own()).verdict, 'needs-user-tap', String(level));
+});

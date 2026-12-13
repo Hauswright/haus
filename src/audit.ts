@@ -11,10 +11,11 @@ export class AuditLog {
   append(actor: string, action: string, detail: Record<string, unknown> = {}, at = Date.now()): Entry {
     const prev = this.#entries.at(-1)?.hash ?? GENESIS;
     const seq = this.#entries.length;
-    const hash = sha256(canonical({ seq, at, actor, action, detail, prev }));
-    const e = Object.freeze({ seq, at, actor, action, detail: structuredClone(detail), prev, hash });
+    const copy = JSON.parse(canonical(detail)) as Record<string, unknown>; // throws on anything that isn't plain JSON
+    const hash = sha256(canonical({ seq, at, actor, action, detail: copy, prev }));
+    const e = Object.freeze({ seq, at, actor, action, detail: copy, prev, hash });
     this.#entries.push(e);
-    return e;
+    return { ...e, detail: structuredClone(copy) }; // the caller gets a copy, never the stored entry
   }
   entries(): readonly Entry[] { return this.#entries.map(e => ({ ...e, detail: structuredClone(e.detail) })); }
   head(): { seq: number; hash: string } { const e = this.#entries.at(-1); return { seq: e?.seq ?? -1, hash: e?.hash ?? GENESIS }; }
@@ -24,7 +25,9 @@ export function verifyChain(entries: readonly Entry[]): { ok: boolean; brokenAt?
   let prev = GENESIS;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const want = sha256(canonical({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, detail: e.detail, prev }));
+    let want: string;
+    try { want = sha256(canonical({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, detail: e.detail, prev })); }
+    catch { return { ok: false, brokenAt: i }; }
     if (e.seq !== i || e.prev !== prev || e.hash !== want) return { ok: false, brokenAt: i };
     prev = e.hash;
   }

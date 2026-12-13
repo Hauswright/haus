@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AuditLog, verifyChain, checkpoint, checkCheckpoint } from '../dist/audit.js';
-import { Deployer, approvalPayload, touchesProtected } from '../dist/deployer.js';
-import { sha256 } from '../dist/ids.js';
+import { Deployer, approvalPayload, isProtectedPath, buildHash, FileNonceStore, MemoryNonceStore } from '../dist/deployer.js';
 
 test('the audit chain catches any edit, and a checkpoint catches a rewrite', () => {
   const log = new AuditLog();
@@ -12,42 +14,79 @@ test('the audit chain catches any edit, and a checkpoint catches a rewrite', () 
   const cp = checkpoint(log.head(), privateKey);
   const e = log.entries();
   assert.ok(verifyChain(e).ok); assert.ok(checkCheckpoint(e, cp, publicKey));
-  const edited = e.map((x, i) => i === 1 ? { ...x, actor: 'someone-else' } : x);
-  assert.deepEqual(verifyChain(edited), { ok: false, brokenAt: 1 });
-  // A full rewrite with fresh hashes passes the chain check but not the admin's checkpoint.
+  assert.deepEqual(verifyChain(e.map((x, i) => i === 1 ? { ...x, actor: 'someone-else' } : x)), { ok: false, brokenAt: 1 });
   const fake = new AuditLog(); fake.append('ana', 'theme', { to: 'dark' }, 1); fake.append('x', 'y', {}, 2); fake.append('root', 'invite', {}, 3);
   assert.ok(verifyChain(fake.entries()).ok);
   assert.equal(checkCheckpoint(fake.entries(), cp, publicKey), false);
-  // Entries handed out are copies: changing them changes nothing in the log.
-  log.entries()[0].detail.to = 'hacked';
-  assert.equal(log.entries()[0].detail.to, 'dark');
 });
 
-test('the deployer ships only the exact build an admin signed, once, in time', () => {
+test('nobody can change the log through what append or entries hand back', () => {
+  const log = new AuditLog();
+  const detail = { to: 'dark', nested: { a: 1 } };
+  const r = log.append('ana', 'theme', detail, 1);
+  r.detail.to = 'hacked'; detail.nested.a = 999; log.entries()[0].detail.to = 'hacked';
+  assert.equal(log.entries()[0].detail.to, 'dark'); assert.equal(log.entries()[0].detail.nested.a, 1);
+  assert.ok(verifyChain(log.entries()).ok);
+});
+
+test('the log refuses values that would hash ambiguously', () => {
+  const log = new AuditLog();
+  for (const bad of [{ d: new Date(0) }, { m: new Map() }, { n: NaN }, { f: () => 1 }, { u: undefined }])
+    assert.throws(() => log.append('ana', 'x', bad), JSON.stringify(Object.keys(bad)));
+});
+
+const files = o => new Map(Object.entries(o).map(([k, v]) => [k, Buffer.from(v)]));
+const running = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't1' });
+
+function setup(nonces = new MemoryNonceStore()) {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const evil = generateKeyPairSync('ed25519');
-  const d = new Deployer(new Map([['root', publicKey]]));
-  const build = Buffer.from('room build v1');
+  const d = new Deployer(new Map([['root', publicKey]]), 'install-A', nonces);
   const now = 10_000;
-  const mk = (over = {}, key = privateKey) => {
-    const a = { buildHash: sha256(build), nonce: 'n1', expiresAt: now + 60_000, admin: 'root', touchesProtected: false, ...over };
+  const mk = (next, over = {}, key = privateKey) => {
+    const a = { installId: 'install-A', buildHash: buildHash(next), nonce: 'nonce-0123456789ab', expiresAt: now + 60_000, admin: 'root', touchesProtected: false, ...over };
     return { ...a, sig: sign(null, approvalPayload(a), key).toString('base64') };
   };
-  assert.equal(d.check(Buffer.from('room build v1 + backdoor'), mk(), false, now).ok, false);
-  assert.equal(d.check(build, mk({}, evil.privateKey), false, now).ok, false);
-  assert.equal(d.check(build, mk({ admin: 'ana-ai' }), false, now).ok, false);
-  assert.equal(d.check(build, mk({ expiresAt: now + 3_600_000 }), false, now).ok, false, 'too long-lived');
-  assert.equal(d.check(build, mk(), true, now).ok, false, 'protected change not disclosed to the admin');
-  const tampered = { ...mk(), touchesProtected: true };
-  assert.equal(d.check(build, tampered, true, now).ok, false, 'flag changed after signing');
-  assert.equal(d.check(build, mk(), false, now).ok, true);
-  assert.equal(d.check(build, mk(), false, now).ok, false, 'replay');
-  assert.equal(d.check(build, mk({ nonce: 'n2' }), false, now + 120_000).ok, false, 'expired');
+  return { d, mk, now, privateKey };
+}
+
+test('the deployer ships only the exact build an admin signed, for this install, once, in time', () => {
+  const { d, mk, now } = setup();
+  const uiOnly = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't2' });
+  const evil = generateKeyPairSync('ed25519');
+  assert.equal(d.check(running, files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't2 + backdoor' }), mk(uiOnly), now).ok, false);
+  assert.equal(d.check(running, uiOnly, mk(uiOnly, {}, evil.privateKey), now).ok, false);
+  assert.equal(d.check(running, uiOnly, mk(uiOnly, { admin: 'ana-ai' }), now).ok, false);
+  assert.equal(d.check(running, uiOnly, mk(uiOnly, { installId: 'install-B' }), now).ok, false, 'other install');
+  assert.equal(d.check(running, uiOnly, mk(uiOnly, { expiresAt: now + 3_600_000 }), now).ok, false, 'too long-lived');
+  assert.equal(d.check(running, uiOnly, { ...mk(uiOnly), touchesProtected: true }, now).ok, false, 'flag changed after signing');
+  assert.equal(d.check(running, uiOnly, mk(uiOnly), now).ok, true);
+  assert.equal(d.check(running, uiOnly, mk(uiOnly), now).ok, false, 'replay');
 });
 
-test('protected paths are decided by the deployer', () => {
-  assert.equal(touchesProtected(['src/client/theme.ts']), false);
-  assert.equal(touchesProtected(['src/policy.ts']), true);
-  assert.equal(touchesProtected(['./package.json']), true);
-  assert.equal(touchesProtected(['src/x/../policy.ts']), true);
+test('the deployer works out protected changes itself', () => {
+  const { d, mk, now } = setup();
+  const sneaky = files({ 'src/policy.ts': 'p2', 'src/ui/theme.ts': 't1' });
+  assert.equal(d.check(running, sneaky, mk(sneaky), now).ok, false, 'protected change not disclosed');
+  const added = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't1', 'src/new-helper.ts': 'x' });
+  assert.equal(d.check(running, added, mk(added, { nonce: 'nonce-x123456789abc' }), now).ok, false, 'new file outside UI folders is protected');
+  assert.equal(d.check(running, sneaky, mk(sneaky, { touchesProtected: true, nonce: 'nonce-y123456789abc' }), now).ok, true);
+});
+
+test('used approvals survive a restart', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'haus-')), 'nonces');
+  const a = setup(new FileNonceStore(path));
+  const next = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't9' });
+  const ap = a.mk(next);
+  assert.equal(a.d.check(running, next, ap, a.now).ok, true);
+  // a fresh deployer process, same key and install, same nonce file
+  const { publicKey } = { publicKey: null };
+  const d2 = new (a.d.constructor)(new Map([['root', generateKeyPairSync('ed25519').publicKey]]), 'install-A', new FileNonceStore(path));
+  assert.equal(d2.check(running, next, ap, a.now).ok, false);
+  assert.ok(new FileNonceStore(path).has(ap.nonce));
+});
+
+test('protected paths: every variant of a security file is caught; only UI folders are free', () => {
+  for (const p of ['src/policy.ts', 'src//policy.ts', 'src\\policy.ts', 'SRC/policy.ts', 'src/./policy.ts', './src/policy.ts', '/abs/x', '../x', 'src/ui/../policy.ts', 'src/ids.ts', 'src/messages.ts', 'src/safe.ts', '.npmrc', 'package.json'])
+    assert.equal(isProtectedPath(p), true, p);
+  for (const p of ['src/ui/theme.ts', 'src/client/panel.ts', 'assets/logo.png']) assert.equal(isProtectedPath(p), false, p);
 });

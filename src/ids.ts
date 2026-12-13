@@ -17,10 +17,25 @@ export function sameHash(a: string, b: string): boolean {
   return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 }
 
-// Canonical JSON: keys sorted at every depth, so the same object always hashes the same.
+// Canonical JSON: keys sorted at every depth, so the same object always hashes the same. Only plain JSON values are
+// accepted (null, booleans, finite numbers, strings, arrays, plain objects); anything else throws, so a Date, Map,
+// NaN or class instance can't hash the same as something different.
 export function canonical(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number') { if (!Number.isFinite(value)) throw new Error('non-finite number'); return JSON.stringify(value); }
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  const o = value as Record<string, unknown>;
-  return '{' + Object.keys(o).sort().map(k => JSON.stringify(k) + ':' + canonical(o[k])).join(',') + '}';
+  if (typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) throw new Error('only plain objects can be hashed');
+    const o = value as Record<string, unknown>;
+    return '{' + Object.keys(o).sort().map(k => JSON.stringify(k) + ':' + canonical(o[k])).join(',') + '}';
+  }
+  throw new Error(`cannot hash a ${typeof value}`);
+}
+
+// A finite integer within bounds, or the fallback when the value is missing. Anything else throws.
+export function intIn(v: unknown, min: number, max: number, fallback?: number): number {
+  if (v === undefined && fallback !== undefined) return fallback;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new Error(`expected an integer from ${min} to ${max}`);
+  return v;
 }

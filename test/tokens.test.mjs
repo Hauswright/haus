@@ -15,7 +15,8 @@ test('no token can carry a protected power, an unknown scope, or be issued by a 
 test('who issues what', () => {
   const t = new TokenStore();
   assert.throws(() => t.issue(ana, { subject: 'ui', subjectKind: 'addon', scopes: ['read:channel'] }), /admin/);
-  assert.throws(() => t.issue(ana, { subject: 'bob-ai', subjectKind: 'ai', forUser: 'bob', scopes: ['read:own-space'] }), /own AI/);
+  assert.throws(() => t.issue(ana, { subject: 'bob-ai', subjectKind: 'ai', forUser: 'bob', scopes: ['read:own-space'] }), /its own user/);
+  assert.throws(() => t.issue(admin, { subject: 'ana-ai', subjectKind: 'ai', forUser: 'ana', scopes: ['write:own-space'] }), /its own user/, 'not even an admin mints a token for someone else’s AI');
   assert.throws(() => t.issue(ana, { subject: 'ana-ai', subjectKind: 'ai', forUser: 'ana', scopes: ['read:general'] }));
   assert.throws(() => t.issue(ana, { subject: 'v', subjectKind: 'visitor-ai', forUser: 'ana', scopes: ['read:own-space'] }), /general-thread/);
   assert.ok(t.issue(ana, { subject: 'ana-ai', subjectKind: 'ai', forUser: 'ana', scopes: ['read:own-space', 'write:own-space'] }));
@@ -25,12 +26,21 @@ test('who issues what', () => {
 test('verify checks scope, channel, expiry and revocation', () => {
   const t = new TokenStore();
   const now = 1_000_000;
-  const s = t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: ['read:channel'], channels: ['dev'], ttlMs: 10 * MAX_TOKEN_TTL_MS }, now);
+  assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: ['read:channel'], ttlMs: 10 * MAX_TOKEN_TTL_MS }));
+  const s = t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: ['read:channel'], channels: ['dev'] }, now);
   assert.ok(t.verify(s, 'read:channel', 'dev', now + 1));
   assert.equal(t.verify(s, 'post:channel', 'dev', now + 1), null);
   assert.equal(t.verify(s, 'read:channel', 'secret', now + 1), null);
-  assert.equal(t.verify(s, 'read:channel', 'dev', now + MAX_TOKEN_TTL_MS), null, 'ttl capped at the maximum');
+  assert.equal(t.verify(s, 'read:channel', 'dev', now + MAX_TOKEN_TTL_MS), null, 'expires at the maximum');
+  assert.equal(t.verify(s, 'read:channel', undefined, now + 1), null, 'a route that forgets the channel gets nothing');
   assert.equal(t.verify('x'.repeat(43), 'read:channel', 'dev', now), null);
   t.revoke(s);
   assert.equal(t.verify(s, 'read:channel', 'dev', now + 1), null);
+});
+
+test('nonsense lifetimes and channel lists are refused', () => {
+  const t = new TokenStore();
+  for (const ttlMs of [NaN, 'abc', -5, 0, 1.5]) assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: ['read:channel'], channels: ['dev'], ttlMs }), String(ttlMs));
+  assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: ['read:channel'], channels: 'devops' }));
+  assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: 'read:channel' }));
 });

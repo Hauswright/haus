@@ -35,7 +35,7 @@ export class MessageStore {
   }
 
   thread(thread: string, limit = 100): Stored[] {
-    const rows = this.#db.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY id DESC LIMIT ?').all(thread, Math.min(limit, 500)) as { id: number }[];
+    const rows = this.#db.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY id DESC LIMIT ?').all(thread, Number.isInteger(limit) ? Math.max(1, Math.min(limit, 500)) : 100) as { id: number }[];
     return rows.reverse().map(r => this.get(Number(r.id))!);
   }
 

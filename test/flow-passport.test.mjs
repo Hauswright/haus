@@ -36,3 +36,9 @@ test('same passport and room give the same biome; another room a different one',
   assert.equal(biomeSeed({ theme: 'f' }, 'r1'), biomeSeed({ theme: 'f' }, 'r1'));
   assert.notEqual(biomeSeed({ theme: 'f' }, 'r1'), biomeSeed({ theme: 'f' }, 'r2'));
 });
+
+test('only the user’s own actions and messages count as confirmed', () => {
+  for (const learnedFrom of ['fetched', 'other-ai', undefined, 'own-actions', 'quoted-or-pasted'])
+    assert.equal(learn([], { key: 'k', value: 'v', learnedFrom })[0].confirmed, false, String(learnedFrom));
+  assert.equal(learn([], { key: 'k', value: 'v', learnedFrom: 'own-message' })[0].confirmed, true);
+});

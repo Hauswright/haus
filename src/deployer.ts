@@ -1,38 +1,76 @@
-// The deploy gate (T16, review fix 1). Runs as its own small program under its own OS user, outside the code the AIs
-// edit. It hashes the build itself (never trusts a hash it is handed) and deploys only with a human admin's signature
-// over exactly that hash, for one use, before an expiry. The room server can ask for a deploy; it cannot grant one.
+// The deploy gate (T16, review fixes 1 and 13). Runs as its own small program under its own OS user, outside the
+// code the AIs edit. Given the full new build and the running one, it hashes the build itself, works out which paths
+// changed and whether any is protected, and deploys only with a human admin's signature over exactly that build, for
+// this install, used once (nonces kept on disk), before a short expiry. The room server can ask; it cannot grant.
 import { verify, type KeyObject } from 'node:crypto';
+import { appendFileSync, readFileSync, existsSync } from 'node:fs';
+import { posix } from 'node:path';
 import { sha256, canonical } from './ids.js';
 
-export interface Approval { buildHash: string; nonce: string; expiresAt: number; admin: string; touchesProtected: boolean; sig: string }
-export const MAX_APPROVAL_LIFE_MS = 15 * 60 * 1000; // an approval is good for 15 minutes
+export type Build = ReadonlyMap<string, Buffer>; // path -> file bytes
+export interface Approval { installId: string; buildHash: string; nonce: string; expiresAt: number; admin: string; touchesProtected: boolean; sig: string }
+export const MAX_APPROVAL_LIFE_MS = 15 * 60 * 1000;
+
+// Paths are compared in one normal form: forward slashes, no ./ or //, lower case. Anything that leaves the build
+// root or is absolute counts as protected.
+export function normalisePath(p: string): string | null {
+  const n = posix.normalize(String(p).replace(/\\/g, '/')).replace(/^(\.\/)+/, '').toLowerCase();
+  if (n.startsWith('/') || n.startsWith('..') || /^[a-z]:/.test(n) || n.includes('\0')) return null;
+  return n;
+}
+
+// Protected by default: everything except the UI folders below. A new file elsewhere is protected until moved.
+export const UNPROTECTED_PREFIXES = ['src/client/', 'src/ui/', 'assets/', 'docs/'];
+export function isProtectedPath(p: string): boolean {
+  const n = normalisePath(p);
+  return n === null || !UNPROTECTED_PREFIXES.some(pre => n.startsWith(pre));
+}
+
+export function buildHash(b: Build): string {
+  const list = [...b.entries()].map(([p, bytes]) => [normalisePath(p) ?? `!${p}`, sha256(bytes)]).sort((x, y) => (x[0] < y[0] ? -1 : 1));
+  return sha256(canonical(list));
+}
+
+export function changedPaths(prev: Build, next: Build): string[] {
+  const out = new Set<string>();
+  for (const [p, bytes] of next) { const old = prev.get(p); if (!old || !old.equals(bytes)) out.add(p); }
+  for (const p of prev.keys()) if (!next.has(p)) out.add(p);
+  return [...out];
+}
 
 export function approvalPayload(a: Omit<Approval, 'sig'>): Buffer {
-  return Buffer.from('haus-deploy:' + canonical({ buildHash: a.buildHash, nonce: a.nonce, expiresAt: a.expiresAt, admin: a.admin, touchesProtected: a.touchesProtected }));
+  return Buffer.from('haus-deploy:' + canonical({ installId: a.installId, buildHash: a.buildHash, nonce: a.nonce, expiresAt: a.expiresAt, admin: a.admin, touchesProtected: a.touchesProtected }));
 }
+
+export interface NonceStore { has(n: string): boolean; add(n: string): void }
+export class FileNonceStore implements NonceStore {
+  #set: Set<string>;
+  constructor(private path: string) { this.#set = new Set(existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []); }
+  has(n: string) { return this.#set.has(n); }
+  add(n: string) { appendFileSync(this.path, n + '\n'); this.#set.add(n); } // written to disk before the deploy proceeds
+}
+export class MemoryNonceStore implements NonceStore { #s = new Set<string>(); has(n: string) { return this.#s.has(n); } add(n: string) { this.#s.add(n); } }
 
 export class Deployer {
   #admins: ReadonlyMap<string, KeyObject>;
-  #usedNonces = new Set<string>();
-  constructor(adminKeys: Map<string, KeyObject>) { this.#admins = new Map(adminKeys); }
+  constructor(adminKeys: Map<string, KeyObject>, private installId: string, private nonces: NonceStore) { this.#admins = new Map(adminKeys); }
 
-  check(buildBytes: Buffer, a: Approval, protectedTouched: boolean, now = Date.now()): { ok: boolean; reason: string } {
-    const key = this.#admins.get(a.admin);
+  check(running: Build, next: Build, a: Approval, now = Date.now()): { ok: boolean; reason: string; changed?: string[] } {
+    const key = this.#admins.get(a?.admin);
     if (!key) return { ok: false, reason: 'not an admin key' };
-    if (sha256(buildBytes) !== a.buildHash) return { ok: false, reason: 'build does not match the approved hash' };
-    if (now >= a.expiresAt || a.expiresAt - now > MAX_APPROVAL_LIFE_MS) return { ok: false, reason: 'approval expired or too long-lived' };
-    if (this.#usedNonces.has(a.nonce)) return { ok: false, reason: 'approval already used' };
-    // The deployer computes whether protected paths changed; the admin must have signed knowing it.
-    if (protectedTouched && !a.touchesProtected) return { ok: false, reason: 'build touches the protected zone, approval did not say so' };
+    if (a.installId !== this.installId) return { ok: false, reason: 'approval is for another install' };
+    if (buildHash(next) !== a.buildHash) return { ok: false, reason: 'build does not match the approved hash' };
+    if (typeof a.expiresAt !== 'number' || !(now < a.expiresAt) || a.expiresAt - now > MAX_APPROVAL_LIFE_MS) return { ok: false, reason: 'approval expired or too long-lived' };
+    if (typeof a.nonce !== 'string' || a.nonce.length < 16 || /\s/.test(a.nonce)) return { ok: false, reason: 'bad nonce' };
+    if (this.nonces.has(a.nonce)) return { ok: false, reason: 'approval already used' };
+    const changed = changedPaths(running, next);
+    const prot = changed.some(isProtectedPath);
+    if (prot && a.touchesProtected !== true) return { ok: false, reason: 'build touches the protected zone, approval did not say so' };
     const { sig, ...rest } = a;
-    if (!verify(null, approvalPayload(rest), key, Buffer.from(sig, 'base64'))) return { ok: false, reason: 'bad signature' };
-    this.#usedNonces.add(a.nonce);
-    return { ok: true, reason: 'approved' };
+    let good = false;
+    try { good = verify(null, approvalPayload(rest), key, Buffer.from(String(sig), 'base64')); } catch { good = false; }
+    if (!good) return { ok: false, reason: 'bad signature' };
+    this.nonces.add(a.nonce);
+    return { ok: true, reason: 'approved', changed };
   }
-}
-
-// Which changed paths are protected: decided here, in the deployer, not by the code being deployed.
-export const PROTECTED_PATHS = ['src/policy.ts', 'src/tokens.ts', 'src/deployer.ts', 'src/broker.ts', 'src/audit.ts', 'src/flow.ts', 'src/invites.ts', 'src/passport.ts', 'package.json', 'package-lock.json', 'tsconfig.json'];
-export function touchesProtected(changedPaths: string[]): boolean {
-  return changedPaths.some(p => PROTECTED_PATHS.includes(p.replace(/^\.\//, '')) || p.includes('..'));
 }

@@ -5,7 +5,8 @@ export interface Preference { key: string; value: string; learnedFrom: 'own-acti
 
 // Only confirmed preferences shape behaviour. One learned from quoted or pasted text starts unconfirmed.
 export function learn(list: Preference[], p: Omit<Preference, 'confirmed' | 'shareable'>): Preference[] {
-  const confirmed = p.learnedFrom !== 'quoted-or-pasted';
+  // Only the user's own actions and own messages count; anything else (pasted, fetched, a typo) waits for a yes.
+  const confirmed = p.learnedFrom === 'own-action' || p.learnedFrom === 'own-message';
   return [...list.filter(x => x.key !== p.key), { ...p, confirmed, shareable: false }];
 }
 
