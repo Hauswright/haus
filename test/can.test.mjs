@@ -60,7 +60,7 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-can-'));
-  home = await startServer({ port: PORT, dir });
+  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   cookie = (await req('/')).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
@@ -69,7 +69,8 @@ const level = async (n) => assert.equal((await me('/api/control', { level: n }))
 // The part of a read that says what the AI can do: from its heading to the end.
 const canPart = (text) => { const i = text.indexOf(CAN_HEAD); return i < 0 ? '' : text.slice(i); };
 const idOf = (name) => home.keys.list().find(k => k.name === name).id;
-const base = { version: VERSION, name: 'Claude', verified: true, named: 'haus', app: 'Claude Desktop', canName: false, level: 0, room: 0, writes: 30, reads: 120 };
+const base = { version: VERSION, name: 'Claude', verified: true, named: 'haus', app: 'Claude Desktop', canName: false, level: 0, room: 0, writes: 30, reads: 120, searches: 10 };
+const SAME = /\n\nYour level, tools and caps are as Haus last told you \(level \d; haus_read_room can: true says them again\)\.$/;
 
 test('the first read of a session ends with what the AI can do here: its name and where it came from, its level, the taps, its tools, the caps', async () => {
   await open();
@@ -83,25 +84,34 @@ test('the first read of a session ends with what the AI can do here: its name an
   assert.match(can, /friction \(what in Haus slowed or confused you; kept on this PC\)/); assert.match(can, /Their decision: ask\./);
   assert.ok(Buffer.byteLength(can) < CAN_BUDGET, `${Buffer.byteLength(can)} bytes`);
   assert.ok(Buffer.byteLength(up) <= CATCHUP_BUDGET + 2 + CAN_BUDGET, 'the catch-up and this together stay small');
-  // said once: the next read, with nothing changed, does not repeat it; brief: true asks for it again
-  assert.equal(canPart((await claude.use('haus_read_room')).text), '');
-  assert.equal(canPart((await claude.use('haus_read_room', { brief: true })).text), can);
-  // a first read that asks for no catch-up (brief: false) is given none of this either
+  // said once for this connection: the next read, with nothing changed, says one short line in its place (found by
+  // an AI using Haus: the block came again and again); a new catch-up does not repeat it either; can: true asks for it
+  const next = (await claude.use('haus_read_room')).text;
+  assert.equal(canPart(next), ''); assert.match(next, SAME);
+  const again = (await claude.use('haus_read_room', { brief: true })).text;
+  assert.equal(canPart(again), ''); assert.match(again, SAME);
+  assert.equal(canPart((await claude.use('haus_read_room', { can: true })).text), can);
+  assert.equal(canPart((await claude.use('haus_read_room', { brief: true, can: true })).text), can);
+  // it goes by the connection, not by the tool process: a second tool on the same key (an AI app that starts one
+  // for each chat) is not told again; another connection's first read is, whatever kind of read it is
+  const second = await tool(keys.Claude);
+  assert.equal(canPart((await second.use('haus_read_room')).text), '', 'the same connection, a new tool process: one short line');
   const gemini = await tool(keys.Gemini);
+  assert.match(canPart((await gemini.use('haus_read_room', { brief: false })).text), /^What you can do here[^\n]*\nYou are Gemini: /);
   assert.equal(canPart((await gemini.use('haus_read_room', { brief: false })).text), '');
 });
 
 test('it matches the state at every level, and Haus then does what the text says', async () => {
   const says = [/ask before you act\. Every plan and every drafted task waits for the person\./, /bring ideas unasked\. Every plan and every drafted task still waits for the person\./,
     /tasks you draft from talk go on the board at once, and they are told\. Plans wait for their signature\./, /as level 2, and your own work is yours to arrange\. Plans wait for their signature\./,
-    /act without asking\. Drafted tasks go on the board and Haus signs your plans for the person at once, unless they touch the vault\./];
+    /act without asking\. Drafted tasks go on the board\. Haus signs a plan for the person at once only if each step is plain work inside Haus \(post, board, notes, drafts; subjects in "quotes"\); dry_run shows its reading\. All else waits\./];
   for (let n = 0; n <= 4; n++) {
     await open(); await level(n);
     const claude = await tool(keys.Claude);
     const can = canPart((await claude.use('haus_read_room')).text);
     assert.ok(can.includes(`Level ${n} of 4, "${CONTROL_WORDS[n]}" (theirs to set): `), `level ${n}: ${can.split('\n')[2]}`);
     assert.match(can, says[n]);
-    assert.equal(can.includes('Needs their own tap: a plan or draft that touches the vault,'), n === 4); assert.equal(can.includes('Needs their own tap: signing a plan,'), n < 4);
+    assert.equal(can.includes('Needs their own tap: a plan Haus can\'t read as work inside Haus,'), n === 4); assert.equal(can.includes('Needs their own tap: signing a plan,'), n < 4);
     assert.equal(home.room.control(), n, 'the level in the text is the level in the room');
     // what it says about drafted tasks is what happens to one
     const line = (await me('/api/messages', { text: 'We should write the changelog.' })).json;
@@ -109,7 +119,10 @@ test('it matches the state at every level, and Haus then does what the text says
     assert.equal(d.items[0].state, n >= 2 ? 'accepted' : 'draft', `level ${n}: a drafted task ${n >= 2 ? 'goes on the board at once' : 'waits'}`);
     // what it says about plans is what happens to one; and the vault holds at every level
     const plan = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json;
-    assert.equal(plan.state, n === 4 ? 'signed' : 'waiting', `level ${n}: a plan ${n === 4 ? 'is signed for the person' : 'waits for the signature'}`);
+    assert.equal(plan.state, n === 4 ? 'signed' : 'waiting', `level ${n}: a plan of work inside Haus ${n === 4 ? 'is signed for the person' : 'waits for the signature'}`);
+    // "All else waits": a plan Haus can't read as work inside Haus waits at level 4 too, with no vault word in it
+    const other = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['Reformat the changelog'] })).json;
+    assert.deepEqual([other.state, other.vault, other.held.map(h => h.at)], ['waiting', undefined, [1]], `level ${n}: what is not work inside Haus waits`);
     const vault = (await ai('Claude', '/ai/plans', { title: 'Renew the hosting', steps: ['pay the invoice'] })).json;
     assert.equal(vault.state, 'waiting', `level ${n}: the vault waits for the person's own tap`);
   }
@@ -125,11 +138,12 @@ test('when the level changes, the next read says so, once; and so does a new nam
   assert.match(after, /\n\nThis changed since Haus last told you\. What you can do here \(Haus v[\d.]+, now\):\n/);
   assert.match(canPart(after), /Level 2 of 4, "act and tell me"/);
   assert.equal(canPart((await claude.use('haus_read_room')).text), '', 'said once');
-  // also for an AI whose first read asked for no catch-up: it was told nothing then, and is told when it changes
+  // also for an AI whose reads ask for no catch-up: told on its connection's first read, and again when it changes
   const gemini = await tool(keys.Gemini);
+  assert.match(canPart((await gemini.use('haus_read_room', { brief: false })).text), /Level 2 of 4/);
   assert.equal(canPart((await gemini.use('haus_read_room', { brief: false })).text), '');
   await level(4);
-  assert.match(canPart((await gemini.use('haus_read_room', { brief: false })).text), /^What you can do here[^\n]*\nYou are Gemini: the name Haus gives Gemini \(Antigravity\), which the person connected\.\nLevel 4 of 4, "full freedom"/);
+  assert.match((await gemini.use('haus_read_room', { brief: false })).text, /This changed since Haus last told you\. What you can do here[^\n]*\nYou are Gemini: the name Haus gives Gemini \(Antigravity\), which the person connected\.\nLevel 4 of 4, "full freedom"/);
   assert.match((await claude.use('haus_read_room', { since: 0 })).text, /This changed since Haus last told you\. What you can do here[^]*Level 4 of 4/, 'a read from a point says it too');
   // the person lets AIs name themselves: said; the AI picks a name: said, with where the name came from
   await level(0); await claude.use('haus_read_room');
@@ -177,21 +191,21 @@ test('it names every tool the program offers; an unverified connection is told o
   assert.ok(!canText({ ...base }).includes('unverified'), 'a connection with its own key is never called unverified');
 });
 
-test('under 1200 bytes whatever the names are; the caps in it are the caps in the code', () => {
-  assert.equal(CAN_BUDGET, 1200);
+test('under 1400 bytes whatever the names are; the caps in it are the caps in the code', () => {
+  assert.equal(CAN_BUDGET, 1400);
   let worst = 0;
   for (const name of ['Claude', 'W'.repeat(40), 'Ж'.repeat(40), '\u{1F600}'.repeat(20), '漢'.repeat(40)]) for (const formerly of [undefined, name]) for (const canName of [false, true])
     for (const named of ['haus', 'typed', 'self', 'person', 'said']) for (const app of ['Claude Desktop', 'Claude Code', 'Gemini (Antigravity)', '']) for (let room = 0; room <= 4; room++) for (const cap of [undefined, 0, 1, 2, 3]) {
       const lvl = cap === undefined ? room : Math.min(room, cap);
-      const t = canText({ version: 'v0.2.10', name, verified: named !== 'said', named, app, ...(formerly ? { formerly } : {}), canName, level: lvl, room, ...(cap === undefined ? {} : { cap }), writes: 30, reads: 120 });
+      const t = canText({ version: 'v0.2.10', name, verified: named !== 'said', named, app, ...(formerly ? { formerly } : {}), canName, level: lvl, room, ...(cap === undefined ? {} : { cap }), writes: 30, reads: 120, searches: 10 });
       const bytes = Buffer.byteLength(t); worst = Math.max(worst, bytes);
       assert.ok(bytes <= CAN_BUDGET, `${bytes} bytes for ${JSON.stringify({ name, formerly: !!formerly, canName, named, app, room, cap })}`);
       assert.equal(t.split('\n').length, 6, 'six lines, whatever a name holds');
     }
   console.log(`      what an AI can do: ${Buffer.byteLength(canText({ ...base }))} bytes as a rule, ${worst} at most (40-character names in any alphabet, a former name, a limit)`);
-  const caps = canText({ ...base, writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute }).split('\n').at(-1);
-  assert.equal(caps, `Caps: ${LIMITS.aiWritesPerMinute} writes, ${LIMITS.aiReadsPerMinute} reads a minute; post ${STORE.maxText} characters; ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`);
-  assert.equal(caps, 'Caps: 30 writes, 120 reads a minute; post 8000 characters; 3 questions, 3 draft cards waiting; notes 16000; plan 20 steps.');
+  const caps = canText({ ...base, writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }).split('\n').at(-1);
+  assert.equal(caps, `Caps: ${LIMITS.aiWritesPerMinute} writes, ${LIMITS.aiReadsPerMinute} reads, ${LIMITS.aiSearchesPerMinute} searches a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`);
+  assert.equal(caps, 'Caps: 30 writes, 120 reads, 10 searches a minute; post 8000 characters; 10 plans, 3 questions, 3 draft cards waiting; notes 16000; plan 20 steps.');
   // a name with a new line in it can't add a line of its own (names are plain text already; this is the text's own guard)
   assert.ok(!/\n/.test(canText({ ...base, level: 9 }).split('\n')[2].slice(0, 5)), 'a level out of range is read as the highest');
 });

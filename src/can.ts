@@ -6,7 +6,7 @@
 // when Home is already open. It stays under CAN_BUDGET bytes whatever the names are (test/can.test.mjs).
 import { CONTROL_WORDS, CONTROL, STORE } from './store.js';
 
-export const CAN_BUDGET = 1200;
+export const CAN_BUDGET = 1400;        // 1200 until round 11: level 4 now says what Haus signs by itself, and the caps name searches and waiting plans
 export const CAN_HEAD = 'What you can do here';
 /** How the connection came by its name: Haus's name for the app the person connected; a name the person typed when
  *  they connected another app; one the AI chose itself (once); one the person gave it afterwards; or, for a
@@ -14,7 +14,7 @@ export const CAN_HEAD = 'What you can do here';
 export type Named = 'haus' | 'typed' | 'self' | 'person' | 'said';
 export interface Can { version: string; name: string; verified: boolean; named: Named; /** the AI app, as Haus calls it */ app: string; formerly?: string;
   canName: boolean; /** the level this AI acts under */ level: number; /** the level the person set for all their AIs */ room: number; /** its own limit, if the person set one */ cap?: number;
-  writes: number; reads: number }
+  writes: number; reads: number; searches?: number }
 
 // Cut to a number of bytes, on a whole character: a name in any alphabet takes the same room.
 const short = (s: string, bytes: number) => { if (Buffer.byteLength(s) <= bytes) return s; let out = ''; for (const ch of s) { if (Buffer.byteLength(out + ch) > bytes - 3) break; out += ch; } return `${out.trimEnd()}…`; };
@@ -24,7 +24,7 @@ const PERMITS = [
   'bring ideas unasked. Every plan and every drafted task still waits for the person.',
   'tasks you draft from talk go on the board at once, and they are told. Plans wait for their signature.',
   'as level 2, and your own work is yours to arrange. Plans wait for their signature.',
-  'act without asking. Drafted tasks go on the board and Haus signs your plans for the person at once, unless they touch the vault.',
+  'act without asking. Drafted tasks go on the board. Haus signs a plan for the person at once only if each step is plain work inside Haus (post, board, notes, drafts; subjects in "quotes"); dry_run shows its reading. All else waits.',
 ] as const;
 /** Every tool by its word after `haus_`, grouped by what it is for. `choose_name` is offered only while it may be used. */
 export const CAN_TOOLS = { read: ['read_room', 'wait_for_message', 'changes', 'search'], speak: ['post'], ask: ['ask'],
@@ -43,11 +43,11 @@ export function canText(c: Can): string {
   const who = `You are ${name}: ${how}${c.formerly ? ` (formerly ${short(c.formerly, 20)})` : ''}.${c.canName ? ' You may pick your own name, once (choose_name).' : ''}`;
   const limited = c.cap !== undefined && c.cap < c.room ? ` They set level ${c.room} for all and limit you to ${level}.` : '';
   const lvl = `Level ${level} of ${CONTROL.max}, "${CONTROL_WORDS[level]}" (theirs to set): ${PERMITS[level]}${limited}`;
-  const tap = `Needs their own tap: ${level >= CONTROL.fullFreedom ? 'a plan or draft that touches the vault' : 'signing a plan'}, answering your question, approving your setup, their own tasks, and always the vault (security, permissions/keys/connections, money, deleting data, anything outside Haus: flag it with vault). No tool changes the level, the pause or a connection.`;
+  const tap = `Needs their own tap: ${level >= CONTROL.fullFreedom ? 'a plan Haus can\'t read as work inside Haus' : 'signing a plan'}, answering your question, approving your setup, their own tasks, and always the vault (security, permissions/keys/connections, money, deleting data, anything outside Haus: flag it with vault). No tool changes the level, the pause or a connection.`;
   const t = CAN_TOOLS;
   const tools = c.verified
     ? `Tools (haus_ + word). Read: ${t.read.join(', ')}. Speak: ${t.speak.join('')}. Their decision: ${t.ask.join('')}. Work: ${t.work.join(', ')}. Board: ${t.board.join(', ')}. Handoff: ${t.handoff.join(', ')}. Also: status, propose_setup, friction (what in Haus slowed or confused you; kept on this PC), diagnostics.`
     : `Tools you can use (haus_ + word): ${CAN_UNVERIFIED.join(', ')}. The board, notes, questions, drafts, status and plan steps open once the person reconnects you (Haus, "Connect your AI").`;
-  const caps = `Caps: ${c.writes} writes, ${c.reads} reads a minute; post ${STORE.maxText} characters; ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`;
+  const caps = `Caps: ${c.writes} writes, ${c.reads} reads${c.searches ? `, ${c.searches} searches` : ''} a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`;
   return [`${CAN_HEAD} (Haus ${c.version}, now):`, who, lvl, tap, tools, caps].join('\n');
 }

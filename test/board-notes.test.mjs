@@ -103,10 +103,10 @@ test('handoff notes: each AI has its own; replace or append; too long is refused
 test('what an AI has read: unread counts leave out its own lines, mentions go by name, the mark survives a restart', () => {
   const d = tmp(), r = new Room(d);
   r.post('you', false, 'hello all'); r.post('Claude', true, 'hi'); r.post('Gemini', true, 'Claude, can you check the plan?'); r.post('you', false, 'claude: yes please');
-  assert.deepEqual(r.unread('Claude'), { count: 3, mentions: 2 });
-  assert.deepEqual(r.unread('Gemini'), { count: 3, mentions: 0 });
+  assert.deepEqual(r.unread('Claude'), { count: 3, mentions: 2, calls: 2, direct: 0, yours: 0 });
+  assert.deepEqual(r.unread('Gemini'), { count: 3, mentions: 0, calls: 0, direct: 0, yours: 0 });
   r.markSeen('Claude', r.lastId());
-  assert.deepEqual(r.unread('Claude'), { count: 0, mentions: 0 });
+  assert.deepEqual(r.unread('Claude'), { count: 0, mentions: 0, calls: 0, direct: 0, yours: 0 });
   r.markSeen('Claude', 1); assert.equal(r.seen('Claude'), 4, 'the mark never goes back');
   r.flush();                                          // marks are written a moment later, or when the service closes
   assert.equal(new Room(d).seen('Claude'), 4);

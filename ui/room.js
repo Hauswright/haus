@@ -36,7 +36,7 @@ const LEVEL_MEANS = [
   'Your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
-  'Your AIs act without asking, and Haus signs their plans for you. Only the vault waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.',
+  'Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus (the room, the board, notes, drafts); every other plan still waits for your tap, and so does the vault, always: security, permissions and keys, money, deleting data, anything outside Haus.',
 ];
 const FULL = 4;
 let currentLook = null, setupNow = null;
@@ -71,33 +71,90 @@ function welcome() {
   ));
 }
 
+// ---- the approval card (owner's rule, 2026-12-13) ----
+// Whenever something asks for your yes, or tells you Haus said yes for you, the card has the same five parts in the
+// same order, each built as text:
+//   1 who asks: the AI's name as its connection key gives it, or "unverified" for a connection on the old shared key
+//   2 one line: what your yes does (or what Haus's yes did)
+//   3 what is likely to follow, and Haus's verdict: the vault, and each line it did not read as work inside Haus
+//   4 the exact proposed changes, behind "Details"
+//   5 the AI's own reading, when it gave one
+// Two voices, kept apart. Parts 1 to 3 are Haus's: worked out by Haus from the proposal, never written by an AI
+// (class "haus-says"). What the AI wrote stands under "In X's own words", marked as not checked (class "ai-says").
+// Where the AI said "nothing of the vault" and Haus's reading found otherwise, the card says so (class "mismatch").
+const VAULT_WORDS = { security: 'security settings', permissions: 'permissions, keys or connections', money: 'money or spending', delete: 'deleting data', outside: 'something outside Haus\'s own data' };
+const vaultWords = (cats) => cats.map(c => VAULT_WORDS[c] ?? c).join('; ');
+const lineName = (at) => at === 0 ? 'The title' : `Step ${at}`;
+function approval({ who, key, asks, conclusion, follows = [], vault = '', flags = [], details, label, aiWords = [], mismatch = '' }) {
+  return el('div', { class: 'approval' },
+    el('p', { class: 'who' }, el('b', { text: who }), el('span', { class: 'tag', text: 'AI' }),
+      key ? el('span', { class: 'tag verified', text: 'name from its connection key' }) : el('span', { class: 'tag unverified', text: 'unverified: Haus can\'t tell which AI this is' }),
+      el('span', { text: ` ${asks}` })),
+    el('div', { class: 'haus-says' },
+      el('p', { class: 'voice', text: 'Haus worked this out (no AI wrote it)' }),
+      el('p', { class: 'conclusion', text: conclusion }),
+      vault ? el('p', { class: 'vault', text: vault }) : null,
+      follows.length ? el('ul', { class: 'follows' }, ...follows.map(t => el('li', { text: t }))) : null,
+      flags.length ? el('ul', { class: 'flags', 'aria-label': 'Lines Haus did not read as work inside Haus' }, ...flags.map(t => el('li', { text: t }))) : null,
+      mismatch ? el('p', { class: 'mismatch', role: 'note', text: mismatch }) : null),
+    details ? el('details', { class: 'exact' }, el('summary', { text: label }), details) : null,
+    aiWords.length ? el('div', { class: 'ai-says' }, el('p', { class: 'voice', text: `In ${who}'s own words (not checked by Haus)` }), ...aiWords.map(t => el('p', { class: 'said', text: t }))) : null);
+}
+// Haus's verdict on a plan's words, for the card: the vault line, what follows, and each line it flagged with the reason.
+function planVerdict(p, by) {
+  const held = p.held ?? [], n = p.steps.length + 1;
+  const flags = held.map(h => `${lineName(h.at)}: ${h.why.join('; ')}.`);
+  const vault = p.vault?.length ? `Touches the vault: ${vaultWords(p.vault)}${p.found?.length && !p.flagged?.length ? ' (found by Haus in its words)' : p.flagged?.length && !p.found?.length ? ` (flagged by ${by} itself)` : ''}. Only your own tap signs this, whatever level you set.` : '';
+  const follows = [];
+  if (held.length) follows.push(`${held.length} of its ${n} lines ${held.length === 1 ? 'is' : 'are'} not work inside Haus as Haus reads ${held.length === 1 ? 'it' : 'them'}. Such work can change things outside Haus (files, programs, accounts), which Haus can't see or undo.`);
+  else if (!p.vault?.length) follows.push('Every line reads as work inside Haus: the room, the board, notes, drafts. Haus found nothing of the vault in it.');
+  // The AI said "nothing of the vault", or flagged less than Haus found: said plainly, since the two voices disagree.
+  const more = (p.found ?? []).filter(c => !(p.flagged ?? []).includes(c));
+  const mismatch = p.none && (p.vault?.length || held.length) ? `Mismatch: ${by} said this touches nothing of the vault. Haus's own reading says otherwise, and Haus goes by its own reading.`
+    : p.flagged?.length && more.length ? `Mismatch: ${by} flagged ${vaultWords(p.flagged)}; Haus also found ${vaultWords(more)}.` : '';
+  const said = [p.reading ?? '', p.flagged?.length ? `It says the plan touches: ${vaultWords(p.flagged)}.` : p.none ? 'It says the plan touches nothing of the vault.' : ''].filter(Boolean);
+  return { vault, follows, flags, mismatch, said };
+}
+async function seen(ref, button, note) {
+  button.disabled = true;
+  try { const r = await api('/api/auto', { ref }); autoLog = r.auto ?? autoLog; drawAuto(); calm(); } catch (e) { note.textContent = e.message; button.disabled = false; }
+}
 function fillPlan(card, m) {
   const p = plans.get(m.plan);
-  card.replaceChildren(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' })));
-  if (!p) { card.append(el('p', { text: m.text })); }
+  card.replaceChildren();
+  if (!p) { card.append(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' })), el('p', { text: m.text })); }
   else {
     // Once signed, each step shows how far its AI got, and a bar sums it up. Step notes are the AI's text: textContent.
     const prog = p.state === 'signed' ? p.steps.map((_, i) => p.progress?.[i] ?? 'todo') : null;
-    card.append(el('p', { class: 'title', text: p.title }), el('ol', {}, ...p.steps.map((s, i) => el('li', prog ? { class: `step ${prog[i]}` } : {},
+    const exact = () => el('div', {}, el('p', { class: 'title', text: p.title }), el('ol', {}, ...p.steps.map((s, i) => el('li', prog ? { class: `step ${prog[i]}` } : {},
       el('span', { text: s }), prog && prog[i] !== 'todo' ? el('span', { class: 'tag', text: prog[i] }) : null,
       prog && p.stepNotes?.[i] ? el('span', { class: 'hint stepnote', text: ` ${p.stepNotes[i]}` }) : null))));
-    if (prog) {
-      const done = prog.filter(s => s === 'done').length, blocked = prog.filter(s => s === 'blocked').length;
-      card.append(el('div', { class: 'progress' }, el('progress', { max: String(prog.length), value: String(done), 'aria-label': 'Steps done' }),
-        el('span', { class: 'hint', text: `${done} of ${prog.length} steps done${blocked ? `, ${blocked} blocked` : ''}` })));
-    }
+    const bar = () => { const done = prog.filter(s => s === 'done').length, blocked = prog.filter(s => s === 'blocked').length;
+      return el('div', { class: 'progress' }, el('progress', { max: String(prog.length), value: String(done), 'aria-label': 'Steps done' }),
+        el('span', { class: 'hint', text: `${done} of ${prog.length} steps done${blocked ? `, ${blocked} blocked` : ''}` })); };
+    const v = planVerdict(p, p.by), steps = `${p.steps.length} step${p.steps.length === 1 ? '' : 's'}`;
+    const forTask = p.task !== undefined ? [`It is for task ${p.task} on the board.`] : [];
     const row = el('div', { class: 'row' });
-    // What of the vault the plan touches: said before the buttons, because it is why Haus did not sign it for you.
-    if (p.vault?.length && p.state === 'waiting') card.append(el('p', { class: 'vault', text: `Touches the vault: ${vaultWords(p.vault)}. Only your own tap signs this, whatever level you set.` }));
     if (p.state === 'signed' && p.auto) {
-      // Haus signed it for you (full freedom). It is yours to take back, in one press.
+      // Haus signed it for you (full freedom). The same five parts; it is yours to take back, in one press.
+      card.append(approval({ who: p.by, key: p.key, asks: `put up a plan it calls "${p.title}", and Haus signed it for you.`,
+        conclusion: `Haus signed this for you under full freedom (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} now.`,
+        follows: [...v.follows, ...forTask, 'The signature covers the steps as written, nothing else. Haus runs none of them itself: the AI does the work.', 'You can take the signature back: the plan is then declined and the AI is told to stop.'],
+        flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }), bar());
       const note = el('span', { class: 'state', role: 'status' });
       const back = el('button', { type: 'button', class: 'ghost small', text: 'Take it back', on: { click: async () => {
         back.disabled = true;
         try { setPlan(await api(`/api/plans/${p.id}`, { sign: false, reason: '' })); } catch (e) { note.textContent = e.message; back.disabled = false; }
       } } });
-      row.append(el('span', { class: 'state signed auto', text: `Signed for you under full freedom, ${when(p.auto.at)}.` }), back, note);
+      const ok = p.auto.seen ? el('span', { class: 'hint', text: `You looked at this, ${when(p.auto.seen)}.` }) : el('button', { type: 'button', class: 'ghost small', text: 'I\'ve seen this' });
+      if (!p.auto.seen) ok.addEventListener('click', () => seen(p.id, ok, note));
+      row.append(el('span', { class: 'state signed auto', text: `Signed for you under full freedom, ${when(p.auto.at)}.` }), back, ok, note);
     } else if (p.state === 'waiting') {
+      card.append(approval({ who: p.by, key: p.key, asks: `asks you to sign a plan it calls "${p.title}".`,
+        conclusion: `If you sign: ${p.by} may start on its ${steps}. Haus runs none of them itself: the AI does the work with its own tools.`,
+        vault: v.vault, follows: [...v.follows, ...(control >= FULL && !v.vault ? ['Full freedom is on, and Haus still did not sign this by itself, for the reason above.'] : []), ...forTask,
+          'Your signature can\'t be taken back afterwards; you can tell the AI to stop in the room. Declining costs nothing.'],
+        flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }));
       const note = el('span', { class: 'state', role: 'status' });
       // Declining stays one press; a reason is yours to give or not. Your AI is told either way.
       const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you decline)', 'aria-label': 'Why you decline (optional)' });
@@ -121,6 +178,10 @@ function fillPlan(card, m) {
       });
       row.append(sign, el('button', { type: 'button', class: 'ghost', text: 'Decline', on: { click: () => { clearTimeout(back); decide(false)(); } } }), why, note);
     } else {
+      // Decided by you: no approval is asked any more. The plan stands open, with its progress once signed.
+      card.append(el('b', {}, el('span', { text: p.by }), el('span', { class: 'tag', text: 'AI' }), p.key ? null : el('span', { class: 'tag unverified', text: 'unverified' })), exact());
+      if (prog) card.append(bar());
+      if (p.task !== undefined) card.append(el('p', { class: 'hint', text: `For task ${p.task} on the board.` }));
       row.append(el('span', { class: `state ${p.state}`, text: `${p.state === 'signed' ? 'You signed this plan' : p.auto ? 'You took this plan back' : 'You declined this plan'}${p.decidedAt ? `, ${when(p.decidedAt)}` : ''}.${p.reason ? ` Why: ${p.reason}` : ''}` }));
     }
     card.append(row);
@@ -213,46 +274,66 @@ function setAsk(a) {
   title();
 }
 
-// ---- drafts an AI drew out of a stretch of talk: one card. Add all, tick some, or dismiss. Everything is text. ----
-const VAULT_WORDS = { security: 'security settings', permissions: 'permissions, keys or connections', money: 'money or spending', delete: 'deleting data', outside: 'something outside Haus\'s own data' };
-const vaultWords = (cats) => cats.map(c => VAULT_WORDS[c] ?? c).join('; ');
+// ---- drafts an AI drew out of a stretch of talk: one approval card. Add all, tick some, or dismiss. Everything is text. ----
 // "from #12, #14": each is a button that brings that message into view, so you see why the draft is there.
 const sourceLinks = (ids) => el('span', { class: 'hint src' }, el('span', { text: 'from ' }), ...ids.flatMap((id, i) => [i ? el('span', { text: ', ' }) : null,
   el('button', { type: 'button', class: 'reply', text: `#${id}`, 'aria-label': `Show message ${id}`, on: { click: () => { const t = thread.querySelector(`[data-id="${id}"]`); if (t) { t.scrollIntoView({ block: 'center' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), FLASH_MS); } } } })]));
 function fillDrafts(card, m) {
   const d = drafts.get(m.drafts);
-  card.replaceChildren(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'tag', text: 'drafted from your talk' })));
-  if (!d) { card.append(el('p', { text: m.text })); }
+  card.replaceChildren();
+  if (!d) { card.append(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'tag', text: 'drafted from your talk' })), el('p', { text: m.text })); }
   else {
     const open = d.state === 'waiting', boxes = [];
-    card.append(el('p', { class: 'title', text: d.summary || `From messages #${d.from} to #${d.to}` }));
     const item = (it, n, label) => {
       const pick = open && it.state === 'draft' ? el('input', { type: 'checkbox', checked: true, 'aria-label': `Add: ${it.title}` }) : null;
       if (pick) { pick.checked = true; boxes.push([n, pick]); }
+      // On a task, `held` is what its words name that Haus can't read; on the plan, the lines it did not read as Haus work.
+      const named = !it.held?.length ? '' : typeof it.held[0] === 'string' ? ` Haus does not add this by itself: it ${it.held.join('; ')}.` : ` ${it.held.length} of its lines ${it.held.length === 1 ? 'is' : 'are'} not work inside Haus as Haus reads it.`;
       return el('li', { class: `draft ${it.state}` }, el('label', {}, pick, el('span', { text: ` ${label ? `${label}: ` : ''}${it.title}` })),
         it.state === 'accepted' ? el('span', { class: 'tag', text: it.task ? `task ${it.task}` : it.plan ? 'now a plan' : 'added' }) : it.state === 'dismissed' ? el('span', { class: 'tag', text: 'not added' }) : null,
         it.owner ? el('span', { class: 'hint', text: ` for ${it.owner === 'you' ? 'you' : it.owner}` }) : null,
         it.vault?.length ? el('span', { class: 'vault', text: ` Touches the vault (${vaultWords(it.vault)})${it.state === 'draft' && (d.auto || control >= 2) ? ': it waits for your tap' : ''}.` }) : null,
+        named ? el('span', { class: 'vault named', text: named }) : null,
         it.notes ? el('p', { class: 'tnotes', text: it.notes }) : null,
         it.steps ? el('ol', {}, ...it.steps.map(s => el('li', { text: s }))) : null,
         sourceLinks(it.source ?? []));
     };
-    card.append(el('ul', { class: 'drafts' }, ...d.items.map((it, i) => item(it, i + 1)), d.plan ? item(d.plan, 'plan', 'Plan') : null));
+    const all = [...d.items, ...(d.plan ? [d.plan] : [])], left = all.filter(it => it.state === 'draft');
+    const count = (list) => { const t = list.filter(it => !it.steps).length, pl = list.some(it => it.steps); return [t ? `${t} task${t === 1 ? '' : 's'}` : '', pl ? 'a plan' : ''].filter(Boolean).join(' and ') || 'nothing'; };
+    const list = el('ul', { class: 'drafts' }, ...d.items.map((it, i) => item(it, i + 1)), d.plan ? item(d.plan, 'plan', 'Plan') : null);
     const row = el('div', { class: 'row' }), note = el('span', { class: 'state', role: 'status' });
     const send = (body) => async () => {
-      for (const b of row.querySelectorAll('button')) b.disabled = true;
+      for (const b of card.querySelectorAll('.row button, .exact button.pick')) b.disabled = true;
       try { setDrafts(await api(`/api/drafts/${d.id}`, body)); retire('drafts'); }
-      catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
+      catch (e) { note.textContent = e.message; for (const b of card.querySelectorAll('.row button, .exact button.pick')) b.disabled = false; if (e.status === 409) load(); }
     };
+    const vaulted = all.filter(it => it.vault?.length).length, named = all.filter(it => it.held?.length && !it.vault?.length).length;
+    const toYou = d.items.filter(it => it.owner === 'you').length;
+    const follows = [
+      vaulted ? `${vaulted} of them touch${vaulted === 1 ? 'es' : ''} the vault: ${vaultWords([...new Set(all.flatMap(it => it.vault ?? []))])}. ${vaulted === 1 ? 'It waits' : 'They wait'} for your tap at every level.` : 'Haus found nothing of the vault in them.',
+      named ? `${named} more name${named === 1 ? 's' : ''} something Haus can't read (a file, a command, a message by its number) or work outside Haus; Haus adds ${named === 1 ? 'it' : 'them'} only on your tap.` : '',
+      toYou ? `${toYou} would be yours to do: only you can close ${toYou === 1 ? 'it' : 'them'}.` : '',
+      d.plan ? (d.plan.state === 'accepted' ? 'The plan was put up as a plan of its own: see its card.' : 'A plan you add is put up as any plan: it then waits for your signature on its own card, unless full freedom is on and every line of it reads as work inside Haus.') : '',
+      'A task on the board is a note of work to do. It does not let an AI change anything outside Haus: that takes a plan you sign.'].filter(Boolean);
+    const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
+    const exact = el('div', {}, list, open && boxes.length > 1 ? el('button', { type: 'button', class: 'ghost pick', text: 'Add the ticked ones', on: { click: () => send(ticked())() } }) : null);
+    card.append(approval({ who: d.by, key: d.key, asks: `drafted ${count(all)} from your talk (messages #${d.from} to #${d.to}).`,
+      conclusion: d.auto && d.state !== 'undone' ? `Haus added ${count(all.filter(it => it.state === 'accepted'))} for you under "${CONTROL[d.auto.level] ?? d.auto.level}", ${when(d.auto.at)}${left.length ? `; ${count(left)} still wait${left.length === 1 ? 's' : ''} for your tap` : ''}.`
+        : open ? `If you add them: ${count(left)} ${left.filter(it => !it.steps).length ? 'go on the board' : 'is put up'}${left.some(it => it.steps) && left.some(it => !it.steps) ? ', the plan as a plan of its own' : ''}.`
+        : d.state === 'undone' ? 'You took these off the board again.' : `You decided: ${count(all.filter(it => it.state === 'accepted'))} added.`,
+      follows, details: exact, label: `Details: the drafts as ${d.by} wrote them (${count(all)})${open && boxes.length > 1 ? '; tick the ones to add' : ''}`,
+      aiWords: d.summary ? [d.summary] : [] }));
     if (d.auto && d.state !== 'undone') card.append(el('p', { class: 'state auto', text: `Added for you under "${CONTROL[d.auto.level] ?? d.auto.level}", ${when(d.auto.at)}.` }));
     if (open) {
-      const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
       row.append(el('button', { type: 'button', class: 'solid', text: boxes.length === 1 ? 'Add it' : 'Add all', on: { click: send({ accept: 'all' }) } }),
-        boxes.length > 1 ? el('button', { type: 'button', class: 'ghost', text: 'Add the ticked ones', on: { click: () => send(ticked())() } }) : null,
         el('button', { type: 'button', class: 'ghost', text: 'Dismiss', on: { click: send({ accept: 'none' }) } }));
     } else if (d.state === 'undone') row.append(el('span', { class: 'state declined', text: `You took these off the board again${d.decidedAt ? `, ${when(d.decidedAt)}` : ''}.` }));
     else if (!d.auto) row.append(el('span', { class: 'state signed', text: `You decided${d.decidedAt ? `, ${when(d.decidedAt)}` : ''}.` }));
     if (d.auto && d.state !== 'undone' && d.items.some(it => it.task)) row.append(el('button', { type: 'button', class: 'ghost small', text: 'Take them off the board', on: { click: send({ undo: true }) } }));
+    if (d.auto && d.state !== 'undone') {
+      if (d.auto.seen) row.append(el('span', { class: 'hint', text: `You looked at this, ${when(d.auto.seen)}.` }));
+      else { const ok = el('button', { type: 'button', class: 'ghost small', text: 'I\'ve seen this' }); ok.addEventListener('click', () => seen(d.id, ok, note)); row.append(ok); }
+    }
     row.append(note);
     card.append(row);
   }
@@ -297,6 +378,7 @@ function setPlan(p) {
   const card = cards.get(p.id);
   if (card) fillPlan(card, card._m);
   title();
+  if (loaded && p.auto) drawAuto();             // the list under Help says whether it still stands
 }
 function title() {
   let n = 0;
@@ -395,8 +477,9 @@ function listen() {
   on('gone', (g) => { for (const id of g.tasks ?? []) tasks.delete(id); drawBoard(); calm(); });
   on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); calm(); });
   on('drafts', setDrafts);
-  on('control', (c) => { control = c.control; drawLevels(); calm(); });
+  on('control', (c) => { control = c.control; drawLevels(); calm(); for (const [id, card] of cards) if (plans.get(id)?.state === 'waiting') fillPlan(card, card._m); });
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
+  on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
@@ -452,7 +535,7 @@ function calm() {
   appear($('#notes-part'), notes.size > 0);
   const chip = $('#level-chip');
   chip.hidden = !(control > 0 && control < FULL); chip.textContent = `AIs: ${CONTROL[control] ?? control}`;
-  appear($('#freedom'), control >= FULL, 'Full freedom is on: your AIs act without asking, except on the vault. The button Back to ask me first is at the top of the page.');
+  appear($('#freedom'), control >= FULL, 'Full freedom is on: your AIs act without asking, and Haus signs only plans that stay inside Haus. The button Back to ask me first is at the top of the page.');
   const logged = $('#freedom-log');
   logged.hidden = !autoLog.length; logged.textContent = `Signed or added for you: ${autoLog.length}`;
   appear($('#auto-part'), autoLog.length > 0);
@@ -506,9 +589,21 @@ function drawLevels() {
 $('#freedom-off').addEventListener('click', () => setLevel(0));
 $('#level-chip').addEventListener('click', () => { show('connect'); $('#levels').scrollIntoView({ block: 'center' }); });
 $('#freedom-log').addEventListener('click', () => { show('help'); $('#auto-part').scrollIntoView({ block: 'center' }); });
-// Everything Haus signed or added for you without your tap, newest first. Its words are Haus's own.
+// Everything Haus signed or added for you without your tap, newest first. Its words are Haus's own. A plan Haus
+// signed that still stands can be taken back here too (also after you came down from full freedom: what was signed
+// stays signed until you take it back). "I've seen these" tells Haus you looked: until then it keeps every entry.
 function drawAuto() {
-  $('#auto-log').replaceChildren(...autoLog.slice(0, 50).map(a => el('p', { class: 'hint auto-line', text: `${when(a.at)}: for ${a.by}, Haus ${a.what}, under ${CONTROL[a.level] ?? `level ${a.level}`}.` })));
+  const unseen = autoLog.filter(a => !a.seen).length, note = el('span', { class: 'state', role: 'status' });
+  const line = (a) => {
+    const p = a.kind === 'plan' ? plans.get(a.ref) : null, stands = p && p.state === 'signed' && p.auto;
+    const back = stands ? el('button', { type: 'button', class: 'ghost small', text: 'Take it back', 'aria-label': `Take back plan ${a.ref}` }) : null;
+    if (back) back.addEventListener('click', async () => { back.disabled = true; try { setPlan(await api(`/api/plans/${a.ref}`, { sign: false, reason: '' })); drawAuto(); } catch (e) { note.textContent = e.message; back.disabled = false; } });
+    return el('p', { class: `hint auto-line${a.seen ? '' : ' unseen'}` }, el('span', { text: `${when(a.at)}: for ${a.by}, Haus ${a.what}, under ${CONTROL[a.level] ?? `level ${a.level}`}.` }),
+      a.seen ? null : el('span', { class: 'tag', text: 'not seen yet' }), p && p.state === 'declined' ? el('span', { class: 'tag', text: 'taken back' }) : null, back);
+  };
+  const all = unseen ? el('button', { type: 'button', class: 'ghost small', id: 'auto-seen', text: `I've seen these (${unseen})` }) : null;
+  if (all) all.addEventListener('click', async () => { all.disabled = true; try { const r = await api('/api/auto', { all: true }); autoLog = r.auto ?? autoLog; drawAuto(); calm(); } catch (e) { note.textContent = e.message; all.disabled = false; } });
+  $('#auto-log').replaceChildren(...autoLog.slice(0, 50).map(line), ...(all ? [all] : []), note);
 }
 // ---- the friction log: what slowed or confused an AI in Haus itself. Its words are the AI's: textContent only. ----
 const SEVERITY = ['', 'a small snag', 'cost real time', 'stopped the work'];
@@ -790,6 +885,9 @@ function drawBoard() {
         el('p', { class: 'title', text: t.title }),
         el('p', { class: 'who', text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }),
         t.notes ? el('p', { class: 'tnotes', text: t.notes }) : null,
+        // Plans an AI put up for this task: each a button to its card in the room.
+        t.planStates?.length ? el('p', { class: 'hint tplans' }, el('span', { text: 'Plans for it: ' }), ...t.planStates.flatMap((x, i) => [i ? el('span', { text: ', ' }) : null,
+          el('button', { type: 'button', class: 'reply', text: `${x.id} (${x.state})`, 'aria-label': `Show plan ${x.id}`, on: { click: () => { const c = cards.get(x.id); if (c) { show('room'); c.scrollIntoView({ block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), FLASH_MS); } } } })])) : null,
         // An AI can't close your task. It can say it looks done; you confirm, or say not yet.
         t.suggest && status !== 'done' ? el('p', { class: 'tnotes suggest', text: `${t.suggest.by} (AI) thinks this is done. Only you close it.` }) : null,
         el('div', { class: 'row' },
@@ -865,11 +963,18 @@ function setSetup(p) {
     if (Date.now() - armedAt < ARM_MS) return;
     clearTimeout(back); decide(true)();
   });
+  // The same five parts as every approval. What the look holds is the AI's choice of values; the words about what
+  // approving does are Haus's. The AI's reason is its own, and stands apart.
+  const freer = p.control > control ? `That is more freedom than now ("${CONTROL[control]}").` : p.control < control ? `That is less freedom than now ("${CONTROL[control]}").` : 'That is the level you have now.';
+  const fields = Object.entries(p.look ?? {}).filter(([, v]) => ['string', 'number'].includes(typeof v));
   const card = el('section', { class: 'msg plan setup-card', id: 'setup-card', 'aria-label': 'Setup suggestion from your AI' },
-    el('b', { text: `${p.by} suggests a setup for you` }),
-    el('p', { text: p.why || 'No reason given.' }),
-    el('ul', {}, el('li', { text: `Look: ${p.look.name ?? 'custom'}` }), el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control}` }),
-      p.control >= FULL ? el('li', { class: 'vault', text: LEVEL_MEANS[FULL] }) : null),
+    approval({ who: p.by, key: p.key, asks: 'suggests a setup for your Home.',
+      conclusion: `If you use it: your Home takes the look "${p.look?.name ?? 'custom'}", and all your AIs may act at "${CONTROL[p.control] ?? p.control}" (level ${p.control}).`,
+      vault: p.control >= FULL ? LEVEL_MEANS[FULL] : '',
+      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Under full freedom Haus signs for you only a plan whose every line reads as work inside Haus; you see each one under Help and data and can take it back.']),
+        'Both are yours to change again at any time: the look under "Change the look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
+      details: el('ul', { class: 'look-fields' }, el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control} (level ${p.control})` }), ...fields.map(([k, v]) => el('li', { text: `${k}: ${v}` }))),
+      label: `Details: the ${fields.length} look values and the level, as ${p.by} sent them`, aiWords: [p.why || 'It gave no reason.'] }),
     el('div', { class: 'row' }, prev, use,
       el('button', { type: 'button', class: 'ghost', text: 'No thanks', on: { click: decide(false) } }), why,
       el('a', { href: '/setup', class: 'tab link', text: 'Pick it myself' }), note));

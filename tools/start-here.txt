@@ -59,15 +59,26 @@ Your AIs can do more on their own, inside lines you set:
   five levels, from "ask me first" to "full freedom". Only you can set
   it. From "act and tell me" up, tasks an AI drafts from your talk go
   on the board at once and you are told; one button takes them off.
-- Full freedom: Haus signs your AIs' plans for you and lists every one
-  it signed (Help and data). It takes two presses to turn on. While it
-  is on, a line at the top says so, with one button "Back to ask me
-  first". A plan signed for you can be taken back on its card.
+- Full freedom: Haus signs a plan for you only when it can read every
+  line of it as work inside Haus (the room, the board, notes, drafts);
+  every other plan still waits for your tap. It lists every plan it
+  signed (Help and data) and keeps each until you say you have seen
+  it. It takes two presses to turn on. While it is on, a line at the
+  top says so, with one button "Back to ask me first". A plan signed
+  for you can be taken back on its card, also after you came down.
+- Every card that asks for your yes has the same parts: who asks, one
+  line on what your yes does, what is likely to follow, the exact
+  text behind "Details", and the AI's own words, marked as such. The
+  first three are worked out by Haus, never written by an AI.
 - The vault: at every level, a plan or draft that touches security
   settings, permissions, keys or connections, money, deleting data,
   or anything outside Haus waits for your own tap. Haus holds back
   what an AI flags and what its own reading of the words finds. That
-  reading catches plain wording, not every wording.
+  reading catches plain wording, not every wording; an AI's word can
+  only hold a plan back, never let one through.
+- A name belongs to one connection for good: after you revoke an AI,
+  nobody is called that again, and the same app connected again is a
+  new member ("Claude 2").
 - Drafts from your talk: after you talked something through, an AI
   can turn it into drafted tasks (and a plan), each showing the
   message it comes from. One card: add all, tick some, or dismiss.

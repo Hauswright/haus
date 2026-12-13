@@ -6,6 +6,11 @@
 //     name from the key alone, never from what the AI says about itself
 //   - two names that read alike (letter case, compatibility forms) are one name: they get one key
 //   - the person sees the connections in Home and can revoke one; its next request is refused
+// Review round 11 (H1): a name is one connection's for good. When the person revokes a connection, its name and
+// every name it ever had go into `retired` in the same file and are never given out again: not by a Connect action,
+// not by a rename, not when an AI names itself. Before, the next AI to take the name "Helper" was handed the old
+// Helper's messages, plans and tasks, which the room keeps by name. A Connect action for the same AI app after a
+// revoke makes a new connection under the next free name ("Claude 2"): a new key is a new member of the room.
 // The file ai-keys.json sits in the data folder (0600 off Windows), written whole to a temp file and renamed.
 // A key reads `<id>.<secret>`: 16 hex characters that name it (not secret) and 64 that are.
 import { readFileSync, writeFileSync, renameSync, chmodSync, statSync } from 'node:fs';
@@ -25,6 +30,23 @@ export interface Former { name: string; at: number; by: 'ai' | 'person' }
 // they set for all. Optional for any AI, never set by Haus on its own, and only the person changes it.
 // `model`: the model card (models.ts) the person connected it from, if they did.
 export interface AiKey { id: string; name: string; kind: Kind; key: string; at: number; chose?: number; was?: Former[]; cap?: number; model?: string }
+/** A connection the person revoked: its id, the names it had (the last one first), and when. Kept for good. */
+export interface Retired { id: string; names: string[]; at: number }
+export const RETIRED_NAME = 'a connection that is gone had that name. Haus never gives a name out twice; pick another';
+// A name an AI gives itself may not read as a model or its maker (round 11, Low d): Haus can't know which model is
+// behind a connection, so "Claude Opus" or "GPT" on a chip would be a claim nobody checked. And not a word so common
+// that ordinary sentences would call it by name all day (a small stop list).
+const MODEL_WORDS = /^(claude|opus|sonnet|haiku|anthropic|gemini|gemma|bard|google|deepmind|gpt\d*\w*|chatgpt|openai|o[134](-?mini|-?pro)?|copilot|microsoft|llama|mistral|mixtral|deepseek|qwen|alibaba|grok|xai|perplexity|cohere|command-?r|alexa|siri|cortana|watson|ollama|openrouter|huggingface|kimi|ernie|codex|davinci)$/;
+const COMMON_WORDS = new Set(('the a an and or but if so it this that these those yes no ok okay please thanks thank hello hi hey all any some none one two task tasks plan plans note notes board room message messages '
+  + 'question questions draft drafts status here there now today done open help error test true false null we they he she who what why how when where is are do does can will not for from with about '
+  + 'my your our their me us them be been was were has have had to of in on at by as up out new old next last first good bad work step steps list item thing things team bot model agent tool tools reply answer').split(' '));
+/** Why an AI may not give itself this name (folded), or '' when it may. */
+export function ownNameRefused(folded: string): string {
+  const words = folded.split(/[ .'-]+/).filter(Boolean);
+  if (words.some(w => MODEL_WORDS.test(w))) return 'that name reads as a model or its maker (Claude, Opus, Gemini, GPT ...). Haus can\'t check which model you are, so it does not let a name claim one; pick a name of your own';
+  if (words.length && words.every(w => COMMON_WORDS.has(w))) return 'that name is made of words so common that ordinary sentences would call you all day; pick a name that stands out';
+  return '';
+}
 export const CAP_MAX = 3;
 const validCap = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) <= CAP_MAX;
 /** A name an AI gives itself: a few plain words, so a name can't carry a sentence to the AIs that read it. */
@@ -43,13 +65,14 @@ const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(
 export class AiKeys {
   #file: string;
   #keys: AiKey[] = [];
+  #retired: Retired[] = [];     // connections the person revoked: their names are never given out again
   #legacy = true;               // may the old shared secret (ai-token) still read and post, as "<name> (unverified)"?
   #stamp = '';
   constructor(dir = dataDir()) { this.#file = join(dir, 'ai-keys.json'); this.#load(); }
 
   #stat(): string { try { const s = statSync(this.#file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
   #load() {
-    this.#keys = []; this.#legacy = true; this.#stamp = this.#stat();
+    this.#keys = []; this.#retired = []; this.#legacy = true; this.#stamp = this.#stat();
     if (!this.#stamp) return;
     try {
       const j = JSON.parse(readFileSync(this.#file, 'utf8'));
@@ -63,6 +86,11 @@ export class AiKeys {
           ...(validCap(k.cap) ? { cap: k.cap } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
       }
       this.#legacy = j.legacy !== false;
+      if (Array.isArray(j.retired)) for (const r of j.retired as Retired[]) {
+        if (!r || !KEY_ID.test(String(r.id)) || !Array.isArray(r.names)) continue;
+        const names = r.names.filter(n => typeof n === 'string' && !!n && n.length <= KEYS.maxName).slice(0, KEYS.maxWas + 1);
+        if (names.length) this.#retired.push({ id: r.id, names, at: Number(r.at) || 0 });
+      }
     } catch {
       // A file Haus can't read is set aside, never overwritten. No key is known then: every AI is asked to reconnect.
       try { renameSync(this.#file, `${this.#file}.unreadable-${Date.now()}`); } catch { /* ignore */ }
@@ -73,7 +101,7 @@ export class AiKeys {
   #fresh() { if (this.#stat() !== this.#stamp) this.#load(); }
   #save() {
     const tmp = this.#file + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys }, null, 1), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }, null, 1), { mode: 0o600 });
     try { chmodSync(tmp, 0o600); } catch { /* Windows: the profile folder is already the user's own */ }
     renameSync(tmp, this.#file);
     this.#stamp = this.#stat();
@@ -84,6 +112,13 @@ export class AiKeys {
   /** The level the person limits the connection of this name to, if they set one. */
   capOf(name: string): number | undefined { return this.#keys.find(k => k.name === name)?.cap; }
   names(): string[] { return this.#keys.map(k => k.name); }
+  /** The key behind a live name (exactly as Haus has it) and when it was made, for the room: what it keeps is tied
+   *  to the key, not only to the name it shows. */
+  refOf(name: string): { id: string; at: number } | undefined { const k = this.#keys.find(x => x.name === name); return k ? { id: k.id, at: k.at } : undefined; }
+  /** Did a connection that is gone have a name that reads like this (folded)? Such a name is never given out again. */
+  retired(folded: string): boolean { return !!folded && this.#retired.some(r => r.names.some(n => fold(n) === folded)); }
+  /** The connections the person revoked, newest first: their ids and names (nothing secret). */
+  gone(): Retired[] { return this.#retired.map(r => ({ id: r.id, names: [...r.names], at: r.at })).reverse(); }
   byId(id: string): AiKey | undefined { let k = this.#keys.find(x => x.id === id); if (!k) { this.#fresh(); k = this.#keys.find(x => x.id === id); } return k; }
   /** The connection whose name reads like this one. */
   byName(name: string): AiKey | undefined { const f = fold(plain(name, KEYS.maxName * 4)); return f ? this.#keys.find(x => fold(x.name) === f) : undefined; }
@@ -101,12 +136,16 @@ export class AiKeys {
   mint(kind: unknown, name?: unknown): { key: AiKey; made: boolean } | string {
     if (!isKind(kind)) return 'no such kind of connection';
     this.#fresh();
-    const wanted = kind === 'other' ? plain(name, KEYS.maxName * 4).replace(/\s+/g, ' ').trim() : KINDS[kind];
+    let wanted = kind === 'other' ? plain(name, KEYS.maxName * 4).replace(/\s+/g, ' ').trim() : KINDS[kind];
     if (!wanted) return 'give this AI a name';
     if (wanted.length > KEYS.maxName) return `a name is ${KEYS.maxName} characters at most`;
     if (reservedName(fold(wanted)) || /\((unverified|ai)\)/i.test(fold(wanted))) return 'that name reads as you, as Haus or as a label Haus adds itself; pick another';
     const had = (kind !== 'other' && this.#keys.find(k => k.kind === kind)) || this.byName(wanted);
     if (had) return { key: { ...had }, made: false };
+    const took = (n: string) => this.retired(fold(n)) || this.#keys.some(k => fold(k.name) === fold(n) || k.was?.some(w => fold(w.name) === fold(n)));
+    // The same AI app connected again after a revoke is a new connection: it gets the next free name, never the old one.
+    if (kind !== 'other') for (let n = 2; took(wanted) && n < 1000; n++) wanted = `${KINDS[kind]} ${n}`;
+    if (this.retired(fold(wanted))) return `${RETIRED_NAME} for this AI`;
     const once = this.#keys.find(k => k.was?.some(w => fold(w.name) === fold(wanted)));
     if (once) return `${once.name} went by that name before; pick another for this AI`;
     if (this.#keys.length >= KEYS.max) return `Haus keeps ${KEYS.max} AI connections at most. Revoke one you no longer use first.`;
@@ -118,7 +157,7 @@ export class AiKeys {
   // One gate for every new name. Refused: empty or too long; a name that reads as the person, as Haus or as a label
   // Haus adds; the name another connection has now or ever had (letter case and compatibility forms folded away);
   // a name Haus gives another kind of AI app (a connection that is not Gemini can't be called Gemini).
-  #rename(id: string, wanted: unknown, by: 'ai' | 'person', taken: (folded: string) => boolean): { key: AiKey; old: string } | string {
+  #rename(id: string, wanted: unknown, by: 'ai' | 'person', taken: (folded: string) => boolean): { key: AiKey; old: string; same?: boolean } | string {
     this.#fresh();
     const k = this.#keys.find(x => x.id === id);
     if (!k) return 'no such connection';
@@ -126,11 +165,17 @@ export class AiKeys {
     const n = plain(wanted, KEYS.maxName * 4).replace(/\s+/g, ' ').trim(), f = fold(n);
     if (!n) return 'a name can\'t be empty';
     if (n.length > KEYS.maxName) return `a name is ${KEYS.maxName} characters at most`;
+    // The name it already has (letter case aside) changes nothing, and does not use up an AI's one choice (v0.2.10,
+    // found by an AI using Haus: asking for its own name cost it the choice).
+    if (n === k.name || (by === 'ai' && f === fold(k.name))) return { key: { ...k }, old: k.name, same: true };
     if (by === 'ai') {
       if (k.chose) return `you chose your name already (${k.name}); only the person can rename you now`;
       if (k.was?.some(w => w.by === 'person')) return `the person gave you your name (${k.name}); only they can change it`;
       if (n.length > KEYS.maxOwnName || !OWN_NAME.test(n)) return `a name you give yourself is one to ${KEYS.maxOwnWords} plain words, ${KEYS.maxOwnName} characters at most: letters and digits, starting with a letter`;
+      const no = ownNameRefused(f);
+      if (no) return no;
     }
+    if (this.retired(f)) return RETIRED_NAME;
     if (reservedName(f) || /^(ai|assistant|user|human|everyone|nobody|anyone|all)$/.test(f) || /\((unverified|ai)\)/i.test(f) || taken(f)) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick another';
     if (Object.entries(KINDS).some(([kind, name]) => fold(name) === f && kind !== k.kind)) return 'that is the name Haus gives another kind of AI app; pick another';
     const other = this.#keys.find(x => x !== k && (fold(x.name) === f || x.was?.some(w => fold(w.name) === f)));
@@ -141,8 +186,8 @@ export class AiKeys {
     this.#save();
     return { key: { ...k }, old };
   }
-  /** The AI names itself: once, when the person allows it (the service checks that), a few plain words. Keeping
-   *  the name it has counts as its choice too. */
+  /** The AI names itself: once, when the person allows it (the service checks that), a few plain words. Asking for
+   *  the name it has changes nothing and leaves the choice open (`same`). */
   chooseName(id: string, wanted: unknown, taken: (folded: string) => boolean = () => false) { return this.#rename(id, wanted, 'ai', taken); }
   /** The person renames a connection (the browser route only). */
   renameByPerson(id: string, wanted: unknown, taken: (folded: string) => boolean = () => false) { return this.#rename(id, wanted, 'person', taken); }
@@ -162,7 +207,10 @@ export class AiKeys {
     this.#fresh();
     const k = this.#keys.find(x => x.id === id);
     if (!k) return undefined;
-    this.#keys = this.#keys.filter(x => x !== k); this.#save();
+    this.#keys = this.#keys.filter(x => x !== k);
+    // Its names are kept for good (H1): the one it had, and every one before. Nobody is ever called that again.
+    this.#retired.push({ id: k.id, names: [...new Set([k.name, ...(k.was ?? []).map(w => w.name).reverse()])], at: Date.now() });
+    this.#save();
     return { id: k.id, name: k.name, kind: k.kind, at: k.at };
   }
   legacyAllowed(): boolean { return this.#legacy; }

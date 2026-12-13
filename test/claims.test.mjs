@@ -52,7 +52,7 @@ function tool(port, home_, key = token) {
 }
 
 before(async () => {
-  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } });
+  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
   oldToken = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   token = home.keys.mint('claude-desktop').key.key;
@@ -147,7 +147,7 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
 test('claim: what an AI writes reaches the page as data, never as markup; the pages allow no inline script', async () => {
   // Haus is restarted here (same data folder): the claim before this one spent the minute's write cap on purpose.
   await home.close();
-  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } });
+  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
   cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
   const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>"\'&lt;';

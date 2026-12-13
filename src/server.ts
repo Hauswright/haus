@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, visibleTo, PERSONS_TASK, CONTROL_WORDS, STORE, type Message } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, STORE, type Message, type Task } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, type AiKey } from './keys.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
@@ -33,7 +33,9 @@ import { frictionJson, frictionMarkdown } from './friction.js';
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
 // Round 10: reads too, counted for each AI connection by itself (one AI in a loop can't lock the others out).
-export const LIMITS = { streams: 20, waiters: 20, aiWritesPerMinute: 30, aiReadsPerMinute: 120,
+// Round 11: a search is the dearest read, so it has its own, smaller allowance (M2); a call refused for what it
+// sent (a wrong type, a missing field) is not counted as a write, and has an allowance of its own so it can't loop.
+export const LIMITS = { streams: 20, waiters: 20, aiWritesPerMinute: 30, aiReadsPerMinute: 120, aiSearchesPerMinute: 10, aiRefusedPerMinute: 120,
   statusText: 80, statusMinutes: 240, onlineMs: 90_000 } as const;   // v0.2.10: an AI's "what I am doing" line, and how long after a call it counts as here
 /** What a waiting AI wakes for (v0.2.10): the person and whatever speaks to it; anyone's new line; only what speaks to it. */
 export const WAIT_FROM = ['person', 'anyone', 'mentions'] as const;
@@ -47,6 +49,10 @@ export const NO_SELF_NAME = 'The person has not let their AIs name themselves. T
 export const CATCHUP_LINE = 120;
 /** The AI app behind each kind of connection, as an AI is told it (can.ts). */
 export const KIND_APP: Record<string, string> = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code', gemini: 'Gemini (Antigravity)', other: '' };
+/** What a plan id looks like, said when one is not found (v0.2.10: an AI was told "no such route" for a mistyped id). */
+export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (12 characters, 0-9 and a-f). haus_plans lists the plans and their ids';
+/** The model card behind each kind of connection, when a Connect action does not name one (round 11, Low e). */
+export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 export const PAUSED = 'AI access to this Home is paused by the person. Nothing was read or changed. Tell them, and wait until they resume it in Haus.';
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
@@ -108,11 +114,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const session = randomBytes(24).toString('hex');
   room.setNames(() => keys.names());
   room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
+  room.setIds(n => keys.refOf(n));                               // the key behind a name: what the room keeps is tied to it (round 11, H1)
+  room.bindKeys();
   const waiters = new Set<{ me: string; slot: string; from: WaitFrom; message(m: Message): void; stop(): void; drop(): void; quiet(): void }>();
   const statuses = new Map<string, { text: string; until: number }>();   // AI name -> what it says it is doing, until when (this run only)
   const statusOf = (ai: string) => { const s = statuses.get(ai); if (s && s.until <= Date.now()) { statuses.delete(ai); return undefined; } return s; };
   const aiWrites = new Map<string, number[]>();     // per connection (round 10 recheck: one AI can't spend everyone's)
   const aiReads = new Map<string, number[]>();                   // key id (or 'legacy') -> times of its reads this minute
+  const aiSearches = new Map<string, number[]>();                // the same, for searches alone
+  const aiRefused = new Map<string, number[]>();                 // the same, for calls refused for what they sent (400)
+  const canTold = new Map<string, string>();                     // key id (or 'legacy') -> what this connection was last told it can do
   const used = new Map<string, number>();                        // key id -> when it was last used (this run only)
   const toldAis = new Map<string, number>();                     // key id (or 'legacy') -> when the pages last heard of it
   const streams = new Set<ServerResponse>();
@@ -128,7 +139,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (e.kind === 'message') for (const w of [...waiters]) if (hears(w.me, e.data, w.from)) w.message(e.data);
     if (e.kind === 'pause' && e.data.paused) for (const w of [...waiters]) w.stop();
     // Everything Haus did for the person without their tap is in the event log too (never what anyone wrote).
-    if (e.kind === 'auto') log('auto-signed', { kind: e.data.kind, ref: e.data.ref, level: e.data.level });
+    // Round 11 (M3): for a plan Haus signed, the line also holds the plan's title and steps, so a record of what was
+    // signed exists outside the room file. Plan text only: never a message (log.ts).
+    if (e.kind === 'auto') log('auto-signed', { kind: e.data.kind, ref: e.data.ref, level: e.data.level, by: e.data.by, ...(e.text ? { title: e.text.title, steps: e.text.steps } : {}) });
+    if (e.kind === 'autoseen') log('auto-seen', { records: e.data.length });
     tell(e.kind, e.data);
   });
   // A connection's name changed: its status and everything the room keeps under the old name follow it; a call of
@@ -149,7 +163,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // 'person' (the default): what the person wrote or decided, and whatever speaks to this AI (its name, a message
   // to it alone, a decision on its own plan or question). 'mentions': only what speaks to it. 'anyone': every new
   // line it did not write. A message the person sent to another AI alone is never heard.
-  const hears = (ai: string, m: Message, from: WaitFrom = 'person') => !(m.ai && m.who === ai) && visibleTo(m, ai) && (from === 'anyone' || room.addresses(ai, m) || (from === 'person' && !m.ai));
+  const hears = (ai: string, m: Message, from: WaitFrom = 'person') => !room.wrote(m, ai) && room.sees(m, ai) && (from === 'anyone' || room.addresses(ai, m) || (from === 'person' && !m.ai));
+  // A task as the tool and the page get it: with the state of each plan put up for it.
+  const withPlans = (t: Task) => t.plans?.length ? { ...t, planStates: t.plans.map(id => ({ id, state: room.plan(id)?.state ?? 'gone' })) } : t;
   // A task's owner or a message's reader, as the person names it: a connected AI by its name (letter case and a
   // leading @ don't matter), or nobody. Unknown names are refused with the names that exist.
   const named = (n: unknown): { name: string } | string => {
@@ -190,9 +206,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // The old shared secret names nobody: its bearer is "<what it says> (unverified)" and may only read and post.
       const verified = !!key, slot = key ? key.id : 'legacy';
       const me = key ? key.name : legacyName(req.headers['x-haus-ai']);   // the name its lines, read mark, tasks and notes go by
-      const unreadNow = () => verified ? room.unread(me) : { count: 0, mentions: 0 };
-      // Every answer says how much in the room this AI has not read yet, so it need not ask.
-      const json = (r: ServerResponse, code: number, v: unknown, extra: Record<string, string> = {}) => { const u = unreadNow(); send(r, code, v, { 'X-Haus-Unread': String(u.count), 'X-Haus-Mentions': String(u.mentions), ...extra }); };
+      const unreadNow = () => verified ? room.unread(me) : { count: 0, mentions: 0, calls: 0, direct: 0, yours: 0 };
+      // Every answer says how much in the room this AI has not read yet, so it need not ask: how many lines, and of
+      // those how many call it by name, were sent to it alone, or are Haus's lines about its own plans and tasks.
+      // A write counts against the minute's allowance once it is answered, unless it was refused for what it sent
+      // (400: a wrong type, a missing field); those have their own, larger allowance.
+      const json = (r: ServerResponse, code: number, v: unknown, extra: Record<string, string> = {}) => {
+        if (req.method === 'POST' && code !== 413 && code !== 429) { const list = code === 400 ? aiRefused : aiWrites, w = list.get(slot) ?? []; for (let i = 0; i < (code === 400 ? 1 : cost); i++) w.push(Date.now()); list.set(slot, w); }
+        const u = unreadNow(); send(r, code, v, { 'X-Haus-Unread': String(u.count), 'X-Haus-Mentions': String(u.mentions), 'X-Haus-Calls': String(u.calls), 'X-Haus-Direct': String(u.direct), 'X-Haus-Yours': String(u.yours), ...extra });
+      };
+      let cost = 1;                                              // how many writes this call counts as (a draft of 12 tasks: 12)
       const fresh = !lastAi || lastAi.who !== me || Date.now() - lastAi.at > 5000;
       lastAi = { who: me, at: Date.now(), verified };
       if (key) used.set(key.id, lastAi.at); else lastLegacy = { who: me, at: lastAi.at };
@@ -204,6 +227,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         while (reads.length && now - reads[0] > 60_000) reads.shift();
         if (reads.length >= LIMITS.aiReadsPerMinute) { json(res, 429, { error: `slow down: Home takes ${LIMITS.aiReadsPerMinute} reads a minute from one AI` }); return; }
         reads.push(now); aiReads.set(slot, reads);
+        if (path === '/ai/search') {
+          const sr = aiSearches.get(slot) ?? [];
+          while (sr.length && now - sr[0] > 60_000) sr.shift();
+          if (sr.length >= LIMITS.aiSearchesPerMinute) { json(res, 429, { error: `slow down: Home takes ${LIMITS.aiSearchesPerMinute} searches a minute from one AI. Read the room or the board instead, or wait a moment` }); return; }
+          sr.push(now); aiSearches.set(slot, sr);
+        }
       }
       // Whose task: the AI itself ("me"), the person, nobody, or an AI the person connected. No other name.
       const ownerOf = (o: unknown): { owner?: string } | string => {
@@ -217,8 +246,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       // What a message is to this AI: new, speaking to it, sent to it alone.
       const got = verified ? room.got(me) : [], seenNow = verified ? room.seen(me) : 0;
-      const flag = (m: Message) => ({ ...m, ...(verified && m.id > seenNow && !(m.ai && m.who === me) && !got.includes(m.id) ? { unread: true } : {}),
+      const flag = (m: Message) => ({ ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
+      // What this AI can do here is said in full the first time this connection reads, and when it changed since;
+      // otherwise the tool says one short line (v0.2.10, found by an AI using Haus: the block came with every read).
+      const canNews = (c: Can): 'first' | 'changed' | undefined => { const now = JSON.stringify(c), had = canTold.get(slot); canTold.set(slot, now); return had === undefined ? 'first' : had !== now ? 'changed' : undefined; };
       // Who is here: the person, and every AI they connected, with when it was last here and what it says it is doing.
       const here = () => ({ person: { name: room.person(), pageOpen: streams.size > 0 },
         ais: keys.list().map(k => { const at = used.get(k.id) ?? 0, s = statusOf(k.name);
@@ -232,7 +264,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // the level it acts under (the person's level for all, or this connection's own lower limit), the caps.
       const can = (): Can => { const last = key?.was?.[key.was.length - 1], was = key ? formerly(key) : undefined;
         return { version: VERSION, name: me, verified, named: !key ? 'said' : last ? (last.by === 'person' ? 'person' : 'self') : key.chose ? 'self' : key.kind === 'other' ? 'typed' : 'haus', app: key ? KIND_APP[key.kind] ?? '' : '',
-          ...(was ? { formerly: was.name } : {}), canName: canName(), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute }; };
+          ...(was ? { formerly: was.name } : {}), canName: canName(), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       if (req.method === 'GET' && path === '/ai/room') {
@@ -247,8 +279,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           plans: room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
-          control: room.levelFor(me), canName: canName(), can: can(),
-          board: room.board(me), notes: notes ? { at: notes.at, size: notes.text.length } : null };
+          control: room.levelFor(me), canName: canName(), can: can(), canNews: canNews(can()),
+          board: room.board(me), notes: notes && room.notesMine(me) ? { at: notes.at, size: notes.text.length } : null };
         if (verified) room.markSeen(me, room.lastId());           // written a moment later, together (store.ts)
         json(res, 200, out); return;
       }
@@ -259,7 +291,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
         const c = room.catchUp(me);
         const short = (m: Message) => { const long = m.text.length > CATCHUP_LINE; return { ...flag(m), text: long ? `${m.text.slice(0, CATCHUP_LINE).trimEnd()}...` : m.text, ...(long ? { cut: true } : {}), about: undefined, refs: undefined }; };
-        const out = { you: me, verified, here: here(), ...c, calls: c.calls.map(short), tail: c.tail.map(short), board: room.board(me), canName: canName(), can: can() };
+        const out = { you: me, verified, here: here(), ...c, calls: c.calls.map(short), tail: c.tail.map(short), board: room.board(me), canName: canName(), can: can(), canNews: canNews(can()) };
         room.looked(me);
         json(res, 200, out); return;
       }
@@ -287,13 +319,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // The friction log, newest first: what any AI found hard in Haus itself. Others' words are handed on as data by the tool.
       if (req.method === 'GET' && path === '/ai/friction') { json(res, 200, { you: me, verified, entries: room.friction(30), kept: room.counts().friction, max: STORE.maxFriction }); return; }
       if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true, you: me, verified, person: room.person() }); return; }    // the tool's first call: connected, not paused, and who Haus takes it for
-      const m = /^\/ai\/plans\/([a-f0-9]{12})$/.exec(path);
-      if (req.method === 'GET' && m) { const p = room.plan(m[1]); json(res, p ? 200 : 404, p ?? { error: 'no such plan' }); return; }
+      // One plan by its id. Anything that is no plan's id is told what an id looks like (not "no such route").
+      const m = /^\/ai\/plans\/([^/]+)$/.exec(path);
+      if (req.method === 'GET' && m) { const p = /^[a-f0-9]{12}$/.test(m[1]) ? room.plan(m[1]) : undefined; json(res, p ? 200 : 404, p ? { ...p, ...(p.task !== undefined ? { taskNow: room.tasks(true).find(t => t.id === p.task)?.status ?? 'gone' } : {}) } : { error: PLAN_NOT_FOUND }); return; }
       // Plans, newest first: ?mine=1 this AI's own, ?state= waiting, signed or declined.
       if (req.method === 'GET' && path === '/ai/plans') {
         const state = url.searchParams.get('state') ?? '';
         if (state && !['waiting', 'signed', 'declined'].includes(state)) { json(res, 400, { error: 'state is waiting, signed or declined' }); return; }
-        json(res, 200, { you: me, plans: room.plansOf(url.searchParams.get('mine') === '1' ? me : undefined, state || undefined) }); return;
+        const mine = url.searchParams.get('mine') === '1';
+        // A plan drafted from talk that still sits on its draft card is no plan yet; it is listed with them, so the
+        // AI that drafted it finds it (v0.2.10: a vault plan waiting on a card was in no list at all).
+        json(res, 200, { you: me, plans: room.plansOf(mine ? me : undefined, state || undefined), drafted: !state || state === 'waiting' ? room.draftedPlans(mine ? me : undefined) : [] }); return;
       }
       // What others changed since this AI last read the feed (or since ?since=): messages, the person's decisions,
       // the board, plan steps, notes. Messages handed over here are not new to it afterwards.
@@ -311,16 +347,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { ...r, messages: r.messages.map(flag) }); return;
       }
       // The board: every task not done, and those done in the last day (all of them with ?done=1).
-      if (req.method === 'GET' && path === '/ai/tasks') { json(res, 200, { you: me, verified, tasks: room.tasks(url.searchParams.get('done') === '1'), board: room.board(me) }); return; }
+      if (req.method === 'GET' && path === '/ai/tasks') { json(res, 200, { you: me, verified, tasks: room.tasks(url.searchParams.get('done') === '1').map(withPlans), board: room.board(me) }); return; }
       // Handoff notes: its own, or (read only) another AI's with ?of=Name. `others` lists who else keeps notes.
       if (req.method === 'GET' && path === '/ai/notes') {
         const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
-        json(res, 200, { ai: of, own: verified && of === me, text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
+        json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
       }
       if (req.method === 'POST') {
         const now = Date.now(), w = aiWrites.get(slot) ?? []; while (w.length && now - w[0] > 60_000) w.shift();
         if (w.length >= LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI' }); return; }
-        w.push(now); aiWrites.set(slot, w);
+        const bad = aiRefused.get(slot) ?? []; while (bad.length && now - bad[0] > 60_000) bad.shift();
+        if (bad.length >= LIMITS.aiRefusedPerMinute) { json(res, 429, { error: `slow down: ${LIMITS.aiRefusedPerMinute} of your calls this minute were refused for what they sent. Read the tool's description, then try again in a moment` }); return; }
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown } | undefined;
@@ -329,9 +366,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/ai/plans') {
         // `vault`: what of the vault the AI says the plan touches. Whether it is signed for the person (full freedom,
         // no vault) is decided in the room, from the level as it stands now; nothing in the request can ask for it.
-        const j = b as { title?: unknown; steps?: unknown; vault?: unknown } | undefined;
-        const r = j ? room.propose(me, j.title, j.steps, { vault: j.vault, unverified: !verified }) : 'send JSON';
-        answer(res, typeof r === 'string' ? r : { ...r, control: room.levelFor(me) }); return;
+        // `dry_run`: Haus says what it would make of the plan (vault, needs a tap, would be signed) and keeps nothing.
+        // `vault` can only hold a plan back: an empty list ("nothing of the vault") changes nothing in Haus's reading.
+        const j = b as { title?: unknown; steps?: unknown; vault?: unknown; reading?: unknown; task?: unknown; dry_run?: unknown } | undefined;
+        const more = { vault: j?.vault, unverified: !verified, reading: j?.reading, task: j?.task };
+        if (j && j.dry_run === true) { cost = 0; answer(res, room.previewPlan(me, j.title, j.steps, more)); return; }
+        const r = j ? room.propose(me, j.title, j.steps, more) : 'send JSON';
+        answer(res, typeof r === 'string' ? r : { ...r, control: room.levelFor(me) }, typeof r === 'string' && /plans waiting for the person already|drops none of those/.test(r) ? 409 : 400); return;
       }
       // The friction log (v0.2.10): what slowed or confused this AI in Haus itself. Kept in the room file on this
       // computer; the person sees it and saves it. Open to an unverified connection too: being unverified is friction.
@@ -342,13 +383,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         answer(res, typeof r === 'string' ? r : { ...r, kept: room.counts().friction, max: STORE.maxFriction }); return;
       }
       // The board and the notes go by name, so they are for connections whose name Haus can vouch for.
-      if (req.method === 'POST' && !verified && (path === '/ai/notes' || path.startsWith('/ai/tasks') || path === '/ai/asks' || path === '/ai/status' || path === '/ai/drafts' || path === '/ai/name' || /^\/ai\/plans\/[a-f0-9]{12}\/steps$/.test(path))) { json(res, 403, { error: RECONNECT }); return; }
+      if (req.method === 'POST' && !verified && (path === '/ai/notes' || path.startsWith('/ai/tasks') || path === '/ai/asks' || path === '/ai/status' || path === '/ai/drafts' || path === '/ai/name' || /^\/ai\/plans\/[^/]+\/steps$/.test(path))) { json(res, 403, { error: RECONNECT }); return; }
       // A step of its own signed plan: todo, doing, done or blocked. The page shows the progress.
-      const st = /^\/ai\/plans\/([a-f0-9]{12})\/steps$/.exec(path);
+      const st = /^\/ai\/plans\/([^/]+)\/steps$/.exec(path);
       if (req.method === 'POST' && st) {
         const j = b as { step?: unknown; state?: unknown; note?: unknown } | undefined;
-        const r = j ? room.stepPlan(st[1], me, j.step, j.state, j.note) : 'send JSON';
-        answer(res, r, r === 'no such plan' ? 404 : typeof r === 'string' && /only its own AI|not signed yet|was declined/.test(r) ? 409 : 400); return;
+        const r = !j ? 'send JSON' : /^[a-f0-9]{12}$/.test(st[1]) ? room.stepPlan(st[1], me, j.step, j.state, j.note) : 'no such plan';
+        answer(res, r === 'no such plan' ? PLAN_NOT_FOUND : r, r === 'no such plan' ? 404 : typeof r === 'string' && /only its own AI|not signed yet|was declined/.test(r) ? 409 : 400); return;
       }
       // A question for the person, with answers to tap. The answer is theirs alone: it comes back as a line in the room.
       if (req.method === 'POST' && path === '/ai/asks') {
@@ -362,8 +403,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { from?: unknown; to?: unknown; summary?: unknown; tasks?: unknown; plan?: unknown } | undefined;
         // One call can put a dozen tasks on the board: it counts against the minute's writes as that many.
         const many = j && Array.isArray(j.tasks) ? Math.min(j.tasks.length, 12) : 0, spent = aiWrites.get(slot) ?? [];
-        if (many > 1 && spent.length + many - 1 > LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI, and each drafted task counts as one' }); return; }
-        for (let i = 1; i < many; i++) spent.push(Date.now());
+        if (many > 1 && spent.length + many > LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI, and each drafted task counts as one' }); return; }
+        cost = Math.max(1, many);
         const r = j ? room.draftFromTalk(me, j, ownerOf) : 'send JSON';
         answer(res, typeof r === 'string' ? r : { ...r, control: room.levelFor(me), planState: r.plan?.plan ? room.plan(r.plan.plan)?.state : undefined }, typeof r === 'string' && /waiting for the person already/.test(r) ? 409 : 400); return;
       }
@@ -374,8 +415,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!room.selfName()) { json(res, 403, { error: NO_SELF_NAME }); return; }
         const r = j ? keys.chooseName(key!.id, j.name, f => f === fold(room.person())) : 'send JSON';
         if (typeof r === 'string') { json(res, /already|only they can/.test(r) ? 409 : 400, { error: r }); return; }
+        // The name it already has: nothing changes and its one choice is still open.
+        if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName() }); return; }
         renamed(r.key.id, r.old, r.key.name, 'chose');
-        json(res, 200, { you: r.key.name, formerly: r.old, kept: r.old === r.key.name }); return;
+        json(res, 200, { you: r.key.name, formerly: r.old }); return;
       }
       // What this AI says it is doing, for a while ("running tests"). Shown next to its name; gone when the time is up.
       if (req.method === 'POST' && path === '/ai/status') {
@@ -392,7 +435,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/ai/tasks') {
         const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown } | undefined;
         const o = j ? ownerOf(j.owner) : 'send JSON';
-        answer(res, typeof o === 'string' ? o : room.addTask(me, true, j!.title, { notes: j!.notes, status: j!.status, ...o })); return;
+        const r = typeof o === 'string' ? o : room.addTask(me, true, j!.title, { notes: j!.notes, status: j!.status, ...o });
+        answer(res, typeof r === 'string' ? r : withPlans(r), typeof r === 'string' && /waiting on them already|board is full/.test(r) ? 409 : 400); return;
       }
       const t = /^\/ai\/tasks\/(\d{1,9})$/.exec(path);
       if (req.method === 'POST' && t) {
@@ -400,7 +444,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const o = j ? ownerOf(j.owner) : 'send JSON';
         // suggestDone from an AI is only ever "true": the answer to it (false) is the person's, in the browser.
         const r = typeof o === 'string' ? o : room.updateTask(Number(t[1]), me, true, { title: j!.title, notes: j!.notes, status: j!.status, takeover: j!.takeover, replaceNotes: j!.replaceNotes === true, ...(j!.suggestDone === true ? { suggestDone: true } : {}), ...o });
-        answer(res, r, r === 'no such task' ? 404 : typeof r === 'string' && r.endsWith(PERSONS_TASK) ? 403 : typeof r === 'string' && / is doing task /.test(r) ? 409 : 400); return;
+        answer(res, typeof r === 'string' ? r : withPlans(r), r === 'no such task' ? 404 : typeof r === 'string' && r.endsWith(PERSONS_TASK) ? 403 : typeof r === 'string' && / is doing task |waiting on them already/.test(r) ? 409 : 400); return;
       }
       // An AI writes only the notes under its own name: the name of its key.
       if (req.method === 'POST' && path === '/ai/notes') {
@@ -436,8 +480,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
-          tasks: room.tasks(true), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
-          drafts: room.drafts(), auto: room.autoLog(50), selfName: room.selfName(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction }); return;
+          tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
+          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -468,7 +512,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { version: VERSION, system: `${platform()} ${release()} ${arch()}`, node: process.versions.node, run: isExe() ? 'Haus.exe' : 'dev run',
           port, dataDir: tidy(opts.dir ?? dataDir()), paused: room.paused(), ai: lastAi ? { who: lastAi.who, secondsAgo: Math.round((Date.now() - lastAi.at) / 1000) } : null,
           connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
-          counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), log: logTail(40) }); return;
+          counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), namesRetired: keys.gone().length, log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.
@@ -536,6 +580,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (typeof r !== 'string') log('friction-cleared', { entries: r });
         answer(res, typeof r === 'string' ? r : { removed: r, friction: room.friction() }, r === 'no such entry' ? 404 : 400); return;
       }
+      // You have looked at what Haus signed or added for you: one thing ({ ref: the plan or draft id }) or all
+      // ({ all: true }). Until you say so, Haus keeps it whatever else fills up (round 11, M3). Yours alone.
+      if (req.method === 'POST' && path === '/api/auto') {
+        const j = b as { ref?: unknown; all?: unknown } | undefined;
+        const r = !j ? 'send JSON' : j.all === true ? room.seeAuto() : typeof j.ref === 'string' ? room.seeAuto(j.ref) : 'say ref: the id of one plan or draft, or all: true';
+        answer(res, typeof r === 'string' ? r : { seen: r.length, auto: room.autoLog(50) }, r === 'no such record' ? 404 : 400); return;
+      }
       // A tip retires once its feature was used.
       if (req.method === 'POST' && path === '/api/tips') {
         const j = b as { done?: unknown } | undefined;
@@ -570,9 +621,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const made = (m: { key: AiKey; made: boolean }) => { if (m.made) { log('key-made', { kind: m.key.kind, id: m.key.id }); tell('ais', ais()); } return m.key; };
       // A Connect action that names the model card it comes from (the page always does): refused until you have read
       // that card. The connection then remembers its card and takes the limit you chose on it, if you chose one.
-      const cardOf = (model: unknown): string | undefined => {
-        if (model === undefined || model === null) return undefined;
-        return typeof model === 'string' && optionById(model) && room.modelAcks()[model] ? undefined : CARD_FIRST;
+      // Round 11 (Low e): a Connect action that names no card is held to the card of its kind (Claude's for the two
+      // Claude apps, Gemini's, "a model Haus does not list" for any other), so leaving the name out skips nothing.
+      const cardOf = (model: unknown, kind?: unknown): string | undefined => {
+        const card = model === undefined || model === null ? KIND_CARD[String(kind)] : model;
+        return typeof card === 'string' && optionById(card) && room.modelAcks()[card] ? undefined : CARD_FIRST;
       };
       const fromCard = (k: AiKey, model: unknown): AiKey => {
         if (typeof model !== 'string') return k;
@@ -582,7 +635,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       // Writes the one entry mcpServers.haus into Claude Desktop's settings. Nothing in the request decides what is written.
       if (req.method === 'POST' && path === '/api/connect/claude-desktop') {
-        const unread = cardOf((b as { model?: unknown } | undefined)?.model);
+        const unread = cardOf((b as { model?: unknown } | undefined)?.model, 'claude-desktop');
         if (unread) { json(res, 409, { error: unread }); return; }
         const m = keys.mint('claude-desktop');
         if (typeof m === 'string') { json(res, 409, { error: m }); return; }
@@ -596,10 +649,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // The answer holds that connection's key, so it is given only here, to you, when you ask for it.
       if (req.method === 'POST' && path === '/api/connect/show') {
         const j = b as { kind?: unknown; name?: unknown; model?: unknown } | undefined;
-        const unread = cardOf(j?.model);
+        if (j && j.kind !== 'other' && !Object.hasOwn(KINDS, String(j.kind))) { json(res, 400, { error: 'no such kind of connection' }); return; }
+        const unread = cardOf(j?.model, j?.kind);
         if (unread) { json(res, 409, { error: unread }); return; }
         const m = !j ? 'send JSON' : j.kind === 'other' && typeof j.name === 'string' && room.person() !== 'the person' && fold(j.name) === fold(room.person()) ? 'that is the name you go by in the room yourself; pick another for this AI' : keys.mint(j.kind, j.name);
-        if (typeof m === 'string') { json(res, / at most\. Revoke/.test(m) ? 409 : 400, { error: m }); return; }
+        if (typeof m === 'string') { json(res, / at most\. Revoke|never gives a name out twice/.test(m) ? 409 : 400, { error: m }); return; }
         const k = fromCard(made(m), j!.model);
         json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, ...connectInfo(opts.exePath, k.key) }); return;
       }
@@ -617,7 +671,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // Rename a connection: yours alone to do once an AI has a name. Everything kept under the old name follows.
         if (j && typeof j.rename === 'string') {
           const r = keys.renameByPerson(kid[1], j.rename, f => room.person() !== 'the person' && f === fold(room.person()));
-          if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
+          if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : /never gives a name out twice/.test(r) ? 409 : 400, { error: r }); return; }
           renamed(r.key.id, r.old, r.key.name, 'person');
           json(res, 200, { renamed: r.key.id, name: r.key.name, formerly: r.old, ais: ais() }); return;
         }
@@ -626,7 +680,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!gone) { json(res, 404, { error: 'no such connection' }); return; }
         statuses.delete(gone.name);
         for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
-        used.delete(gone.id); aiReads.delete(gone.id); toldAis.delete(gone.id);
+        used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
         log('key-revoked', { kind: gone.kind, id: gone.id }); tell('ais', ais());
         json(res, 200, { revoked: gone.id, ais: ais() }); return;
       }

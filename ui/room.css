@@ -197,3 +197,27 @@ details.model .steps { border-top: 1px solid var(--line); margin-top: .7rem; pad
 .fr { border-top: 1px solid var(--line); padding: .5rem 0; }
 .fr p { margin: .15rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; }
 .fr .lab { color: var(--muted); }
+
+/* ---- the approval card: Haus's own reading and the AI's words are two voices, kept apart ---- */
+.approval { display: grid; gap: .5rem; }
+.approval .who { margin: 0; }
+.approval .voice { margin: 0 0 .25rem; font-size: .72rem; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.haus-says { border-left: 3px solid var(--accent2); padding: .1rem 0 .1rem .7rem; }
+.haus-says .conclusion { margin: 0; font-weight: 600; }
+.haus-says ul { margin: .3rem 0 0; padding-left: 1.2rem; font-size: .88rem; }
+.haus-says ul.flags { color: var(--accent); }
+.haus-says .mismatch { margin: .4rem 0 0; padding: .35rem .55rem; border: 1px solid var(--accent); border-radius: var(--radius); font-size: .88rem; font-weight: 600; }
+.ai-says { border-left: 3px dashed var(--line); padding: .1rem 0 .1rem .7rem; color: var(--muted); }
+.ai-says .said { margin: 0 0 .2rem; font-style: italic; overflow-wrap: anywhere; }
+details.exact { border: 1px solid var(--line); border-radius: var(--radius); padding: .35rem .6rem; }
+details.exact > summary { cursor: pointer; font-size: .88rem; }
+details.exact > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details.exact[open] > summary { margin-bottom: .35rem; }
+details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85rem; }
+.tag.verified { color: var(--accent2); }
+.tag.unverified { color: var(--accent); }
+.auto-line { display: flex; flex-wrap: wrap; gap: .4rem; align-items: baseline; }
+.auto-line.unseen > span:first-child { color: var(--ink); }
+.approval .who b { display: inline; font-size: .95rem; }
+.approval .who .tag { margin-left: .35rem; }
+.tplans { margin: .2rem 0 0; }

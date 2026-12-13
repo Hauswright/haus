@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSy
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { vaultCheck, type VaultCat } from './vault.js';
+import { vaultCheck, readPlan, verdict, labelHeld, type VaultCat, type Held, type Verdict } from './vault.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
   maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50,
@@ -16,7 +16,10 @@ export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps
   // v0.2.10 (proactive AIs): drafts from talk, the record of what Haus signed for the person, tips
   maxDrafts: 100, maxDraftsWaiting: 3, maxDraftItems: 12, maxDraftNotes: 500, maxSources: 8, maxSummary: 300, maxAuto: 500, maxTips: 24,
   // v0.2.10 (the friction log, the model cards): what an AI found hard in Haus itself; which cards the person has read
-  maxFriction: 200, maxFrictionText: 400, maxModelAcks: 40 } as const;
+  maxFriction: 200, maxFrictionText: 400, maxModelAcks: 40,
+  // review round 11: one connection can't flood what waits for the person or what Haus did for them unseen (M3);
+  // a search reads at most this many characters of messages, newest first (M2); an AI's own reading of its plan
+  maxPlansWaiting: 10, maxAutoUnseen: 20, maxPersonTasks: 20, maxTaskPlans: 10, searchChars: 12_000_000, maxReading: 300 } as const;
 export type Who = 'you' | string;            // 'you' = the person at this computer; otherwise an AI's display name
 /** A file or a place in one that a post points at. Shown as a chip; never opened or read by Haus. */
 export interface Ref { path: string; lines?: string }
@@ -26,7 +29,9 @@ export interface Ref { path: string; lines?: string }
 export type SysKind = 'plan' | 'setup' | 'task' | 'ask' | 'drafts' | 'control' | 'name';
 // `to`: a message from the person to one AI only; no other AI is given it. `re`: the message it answers.
 export interface Message { id: number; who: Who; ai: boolean; text: string; at: number; plan?: string; ask?: string; drafts?: string;
-  to?: string; re?: number; refs?: Ref[]; sys?: SysKind; for?: string; about?: { by: string; text: string } }
+  to?: string; re?: number; refs?: Ref[]; sys?: SysKind; for?: string; about?: { by: string; text: string };
+  /** the key ids behind `to` and `for` (round 11, H1): a later connection under the same name is not that AI */ toKey?: string; forKey?: string;
+  /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string }
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
@@ -34,17 +39,27 @@ export type StepState = typeof STEP_STATES[number];
 export interface Plan { id: string; by: string; title: string; steps: string[]; at: number; state: PlanState; decidedAt?: number;
   reason?: string; progress?: StepState[]; stepNotes?: string[]; progressAt?: number;
   /** what of the vault it touches (vault.ts): such a plan always waits for the person's own tap */ vault?: VaultCat[];
-  /** Haus signed it for the person, under the level they had set at that moment (full freedom) */ auto?: { level: number; at: number } }
+  /** Haus signed it for the person, under the level they had set at that moment (full freedom). `seen`: when the
+   *  person said they had looked at it; until then Haus never drops it (round 11, M3) */ auto?: { level: number; at: number; seen?: number };
+  /** the key id of the connection that proposed it (absent: a connection without its own key) */ key?: string;
+  /** what the AI itself said of the vault: the parts it flagged, or `none` when it said "nothing of it" */ flagged?: VaultCat[]; none?: boolean;
+  /** what Haus's own net found */ found?: VaultCat[];
+  /** the lines Haus did not read as work inside Haus, and why (vault.ts): such a plan is never signed by Haus */ held?: Held[];
+  /** the AI's own one-line reading of what signing does: its words, shown to the person as such */ reading?: string;
+  /** the board task this plan is for, if its AI named one */ task?: number }
 // What an AI drew out of a stretch of talk (v0.2.10): tasks, and a plan if the talk asked for one, each with the
 // messages it comes from. One card for the person: accept all, pick, or dismiss. Under "act and tell me" and above,
 // what does not touch the vault goes on the board at once and the person is told; they can take it off again.
 export type DraftState = 'draft' | 'accepted' | 'dismissed';
-export interface DraftItem { title: string; notes: string; owner: string; source: number[]; state: DraftState; vault?: VaultCat[]; task?: number }
-export interface DraftPlan { title: string; steps: string[]; source: number[]; state: DraftState; vault?: VaultCat[]; plan?: string }
+// `held` on a task: what its words name that Haus can't read (a message id, a file, a command, a web address, a
+// letter outside plain English): it waits for the person's tap like a vault draft. On the plan: as on any plan.
+export interface DraftItem { title: string; notes: string; owner: string; source: number[]; state: DraftState; vault?: VaultCat[]; held?: string[]; task?: number }
+export interface DraftPlan { title: string; steps: string[]; source: number[]; state: DraftState; vault?: VaultCat[]; held?: Held[]; flagged?: VaultCat[]; none?: boolean; plan?: string }
 export interface DraftSet { id: string; by: string; from: number; to: number; summary: string; items: DraftItem[]; plan?: DraftPlan; at: number;
-  state: 'waiting' | 'decided' | 'undone'; decidedAt?: number; auto?: { level: number; at: number } }
-// Everything Haus did for the person without their tap, in order: kept in the room file and shown to them.
-export interface AutoRecord { at: number; level: number; kind: 'plan' | 'drafts'; ref: string; by: string; what: string }
+  state: 'waiting' | 'decided' | 'undone'; decidedAt?: number; auto?: { level: number; at: number; seen?: number }; key?: string }
+// Everything Haus did for the person without their tap, in order: kept in the room file and shown to them. `seen`:
+// when the person said they had looked at it. A record they have not seen is never dropped (round 11, M3).
+export interface AutoRecord { at: number; level: number; kind: 'plan' | 'drafts'; ref: string; by: string; what: string; seen?: number; key?: string }
 // The friction log (owner, 2026-12-13: "you'll know best how to use and improve it as we use it together"): what
 // slowed or confused an AI in Haus itself. `what` happened, what it `tried`, what it `wished` Haus did instead, and
 // how much it cost: 1 a small snag, 2 it cost real time, 3 it stopped the work. Kept in the room file on this
@@ -56,7 +71,7 @@ export interface Friction { id: number; by: string; at: number; version: string;
 export interface ModelAck { at: number; limit?: number }
 // A question an AI asks the person, with 2 to 4 answers to tap (v0.2.10). Only the person answers it, in the browser.
 export interface Ask { id: string; by: string; question: string; options: string[]; recommended?: number; at: number;
-  state: 'waiting' | 'answered' | 'skipped' | 'withdrawn'; answer?: number; decidedAt?: number }
+  state: 'waiting' | 'answered' | 'skipped' | 'withdrawn'; answer?: number; decidedAt?: number; key?: string }
 // What changed, in order (v0.2.10): every message, and what AIs did that is no message (board, plan steps, notes).
 // `what` is written by Haus, never by an AI.
 export interface Change { seq: number; at: number; by: string; kind: 'message' | 'task' | 'step' | 'setup' | 'ask' | 'notes'; ref: number | string; what: string }
@@ -69,7 +84,9 @@ export type TaskStatus = typeof TASK_STATES[number];
 // `suggest`: an AI thinks one of the person's tasks is done; only the person closes it (review round 10, M2).
 export interface Task { id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
   titleBy?: string; notesBy?: string[]; suggest?: { by: string; at: number };
-  /** the draft it came from, and the messages that draft named for it */ from?: { draft: string; source: number[] } }
+  /** the draft it came from, and the messages that draft named for it */ from?: { draft: string; source: number[] };
+  /** the key id behind `owner`, when an AI holds it (round 11, H1) */ ownerKey?: string;
+  /** plans an AI put up for this task, oldest first (v0.2.10: a plan can name its task) */ plans?: string[] }
 export interface TaskPatch { title?: unknown; status?: unknown; owner?: unknown; notes?: unknown; takeover?: unknown; suggestDone?: unknown;
   /** an AI's notes are added to the end of the task's notes; this replaces them instead (v0.2.10) */ replaceNotes?: unknown }
 /** A task is the person's when they made it or it is theirs to do. An AI can't change its title, status or owner. */
@@ -79,7 +96,7 @@ export const taskAuthors = (t: Task): string[] => [...new Set(t.titleBy !== unde
 export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, status or owner. Send notes (they are added under your name) or suggestDone: true (the person confirms it in Haus).';
 // An AI's handoff notes (v0.2): a scratchpad each AI keeps for its own next session. Only that AI writes it; the
 // person and the other AIs can read it.
-export interface Notes { ai: string; text: string; at: number }
+export interface Notes { ai: string; text: string; at: number; key?: string }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
@@ -87,12 +104,12 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   friction: Friction[]; nextFriction: number; models: Record<string, ModelAck> }
 // What one AI has read: `id` the message it read up to; `got` messages past that which a wait or the changes feed
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
-export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number }
+export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
 export interface PostMore { plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
-export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined' }
+export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
 // 4 (owner, 2026-12-13): the AIs act without asking, except on the vault (vault.ts). Only the person sets a level.
 export const CONTROL_WORDS = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
@@ -100,7 +117,8 @@ export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
 export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name'] as const;
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
   | { kind: 'task'; data: Task } | { kind: 'notes'; data: Notes } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
-  | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord }
+  | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }
+  | { kind: 'autoseen'; data: AutoRecord[] }
   | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } }
   | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> };
 
@@ -147,8 +165,14 @@ export function cleanRefs(refs: unknown): Ref[] | string {
   }
   return out;
 }
-/** Is this message one the AI may be given? A message the person sent to one AI is that AI's alone. */
+/** Is this message one an AI of this name may be given? By name only: the room's own check (`Room.sees`) also
+ *  holds the key behind the name against the one the message was sent to. */
 export const visibleTo = (m: Message, ai: string) => !m.to || m.to === ai;
+/** What Haus made of a plan before it is put up (`dry`), or right after: the same reading either way. */
+export interface PlanPreview { dry: true; verdict: Verdict; level: number; vault: VaultCat[]; flagged: VaultCat[]; found: VaultCat[]; none: boolean; held: Held[]; steps: number; /** why a real proposal would be refused right now, if it would */ refused?: string }
+// A search reads a copy of each text made once, with letter case and compatibility forms folded away (round 11, M2:
+// folding 5000 messages on every call took 846 ms and held the whole service). Plain English takes the short way.
+const foldFast = (s: string) => /^[\x00-\x7f]*$/.test(s) ? s.toLowerCase() : s.normalize('NFKC').toUpperCase().toLowerCase().normalize('NFKC');
 // Who a task belongs to: nobody (''), the person ('you'), or an AI by name.
 const taskOwner = (s: unknown) => { const n = plain(s, 40).replace(/\s+/g, ' ').trim(); return !n ? '' : /^(you|the person|person|owner)$/i.test(n) ? 'you' : name(n); };
 
@@ -164,6 +188,52 @@ export class Room {
   #caps: (ai: string) => number | undefined = () => undefined;   // the level the person limits one connection to, if any
   /** The service hands the room each connection's own limit (keys.ts `cap`), set by the person alone. */
   setCaps(f: (ai: string) => number | undefined) { this.#caps = f; }
+  // The key behind a live name and when that connection was made (round 11, H1). What the room keeps for an AI is
+  // tied to that key: a message for it alone, its plans, the tasks it holds, its notes and its read mark. A name
+  // alone is not enough, so a later connection that came by the same name is not handed any of it.
+  #ids: (ai: string) => { id: string; at: number } | undefined = () => undefined;
+  /** The service hands the room the key id behind each connection's name (keys.ts). */
+  setIds(f: (ai: string) => { id: string; at: number } | undefined) { this.#ids = f; }
+  #kid(ai: string | undefined): string | undefined { return ai && ai !== 'you' ? this.#ids(ai)?.id : undefined; }
+  /** Is the thing kept under `recName` (and, since round 11, the key `recKey`) this AI's? A record from before keys
+   *  were kept is this AI's only if its connection already existed when the record was made (`recAt`). */
+  #owns(recName: string | undefined, recKey: string | undefined, recAt: number, ai: string): boolean {
+    if (!recName || recName !== ai) return false;
+    const k = this.#ids(ai);
+    return recKey !== undefined ? k?.id === recKey : !k || k.at <= recAt;
+  }
+  /** Is this line this AI's own doing: one it wrote, or one Haus wrote because of what it did? Never news to it. */
+  wrote(m: Message, ai: string): boolean { return (m.ai && m.who === ai) || m.actor === ai; }
+  /** Is this message one the AI may be given? A message the person sent to one AI is that AI's alone: the AI of
+   *  that name on that very connection. */
+  sees(m: Message, ai: string): boolean { return !m.to || this.#owns(m.to, m.toKey, m.at, ai); }
+  /** Does this AI hold this task? */
+  holds(t: Task, ai: string): boolean { return this.#owns(t.owner, t.ownerKey, t.updatedAt, ai); }
+  /** Is this plan this AI's own? */
+  planOf(p: Plan, ai: string): boolean { return this.#owns(p.by, p.key, p.at, ai); }
+  /** Are the notes kept under this AI's name its own (written on this connection)? */
+  notesMine(ai: string): boolean { const n = this.#s.notes.find(x => x.ai === name(ai)); return !n || this.#owns(n.ai, n.key, n.at, name(ai)); }
+  /** Once, when the service starts: what the room kept by name alone (before round 11) is tied to the key that
+   *  holds the name now, where that connection is old enough to have been the one meant. */
+  bindKeys() {
+    let any = false;
+    const bind = <T extends object>(rec: T, nameOf: string | undefined, at: number, field: keyof T) => {
+      if (!nameOf || nameOf === 'you' || rec[field] !== undefined) return;
+      const k = this.#ids(nameOf);
+      if (k && k.at <= at) { (rec as Record<keyof T, unknown>)[field] = k.id; any = true; }
+    };
+    const s = this.#s;
+    for (const m of s.messages) { bind(m, m.to, m.at, 'toKey'); bind(m, m.for, m.at, 'forKey'); }
+    for (const p of s.plans) bind(p, p.by, p.at, 'key');
+    for (const t of s.tasks) bind(t, t.owner, t.updatedAt, 'ownerKey');
+    for (const n of s.notes) bind(n, n.ai, n.at, 'key');
+    for (const x of s.seen) bind(x, x.ai, x.at ?? 0, 'key');
+    for (const a of s.asks) bind(a, a.by, a.at, 'key');
+    for (const d of s.drafts) bind(d, d.by, d.at, 'key');
+    if (any) this.#save();
+  }
+  #folded = new Map<number, string>();        // message id -> its text as a search reads it, made when it is written
+  #foldedPlans = new WeakMap<Plan, string>();
   /** How freely this one AI may act right now: the level the person set for all, or its own lower limit. */
   levelFor(ai: string): number { const cap = this.#caps(name(ai)); return Number.isInteger(cap) ? Math.max(0, Math.min(this.control(), cap as number)) : this.control(); }
   constructor(dir = dataDir()) {
@@ -232,10 +302,12 @@ export class Room {
   }
   #push(m: Message) {
     this.#s.messages.push(m);
-    if (this.#s.messages.length > STORE.maxMessages) this.#s.messages.splice(0, this.#s.messages.length - STORE.maxMessages);
-    this.#change(m.ai ? m.who : 'you', 'message', m.id, m.sys ? `decision (${m.sys})` : 'message');
+    this.#folded.set(m.id, this.#foldOf(m));                   // the search's copy is made now, once (round 11, M2)
+    if (this.#s.messages.length > STORE.maxMessages) for (const old of this.#s.messages.splice(0, this.#s.messages.length - STORE.maxMessages)) this.#folded.delete(old.id);
+    this.#change(m.ai ? m.who : m.actor ?? 'you', 'message', m.id, m.actor ? `told (${m.sys})` : m.sys ? `decision (${m.sys})` : 'message');
     this.#save(); this.#emit({ kind: 'message', data: m });
   }
+  #foldOf(m: Message): string { return foldFast(`${m.text}\n${m.about?.text ?? ''}\n${(m.refs ?? []).map(r => r.path).join('\n')}`); }
   /** `more.to`: the one AI a message from the person is for (the service has checked it names a connection).
    *  `more.re`: the message this one answers; it must be one the writer can see. `more.refs`: files it points at. */
   post(who: Who, ai: boolean, text: unknown, more: PostMore = {}): Message | string {
@@ -247,19 +319,19 @@ export class Room {
     let re: number | undefined;
     if (more.re !== undefined && more.re !== null) {
       const to = this.#s.messages.find(x => x.id === Number(more.re));
-      if (!Number.isInteger(more.re) || !to || (ai && !visibleTo(to, by))) return `reply_to names no message you can see (${String(more.re).slice(0, 12)})`;
+      if (!Number.isInteger(more.re) || !to || (ai && !this.sees(to, by))) return `reply_to names no message you can see (${String(more.re).slice(0, 12)})`;
       re = to.id;
     }
     if (more.to !== undefined && ai) return 'only the person writes to one AI alone';
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
-      ...(more.to ? { to: more.to } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}) };
+      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}) };
     this.#push(m);
     return m;
   }
   // A line Haus writes when the person decided something. It wakes waiting AIs like the person's own words do.
-  #sys(kind: SysKind, text: string, more: { for?: string; about?: { by: string; text: string } } = {}): Message {
-    const m: Message = { id: this.#s.next++, who: 'haus', ai: false, text, at: Date.now(), sys: kind,
-      ...(more.for && more.for !== 'you' ? { for: more.for } : {}), ...(more.about && more.about.by !== 'you' ? { about: more.about } : {}) };
+  #sys(kind: SysKind, text: string, more: { for?: string; about?: { by: string; text: string }; actor?: string } = {}): Message {
+    const m: Message = { id: this.#s.next++, who: 'haus', ai: false, text, at: Date.now(), sys: kind, ...(more.actor ? { actor: more.actor } : {}),
+      ...(more.for && more.for !== 'you' ? { for: more.for, ...(this.#kid(more.for) ? { forKey: this.#kid(more.for) } : {}) } : {}), ...(more.about && more.about.by !== 'you' ? { about: more.about } : {}) };
     this.#push(m);
     return m;
   }
@@ -275,43 +347,112 @@ export class Room {
     this.#save(); this.#emit({ kind: 'person', data: { name: this.person() } });
     return '';
   }
-  /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts); either one
-   *  makes it a plan only the person's own tap signs. Under full freedom (level 4) a plan that touches nothing of the
-   *  vault is signed by Haus for the person at once, and that is written down (autoLog) and said in the room. */
-  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean } = {}): Plan | string {
+  // One reading for a plan about to be put up and for one only tried out (`dry`): the same words, the same checks.
+  #readPlan(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown }) {
     const t = plain(title, 200);
     if (!t) return 'a plan needs a title';
     if (!Array.isArray(steps) || steps.length === 0 || steps.length > STORE.maxSteps) return `a plan needs 1 to ${STORE.maxSteps} steps`;
-    const st = steps.map(s => plain(s, STORE.maxStep)).filter(Boolean);
+    if (steps.some(x => typeof x !== 'string')) return 'each step is plain text';
+    const st = steps.map(x => plain(x, STORE.maxStep)).filter(Boolean);
     if (!st.length) return 'a plan needs 1 or more steps';
-    const v = vaultCheck([t, ...st], more.vault);
-    if (typeof v === 'string') return v;
-    const p: Plan = { id: randomBytes(6).toString('hex'), by: name(by), title: t, steps: st, at: Date.now(), state: 'waiting', ...(v.cats.length ? { vault: v.cats } : {}) };
+    if (more.reading !== undefined && more.reading !== null && typeof more.reading !== 'string') return 'reading is plain text: one line, in your own words, on what signing lets you do';
+    let task: Task | undefined;
+    if (more.task !== undefined && more.task !== null) {
+      task = Number.isInteger(more.task) ? this.#s.tasks.find(x => x.id === more.task) : undefined;
+      if (!task) return `task names no task on the board (${String(more.task).slice(0, 12)}); haus_tasks lists them`;
+    }
+    const r = readPlan(t, st, more.vault);
+    if (typeof r === 'string') return r;
+    const who = name(by), key = more.unverified === true ? undefined : this.#kid(who), level = this.levelFor(who);
     // Nothing is signed for a connection Haus can't tell apart (the old shared key): its plans wait, at every level.
     // The level is this AI's own: the one the person set for all, or the lower one they limited this connection to.
-    const level = this.levelFor(p.by), free = level >= CONTROL.fullFreedom && !v.cats.length && more.unverified !== true;
+    let v = verdict(r, level, more.unverified !== true), note = '';
+    // Haus signs no further plan for a connection while the person has not looked at what it already signed for it.
+    if (v === 'auto' && !this.#autoRoom(who, key)) { v = 'tap'; note = `Haus has signed or added ${STORE.maxAutoUnseen} things for you that the person has not looked at yet, so this one waits for their tap.`; }
+    return { t, st, r, who, key, level, v, note, task, reading: plain(more.reading, STORE.maxReading).replace(/\s+/g, ' ') };
+  }
+  // Why a new plan can't be taken right now (round 11, M3): one connection may have only so many waiting, and Haus
+  // never drops a plan that still waits or one it signed that the person has not seen, to make room.
+  #noRoomForPlan(who: string, key: string | undefined, legacy = false): string {
+    // Connections on the old shared key say their own names: they share one allowance, whatever each calls itself.
+    const same = (p: Plan) => key !== undefined ? p.key === key : p.key === undefined && (legacy ? / \(unverified\)$/.test(p.by) : p.by === who);
+    if (this.#s.plans.filter(p => p.state === 'waiting' && same(p)).length >= STORE.maxPlansWaiting) return `you have ${STORE.maxPlansWaiting} plans waiting for the person already. Haus takes no more from you until they decide some (haus_plans mine: true, state: "waiting"); tell them in the room if it is urgent`;
+    if (this.#s.plans.length >= STORE.maxPlans && !this.#s.plans.some(Room.#droppable)) return `Haus holds ${STORE.maxPlans} plans that wait for the person or that they have not looked at yet, and drops none of those. Tell the person: they decide or look at some in Haus first`;
+    return '';
+  }
+  static #droppable(p: Plan): boolean { return p.state !== 'waiting' && !(p.state === 'signed' && p.auto && !p.auto.seen); }
+  /** May Haus do one more thing by itself for this connection? Not while the person has `maxAutoUnseen` of its
+   *  auto-signed plans and auto-added drafts still to look at, and not when the record of them is full of unseen ones. */
+  #autoRoom(who: string, key: string | undefined): boolean {
+    const mine = (a: AutoRecord) => key !== undefined ? a.key === key : a.key === undefined && a.by === who;
+    if (this.#s.auto.filter(a => !a.seen && mine(a)).length >= STORE.maxAutoUnseen) return false;
+    return this.#s.auto.length < STORE.maxAuto || this.#s.auto.some(a => a.seen);
+  }
+  /** What Haus would make of this plan, without putting it up: its verdict at this AI's level, what of the vault it
+   *  found and was told, and each line it does not read as work inside Haus. Nothing is kept and nobody is told. */
+  previewPlan(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown } = {}): PlanPreview | string {
+    const x = this.#readPlan(by, title, steps, more);
+    if (typeof x === 'string') return x;
+    const refused = this.#noRoomForPlan(x.who, x.key, more.unverified === true);
+    return { dry: true, verdict: x.v, level: x.level, vault: x.r.cats, flagged: x.r.flagged, found: x.r.found, none: x.r.none, held: x.r.held, steps: x.st.length, ...(refused ? { refused } : {}) };
+  }
+  /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts): its net for
+   *  the vault, and line by line whether this is work inside Haus. What the AI says can only hold a plan back.
+   *  Under full freedom (level 4) a plan that touches nothing of the vault AND reads as work inside Haus is signed
+   *  by Haus for the person at once, and that is written down (autoLog) and said in the room. Everything else waits.
+   *  `more.reading`: the AI's own line on what signing does. `more.task`: the board task the plan is for. */
+  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown } = {}): Plan | string {
+    const x = this.#readPlan(by, title, steps, more);
+    if (typeof x === 'string') return x;
+    const full = this.#noRoomForPlan(x.who, x.key, more.unverified === true);
+    if (full) return full;
+    const { t, st, r } = x;
+    const p: Plan = { id: randomBytes(6).toString('hex'), by: x.who, title: t, steps: st, at: Date.now(), state: 'waiting', ...(x.key ? { key: x.key } : {}),
+      ...(r.cats.length ? { vault: r.cats } : {}), ...(r.flagged.length ? { flagged: r.flagged } : {}), ...(r.none ? { none: true } : {}), ...(r.found.length ? { found: r.found } : {}),
+      ...(r.held.length ? { held: r.held } : {}), ...(x.reading ? { reading: x.reading } : {}), ...(x.task ? { task: x.task.id } : {}) };
+    const free = x.v === 'auto';
     this.#s.plans.push(p);
-    if (this.#s.plans.length > STORE.maxPlans) this.#s.plans.splice(0, this.#s.plans.length - STORE.maxPlans);
+    // A full list drops its oldest plan that is settled: never one that waits, never one Haus signed unseen (M3).
+    if (this.#s.plans.length > STORE.maxPlans) { const old = this.#s.plans.findIndex(Room.#droppable); if (old >= 0) { const [gone] = this.#s.plans.splice(old, 1); for (const k of this.#s.tasks) if (k.plans?.includes(gone.id)) { k.plans = k.plans.filter(i => i !== gone.id); if (!k.plans.length) delete k.plans; } } }
+    if (x.task) { x.task.plans = [...(x.task.plans ?? []), p.id].slice(-STORE.maxTaskPlans); this.#emit({ kind: 'task', data: x.task }); }
     this.post(by, true, free ? `Plan, signed for you under full freedom: ${t}` : `Plan for your signature: ${t}`, { plan: p.id });
     this.#emit({ kind: 'plan', data: p });
     if (free) this.#autoSign(p);
     return p;                                                   // (a plan from an unverified connection is never `free`)
   }
-  // Haus signs for the person. Only here, only at level 4 as it stands at this moment, never a plan with a vault mark.
+  // Haus signs for the person. Only here, only at level 4 as it stands at this moment, never a plan with a vault
+  // mark, never one with a line Haus did not read as work inside Haus.
   #autoSign(p: Plan) {
     const level = this.levelFor(p.by), now = Date.now();
-    if (level < CONTROL.fullFreedom || p.vault?.length || p.state !== 'waiting') return;
+    if (level < CONTROL.fullFreedom || p.vault?.length || p.held?.length || p.state !== 'waiting') return;
     p.state = 'signed'; p.decidedAt = now; p.auto = { level, at: now };
     p.progress = p.steps.map(() => 'todo' as StepState);
-    this.#record({ at: now, level, kind: 'plan', ref: p.id, by: p.by, what: `signed plan ${p.id} (${p.steps.length} step${p.steps.length === 1 ? '' : 's'})` });
+    this.#record({ at: now, level, kind: 'plan', ref: p.id, by: p.by, key: p.key, what: `signed plan ${p.id} (${p.steps.length} step${p.steps.length === 1 ? '' : 's'})` }, { title: p.title, steps: p.steps });
     this.#emit({ kind: 'plan', data: p });
-    this.#sys('plan', `Haus signed plan ${p.id} by ${p.by} for the person: auto-signed under full freedom (level ${level}). Its steps can be marked now (haus_plan_step). The person can take it back.`, { for: p.by, about: { by: p.by, text: p.title } });
+    this.#sys('plan', `Haus signed plan ${p.id} by ${p.by} for the person: auto-signed under full freedom (level ${level}), because every step reads as work inside Haus. Its steps can be marked now (haus_plan_step). The person can take it back.`, { for: p.by, about: { by: p.by, text: p.title } });
   }
-  #record(r: AutoRecord) {
+  // A full record drops its oldest entry the person has seen. One they have not seen is never dropped: whoever
+  // calls this has checked there is room (#autoRoom).
+  #record(r: AutoRecord, text?: { title: string; steps: string[] }) {
+    if (this.#s.auto.length >= STORE.maxAuto) { const old = this.#s.auto.findIndex(a => a.seen); if (old >= 0) this.#s.auto.splice(old, 1); }
     this.#s.auto.push(r);
-    if (this.#s.auto.length > STORE.maxAuto) this.#s.auto.splice(0, this.#s.auto.length - STORE.maxAuto);
-    this.#emit({ kind: 'auto', data: r });
+    this.#emit({ kind: 'auto', data: r, ...(text ? { text } : {}) });
   }
+  /** The person has looked at what Haus did for them (the browser route checks it is them): one thing by its plan
+   *  or draft id, or everything. From then on it may be dropped when the lists are full. */
+  seeAuto(ref?: unknown): AutoRecord[] | string {
+    if (ref !== undefined && ref !== null && (typeof ref !== 'string' || !this.#s.auto.some(a => a.ref === ref))) return 'no such record';
+    const now = Date.now(), hit = this.#s.auto.filter(a => !a.seen && (ref === undefined || ref === null || a.ref === ref));
+    for (const a of hit) {
+      a.seen = now;
+      if (a.kind === 'plan') { const p = this.#s.plans.find(x => x.id === a.ref); if (p?.auto && !p.auto.seen) { p.auto.seen = now; this.#emit({ kind: 'plan', data: p }); } }
+      else { const d = this.#s.drafts.find(x => x.id === a.ref); if (d?.auto && !d.auto.seen) { d.auto.seen = now; this.#emit({ kind: 'drafts', data: d }); } }
+    }
+    if (hit.length) { this.#save(); this.#emit({ kind: 'autoseen', data: hit }); }
+    return hit;
+  }
+  /** Plans Haus signed that still stand (not taken back), oldest first. */
+  autoSigned(): Plan[] { return this.#s.plans.filter(p => p.state === 'signed' && !!p.auto); }
   /** What Haus did for the person without their tap, newest first. */
   autoLog(limit = 100): AutoRecord[] { return this.#s.auto.slice(-limit).reverse(); }
   /** Only the person at this computer decides a plan (the browser route checks that). Decided once. A line in the
@@ -323,6 +464,8 @@ export class Room {
     // A signature Haus gave for the person (full freedom) is theirs to take back: the plan is declined from then on.
     if (p.state === 'signed' && p.auto && !sign) {
       p.state = 'declined'; p.decidedAt = Date.now();
+      if (!p.auto.seen) p.auto.seen = p.decidedAt;
+      for (const a of this.#s.auto) if (a.kind === 'plan' && a.ref === p.id && !a.seen) a.seen = p.decidedAt;
       if (why) p.reason = why;
       this.#emit({ kind: 'plan', data: p });
       this.#sys('plan', `The person took back plan ${p.id} by ${p.by} (Haus had signed it for them under full freedom): stop work on it.${why ? ` Why: ${why}` : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
@@ -341,7 +484,7 @@ export class Room {
     const p = this.#s.plans.find(x => x.id === id);
     if (!p) return 'no such plan';
     const who = name(by);
-    if (p.by !== who) return `plan ${p.id} is ${p.by}'s: only its own AI marks its steps`;
+    if (!this.planOf(p, who)) return `plan ${p.id} is ${p.by === who ? 'another connection\'s' : `${p.by}'s`}: only its own AI marks its steps`;
     if (p.state !== 'signed') return p.state === 'waiting' ? `plan ${p.id} is not signed yet: the person signs it in Haus before any step can be marked` : `plan ${p.id} was declined: no step of it can be marked`;
     const k = Number(step);
     if (!Number.isInteger(k) || k < 1 || k > p.steps.length) return `step is 1 to ${p.steps.length}`;
@@ -357,11 +500,17 @@ export class Room {
   }
   plan(id: string): Plan | undefined { return this.#s.plans.find(x => x.id === id); }
   /** `viewer`: the AI asking; a message the person sent to another AI alone is left out. */
-  messages(since = 0, limit = 200, viewer?: string): Message[] { return this.#s.messages.filter(m => m.id > since && (viewer === undefined || visibleTo(m, viewer))).slice(-limit); }
+  messages(since = 0, limit = 200, viewer?: string): Message[] { return this.#s.messages.filter(m => m.id > since && (viewer === undefined || this.sees(m, viewer))).slice(-limit); }
   message(id: number): Message | undefined { return this.#s.messages.find(m => m.id === id); }
   plans(): Plan[] { return this.#s.plans.slice(-50); }
   /** Plans, newest first: all of one AI's (`by`) or in one state, 50 at most. */
-  plansOf(by?: string, state?: string): Plan[] { return this.#s.plans.filter(p => (!by || p.by === by) && (!state || p.state === state)).slice(-50).reverse(); }
+  plansOf(by?: string, state?: string): Plan[] { return this.#s.plans.filter(p => (!by || this.planOf(p, by)) && (!state || p.state === state)).slice(-50).reverse(); }
+  /** Plans that are not plans yet: drafted from talk and still on a draft card, waiting for the person's tap (a
+   *  vault plan stays there at every level). Shown with haus_plans, so an AI finds what it put up. Newest first. */
+  draftedPlans(by?: string): { draft: string; by: string; at: number; title: string; steps: string[]; vault?: VaultCat[]; held?: Held[] }[] {
+    return this.#s.drafts.filter(d => d.state === 'waiting' && d.plan?.state === 'draft' && (!by || this.#owns(d.by, d.key, d.at, by)))
+      .map(d => ({ draft: d.id, by: d.by, at: d.at, title: d.plan!.title, steps: d.plan!.steps, ...(d.plan!.vault?.length ? { vault: d.plan!.vault } : {}), ...(d.plan!.held?.length ? { held: d.plan!.held } : {}) })).slice(-20).reverse();
+  }
 
   // ---- questions for the person (v0.2.10) ----
   /** An AI asks; the question shows in the room as a card with its answers to tap. */
@@ -375,7 +524,7 @@ export class Room {
     let rec: number | undefined;
     if (recommended !== undefined && recommended !== null) { rec = Number(recommended); if (!Number.isInteger(rec) || rec < 1 || rec > opts.length) return `recommended is the number of an option, 1 to ${opts.length}`; }
     if (this.#s.asks.filter(a => a.by === who && a.state === 'waiting').length >= STORE.maxAsksWaiting) return `you have ${STORE.maxAsksWaiting} questions waiting for the person already: wait for an answer, or withdraw one`;
-    const a: Ask = { id: randomBytes(6).toString('hex'), by: who, question: q, options: opts, ...(rec ? { recommended: rec } : {}), at: Date.now(), state: 'waiting' };
+    const a: Ask = { id: randomBytes(6).toString('hex'), by: who, question: q, options: opts, ...(rec ? { recommended: rec } : {}), at: Date.now(), state: 'waiting', ...(this.#kid(who) ? { key: this.#kid(who) } : {}) };
     this.#s.asks.push(a);
     if (this.#s.asks.length > STORE.maxAsks) { const old = this.#s.asks.findIndex(x => x.state !== 'waiting'); this.#s.asks.splice(old < 0 ? 0 : old, 1); }
     this.post(who, true, `Question for you: ${q}`, { ask: a.id });
@@ -400,7 +549,7 @@ export class Room {
   withdrawAsk(id: unknown, by: string): Ask | string {
     const a = this.#s.asks.find(x => x.id === id), who = name(by);
     if (!a) return 'no such question';
-    if (a.by !== who) return `question ${a.id} is ${a.by}'s`;
+    if (!this.#owns(a.by, a.key, a.at, who)) return `question ${a.id} is ${a.by === who ? 'another connection\'s' : `${a.by}'s`}`;
     if (a.state !== 'waiting') return `already ${a.state}`;
     a.state = 'withdrawn'; a.decidedAt = Date.now();
     this.#change(who, 'ask', a.id, 'withdrawn');
@@ -416,7 +565,7 @@ export class Room {
   proposeSetup(by: string, look: Record<string, unknown>, control: unknown, why: unknown): SetupProposal | string {
     const c = Number(control);
     if (!Number.isInteger(c) || c < 0 || c > CONTROL.max) return 'control is 0 (ask first), 1 (suggest), 2 (act and tell), 3 (free in my space) or 4 (full freedom, except the vault)';
-    this.#s.setup = { id: randomBytes(6).toString('hex'), by: name(by), look, control: c, why: plain(why, 400), at: Date.now(), state: 'waiting' };
+    this.#s.setup = { id: randomBytes(6).toString('hex'), by: name(by), look, control: c, why: plain(why, 400), at: Date.now(), state: 'waiting', ...(this.#kid(name(by)) ? { key: this.#kid(name(by)) } : {}) };
     this.#change(this.#s.setup.by, 'setup', this.#s.setup.id, 'suggested a setup');
     this.#save(); return this.#s.setup;
   }
@@ -441,7 +590,11 @@ export class Room {
     if (was === now) return now;
     this.#s.control = now;
     this.#emit({ kind: 'control', data: { control: now } });
-    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Plans that touch nothing of the vault are signed for them at once; the vault (security, permissions and keys, money, deleting data, anything outside Haus\'s own data) still needs their tap.' : was >= CONTROL.fullFreedom ? ' Haus signs nothing for them any more: every plan waits for their own signature.' : ''}`);
+    // Coming down from full freedom changes what happens next, not what was done: plans Haus already signed stay
+    // signed. The line says so and names them, so the person can take back the ones they do not want (round 11, Low a).
+    const kept = this.autoSigned(), stay = !kept.length ? ' Haus signed no plan that still stands.'
+      : ` Plans Haus already signed stay signed (${kept.length}: ${kept.slice(-8).map(p => `plan ${p.id}`).join(', ')}${kept.length > 8 ? ', and earlier ones' : ''}); the person can take each back on its card or under Help and data.`;
+    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Haus signs a plan for them at once only when it touches nothing of the vault and every step reads as work inside Haus (the room, the board, notes, drafts); everything else waits for their tap, and the vault (security, permissions and keys, money, deleting data, anything outside Haus\'s own data) always does.' : was >= CONTROL.fullFreedom ? ` Haus signs nothing for them any more: every plan waits for their own signature.${stay}` : ''}`);
     return now;
   }
   /** May a connected AI choose its own name (once)? The person's switch. */
@@ -479,12 +632,28 @@ export class Room {
     }
     const who = ai ? name(by) : 'you', now = Date.now();
     const owner = more.owner !== undefined ? taskOwner(more.owner) : status === 'doing' ? who : '';
+    if (ai && owner === 'you' && status !== 'done') { const full = this.#personTasksFull(who); if (full) return full; }
     const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who, titleBy: who, notesBy: [who] };
+    this.#setOwner(task, owner);
     this.#s.tasks.push(task);
     this.#emit({ kind: 'task', data: task });
-    if (ai) { this.#change(who, 'task', task.id, `added (${task.status}${task.owner ? `, owner ${task.owner === 'you' ? PERSON : task.owner}` : ''})`); this.#save(); }
+    if (ai) { this.#change(who, 'task', task.id, `added (${task.status}${task.owner ? `, owner ${task.owner === 'you' ? PERSON : task.owner}` : ''})`); this.#save(); this.#handed(task, who); }
     else this.#sys('task', `The person added task ${task.id}${task.owner && task.owner !== 'you' ? ` for ${task.owner}` : ''}: ${t}`, { for: task.owner });
     return task;
+  }
+  // Who holds a task, by name and by the key behind the name (round 11, H1).
+  #setOwner(task: Task, owner: string) { task.owner = owner; const k = this.#kid(owner); if (k) task.ownerKey = k; else delete task.ownerKey; }
+  // An AI may leave only so many open tasks with the person (round 11, Low b): the board is theirs to read, not a queue to fill.
+  #personTasksFull(who: string): string {
+    return this.#s.tasks.filter(x => x.by === who && x.owner === 'you' && x.status !== 'done').length >= STORE.maxPersonTasks
+      ? `${STORE.maxPersonTasks} open tasks you filed for the person are waiting on them already. Haus takes no more from you until they close some; say what is urgent in the room` : '';
+  }
+  // An AI gave a task to another AI: one line in the room, for that AI, so a call of its that waits is woken
+  // (v0.2.10, found by an AI using Haus: a handed task reached nobody until the other AI happened to look).
+  #handed(task: Task, by: string) {
+    if (!task.owner || task.owner === 'you' || task.owner === by) return;
+    const own = task.titleBy === 'you' || task.titleBy === undefined && task.by === 'you';
+    this.#sys('task', `${by} handed task ${task.id} to ${task.owner}${own ? `: ${task.title}` : '.'}`, { for: task.owner, actor: by, ...(own ? {} : { about: { by: task.titleBy ?? task.by, text: task.title } }) });
   }
   // The person changed a task: one line in the room says what, so the AIs working the board hear it.
   #toldTask(task: Task, did: string[], also?: string) {
@@ -503,7 +672,7 @@ export class Room {
     // Text from before these fields existed is counted for whoever made the task and whoever last changed it.
     if (task.titleBy === undefined) { task.titleBy = task.by; task.notesBy = [...new Set([task.by, task.updatedBy])]; }
     // A task the person handed to this AI (they made it, it is the owner): the AI may move its status, nothing else.
-    const handed = ai && task.by === 'you' && task.owner !== 'you' && task.owner === who;
+    const handed = ai && task.by === 'you' && task.owner !== 'you' && this.holds(task, who);
     if (handed && patch.status !== undefined && patch.title === undefined && patch.owner === undefined && patch.takeover !== true) {
       const st = String(patch.status);
       if (!['open', 'doing', 'blocked', 'done'].includes(st)) return 'status is open, doing, blocked or done';
@@ -530,9 +699,11 @@ export class Room {
       this.#save(); this.#emit({ kind: 'task', data: task });
       return task;
     }
-    if (ai && task.status === 'doing' && task.owner && task.owner !== who && patch.takeover !== true)
+    if (ai && task.status === 'doing' && task.owner && !this.holds(task, who) && patch.takeover !== true)
       return `${task.owner === 'you' ? 'The person' : task.owner} is doing task ${task.id}. Ask in the room first; if it was left behind, send takeover: true.`;
     const did: string[] = [], was = { status: task.status, owner: task.owner, suggest: task.suggest };
+    // Handing its own task to the person is filing one more for them: the same cap as adding one.
+    if (ai && patch.owner !== undefined && taskOwner(patch.owner) === 'you' && task.owner !== 'you' && (patch.status ?? task.status) !== 'done') { const full = this.#personTasksFull(who); if (full) return full; }
     // An AI's notes are added to the end (v0.2.10: a second note used to wipe the first); replaceNotes: true rewrites
     // them. Checked before anything is changed, so a refused note changes nothing.
     let notes: string | undefined, notesBy: string[] | undefined;
@@ -551,14 +722,15 @@ export class Room {
     if (patch.status !== undefined) task.status = patch.status as TaskStatus;
     // The person answered an AI's "this looks done" (by closing it, or by saying not yet); any status change settles it.
     if (patch.status !== undefined || patch.suggestDone === false) delete task.suggest;
-    if (patch.owner !== undefined) task.owner = taskOwner(patch.owner);
-    else if (patch.takeover === true || (patch.status === 'doing' && !task.owner)) task.owner = who;
+    if (patch.owner !== undefined) this.#setOwner(task, taskOwner(patch.owner));
+    else if (patch.takeover === true || (patch.status === 'doing' && !task.owner)) this.#setOwner(task, who);
     task.updatedAt = Date.now(); task.updatedBy = who;
     this.#emit({ kind: 'task', data: task });
     if (ai) {
       this.#change(who, 'task', task.id, [task.status !== was.status ? `status ${task.status}` : '', task.owner !== was.owner ? `owner ${!task.owner ? 'nobody' : task.owner === 'you' ? PERSON : task.owner}` : '',
         patch.title !== undefined ? 'title' : '', notes !== undefined ? (patch.replaceNotes === true ? 'notes rewritten' : 'note added') : ''].filter(Boolean).join(', ') || 'touched');
       this.#save();
+      if (task.owner !== was.owner) this.#handed(task, who);
     } else {
       if (task.status !== was.status) did.push(was.suggest && task.status === 'done' ? `confirmed task ${task.id} is done` : `set task ${task.id} to ${task.status}`);
       else if (was.suggest && !task.suggest) did.push(`says task ${task.id} is not done yet`);
@@ -575,7 +747,7 @@ export class Room {
   }
   board(ai?: string) {
     const n = (s: TaskStatus) => this.#s.tasks.filter(t => t.status === s).length;
-    return { open: n('open'), doing: n('doing'), blocked: n('blocked'), done: n('done'), yours: ai ? this.#s.tasks.filter(t => t.status !== 'done' && t.owner === ai).map(t => t.id) : [] };
+    return { open: n('open'), doing: n('doing'), blocked: n('blocked'), done: n('done'), yours: ai ? this.#s.tasks.filter(t => t.status !== 'done' && this.holds(t, ai)).map(t => t.id) : [] };
   }
 
   // ---- each AI's handoff notes ----
@@ -584,7 +756,8 @@ export class Room {
   /** Replaces the AI's own notes, or adds to their end. Too long is refused whole, never cut: a handoff that lost
    *  its tail without saying so would mislead the next session. Empty text (not appending) clears them. */
   writeNotes(ai: string, text: unknown, append = false, live?: readonly string[]): Notes | string {
-    const n = name(ai), had = this.#s.notes.find(x => x.ai === n);
+    // Notes left under this name by a connection that is gone are not this AI's to add to: its own start empty.
+    const n = name(ai), had = this.notesMine(n) ? this.#s.notes.find(x => x.ai === n) : undefined;
     if (typeof text !== 'string') return 'send text';
     const clean = plain(text, STORE.maxNotes * 2);
     if (append && !clean) return 'nothing to add';
@@ -598,7 +771,7 @@ export class Room {
       if (!gone) return `Haus keeps notes for ${STORE.maxNotebooks} AI names at most`;
       this.#s.notes = this.#s.notes.filter(x => x !== gone);
     }
-    const note: Notes = { ai: n, text: next, at: Date.now() };
+    const note: Notes = { ai: n, text: next, at: Date.now(), ...(this.#kid(n) ? { key: this.#kid(n) } : {}) };
     this.#s.notes = this.#s.notes.filter(x => x.ai !== n);
     if (next) this.#s.notes.push(note);
     this.#change(n, 'notes', n, next ? 'saved its handoff notes' : 'cleared its handoff notes');
@@ -607,15 +780,17 @@ export class Room {
   }
 
   // ---- what each AI has read ----
+  // This AI's own read mark: one left under its name by another connection is not its own.
+  #seenOf(n: string): Seen | undefined { const x = this.#s.seen.find(y => y.ai === n); return x && this.#owns(x.ai, x.key, x.at ?? 0, n) ? x : undefined; }
   /** The id of the last message this AI has read (0: it never read the room). */
-  seen(ai: string): number { const n = name(ai); return this.#s.seen.find(x => x.ai === n)?.id ?? 0; }
+  seen(ai: string): number { return this.#seenOf(name(ai))?.id ?? 0; }
   /** When this AI last read the room or the feed (0: never). Kept across restarts. */
-  seenAt(ai: string): number { const n = name(ai); return this.#s.seen.find(x => x.ai === n)?.at ?? 0; }
+  seenAt(ai: string): number { return this.#seenOf(name(ai))?.at ?? 0; }
   /** Messages past the read mark that a wait or the changes feed already handed this AI: not new to it any more. */
-  got(ai: string): readonly number[] { const n = name(ai); return this.#s.seen.find(x => x.ai === n)?.got ?? []; }
+  got(ai: string): readonly number[] { return this.#seenOf(name(ai))?.got ?? []; }
   #mark(ai: string): Seen {
-    const n = name(ai); let had = this.#s.seen.find(x => x.ai === n);
-    if (!had) { had = { ai: n, id: 0 }; this.#s.seen.push(had); if (this.#s.seen.length > STORE.maxSeen) this.#s.seen.shift(); }
+    const n = name(ai); let had = this.#seenOf(n);
+    if (!had) { this.#s.seen = this.#s.seen.filter(x => x.ai !== n); had = { ai: n, id: 0, ...(this.#kid(n) ? { key: this.#kid(n) } : {}) }; this.#s.seen.push(had); if (this.#s.seen.length > STORE.maxSeen) this.#s.seen.shift(); }
     return had;
   }
   // "Last here" is kept in memory on every read, and written with the next save: a read that moves no mark makes
@@ -635,7 +810,7 @@ export class Room {
   sawThrough(ai: string, ids: number[]) {
     const n = name(ai), had = this.#mark(n), given = new Set([...(had.got ?? []), ...ids]);
     let at = had.id;
-    for (const m of this.#s.messages) { if (m.id <= at) continue; if ((m.ai && m.who === n) || given.has(m.id) || !visibleTo(m, n)) at = m.id; else break; }
+    for (const m of this.#s.messages) { if (m.id <= at) continue; if (this.wrote(m, n) || given.has(m.id) || !this.sees(m, n)) at = m.id; else break; }
     const rest = [...given].filter(g => g > at).sort((a, b) => a - b).slice(-STORE.maxGot);
     const moved = at !== had.id || rest.length !== (had.got?.length ?? 0);
     had.id = at;
@@ -644,20 +819,30 @@ export class Room {
   }
   /** Does this message speak to this AI: by name, as the one it was sent to, or as a decision on its own plan,
    *  question, setup or task? */
-  addresses(ai: string, m: Message): boolean { return !(m.ai && m.who === ai) && visibleTo(m, ai) && (m.to === ai || m.for === ai || (!m.sys && mentions(ai, m.text, this.#names()))); }
+  addresses(ai: string, m: Message): boolean { return this.speaksTo(ai, m) !== ''; }
+  /** How this message speaks to this AI, if it does: 'direct' the person sent it to this AI alone; 'yours' Haus
+   *  wrote it about this AI's own plan, question, draft, setup or task; 'call' it says the AI's name. */
+  speaksTo(ai: string, m: Message): '' | 'direct' | 'yours' | 'call' {
+    if (this.wrote(m, ai) || !this.sees(m, ai)) return '';
+    return m.to ? 'direct' : this.#owns(m.for, m.forKey, m.at, ai) ? 'yours' : !m.sys && mentions(ai, m.text, this.#names()) ? 'call' : '';
+  }
   /** Messages newer than the AI's mark that it did not write itself and was not handed yet, and how many of those
    *  speak to it. A message the person sent to another AI alone is not counted. */
-  unread(ai: string): { count: number; mentions: number } {
-    const n = name(ai), mark = this.#s.seen.find(x => x.ai === n), at = mark?.id ?? 0, got = mark?.got ?? [];
-    let count = 0, hits = 0;
-    for (const m of this.#s.messages) if (m.id > at && !(m.ai && m.who === n) && visibleTo(m, n) && !got.includes(m.id)) { count++; if (this.addresses(n, m)) hits++; }
-    return { count, mentions: hits };
+  unread(ai: string): { count: number; mentions: number; calls: number; direct: number; yours: number } {
+    const n = name(ai), mark = this.#seenOf(n), at = mark?.id ?? 0, got = mark?.got ?? [];
+    const c = { count: 0, mentions: 0, calls: 0, direct: 0, yours: 0 };
+    for (const m of this.#s.messages) if (m.id > at && !this.wrote(m, n) && this.sees(m, n) && !got.includes(m.id)) {
+      c.count++;
+      const how = this.speaksTo(n, m);
+      if (how) { c.mentions++; if (how === 'call') c.calls++; else if (how === 'direct') c.direct++; else c.yours++; }
+    }
+    return c;
   }
   // ---- the feed of changes (v0.2.10) ----
   /** What others changed after `since` (a feed number; left out: after what this AI last read of the feed), oldest
    *  first, 100 at most. Its own changes and messages meant for another AI alone are left out. */
   changes(ai: string, since?: number, limit = 100): { list: (Change & { message?: Message; title?: string })[]; last: number; more: boolean; from: number } {
-    const n = name(ai), mark = this.#s.seen.find(x => x.ai === n), from = since ?? mark?.seq ?? Math.max(0, this.#s.nextChange - 1 - 30);
+    const n = name(ai), mark = this.#seenOf(n), from = since ?? mark?.seq ?? Math.max(0, this.#s.nextChange - 1 - 30);
     // Asked without `since`, messages this AI already read (in the room, or handed to it by a wait) are not repeated.
     const read = (id: number) => since === undefined && !!mark && (id <= mark.id || !!mark.got?.includes(id));
     const all = this.#s.changes.filter(c => c.seq > from && c.by !== n && !(c.kind === 'message' && read(c.ref as number)));
@@ -666,7 +851,7 @@ export class Room {
     for (const c of all) {
       if (out.length >= limit) { more = true; break; }
       last = c.seq;
-      if (c.kind === 'message') { const m = this.#s.messages.find(x => x.id === c.ref); if (m && visibleTo(m, n)) out.push({ ...c, message: m }); continue; }
+      if (c.kind === 'message') { const m = this.#s.messages.find(x => x.id === c.ref); if (m && this.sees(m, n)) out.push({ ...c, message: m }); continue; }
       // A task's title goes along only when the person or this AI wrote it; another AI's words are read with haus_tasks.
       const t = c.kind === 'task' ? this.#s.tasks.find(x => x.id === c.ref) : undefined;
       out.push({ ...c, ...(t && (t.titleBy === 'you' || t.titleBy === n) ? { title: t.title } : {}) });
@@ -688,7 +873,7 @@ export class Room {
   draftFromTalk(by: string, j: { from?: unknown; to?: unknown; summary?: unknown; tasks?: unknown; plan?: unknown }, ownerOf: (o: unknown) => { owner?: string } | string): DraftSet | string {
     const who = name(by), from = Number(j.from), to = Number(j.to);
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) return 'from and to are the ids of the first and last message of the talk you drew this from';
-    const talk = new Set(this.#s.messages.filter(m => m.id >= from && m.id <= to && visibleTo(m, who) && !m.sys).map(m => m.id));
+    const talk = new Set(this.#s.messages.filter(m => m.id >= from && m.id <= to && this.sees(m, who) && !m.sys).map(m => m.id));
     if (!talk.size) return `no message you can see lies between #${from} and #${to}`;
     const sources = (s: unknown, what: string): number[] | string => {
       if (!Array.isArray(s) || !s.length || s.length > STORE.maxSources) return `${what} needs source: 1 to ${STORE.maxSources} ids of the messages it comes from`;
@@ -709,36 +894,43 @@ export class Room {
       const notes = plain(raw.notes, STORE.maxDraftNotes);
       const v = vaultCheck([title, notes], raw.vault);
       if (typeof v === 'string') return `task ${i + 1}: ${v}`;
-      items.push({ title, notes, owner: o.owner ?? '', source: src, state: 'draft', ...(v.cats.length ? { vault: v.cats } : {}) });
+      // A drafted task is a label: what its words name that Haus can't read holds it back like a vault mark does.
+      const held = labelHeld([title, notes]);
+      items.push({ title, notes, owner: o.owner ?? '', source: src, state: 'draft', ...(v.cats.length ? { vault: v.cats } : {}), ...(held.length ? { held } : {}) });
     }
     let plan: DraftPlan | undefined;
     if (j.plan !== undefined && j.plan !== null) {
       const p = j.plan as { title?: unknown; steps?: unknown; source?: unknown; vault?: unknown };
-      const title = plain(p?.title, 200), steps = Array.isArray(p?.steps) ? p.steps.map(s => plain(s, STORE.maxStep)).filter(Boolean) : [];
+      const title = plain(p?.title, 200), steps = Array.isArray(p?.steps) ? p.steps.map(x => plain(x, STORE.maxStep)).filter(Boolean) : [];
       if (!title || !steps.length || steps.length > STORE.maxSteps) return `plan is { title, steps (1 to ${STORE.maxSteps}), source }`;
       const src = sources(p.source, 'the plan');
       if (typeof src === 'string') return src;
-      const v = vaultCheck([title, ...steps], p.vault);
+      const v = readPlan(title, steps, p.vault);                // the same reading as any plan (round 11, M1)
       if (typeof v === 'string') return `the plan: ${v}`;
-      plan = { title, steps, source: src, state: 'draft', ...(v.cats.length ? { vault: v.cats } : {}) };
+      plan = { title, steps, source: src, state: 'draft', ...(v.cats.length ? { vault: v.cats } : {}), ...(v.held.length ? { held: v.held } : {}), ...(v.flagged.length ? { flagged: v.flagged } : {}), ...(v.none ? { none: true } : {}) };
     }
     if (!items.length && !plan) return 'draft one task or more, or a plan';
     if (this.#s.drafts.filter(d => d.by === who && d.state === 'waiting').length >= STORE.maxDraftsWaiting) return `${STORE.maxDraftsWaiting} of your drafts are waiting for the person already: wait for them to decide`;
-    const set: DraftSet = { id: randomBytes(6).toString('hex'), by: who, from, to, summary: plain(j.summary, STORE.maxSummary).replace(/\s+/g, ' '), items, ...(plan ? { plan } : {}), at: Date.now(), state: 'waiting' };
+    const key = this.#kid(who);
+    const set: DraftSet = { id: randomBytes(6).toString('hex'), by: who, from, to, summary: plain(j.summary, STORE.maxSummary).replace(/\s+/g, ' '), items, ...(plan ? { plan } : {}), at: Date.now(), state: 'waiting', ...(key ? { key } : {}) };
     this.#s.drafts.push(set);
     if (this.#s.drafts.length > STORE.maxDrafts) { const old = this.#s.drafts.findIndex(x => x.state !== 'waiting'); this.#s.drafts.splice(old < 0 ? 0 : old, 1); }
     const n = items.length;
     this.post(who, true, `Drafted from the talk (#${from} to #${to}): ${n ? `${n} task${n === 1 ? '' : 's'}` : ''}${n && plan ? ' and ' : ''}${plan ? 'a plan' : ''}.`, { drafts: set.id });
     const level = this.levelFor(who);
-    if (level >= CONTROL.actAndTell) {
-      // Act and tell: what does not touch the vault is accepted by default, now. The rest stays on the card.
-      const made = this.#acceptDrafts(set, i => !i.vault?.length, !plan?.vault?.length);
+    // Nothing more is added by default for a connection while the person has not looked at what Haus already did for it (M3).
+    if (level >= CONTROL.actAndTell && this.#autoRoom(who, key)) {
+      // Act and tell: what does not touch the vault, and names nothing Haus can't read, is accepted by default, now.
+      // The rest stays on the card. A drafted plan is put up as any plan: Haus signs it only under full freedom,
+      // and only when every line reads as work inside Haus; otherwise it waits for the person's signature.
+      const made = this.#acceptDrafts(set, i => !i.vault?.length && !i.held?.length, !plan?.vault?.length);
       if (made.tasks.length || made.plan) {
         set.auto = { level, at: Date.now() };
         const what = [made.tasks.length ? `${made.tasks.length} drafted task${made.tasks.length === 1 ? '' : 's'} on the board (${made.tasks.map(t => `task ${t}`).join(', ')})` : '', made.plan ? `the drafted plan up as plan ${made.plan}` : ''].filter(Boolean).join(' and ');
-        this.#record({ at: set.auto.at, level, kind: 'drafts', ref: set.id, by: who, what: `put ${what}` });
-        const left = set.items.filter(i => i.state === 'draft').length + (set.plan?.state === 'draft' ? 1 : 0);
-        this.#sys('drafts', `Haus put ${what} for the person, from ${who}'s draft ${set.id} of the talk #${from} to #${to}: accepted by default under "${CONTROL_WORDS[level]}" (level ${level}).${left ? ` ${left} more touch${left === 1 ? 'es' : ''} the vault and wait${left === 1 ? 's' : ''} for the person's tap.` : ''} The person can take them off again.`, { for: who });
+        this.#record({ at: set.auto.at, level, kind: 'drafts', ref: set.id, by: who, ...(key ? { key } : {}), what: `put ${what}` });
+        const open = [...set.items.filter(i => i.state === 'draft'), ...(set.plan?.state === 'draft' ? [set.plan] : [])], left = open.length;
+        const vaulted = open.every(i => i.vault?.length);
+        this.#sys('drafts', `Haus put ${what} for the person, from ${who}'s draft ${set.id} of the talk #${from} to #${to}: accepted by default under "${CONTROL_WORDS[level]}" (level ${level}).${left ? ` ${left} more ${vaulted ? `touch${left === 1 ? 'es' : ''} the vault` : `name${left === 1 ? 's' : ''} something Haus does not add by itself (the vault, a file, a command, a message id)`} and wait${left === 1 ? 's' : ''} for the person's tap.` : ''} The person can take them off again.`, { for: who });
       }
       this.#settleDrafts(set);
     }
@@ -758,7 +950,7 @@ export class Room {
     });
     let plan: string | undefined;
     if (withPlan && set.plan && set.plan.state === 'draft') {
-      const p = this.propose(set.by, set.plan.title, set.plan.steps, { vault: set.plan.vault });
+      const p = this.propose(set.by, set.plan.title, set.plan.steps, { vault: set.plan.flagged?.length ? set.plan.flagged : set.plan.none ? [] : undefined });
       if (typeof p !== 'string') { set.plan.state = 'accepted'; set.plan.plan = p.id; plan = p.id; }
     }
     return { tasks, ...(plan ? { plan } : {}) };
@@ -801,6 +993,8 @@ export class Room {
     for (const i of set.items) if (i.state !== 'dismissed') { i.state = 'dismissed'; delete i.task; }
     if (set.plan?.state === 'draft') set.plan.state = 'dismissed';
     set.state = 'undone'; set.decidedAt = Date.now();
+    if (!set.auto.seen) set.auto.seen = set.decidedAt;
+    for (const a of this.#s.auto) if (a.kind === 'drafts' && a.ref === set.id && !a.seen) a.seen = set.decidedAt;
     this.#emit({ kind: 'gone', data: { tasks: ids } }); this.#emit({ kind: 'drafts', data: set });
     this.#sys('drafts', `The person took the drafted tasks from ${set.by} off the board again (draft ${set.id}${ids.length ? `: ${ids.map(t => `task ${t}`).join(', ')}` : ''}): do not work on them.`, { for: set.by });
     return set;
@@ -816,7 +1010,7 @@ export class Room {
     const o = name(old), n = name(neu), s = this.#s;
     if (o === n) return;
     const sw = (x: string) => x === o ? n : x;
-    for (const m of s.messages) { if (m.ai && m.who === o) m.who = n; if (m.to === o) m.to = n; if (m.for === o) m.for = n; if (m.about?.by === o) m.about.by = n; }
+    for (const m of s.messages) { if (m.ai && m.who === o) m.who = n; if (m.actor === o) m.actor = n; if (m.to === o) m.to = n; if (m.for === o) m.for = n; if (m.about?.by === o) m.about.by = n; }
     for (const p of s.plans) p.by = sw(p.by);
     for (const a of s.asks) a.by = sw(a.by);
     for (const d of s.drafts) { d.by = sw(d.by); for (const i of d.items) i.owner = sw(i.owner); }
@@ -840,30 +1034,30 @@ export class Room {
    *  changed, what waits on it, what waits on the person for it, the head of its own notes, and the last few lines.
    *  It reads only: the read mark stays where it is, so the next read still hands over what is new, in full. */
   catchUp(ai: string) {
-    const n = name(ai), mark = this.#s.seen.find(x => x.ai === n), since = mark?.at ?? 0, at = mark?.id ?? 0, got = mark?.got ?? [];
-    const fresh = this.#s.messages.filter(m => m.id > at && !(m.ai && m.who === n) && visibleTo(m, n) && !got.includes(m.id));
+    const n = name(ai), mark = this.#seenOf(n), since = mark?.at ?? 0, at = mark?.id ?? 0, got = mark?.got ?? [];
+    const fresh = this.#s.messages.filter(m => m.id > at && !this.wrote(m, n) && this.sees(m, n) && !got.includes(m.id));
     const from: Record<string, number> = {};
     for (const m of fresh) { const k = m.sys ? 'haus' : m.ai ? m.who : 'you'; from[k] = (from[k] ?? 0) + 1; }
     const calls = fresh.filter(m => !m.sys && this.addresses(n, m));
-    const mine = this.#s.plans.filter(p => p.by === n);
+    const mine = this.#s.plans.filter(p => this.planOf(p, n));
     const decided = [
       ...mine.filter(p => p.state !== 'waiting' && (p.decidedAt ?? 0) > since).map(p => ({ kind: 'plan', id: p.id, state: p.state, at: p.decidedAt ?? 0, title: p.title, ...(p.reason ? { reason: p.reason } : {}), ...(p.auto ? { auto: true } : {}) })),
-      ...this.#s.asks.filter(a => a.by === n && (a.state === 'answered' || a.state === 'skipped') && (a.decidedAt ?? 0) > since).map(a => ({ kind: 'ask', id: a.id, state: a.state as string, at: a.decidedAt ?? 0, title: a.question, ...(a.answer ? { answer: a.options[a.answer - 1] } : {}) })),
-      ...this.#s.drafts.filter(d => d.by === n && d.state !== 'waiting' && (d.decidedAt ?? 0) > since).map(d => ({ kind: 'drafts', id: d.id, state: d.state as string, at: d.decidedAt ?? 0, title: d.summary, tasks: d.items.filter(i => i.task !== undefined).map(i => i.task!) })),
+      ...this.#s.asks.filter(a => this.#owns(a.by, a.key, a.at, n) && (a.state === 'answered' || a.state === 'skipped') && (a.decidedAt ?? 0) > since).map(a => ({ kind: 'ask', id: a.id, state: a.state as string, at: a.decidedAt ?? 0, title: a.question, ...(a.answer ? { answer: a.options[a.answer - 1] } : {}) })),
+      ...this.#s.drafts.filter(d => this.#owns(d.by, d.key, d.at, n) && d.state !== 'waiting' && (d.decidedAt ?? 0) > since).map(d => ({ kind: 'drafts', id: d.id, state: d.state as string, at: d.decidedAt ?? 0, title: d.summary, tasks: d.items.filter(i => i.task !== undefined).map(i => i.task!) })),
     ].sort((a, b) => b.at - a.at);
-    const yours = this.#s.tasks.filter(t => t.owner === n && t.status !== 'done').sort((a, b) => b.updatedAt - a.updatedAt)
+    const yours = this.#s.tasks.filter(t => this.holds(t, n) && t.status !== 'done').sort((a, b) => b.updatedAt - a.updatedAt)
       .map(t => ({ id: t.id, status: t.status, changed: t.updatedAt > since && t.updatedBy !== n, by: t.updatedBy, ...(t.titleBy === 'you' || t.titleBy === n ? { title: t.title } : {}) }));
     const steps = mine.filter(p => p.state === 'signed').map(p => ({ id: p.id, title: p.title, left: p.steps.filter((_, i) => (p.progress?.[i] ?? 'todo') !== 'done').length, of: p.steps.length })).filter(p => p.left > 0).reverse();
-    const notes = this.#s.notes.find(x => x.ai === n);
+    const notes = this.notesMine(n) ? this.#s.notes.find(x => x.ai === n) : undefined;
     return { first: !mark, since, last: this.lastId(), control: this.levelFor(n),
       fresh: { count: fresh.length, calls: calls.length, direct: fresh.filter(m => m.to === n).length, from, firstId: fresh[0]?.id ?? 0 },
       calls: calls.slice(-3), decided: decided.slice(0, 5), decidedMore: Math.max(0, decided.length - 5),
       yours: yours.slice(0, 6), yoursMore: Math.max(0, yours.length - 6), boardChanged: this.#s.tasks.filter(t => t.updatedAt > since && t.updatedBy !== n).length,
       steps: steps.slice(0, 3), stepsMore: Math.max(0, steps.length - 3),
-      waiting: { plans: mine.filter(p => p.state === 'waiting').map(p => ({ id: p.id, ...(p.vault?.length ? { vault: p.vault } : {}) })).slice(-5),
-        asks: this.#s.asks.filter(a => a.by === n && a.state === 'waiting').map(a => a.id), drafts: this.#s.drafts.filter(d => d.by === n && d.state === 'waiting').map(d => d.id) },
+      waiting: { plans: mine.filter(p => p.state === 'waiting').map(p => ({ id: p.id, ...(p.vault?.length ? { vault: p.vault } : {}), ...(p.held?.length ? { held: p.held.length } : {}) })).slice(-5),
+        asks: this.#s.asks.filter(a => this.#owns(a.by, a.key, a.at, n) && a.state === 'waiting').map(a => a.id), drafts: this.#s.drafts.filter(d => this.#owns(d.by, d.key, d.at, n) && d.state === 'waiting').map(d => d.id) },
       notes: notes ? { at: notes.at, size: notes.text.length, head: notes.text.replace(/\s+/g, ' ').slice(0, 200) } : null,
-      tail: this.#s.messages.filter(m => visibleTo(m, n)).slice(-3) };
+      tail: this.#s.messages.filter(m => this.sees(m, n)).slice(-3) };
   }
   /** The AI looked (a catch-up): "last here" moves, the read mark does not. */
   looked(ai: string) { this.#here(this.#mark(ai), false); }
@@ -920,15 +1114,26 @@ export class Room {
 
   // ---- search (v0.2.10) ----
   /** Plain search: every word of `q` must be in the text (letter case ignored). Newest first, 20 of each at most.
-   *  A message the person sent to another AI alone is never found by this one. */
-  search(ai: string, q: unknown): { messages: Message[]; tasks: Task[]; plans: Plan[]; words: string[] } | string {
+   *  A message the person sent to another AI alone is never found by this one. It reads each text's folded copy,
+   *  made when the text was written (or on the first search after a start), and stops after `searchChars`
+   *  characters of messages: `searched` says how many of the messages it read, so a cut-off is never silent. */
+  search(ai: string, q: unknown): { messages: Message[]; tasks: Task[]; plans: Plan[]; words: string[]; searched: { messages: number; of: number; all: boolean } } | string {
     const words = [...new Set(fold(plain(q, STORE.maxQuery)).split(' ').filter(Boolean))].slice(0, 8);
     if (!words.length) return `send q: the words to look for (${STORE.maxQuery} characters at most)`;
-    const n = name(ai), has = (...texts: string[]) => { const t = fold(texts.join('\n')); return words.every(w => t.includes(w)); };
-    return { words,
-      messages: this.#s.messages.filter(m => visibleTo(m, n) && has(m.text, m.about?.text ?? '', ...(m.refs ?? []).map(r => r.path))).slice(-STORE.maxFound).reverse(),
-      tasks: this.#s.tasks.filter(t => has(t.title, t.notes)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, STORE.maxFound),
-      plans: this.#s.plans.filter(p => has(p.title, ...p.steps)).slice(-STORE.maxFound).reverse() };
+    const n = name(ai), all = this.#s.messages, hit = (t: string) => words.every(w => t.includes(w));
+    const messages: Message[] = [];
+    let read = 0, chars = 0;
+    for (let i = all.length - 1; i >= 0 && messages.length < STORE.maxFound && chars < STORE.searchChars; i--, read++) {
+      const m = all[i];
+      let t = this.#folded.get(m.id);
+      if (t === undefined) { t = this.#foldOf(m); this.#folded.set(m.id, t); }
+      chars += t.length;
+      if (this.sees(m, n) && hit(t)) messages.push(m);
+    }
+    const planText = (p: Plan) => { let t = this.#foldedPlans.get(p); if (t === undefined) { t = foldFast([p.title, ...p.steps].join('\n')); this.#foldedPlans.set(p, t); } return t; };
+    return { words, messages, searched: { messages: read, of: all.length, all: read >= all.length || messages.length >= STORE.maxFound },
+      tasks: this.#s.tasks.filter(t => hit(foldFast(`${t.title}\n${t.notes}`))).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, STORE.maxFound),
+      plans: this.#s.plans.filter(p => hit(planText(p))).slice(-STORE.maxFound).reverse() };
   }
   /** Everything in the room, for the person's own copy. */
   export(): { person: string; control: number; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {

@@ -36,7 +36,7 @@ const me = (method, path, body, headers = {}) => call(method, path, { body, head
 const ai = (method, path, body, headers = {}) => call(method, path, { body, headers: { authorization: `Bearer ${key}`, ...headers } });
 
 before(async () => {
-  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile] });
+  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile] }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   key = home.keys.mint('claude-desktop').key.key;
   const page = await call('GET', '/');

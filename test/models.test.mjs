@@ -258,10 +258,10 @@ test('the limit on a model\'s freedom level: there for every model alike, set fo
   assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json.state, 'signed');
   await me('/api/models/claude', { read: true, limit: 0 });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, 0, 'a limit set on the card reaches the connection already made from it');
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the shelf', steps: ['group the books'] })).json.state, 'waiting');
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board', steps: ['group the open tasks'] })).json.state, 'waiting');
   // lifting it on the card lifts it on the connection
   await me('/api/models/claude', { read: true, limit: null });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, undefined);
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the desk', steps: ['group the pens'] })).json.state, 'signed');
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board again', steps: ['group the tasks again'] })).json.state, 'signed');
   await me('/api/control', { level: 0 });
 });

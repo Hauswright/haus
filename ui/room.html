@@ -23,7 +23,7 @@
   </header>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
   <p class="sr" id="appeared" role="status" aria-live="polite"></p>
-  <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Your AIs act without asking, and Haus signs their plans for you. Only the vault still waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.</span>
+  <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus; every other plan, and the vault always, still waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.</span>
     <button type="button" class="solid small" id="freedom-off">Back to ask me first</button> <button type="button" class="ghost small" id="freedom-log" hidden></button></p>
   <main id="room" class="pane">
     <div class="bar" id="bar" hidden>
@@ -182,9 +182,11 @@
     <section class="way">
       <h2>How freely your AIs act, and the vault</h2>
       <p>On the Connect tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q>. From <q>act and tell me</q> up, tasks an AI drafts from your talk go on the board at once and you are told; you can take them off again on their card.</p>
-      <p>Under full freedom Haus signs your AIs' plans for you, and writes down every one it signed. The vault is the exception at every level: a plan or draft that touches security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data waits for your own tap. Haus holds back what an AI flags as such and what its own reading of the words finds. That reading catches plain wording, not everything: a plan worded around it is held back only if the AI flags it honestly.</p>
+      <p>Under full freedom Haus signs a plan for you only when it can read every line of it as work inside Haus: posting in the room, the board and its tasks, notes, drafts, questions for you. It reads word by word against a short list of its own actions and things; a subject or a title stands in <q>double quotes</q>. A plan that names a file, a command, a web address, a message by its number, or holds a letter outside plain English, is never signed for you. Every plan Haus signed is written down, shown under <q>Signed or added for you</q> below, and can be taken back; Haus keeps each one until you say you have seen it.</p>
+      <p>The vault is the exception at every level: a plan or draft that touches security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data waits for your own tap. Haus holds back what an AI flags as such and what its own reading of the words finds. An AI's word can only hold a plan back: when it says <q>nothing of the vault</q> and Haus reads otherwise, the card says so. This reads words, not intent: it can't know what an AI means to do, only what the plan says.</p>
+      <p>Every card that asks for your yes is built the same way: who asks, one line on what your yes does, what is likely to follow, the exact text behind <q>Details</q>, and the AI's own words, marked as such. The first three are worked out by Haus and never written by an AI.</p>
       <p>You can also limit one AI to a lower level than the rest: on its model card, or on its line under Connected AIs. That is optional for every AI, whoever made it, and Haus never sets it for you.</p>
-      <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. A signature Haus gave for you can be taken back on the plan's card.</p>
+      <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. A signature Haus gave for you can be taken back on the plan's card. Coming down from full freedom changes what happens next: plans Haus already signed stay signed until you take them back, on their cards or in the list below.</p>
       <div id="auto-part" hidden><h3 class="sub">Signed or added for you</h3><div id="auto-log"></div></div>
     </section>
     <section class="way">
