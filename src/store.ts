@@ -31,7 +31,8 @@ export type SysKind = 'plan' | 'setup' | 'task' | 'ask' | 'drafts' | 'control' |
 export interface Message { id: number; who: Who; ai: boolean; text: string; at: number; plan?: string; ask?: string; drafts?: string;
   to?: string; re?: number; refs?: Ref[]; sys?: SysKind; for?: string; about?: { by: string; text: string };
   /** the key ids behind `to` and `for` (round 11, H1): a later connection under the same name is not that AI */ toKey?: string; forKey?: string;
-  /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string }
+  /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
+  /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string }
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
@@ -101,12 +102,19 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
   drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
-  friction: Friction[]; nextFriction: number; models: Record<string, ModelAck> }
+  friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[] }
+// Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
+// where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
+// a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
+// is handed a tainted post (read, wait, catch-up, changes, search) is tainted itself. A tainted AI gets nothing
+// signed or accepted by Haus at any level: its plans and drafts wait for the person's tap, and its cards say why.
+// It clears when the person signs one of its plans, or clears it in Home. Haus only sees what passes through it.
+export interface Taint { ai: string; key?: string; why: string; at: number }
 // What one AI has read: `id` the message it read up to; `got` messages past that which a wait or the changes feed
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown }
+export interface PostMore { plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -119,7 +127,7 @@ export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; dat
   | { kind: 'task'; data: Task } | { kind: 'notes'; data: Notes } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }
   | { kind: 'autoseen'; data: AutoRecord[] }
-  | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } }
+  | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } } | { kind: 'taint'; data: Taint[] }
   | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> };
 
 export function dataDir(): string {
@@ -262,7 +270,8 @@ export class Room {
             // A room from before the friction log and the model cards has neither: they start empty.
             friction: Array.isArray(j.friction) ? j.friction.filter((f: Friction) => f && Number.isInteger(f.id) && typeof f.by === 'string' && typeof f.what === 'string' && [1, 2, 3].includes(f.severity))
               .map((f: Friction) => ({ id: f.id, by: f.by, at: Number(f.at) || 0, version: plain(f.version, 20), severity: f.severity, what: plain(f.what, STORE.maxFrictionText), tried: plain(f.tried, STORE.maxFrictionText), wished: plain(f.wished, STORE.maxFrictionText) })).slice(-STORE.maxFriction) : [],
-            nextFriction: 1, models: {} };
+            nextFriction: 1, models: {},
+            taints: Array.isArray(j.taints) ? j.taints.filter((t: Taint) => t && typeof t.ai === 'string' && typeof t.why === 'string' && Number.isFinite(t.at)).slice(-STORE.maxSeen) : [] };
           this.#s.nextFriction = Math.max(Number(j.nextFriction) || 1, this.#s.friction.reduce((n, f) => Math.max(n, f.id), 0) + 1);
           if (j.models && typeof j.models === 'object' && !Array.isArray(j.models)) for (const [id, a] of Object.entries(j.models as Record<string, ModelAck>).slice(0, STORE.maxModelAcks)) {
             if (/^[a-z0-9-]{1,40}$/.test(id) && a && Number.isFinite(a.at)) this.#s.models[id] = { at: a.at, ...(Number.isInteger(a.limit) && a.limit! >= 0 && a.limit! < CONTROL.max ? { limit: a.limit } : {}) };
@@ -323,8 +332,12 @@ export class Room {
       re = to.id;
     }
     if (more.to !== undefined && ai) return 'only the person writes to one AI alone';
+    if (more.outside !== undefined && typeof more.outside !== 'boolean') return 'outside is true or false';
+    const tw = more.outside === true ? (ai ? `${by} marked it as drawing on content from outside the room` : 'the person marked it as pasted from outside')
+      : ai ? this.taintOf(by) && `${by} had read tainted text` : undefined;
+    if (ai && more.outside === true) this.taint(by, 'you marked a post of yours as drawing on outside content');
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
-      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}) };
+      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}) };
     this.#push(m);
     return m;
   }
@@ -368,6 +381,8 @@ export class Room {
     // The level is this AI's own: the one the person set for all, or the lower one they limited this connection to.
     let v = verdict(r, level, more.unverified !== true), note = '';
     // Haus signs no further plan for a connection while the person has not looked at what it already signed for it.
+    const tainted = this.taintOf(who);
+    if (v === 'auto' && tainted) { v = 'tap'; note = `You have read tainted text (${tainted.why}), so Haus signs nothing for you until the person signs one of your plans or clears it.`; }
     if (v === 'auto' && !this.#autoRoom(who, key)) { v = 'tap'; note = `Haus has signed or added ${STORE.maxAutoUnseen} things for you that the person has not looked at yet, so this one waits for their tap.`; }
     return { t, st, r, who, key, level, v, note, task, reading: plain(more.reading, STORE.maxReading).replace(/\s+/g, ' ') };
   }
@@ -424,7 +439,7 @@ export class Room {
   // mark, never one with a line Haus did not read as work inside Haus.
   #autoSign(p: Plan) {
     const level = this.levelFor(p.by), now = Date.now();
-    if (level < CONTROL.fullFreedom || p.vault?.length || p.held?.length || p.state !== 'waiting') return;
+    if (level < CONTROL.fullFreedom || p.vault?.length || p.held?.length || p.state !== 'waiting' || this.taintOf(p.by)) return;
     p.state = 'signed'; p.decidedAt = now; p.auto = { level, at: now };
     p.progress = p.steps.map(() => 'todo' as StepState);
     this.#record({ at: now, level, kind: 'plan', ref: p.id, by: p.by, key: p.key, what: `signed plan ${p.id} (${p.steps.length} step${p.steps.length === 1 ? '' : 's'})` }, { title: p.title, steps: p.steps });
@@ -457,6 +472,27 @@ export class Room {
   autoLog(limit = 100): AutoRecord[] { return this.#s.auto.slice(-limit).reverse(); }
   /** Only the person at this computer decides a plan (the browser route checks that). Decided once. A line in the
    *  room says so (v0.2.10), with the reason the person typed, if any: the AI that proposed it need not ask. */
+  /** Is this AI tainted (on this very connection)? */
+  taintOf(ai: string): Taint | undefined { const n = name(ai); return (this.#s.taints ?? []).find(t => this.#owns(t.ai, t.key, t.at, n)); }
+  taints(): Taint[] { return [...(this.#s.taints ?? [])]; }
+  /** Taint an AI; the first reason is kept until it clears. */
+  taint(ai: string, why: string): boolean {
+    const n = name(ai);
+    if (n === 'you' || this.taintOf(n)) return false;
+    const k = this.#kid(n), t: Taint = { ai: n, ...(k ? { key: k } : {}), why: plain(why, 200), at: Date.now() };
+    this.#s.taints = [...(this.#s.taints ?? []).filter(x => x.ai !== n), t].slice(-STORE.maxSeen);
+    this.#emit({ kind: 'taint', data: this.taints() }); this.#save();
+    return true;
+  }
+  /** Handing a message to an AI: a tainted one, not its own, taints it. */
+  handed(ai: string, m: Message) { if (m.taint && !this.wrote(m, ai)) this.taint(ai, `you were handed #${m.id}, which ${m.taint}`); }
+  clearTaint(ai: string): boolean {
+    const n = name(ai), had = this.taintOf(n);
+    if (!had) return false;
+    this.#s.taints = (this.#s.taints ?? []).filter(x => x !== had);
+    this.#emit({ kind: 'taint', data: this.taints() }); this.#save();
+    return true;
+  }
   decide(id: string, sign: boolean, reason?: unknown): Plan | string {
     const p = this.#s.plans.find(x => x.id === id);
     if (!p) return 'no such plan';
@@ -474,7 +510,7 @@ export class Room {
     if (p.state !== 'waiting') return `already ${p.state}`;
     p.state = sign ? 'signed' : 'declined'; p.decidedAt = Date.now();
     if (why) p.reason = why;
-    if (sign) p.progress = p.steps.map(() => 'todo' as StepState);
+    if (sign) { p.progress = p.steps.map(() => 'todo' as StepState); this.clearTaint(p.by); }
     this.#emit({ kind: 'plan', data: p });
     this.#sys('plan', `The person ${sign ? 'signed' : 'declined'} plan ${p.id} by ${p.by}.${why ? ` Why: ${why}` : ''}${sign ? ' Its steps can be marked now (haus_plan_step).' : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
     return p;
@@ -919,7 +955,7 @@ export class Room {
     this.post(who, true, `Drafted from the talk (#${from} to #${to}): ${n ? `${n} task${n === 1 ? '' : 's'}` : ''}${n && plan ? ' and ' : ''}${plan ? 'a plan' : ''}.`, { drafts: set.id });
     const level = this.levelFor(who);
     // Nothing more is added by default for a connection while the person has not looked at what Haus already did for it (M3).
-    if (level >= CONTROL.actAndTell && this.#autoRoom(who, key)) {
+    if (level >= CONTROL.actAndTell && !this.taintOf(who) && this.#autoRoom(who, key)) {
       // Act and tell: what does not touch the vault, and names nothing Haus can't read, is accepted by default, now.
       // The rest stays on the card. A drafted plan is put up as any plan: Haus signs it only under full freedom,
       // and only when every line reads as work inside Haus; otherwise it waits for the person's signature.

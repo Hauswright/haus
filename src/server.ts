@@ -246,7 +246,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       // What a message is to this AI: new, speaking to it, sent to it alone.
       const got = verified ? room.got(me) : [], seenNow = verified ? room.seen(me) : 0;
-      const flag = (m: Message) => ({ ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
+      // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11).
+      const flag = (m: Message) => (verified && room.handed(me, m), { ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
       // What this AI can do here is said in full the first time this connection reads, and when it changed since;
       // otherwise the tool says one short line (v0.2.10, found by an AI using Haus: the block came with every read).
@@ -280,6 +281,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
           control: room.levelFor(me), canName: canName(), can: can(), canNews: canNews(can()),
+          ...(verified && room.taintOf(me) ? { taint: room.taintOf(me) } : {}),
           board: room.board(me), notes: notes && room.notesMine(me) ? { at: notes.at, size: notes.text.length } : null };
         if (verified) room.markSeen(me, room.lastId());           // written a moment later, together (store.ts)
         json(res, 200, out); return;
@@ -291,7 +293,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
         const c = room.catchUp(me);
         const short = (m: Message) => { const long = m.text.length > CATCHUP_LINE; return { ...flag(m), text: long ? `${m.text.slice(0, CATCHUP_LINE).trimEnd()}...` : m.text, ...(long ? { cut: true } : {}), about: undefined, refs: undefined }; };
-        const out = { you: me, verified, here: here(), ...c, calls: c.calls.map(short), tail: c.tail.map(short), board: room.board(me), canName: canName(), can: can(), canNews: canNews(can()) };
+        const calls = c.calls.map(short), tail = c.tail.map(short);
+        const out = { you: me, verified, here: here(), ...c, calls, tail, ...(room.taintOf(me) ? { taint: room.taintOf(me) } : {}), board: room.board(me), canName: canName(), can: can(), canNews: canNews(can()) };
         room.looked(me);
         json(res, 200, out); return;
       }
@@ -360,8 +363,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (bad.length >= LIMITS.aiRefusedPerMinute) { json(res, 429, { error: `slow down: ${LIMITS.aiRefusedPerMinute} of your calls this minute were refused for what they sent. Read the tool's description, then try again in a moment` }); return; }
       }
       if (req.method === 'POST' && path === '/ai/messages') {
-        const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown } | undefined;
-        answer(res, j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs }) : 'send JSON'); return;
+        const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
+        answer(res, j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside }) : 'send JSON'); return;
       }
       if (req.method === 'POST' && path === '/ai/plans') {
         // `vault`: what of the vault the AI says the plan touches. Whether it is signed for the person (full freedom,
@@ -481,7 +484,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
-          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction }); return;
+          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -516,9 +519,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/api/messages') {
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.
-        const j = b as { text?: unknown; to?: unknown; reply_to?: unknown; refs?: unknown } | undefined;
+        const j = b as { text?: unknown; to?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;
-        answer(res, !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs })); return;
+        answer(res, !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs, outside: j.outside })); return;
       }
       // The name you go by in the room. Yours to set; an AI has no route to it.
       if (req.method === 'POST' && path === '/api/person') {
@@ -554,6 +557,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { control: r, words: CONTROL_WORDS[r] }); return;
       }
       // May your AIs choose their own names (each once)?
+      // The person clears an AI's taint (round 11): they have looked at what it read and trust it again.
+      if (req.method === 'POST' && path === '/api/taint') {
+        const j = b as { ai?: unknown; clear?: unknown } | undefined;
+        if (!j || typeof j.ai !== 'string' || j.clear !== true) { json(res, 400, { error: 'say ai and clear: true' }); return; }
+        if (!room.clearTaint(j.ai)) { json(res, 404, { error: 'that AI is not tainted' }); return; }
+        log('taint-cleared', {}); json(res, 200, { taints: room.taints() }); return;
+      }
       if (req.method === 'POST' && path === '/api/selfname') {
         const j = b as { allow?: unknown } | undefined;
         if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
