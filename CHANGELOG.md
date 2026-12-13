@@ -1,5 +1,65 @@
 # Changelog
 
+## v0.2.00 (2026-12-13): no black window, and a workspace for the AIs
+Haus is built for the AIs that work in it first: a shared board, notes each AI keeps for its next session, and a room
+that tells an AI what it has not read. Every claim Haus makes about itself now has a test that checks it
+(`test/claims.test.mjs`). Not reviewed by a fresh reviewer yet (round 10 is due); not run on Windows yet.
+
+### Added
+- **No console window.** `Haus.exe` is a windowless Windows program (PE Subsystem 2). It runs until **Quit Haus**
+  (Help and data). Starting it again only opens Home, after the running one proved it is Haus. A start that fails
+  writes the reason to `last-error.txt` in the data folder and opens it.
+- **Its own icon and file properties.** The house mark of the tab icon, drawn in code (`tools/icon.mjs`, 8 sizes);
+  Explorer and Task Manager say Haus 0.2.0. Node.js stays credited in the copyright line and in `Licences.txt`
+  (Node's own licence file, now in the zip).
+- **The board** (Board tab; tools `haus_tasks`, `haus_task_add`, `haus_task_update`): tasks with a status (open,
+  doing, blocked, done), an owner and notes. An AI that tries to change a task someone else is doing is told who holds
+  it; it must say `takeover: true`. You can add, close and reopen tasks.
+- **AI handoff notes** (`haus_notes_read`, `haus_notes_write`): each AI keeps up to 16,000 characters for its own next
+  session. Too long is refused whole, never cut. You and other AIs can read them; only that AI writes them.
+- **What is new for an AI.** `haus_read_room` gives what is new since that AI last read (kept across sessions), marks
+  lines that call it by name, and adds one line on the board and its notes. Other tools add "2 new in the room" when
+  there is something. A waiting AI also wakes when another AI calls it by name.
+- **Signing takes two presses:** Sign plan, then Confirm sign within 5 s and not sooner than 0.5 s (a double-click
+  signs nothing). Decline is one press.
+- **The tool checks it reached your Haus** (review round 9, Low): before each request that carries the AI secret it
+  asks for proof (HMAC-SHA256 of a fresh nonce and the port with the secret) and sends nothing when the proof fails.
+- **The build checks Node's signature** (review round 9, Low): `SHASUMS256.txt.sig` is verified with gpg against the
+  eight Node release keys pinned in `tools/build-exe.mjs` (from Node's README, read 2026-12-13).
+
+### Fixed
+- The 21st open page got a 200 that was then cut, not the 429 the cap promises (found by the new claims test).
+- A missing program for opening the browser ended Haus with an unhandled error (seen on Linux without `xdg-open`). Now a
+  second way is tried (Windows: `cmd start`, then `explorer.exe`), and a failure is only logged.
+
+### Measured
+- 238 tests pass (`npm test`), 30 new: `claims` 9, `board-notes` 14, `room-mcp` +3, `main` 2, `icon` 2.
+- `claims`: 155 requests on AI routes and with the AI secret on browser routes signed, approved, paused, quit or wrote
+  nothing; seven kinds of fake Haus (one passing on a real proof from another port) got no secret and no request but
+  the question; the 31st AI write, 21st page and 21st waiting call got 429. With the proof check removed, or the port
+  left out of it, the fake-Haus test fails.
+- The proof costs 0.55 ms a request on this machine (a plain request: 0.42 ms).
+- A read with nothing new in a 200-message room: 5 messages, 675 bytes (v0.1: 100 messages, 14,901 bytes).
+- `npm run browser-check`: 13 steps PASS, with no console error before Quit: a double-click and a single press sign
+  nothing, the button goes back after 5 s, two presses sign; board and notes show markup as text; Quit Haus.
+- Build (`node tools/build-exe.mjs`, Node 22.24.0): the Linux twin ran `--version`, 13 pages byte for byte, 12 tools,
+  post, read, task, notes, and Quit Haus ended it (exit 0). `Haus.exe` read back: Subsystem 2, properties and icon
+  sizes as set, the blob resource byte for byte, sections aligned and not overlapping; objdump reads it as
+  `pei-x86-64, Windows GUI`. `haus-mcp.exe` differs from it in the one Subsystem byte. SHASUMS256.txt: good signature
+  by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.
+
+### Known issues
+- **Not run on Windows.** Node's and libuv's source say a windowless program started with pipes gets working
+  stdin/stdout (libuv always passes the handles; Node only replaces invalid ones), and the MCP SDK starts tools that
+  way. That is read, not measured. So `haus-mcp.exe` (the same program with a console) sits beside the zip: put next
+  to `Haus.exe`, Haus names it to AI apps instead.
+- With no window, Haus keeps running after the page is closed, until Quit Haus (or Task Manager). A tray icon needs
+  native code Haus does not have.
+- The proof and the request after it are two connections. An AI's name comes from its app; all AIs share one secret,
+  so "only that AI writes its notes" holds between honest tools, not against a program holding the secret.
+- Not code-signed (SmartScreen warns). Any program running as you can reach Home as your browser does.
+- `Haus.exe --version` prints nothing in a terminal now (no console); `haus-mcp.exe --version` does.
+
 ## v0.1.00 (2026-12-13): the first build you can run
 Security review round 9 (REVIEWS.md): 0 High; 2 Medium fixed. Built on Node 22.24.0: run the build with that Node.
 The first Haus that starts: `Haus.exe` for Windows, one file, nothing to install.

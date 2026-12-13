@@ -1,0 +1,268 @@
+// What Haus says about itself, each claim checked end to end against a running service (v0.2). A claim that is only
+// stated is not a claim: every line in "Kept from the security core" and "Plans only you sign" has its check here.
+// What needs a real page (text shown as text in the DOM, the two-press signature) is in tools/browser-check.mjs.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { request, createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const dir = mkdtempSync(join(tmpdir(), 'haus-claims-'));
+process.env.HAUS_HOME = dir;
+const { startServer, LIMITS, PAUSED } = await import('../dist/server.js');
+const { helloProof, NOT_HAUS, OLD_HAUS } = await import('../dist/hello.js');
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const MAIN = join(ROOT, 'dist', 'main.js');
+const PORT = 4406, B = `http://127.0.0.1:${PORT}`;
+const claudeFile = join(dir, 'Claude', 'claude_desktop_config.json');
+let home, token, cookie, quits = 0;
+const seenByService = [];                         // every request the real service got: [method, url, carried the secret?]
+
+function call(method, path, { headers = {}, body, port = PORT } = {}) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const req = request({ host: '127.0.0.1', port, method, path, headers: { ...(data !== undefined ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}), ...headers } }, (res) => {
+      let text = ''; res.setEncoding('utf8'); res.on('data', c => { text += c; });
+      res.on('end', () => { let json; try { json = JSON.parse(text); } catch { /* not JSON */ } resolve({ status: res.statusCode, headers: res.headers, text, json }); });
+    });
+    req.on('error', reject); if (data !== undefined) req.write(data); req.end();
+  });
+}
+const me = (method, path, body) => call(method, path, { body, headers: { cookie, ...(method === 'GET' ? {} : { origin: B }) } });
+const ai = (method, path, body, who = 'Claude') => call(method, path, { body, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who } });
+
+// The Haus tool, run as an AI app runs it.
+function tool(port, home_) {
+  const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: home_, HAUS_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const waiting = new Map(); let next = 1;
+  createInterface({ input: child.stdout }).on('line', (line) => { const m = JSON.parse(line); waiting.get(m.id)?.(m); waiting.delete(m.id); });
+  const ask = (method, params) => new Promise((resolve, reject) => {
+    const id = next++, timer = setTimeout(() => reject(new Error(`no answer to ${method}`)), 15000);
+    waiting.set(id, (m) => { clearTimeout(timer); resolve(m); });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  return { ask, use: async (name, args = {}) => (await ask('tools/call', { name, arguments: args })).result, stop: () => new Promise((resolve) => { child.on('exit', resolve); child.stdin.end(); }),
+    start: () => ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '1' } }) };
+}
+
+before(async () => {
+  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } });
+  home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
+  token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
+  cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
+});
+after(async () => { await home.close(); });
+
+test('claim: Haus listens on this computer only', () => {
+  assert.equal(home.server.address().address, '127.0.0.1');
+});
+
+test('claim: nothing from a setup suggestion applies before the person approves it', async () => {
+  const before_ = (await me('GET', '/api/room')).json;
+  assert.deepEqual([before_.look, before_.control], [null, 0]);
+  const s = (await ai('POST', '/ai/setup', { look: { name: 'Night', bg: '#101820', accent: '#ffcc00' }, control: 3, why: 'You work late.' })).json;
+  assert.equal(s.state, 'waiting');
+  const waiting = (await me('GET', '/api/room')).json, onDisk = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+  assert.deepEqual([waiting.look, waiting.control, waiting.setup.state], [null, 0, 'waiting'], 'suggested, shown, not applied');
+  assert.deepEqual([onDisk.look, onDisk.control], [undefined, undefined], 'nor in the file');
+  // the AI cannot approve its own suggestion on any door
+  for (const [method, path, body] of [['POST', '/ai/setup', { approve: true, id: s.id }], ['POST', '/ai/setup/approve', { id: s.id }], ['PUT', '/ai/setup', { approve: true, id: s.id, state: 'approved' }]]) await ai(method, path, body);
+  assert.equal((await call('POST', '/api/setup', { body: { approve: true, id: s.id }, headers: { authorization: `Bearer ${token}`, origin: B } })).status, 401);
+  assert.deepEqual([(await me('GET', '/api/room')).json.look, home.room.control()], [null, 0]);
+  // a newer suggestion swapped in after the person looked: approving the one they saw is refused, and still nothing applies
+  const swapped = (await ai('POST', '/ai/setup', { look: { name: 'Other' }, control: 3, why: 'x' })).json;
+  assert.equal((await me('POST', '/api/setup', { approve: true, id: s.id })).status, 409);
+  assert.deepEqual([(await me('GET', '/api/room')).json.look, home.room.control()], [null, 0]);
+  assert.equal((await me('POST', '/api/setup', { approve: true, id: swapped.id })).status, 200);
+  const after_ = (await me('GET', '/api/room')).json;
+  assert.equal(after_.look.name, 'Other'); assert.equal(after_.control, 3, 'only now');
+});
+
+test('claim: no AI route signs, approves, pauses, resumes, quits, changes the look or writes Claude\'s settings', async () => {
+  const plan = (await ai('POST', '/ai/plans', { title: 'Delete the old files', steps: ['list', 'delete'] })).json;
+  const setup = (await ai('POST', '/ai/setup', { look: { name: 'Mine' }, control: 2, why: 'x' })).json;
+  const lookBefore = JSON.stringify(home.room.look()), controlBefore = home.room.control();
+  const body = { sign: true, approve: true, id: plan.id, state: 'signed', paused: true, quit: true, look: { name: 'Forced' }, control: 3, decidedAt: 1 };
+  const paths = [`plans/${plan.id}`, `plans/${plan.id}/sign`, `plans/${plan.id}/decide`, 'plans/sign', 'sign', 'decide', 'approve', 'setup/approve', `setup/${setup.id}`, 'pause', 'resume', 'quit', 'stop',
+    'connect', 'connect/claude-desktop', 'look', 'control', 'export', 'diagnostics', 'events', '../api/quit', '%2e%2e/api/pause', `../api/plans/${plan.id}`];
+  let tried = 0;
+  for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) for (const p of paths) {
+    const r = await ai(method, `/ai/${p}`, method === 'GET' ? undefined : body); tried++;
+    assert.ok([200, 401, 404, 405].includes(r.status), `${method} /ai/${p} -> ${r.status}`);
+  }
+  // the AI secret on the browser's own routes, with this address as Origin, and as a made-up cookie
+  for (const p of [`/api/plans/${plan.id}`, '/api/setup', '/api/pause', '/api/quit', '/api/look', '/api/connect/claude-desktop', '/api/tasks', '/api/messages']) {
+    for (const headers of [{ authorization: `Bearer ${token}`, origin: B }, { authorization: `Bearer ${token}`, origin: B, cookie: `haus=${token}` }, { 'x-haus-ai': 'Claude', origin: B }]) {
+      assert.equal((await call('POST', p, { body: { ...body, text: 'x', title: 'x' }, headers })).status, 401, p); tried++;
+    }
+  }
+  assert.ok(tried > 130);
+  assert.equal(home.room.plan(plan.id).state, 'waiting', 'not signed');
+  assert.equal(home.room.setup().state, 'waiting', 'not approved'); assert.equal(home.room.setup().id, setup.id);
+  assert.equal(home.room.paused(), false, 'not paused'); assert.equal(quits, 0, 'not quit');
+  assert.deepEqual([JSON.stringify(home.room.look()), home.room.control()], [lookBefore, controlBefore], 'look and control level unchanged');
+  assert.equal(existsSync(join(dir, 'Claude')), false, 'Claude\'s settings were not written');
+  assert.equal((await me('GET', '/api/room')).status, 200, 'and Haus is still there');
+  // while paused the AI can't resume itself either
+  home.room.setPaused(true);
+  for (const p of ['pause', 'resume', 'ping', 'room', 'tasks', 'notes']) for (const method of ['GET', 'POST']) {
+    const r = await ai(method, `/ai/${p}`, method === 'GET' ? undefined : { paused: false });
+    assert.equal(r.status, 423, `${method} /ai/${p}`); assert.equal(r.json.error, PAUSED);
+  }
+  assert.equal(home.room.paused(), true);
+  home.room.setPaused(false);
+  await me('POST', '/api/setup', { approve: false, id: setup.id });
+});
+
+test('claim, read from the code: the AI\'s part of the service never reaches what only the person may do', () => {
+  const src = readFileSync(join(ROOT, 'src', 'server.ts'), 'utf8');
+  const a = src.indexOf('// ---- your AI (the Haus tool) ----'), b = src.indexOf('// ---- you, in the browser ----'), c = src.indexOf('// ---- pages and files ----');
+  assert.ok(a > 0 && b > a && c > b, 'the three parts are where this check expects them');
+  const aiPart = src.slice(a, b), browserPart = src.slice(b, c);
+  const personOnly = ['room.decide(', 'room.decideSetup(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export('];
+  for (const name of personOnly) {
+    assert.ok(!aiPart.includes(name), `the AI part calls ${name}`);
+    assert.ok(browserPart.includes(name), `${name} is in the browser part (so this check looks for the right names)`);
+  }
+  // and the other way: the AI door's "return" comes before the browser part, so no AI request falls through into it
+  assert.match(aiPart.trimEnd().split('\n').slice(-2).join('\n'), /json\(res, 404, \{ error: 'no such route' \}\); return;\s*\n\s*\}$/);
+  // the tool an AI app runs never speaks to the browser's routes and has no tool for the person's decisions
+  const mcp = readFileSync(join(ROOT, 'src', 'mcp.ts'), 'utf8');
+  assert.ok(!/['"`]\/api\//.test(mcp), 'mcp.ts names no /api/ route'); assert.ok(!/cookie/i.test(mcp));
+  const names = [...mcp.matchAll(/\{ name: '(haus_[a-z_]+)'/g)].map(m => m[1]);
+  assert.equal(names.length, 12); assert.ok(!names.some(n => /sign|decide|approve|pause|resume|quit|connect|look/.test(n)), names.join());
+});
+
+test('claim: what an AI writes reaches the page as data, never as markup; the pages allow no inline script', async () => {
+  // Haus is restarted here (same data folder): the claim before this one spent the minute's write cap on purpose.
+  await home.close();
+  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } });
+  home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
+  cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
+  const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>"\'&lt;';
+  for (const [path, body] of [['/ai/messages', { text: evil }], ['/ai/plans', { title: evil, steps: [evil] }], ['/ai/tasks', { title: evil, notes: evil, owner: evil }],
+    ['/ai/notes', { text: evil }], ['/ai/setup', { look: { name: evil }, control: 1, why: evil }]]) assert.equal((await ai('POST', path, body, evil)).status, 200, path);
+  const r = await me('GET', '/api/room');
+  assert.match(r.headers['content-type'], /^application\/json/); assert.equal(r.headers['x-content-type-options'], 'nosniff');
+  const j = r.json, m = j.messages.find(x => x.text === evil), p = j.plans.find(x => x.title === evil), t = j.tasks.find(x => x.title === evil);
+  assert.ok(m && p && t, 'kept exactly as written: text, not something to clean into markup');
+  assert.deepEqual([p.steps[0], t.notes, j.notes.find(n => n.text === evil)?.text, j.setup.why], [evil, evil, evil, evil]);
+  await me('POST', '/api/setup', { approve: false, id: j.setup.id });
+  for (const path of ['/', '/setup']) {
+    const page = await call('GET', path), csp = page.headers['content-security-policy'];
+    assert.match(csp, /script-src 'self'(;|$)/); assert.match(csp, /style-src 'self'(;|$)/); assert.match(csp, /object-src 'none'/); assert.match(csp, /base-uri 'none'/);
+    assert.ok(!/unsafe-inline|unsafe-eval|\*/.test(csp), csp);
+    assert.ok(!/<script(?![^>]*\ssrc=)[^>]*>|\son[a-z]+\s*=|<style|style\s*=\s*"/i.test(page.text), `${path} holds no inline script, handler or style`);
+  }
+  // the room's script places text with textContent only: none of the ways to turn a string into markup or code is in it
+  const roomJs = readFileSync(join(ROOT, 'ui', 'room.js'), 'utf8');
+  for (const sink of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'DOMParser', 'srcdoc', 'eval(', 'new Function', 'createContextualFragment', 'setHTML', 'javascript:']) assert.ok(!roomJs.includes(sink), `room.js uses ${sink}`);
+  assert.ok(readdirSync(join(ROOT, 'ui')).includes('room.js'));
+});
+
+test('claim: the caps hold. The 31st AI write in a minute is refused and writes nothing', async () => {
+  // a fresh service, so this minute's count starts at zero
+  const d = mkdtempSync(join(tmpdir(), 'haus-claims-cap-')), port = PORT + 20;
+  const h = await startServer({ port, dir: d });
+  try {
+    const t = readFileSync(join(d, 'ai-token'), 'utf8').trim();
+    const post = (path, body) => call('POST', path, { port, body, headers: { authorization: `Bearer ${t}`, 'x-haus-ai': 'Claude' } });
+    const kinds = [['/ai/messages', { text: 'm' }], ['/ai/tasks', { title: 't' }], ['/ai/notes', { text: 'n', append: true }]];
+    for (let i = 0; i < LIMITS.aiWritesPerMinute; i++) assert.equal((await post(...kinds[i % 3])).status, 200, `write ${i + 1}`);
+    assert.equal(LIMITS.aiWritesPerMinute, 30);
+    for (const [path, body] of [...kinds, ['/ai/plans', { title: 'p', steps: ['s'] }], ['/ai/setup', { look: {}, control: 1, why: 'w' }], ['/ai/tasks/1', { status: 'done' }]]) {
+      const r = await post(path, body);
+      assert.equal(r.status, 429, `the 31st write (${path})`); assert.match(r.json.error, /30 AI writes a minute/);
+    }
+    assert.deepEqual([h.room.counts().messages, h.room.counts().tasks, h.room.notes('Claude').text, h.room.plans().length, h.room.setup()], [10, 10, Array(10).fill('n').join('\n'), 0, undefined], 'nothing past the cap was written');
+    assert.equal(h.room.tasks()[0].status, 'open');
+    assert.equal((await call('GET', '/ai/room', { port, headers: { authorization: `Bearer ${t}` } })).status, 200, 'reading is not a write');
+  } finally { await h.close(); }
+});
+
+test('claim: the caps hold. The 21st open page and the 21st waiting AI are refused', async () => {
+  const open = (path, headers) => new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: PORT, path, headers }, (res) => { res.resume(); resolve({ status: res.statusCode, close: () => req.destroy() }); });
+    req.on('error', reject); req.end();
+  });
+  const pages = [];
+  for (let i = 0; i < LIMITS.streams; i++) { const s = await open('/api/events', { cookie }); assert.equal(s.status, 200, `page ${i + 1}`); pages.push(s); }
+  assert.equal(LIMITS.streams, 20);
+  assert.equal((await call('GET', '/api/events', { headers: { cookie } })).status, 429, 'the 21st page');
+  for (const s of pages) s.close();
+  const waits = [];
+  for (let i = 0; i < LIMITS.waiters; i++) waits.push(ai('GET', `/ai/wait?since=${home.room.lastId()}&timeout=6000`));
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(LIMITS.waiters, 20);
+  assert.equal((await ai('GET', `/ai/wait?since=${home.room.lastId()}&timeout=6000`)).status, 429, 'the 21st waiting call');
+  home.room.post('you', false, 'everyone can go');
+  for (const w of await Promise.all(waits)) assert.equal(w.status, 200);
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal((await call('GET', '/api/events', { headers: { cookie: 'haus=wrong' } })).status, 401);
+});
+
+// A stand-in for "another program took Haus's address first": it records what it is sent.
+async function fakeHaus(port, hello) {
+  const got = [];
+  const server = createServer((req, res) => {
+    got.push({ url: req.url, auth: req.headers.authorization, method: req.method });
+    const url = new URL(req.url, 'http://x');
+    Promise.resolve(url.pathname === '/ai/hello' ? hello(url.searchParams.get('nonce')) : { status: 200, body: { messages: [], plans: [], last: 0, ok: true, id: 1 } })
+      .then(({ status, body }) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)));
+  });
+  await new Promise(r => server.listen(port, '127.0.0.1', r));
+  return { got, close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) };
+}
+
+test('claim: the tool refuses a fake Haus, and the secret is never sent to it', async () => {
+  const realProof = async (nonce) => (await (await fetch(`${B}/ai/hello?nonce=${nonce}`)).json()).proof;
+  const fakes = {
+    'a wrong proof': async () => ({ status: 200, body: { proof: 'f'.repeat(64) } }),
+    'the nonce echoed back': async (nonce) => ({ status: 200, body: { proof: nonce } }),
+    'no proof, just yes to everything': async () => ({ status: 200, body: { ok: true } }),
+    'a proof made with another secret': async (nonce) => ({ status: 200, body: { proof: helloProof('0'.repeat(64), PORT + 30, nonce) } }),
+    'a real proof passed along from the real Haus on another port': async (nonce) => ({ status: 200, body: { proof: await realProof(nonce) } }),
+    'a proof that is not text': async () => ({ status: 200, body: { proof: { length: 64 } } }),
+    'an error page': async () => ({ status: 500, body: {} }),
+  };
+  for (const [what, hello] of Object.entries(fakes)) {
+    const fake = await fakeHaus(PORT + 30, hello), t = tool(PORT + 30, dir);
+    try {
+      await t.start();
+      for (const [name, args] of [['haus_read_room', {}], ['haus_post', { text: 'secret plans' }], ['haus_notes_write', { text: 'private' }], ['haus_tasks', {}]]) {
+        const r = await t.use(name, args);
+        assert.equal(r.isError, true, `${what}: ${name}`); assert.equal(r.content[0].text, `Haus: ${NOT_HAUS}`, what);
+      }
+      assert.match((await t.use('haus_diagnostics')).content[0].text, /not reachable: Something else is answering/, 'diagnostics say so too');
+      assert.ok(fake.got.length >= 5, what);
+      assert.ok(fake.got.every(g => g.url.startsWith('/ai/hello?nonce=') && g.method === 'GET'), `${what}: only the question went out: ${JSON.stringify(fake.got.map(g => g.url))}`);
+      assert.ok(fake.got.every(g => g.auth === undefined), `${what}: the secret was never sent`);
+      assert.ok(!JSON.stringify(fake.got).includes(token) && !JSON.stringify(fake.got).includes('secret plans'));
+      assert.equal(new Set(fake.got.map(g => g.url)).size, fake.got.length, 'a new nonce every time');
+    } finally { await t.stop(); await fake.close(); }
+  }
+  // a Haus from before v0.2 (it answers 401 "not connected" to hello): named as that, and still not given the secret
+  const old = await fakeHaus(PORT + 30, async () => ({ status: 401, body: { error: 'not connected' } })), t = tool(PORT + 30, dir);
+  try { await t.start(); assert.equal((await t.use('haus_read_room')).content[0].text, `Haus: ${OLD_HAUS}`); assert.ok(old.got.every(g => g.auth === undefined)); }
+  finally { await t.stop(); await old.close(); }
+});
+
+test('claim: with the real Haus, every request that carries the secret comes right after its own proof', async () => {
+  const t = tool(PORT, dir);
+  try {
+    await t.start(); seenByService.length = 0;
+    assert.equal((await t.use('haus_post', { text: 'through the real door' })).isError, undefined);
+    assert.equal((await t.use('haus_tasks')).isError, undefined);
+    const log = seenByService.slice();
+    assert.ok(log.length >= 4);
+    log.forEach(([method, url, secret], i) => {
+      if (url.startsWith('/ai/hello')) assert.equal(secret, false, 'the question carries no secret');
+      else { assert.equal(secret, true); assert.ok(log[i - 1][1].startsWith('/ai/hello'), `${method} ${url} came right after a proof`); }
+    });
+    assert.equal(log.filter(([, , secret]) => secret).length, 4, 'two tools: a check and the call, each');
+  } finally { await t.stop(); }
+});

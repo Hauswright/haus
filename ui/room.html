@@ -14,15 +14,17 @@
     <p class="brand">Haus <span id="ver"></span></p>
     <nav class="tabs" aria-label="Sections">
       <button type="button" class="tab" data-tab="room" aria-pressed="true">Room</button>
+      <button type="button" class="tab" data-tab="board" aria-pressed="false" id="board-tab">Board</button>
       <button type="button" class="tab" data-tab="connect" aria-pressed="false">Connect your AI</button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
       <a class="tab link" href="/setup">Change the look</a>
     </nav>
   </header>
-  <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you closed the Haus window, start Haus again; this page reconnects by itself.</p>
+  <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
   <main id="room" class="pane">
     <div class="bar">
       <p id="presence" class="presence" role="status">No AI has checked in since Haus started.</p>
+      <button type="button" class="tab board-line" id="board-line" hidden></button>
       <button type="button" class="ghost small" id="pause" aria-pressed="false">Pause AI access</button>
     </div>
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
@@ -33,6 +35,20 @@
       <button type="submit" class="solid" id="send">Send</button>
     </form>
     <p class="said bad" id="say-note" role="alert"></p>
+  </main>
+  <main id="board" class="pane" hidden>
+    <h1>Board</h1>
+    <p class="lede">The tasks you and your AIs share. Your AIs add tasks, take them and finish them through Haus. You can add, close and reopen them here.</p>
+    <form class="add" id="task-form">
+      <label class="sr" for="task-title">A new task</label>
+      <input id="task-title" type="text" maxlength="200" autocomplete="off" placeholder="Add a task for the board">
+      <button type="submit" class="ghost" id="task-add">Add task</button>
+    </form>
+    <p class="said bad" id="task-note" role="alert"></p>
+    <div class="board" id="tasks" aria-live="polite"></div>
+    <h2 class="sub">AI handoff notes</h2>
+    <p class="lede">Each AI keeps notes for its own next session, so it can pick up where it stopped. They are the AI's own: you can read them here, and only that AI writes them.</p>
+    <div id="notes"></div>
   </main>
   <main id="connect" class="pane" hidden>
     <h1>Bring your AI into Home</h1>
@@ -66,7 +82,7 @@
     <section class="way">
       <h2>Your data stays here</h2>
       <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
-      <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message and plan.</span></p>
+      <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
     </section>
     <section class="way">
       <h2>The AI pause</h2>
@@ -74,7 +90,11 @@
     </section>
     <section class="way">
       <h2>Plans and signatures</h2>
-      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once. An AI has no way to sign for you through Haus.</p>
+      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
+    </section>
+    <section class="way">
+      <h2>The board and AI notes</h2>
+      <p>The Board tab holds the tasks you and your AIs share, and the notes each AI leaves for its own next session. Both are kept in the same folder as the room and are part of the copy you can save.</p>
     </section>
     <section class="way">
       <h2>If something is wrong</h2>
@@ -84,7 +104,9 @@
     </section>
     <section class="way">
       <h2>Stopping Haus</h2>
-      <p>Close the Haus window (the black one that opened with it). To open Home again, run Haus again.</p>
+      <p>Haus has no window of its own. It keeps running, also when this page is closed, until you quit it.</p>
+      <p><button type="button" class="ghost" id="quit">Quit Haus</button> <span id="quit-said" class="said" role="status"></span></p>
+      <p class="hint">To open Home again, start Haus again. If this page can't reach Haus, you can also end "Haus" in Task Manager.</p>
     </section>
   </main>
 </div>

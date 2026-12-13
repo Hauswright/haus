@@ -9,8 +9,10 @@ FIRST RUN
 2. Double-click Haus.exe.
 3. Windows shows a blue "Windows protected your PC" box, because this
    test build is not code-signed. Click "More info", then "Run anyway".
-4. A black window opens and stays open (that is Haus running), and your
-   browser opens your Home at http://127.0.0.1:4317/
+4. Your browser opens your Home at http://127.0.0.1:4317/
+   There is no Haus window: Haus runs quietly until you quit it (see
+   HOW TO STOP). If no browser opens after a few seconds, type that
+   address into your browser yourself.
 5. In Home, open the "Connect your AI" tab.
 6. Click "Add Haus to Claude Desktop".
 7. Quit Claude Desktop fully (right-click its icon in the tray by the
@@ -26,33 +28,59 @@ FIRST RUN
 Using Claude Code or Gemini instead? The same tab has the line to copy
 for each.
 
+NEW IN THIS VERSION
+- No black window. Stop Haus with "Quit Haus" (Help and data).
+- The Board tab: tasks you and your AIs share. Your AI adds tasks,
+  takes them and finishes them; you can add, close and reopen them.
+- AI handoff notes (Board tab): each AI keeps notes for its own next
+  session, so it picks up where it stopped. You can read them.
+- Your AI is told what is new in the room since it last read, and which
+  lines call it by name.
+- Signing a plan takes two presses: "Sign plan", then "Confirm sign"
+  within 5 seconds. Declining is one press.
+- Haus.exe now has its own icon and says Haus in its file properties.
+
 GOOD TO KNOW
 - Only you can sign or decline a plan an AI proposes, in the Home window.
 - "Pause AI access" in the room stops every AI at once until you resume.
 - Your AI is in the room while you are talking with it in its own app.
   It does not sit in the room on its own yet.
+- Starting Haus.exe again while it runs just opens Home in the browser.
 - If you move Haus.exe to another folder, click "Add Haus to Claude
   Desktop" again so Claude finds it in the new place.
+- Coming from v0.1.00: close its black window first, then start this
+  one. Your room is kept. Click "Add Haus to Claude Desktop" again.
 
 WHERE YOUR DATA LIVES
 - In the folder  %APPDATA%\Haus  (paste that into the address bar of a
-  File Explorer window). room.json is the room, haus.log is an event
-  log with no message text, ai-token is the key your AI connection uses.
+  File Explorer window). room.json is the room, the board and the AI
+  notes; haus.log is an event log with no message text; ai-token is the
+  key your AI connection uses.
 - "Help and data" in Home can save a copy of your room and show
   diagnostics to copy when something is wrong.
 
 HOW TO STOP
-- Close the black Haus window. Home stops with it.
+- In Home: Help and data, then "Quit Haus".
+- If the page is closed: start Haus.exe (it opens Home), then quit
+  there. Or end "Haus" in Task Manager (Ctrl+Shift+Esc).
 - To start again, double-click Haus.exe.
-- To remove Haus: delete Haus.exe and the %APPDATA%\Haus folder. To take
-  it out of Claude Desktop, remove the "haus" entry from its settings
-  (Settings, Developer, Edit config).
+- To remove Haus: quit it, delete Haus.exe and the %APPDATA%\Haus
+  folder. To take it out of Claude Desktop, remove the "haus" entry
+  from its settings (Settings, Developer, Edit config).
 
 IF SOMETHING IS WRONG
-- The page says Haus isn't answering: the black window was closed. Run
-  Haus.exe again; the page reconnects by itself.
+- Nothing happens when you double-click Haus.exe: look in %APPDATA%\Haus
+  for last-error.txt (Haus opens it for you when it can).
+- The page says Haus isn't answering: Haus was quit. Run Haus.exe again;
+  the page reconnects by itself.
 - Claude says it has no Haus tool: quit Claude Desktop fully and open it
   again. Still nothing? Use "Do it by hand instead" on the Connect tab.
+- Claude has the Haus tool but it never answers: get haus-mcp.exe from
+  the same place as this zip, put it next to Haus.exe, click "Add Haus
+  to Claude Desktop" again and restart Claude Desktop. (haus-mcp.exe is
+  the same program built the old way, with a console; Haus uses it for
+  AI apps whenever it sits next to Haus.exe.) Please report it: this
+  build has not been run on Windows before.
 - Anything else: Help and data, Show diagnostics, Copy, and send that.
 
-Built on Node.js {NODE}. Not code-signed.
+Built on Node.js {NODE} (its licence: Licences.txt). Not code-signed.

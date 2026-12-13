@@ -66,3 +66,27 @@ summary { cursor: pointer; color: var(--muted); margin-top: .4rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .empty a, .lede a, .note a { color: var(--accent); }
 .tag { margin-left: .4rem; padding: 0 .3rem; border: 1px solid currentColor; border-radius: 3px; font-size: .62rem; font-weight: 600; letter-spacing: .04em; opacity: .8; }
+
+/* v0.2: the board, AI notes, confirm-sign */
+button.solid.confirm { background: var(--accent2); }
+.board-line { border-color: var(--line); font-size: .85rem; }
+.board-line[hidden] { display: none; }
+#board h1 { font-size: 1.8rem; margin: .5rem 0; }
+h2.sub { font-size: 1.2rem; margin: 1.6rem 0 .2rem; }
+.add { display: flex; gap: .5rem; margin: .4rem 0 .6rem; }
+.add input { flex: 1; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .7rem; }
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .6rem; align-items: start; }
+.col { border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem; background: var(--surface); }
+.col h2 { font-size: .8rem; margin: 0 0 .4rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.col.blocked h2 { color: #ff9b9b; }
+.col.doing h2 { color: var(--accent2); }
+.task { border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .55rem; margin-top: .4rem; background: var(--bg); }
+.task p { margin: 0; overflow-wrap: anywhere; }
+.task .title { font-weight: 600; font-size: .92rem; }
+.task .who { color: var(--muted); font-size: .75rem; margin-top: .15rem; }
+.task .tnotes { font-size: .82rem; margin-top: .3rem; white-space: pre-wrap; }
+.task .row { margin-top: .4rem; }
+.col.done .task .title { font-weight: 400; color: var(--muted); }
+.note summary { color: var(--ink); }
+.note .ai { font-weight: 600; }
+.note pre { max-height: 24rem; overflow-y: auto; }

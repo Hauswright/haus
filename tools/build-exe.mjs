@@ -6,8 +6,13 @@
 //        a) a copy of this machine's own node  -> build/exe/haus-<platform>, which is then RUN and checked here:
 //           --version, the service on a spare port, every page, and the MCP handshake
 //        b) the official Windows node.exe of the SAME Node version (downloaded from nodejs.org, sha256 checked against
-//           its SHASUMS256.txt)                -> Haus.exe, checked as far as a file can be without running it
-//   4. write build/release/<version>/ : Haus.exe, "Start here.txt" and the zip of both
+//           its SHASUMS256.txt, and that file's signature checked with gpg against the Node release keys pinned
+//           below)                             -> Haus.exe, checked as far as a file can be without running it
+//      Before the blob goes in, the exe's icon and file properties are changed from Node.js to Haus (resedit, a
+//      build-time tool). After it, the Subsystem field of the PE header is set to 2 (Windows GUI): no console window.
+//      haus-mcp.exe is the same program with Subsystem 3 (console), kept as a fallback for AI apps.
+//   4. write build/release/<version>/ : Haus.exe, "Start here.txt", "Licences.txt", the zip of those three,
+//      haus-mcp.exe beside the zip, and SHA256.txt
 // The exe is NOT code-signed (that is the owner's decision): Windows SmartScreen will warn on first run.
 // Flags: --no-test (skip 3a's run), --no-windows (skip 3b and 4).
 import { execFileSync, spawn } from 'node:child_process';
@@ -19,11 +24,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import * as PE from 'pe-library';
+import * as ResEdit from 'resedit';
+import { hausIco, ICON_SIZES } from './icon.mjs';
 
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';   // the sentinel Node's SEA docs name
 const RESOURCE = 'NODE_SEA_BLOB';
 const NODE_DIST = 'https://nodejs.org/dist';
 const TEST_PORT = 4471;
+// Node's release signing keys, from the "Release keys" section of github.com/nodejs/node README.md (read 2026-12-13):
+// the people who may sign a release today. SHASUMS256.txt must carry a good signature whose PRIMARY key is one of
+// these. The key material comes from the keyring the README names; the fingerprints here are what is trusted.
+const NODE_RELEASE_KEYS = {
+  '5BE8A3F6C8A5C01D106C0AD820B1A390B168D356': 'Antoine du Hamel',
+  'DD792F5973C6DE52C432CBDAC77ABFA00DDBF2B7': 'Juan Jose Arboleda',
+  'F97B429D4DB00B9643F6A4C645D265CD0412B8B5': 'Marco Ippolito',
+  '890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4': 'Rafael Gonzaga',
+  'C82FA3AE1CBEDC6BE46B9360C43CEC45C17AB93C': 'Richard Lau',
+  '108F52B48DB57BB0CC439B2997B01419BD92F80A': 'Ruy Adorno',
+  '655F3B5C1FB3FA8D1A0CA6BDE4A7D232B936D2FD': 'Stewart X Addison',
+  'A363A499291CBBC940DD62E41F10027AF002F8B0': 'Ulises Gascon',
+};
+// The keyring the README names (the same file by two addresses; some networks let only one through).
+const NODE_KEYRINGS = ['https://raw.githubusercontent.com/nodejs/release-keys/main/gpg-only-active-keys/pubring.kbx',
+  'https://github.com/nodejs/release-keys/raw/refs/heads/main/gpg-only-active-keys/pubring.kbx'];
+const SUBSYSTEM_GUI = 2, SUBSYSTEM_CONSOLE = 3;
+const TOOL_COUNT = 12;                                              // what tools/list must offer (mcp.ts TOOLS)
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'build', 'exe');
 const flags = new Set(process.argv.slice(2));
@@ -78,7 +104,10 @@ if (!flags.has('--no-test')) await selfTest(local);
 if (!flags.has('--no-windows')) {
   const cache = join(OUT, 'cache'); mkdirSync(cache, { recursive: true });
   const stock = join(cache, `node-${nodeVersion}-win-x64.exe`);
-  const sums = run('curl', ['-fsSL', '--max-time', '60', `${NODE_DIST}/${nodeVersion}/SHASUMS256.txt`]);
+  const sumsFile = join(cache, `SHASUMS256-${nodeVersion}.txt`);
+  run('curl', ['-fsSL', '--max-time', '60', '-o', sumsFile, `${NODE_DIST}/${nodeVersion}/SHASUMS256.txt`]);
+  const signedBy = verifySums(sumsFile, cache);                    // before any line of it is believed
+  const sums = readFileSync(sumsFile, 'utf8');
   const want = new RegExp('^([a-f0-9]{64})  win-x64/node\\.exe$', 'm').exec(sums)?.[1];
   if (!want) throw new Error(`SHASUMS256.txt for ${nodeVersion} names no win-x64/node.exe`);
   if (!existsSync(stock) || sha256(readFileSync(stock)) !== want) {
@@ -87,29 +116,49 @@ if (!flags.has('--no-windows')) {
   const got = sha256(readFileSync(stock));
   if (got !== want) { rmSync(stock); throw new Error(`node.exe sha256 ${got} is not the published ${want}`); }
   say(`node.exe ${mb(statSync(stock).size)}  ${nodeVersion} win-x64, sha256 matches nodejs.org SHASUMS256.txt (${want.slice(0, 16)}...)`);
+  say(`sums     ${signedBy ? `SHASUMS256.txt: good gpg signature by ${signedBy.name} (${signedBy.fingerprint}), a pinned Node release key` : 'SHASUMS256.txt signature NOT checked: no gpg on this machine. Only the sha256 check stands.'}`);
 
   // Node's own signature can't cover a changed file, so it is taken off before the blob goes in (Node's docs:
   // `signtool remove /s`). What comes out is plainly unsigned rather than carrying a broken signature.
   const { buf, stripped } = stripSignature(readFileSync(stock));
   const release = join(ROOT, 'build', 'release', VERSION);
   rmSync(release, { recursive: true, force: true }); mkdirSync(release, { recursive: true });
-  const exe = join(release, 'Haus.exe');
-  writeFileSync(exe, buf);
-  const done = inject(exe);
-  const pe = peInfo(done);
+  const exe = join(release, 'Haus.exe'), twin = join(release, 'haus-mcp.exe');
+  // The icon and the file properties first (the blob goes in after, so the resource editor never handles it).
+  writeFileSync(exe, brand(buf));
+  const consoleExe = inject(exe);                                   // still a console program here, as node.exe is
+  if (peInfo(consoleExe).subsystem !== SUBSYSTEM_CONSOLE) throw new Error('node.exe was expected to be a console program');
+  writeFileSync(twin, consoleExe);
+  const done = Buffer.from(consoleExe);
+  done.writeUInt16LE(SUBSYSTEM_GUI, peInfo(done).opt + 68);         // IMAGE_OPTIONAL_HEADER.Subsystem: 2 = Windows GUI, no console window
+  writeFileSync(exe, done);
+  const pe = peInfo(readFileSync(exe));                             // read back from the file, not from memory
   if (pe.machine !== 0x8664 || !pe.pe32plus) throw new Error('Haus.exe is not a 64-bit Windows program');
+  if (pe.subsystem !== SUBSYSTEM_GUI) throw new Error(`Haus.exe Subsystem is ${pe.subsystem}, not 2 (GUI)`);
   if (pe.signatureSize) throw new Error('Haus.exe still carries a signature block');
-  if (!done.includes(Buffer.from(RESOURCE, 'utf16le'))) throw new Error('Haus.exe has no NODE_SEA_BLOB resource name');
-  say(`Haus.exe ${mb(done.length)}  x64 PE, fuse on, blob inside as resource ${RESOURCE}, ${stripped ? 'Node\'s signature removed' : 'had no signature'}; NOT code-signed`);
+  const differ = []; for (let i = 0; i < done.length; i++) if (done[i] !== consoleExe[i]) differ.push(i);
+  if (differ.length !== 1 || differ[0] !== pe.opt + 68) throw new Error('Haus.exe and haus-mcp.exe must differ in the Subsystem byte only');
+  const facts = readBack(done, blob);
+  const layout = peLayout(done);
+  if (layout.problems.length) throw new Error(`Haus.exe layout: ${layout.problems.join('; ')}`);
+  const dump = objdump(exe);
+  say(`Haus.exe ${mb(done.length)}  x64 PE, Subsystem 2 (Windows GUI: no console window), fuse on, blob inside as resource ${RESOURCE} (read back byte for byte), ${stripped ? 'Node\'s signature removed' : 'had no signature'}; NOT code-signed`);
+  say(`         properties read back: ${Object.entries(facts.strings).map(([k, v]) => `${k}="${v}"`).join(', ')}; icon sizes ${facts.icons.join(', ')}`);
+  say(`         layout: ${layout.sections.join(' ')}; sections aligned, none overlapping, all inside the file, SizeOfImage and every data directory consistent`);
+  say(`         ${dump ? `second reader (objdump): ${dump}` : 'objdump not on this machine: no second reader'}`);
+  say(`twin     ${mb(consoleExe.length)}  haus-mcp.exe: the same bytes but Subsystem 3 (console), the fallback for AI apps`);
 
   // ---- 4. the folder the owner gets ----
   const start = readFileSync(join(ROOT, 'tools', 'start-here.txt'), 'utf8').replaceAll('{VERSION}', VERSION).replaceAll('{NODE}', nodeVersion)
     .replace(/\r?\n/g, '\r\n');
   writeFileSync(join(release, 'Start here.txt'), start);
+  // Node.js is inside Haus.exe: its licence, with those of the parts built into it, ships next to it, unchanged.
+  const licence = Buffer.from(`Haus.exe contains Node.js ${nodeVersion} (nodejs.org). The licence of Node.js and of the software built into it follows, unchanged.\r\n\r\n` + nodeLicence(cache).replace(/\r?\n/g, '\r\n'));
+  writeFileSync(join(release, 'Licences.txt'), licence);
   const zipName = `Haus-${VERSION}-win-x64.zip`;
-  const zipped = zip([{ name: 'Haus.exe', data: done }, { name: 'Start here.txt', data: Buffer.from(start) }]);
+  const zipped = zip([{ name: 'Haus.exe', data: done }, { name: 'Start here.txt', data: Buffer.from(start) }, { name: 'Licences.txt', data: licence }]);
   writeFileSync(join(release, zipName), zipped);
-  writeFileSync(join(release, 'SHA256.txt'), `${sha256(done)}  Haus.exe\r\n${sha256(zipped)}  ${zipName}\r\n`);
+  writeFileSync(join(release, 'SHA256.txt'), `${sha256(done)}  Haus.exe\r\n${sha256(zipped)}  ${zipName}\r\n${sha256(consoleExe)}  haus-mcp.exe\r\n`);
   say(`zip      ${mb(zipped.length)}  ${join(release, zipName)}`);
   say(`sha256   Haus.exe ${sha256(done)}`);
 }
@@ -121,7 +170,118 @@ function peInfo(buf) {
   if (buf.toString('latin1', 0, 2) !== 'MZ' || buf.toString('latin1', at, at + 4) !== 'PE\0\0') throw new Error('not a Windows program');
   const opt = at + 24, pe32plus = buf.readUInt16LE(opt) === 0x20b;
   const security = opt + (pe32plus ? 112 : 96) + 4 * 8;             // data directory 4: the certificate table (a file offset)
-  return { machine: buf.readUInt16LE(at + 4), pe32plus, opt, security, signatureAt: buf.readUInt32LE(security), signatureSize: buf.readUInt32LE(security + 4) };
+  return { machine: buf.readUInt16LE(at + 4), pe32plus, opt, security, subsystem: buf.readUInt16LE(opt + 68), signatureAt: buf.readUInt32LE(security), signatureSize: buf.readUInt32LE(security + 4) };
+}
+
+// The section table and data directories after two tools rewrote the file: what the Windows loader relies on.
+function peLayout(b) {
+  const { opt } = peInfo(b), at = opt - 24, count = b.readUInt16LE(at + 6), table = opt + b.readUInt16LE(at + 20);
+  const secAlign = b.readUInt32LE(opt + 32), fileAlign = b.readUInt32LE(opt + 36), problems = [], sections = [];
+  let fileEnd = b.readUInt32LE(opt + 60), memEnd = 0;
+  for (let i = 0; i < count; i++) {
+    const o = table + i * 40, name = b.toString('latin1', o, o + 8).replace(/\0+$/, '');
+    const s = { name, vsize: b.readUInt32LE(o + 8), va: b.readUInt32LE(o + 12), rsize: b.readUInt32LE(o + 16), raw: b.readUInt32LE(o + 20) };
+    if (s.va % secAlign) problems.push(`${name}: address not aligned`);
+    if (s.rsize && s.raw % fileAlign) problems.push(`${name}: file offset not aligned`);
+    if (s.va < memEnd) problems.push(`${name}: overlaps the section before it in memory`);
+    if (s.rsize && s.raw < fileEnd) problems.push(`${name}: overlaps the section before it in the file`);
+    if (s.raw + s.rsize > b.length) problems.push(`${name}: runs past the end of the file`);
+    memEnd = s.va + Math.ceil(Math.max(s.vsize, 1) / secAlign) * secAlign; if (s.rsize) fileEnd = s.raw + s.rsize;
+    sections.push(s);
+  }
+  if (b.readUInt32LE(opt + 56) !== memEnd) problems.push('SizeOfImage is not the end of the last section');
+  for (let i = 0; i < Math.min(b.readUInt32LE(opt + 108), 15); i++) {
+    const va = b.readUInt32LE(opt + 112 + i * 8), size = b.readUInt32LE(opt + 116 + i * 8);
+    if (!va || i === 4) continue;                                   // 4 is the certificate table: a file offset, and empty here
+    if (!sections.some(s => va >= s.va && va + size <= s.va + Math.max(s.vsize, s.rsize))) problems.push(`data directory ${i} lies in no section`);
+  }
+  return { problems, sections: sections.map(s => s.name) };
+}
+
+// 'v0.2.07' -> [0, 2, 7]: what Windows shows as the file version.
+function versionParts() { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(VERSION); if (!m) throw new Error(`VERSION ${VERSION} is not vX.Y.ZZ`); return [Number(m[1]), Number(m[2]), Number(m[3])]; }
+function PROPERTIES() {
+  return { ProductName: 'Haus', FileDescription: 'Haus', CompanyName: 'Haus', InternalName: 'Haus', OriginalFilename: 'Haus.exe',
+  FileVersion: versionParts().join('.'), ProductVersion: versionParts().join('.'), LegalCopyright: 'Haus. Built on Node.js (Copyright Node.js contributors, MIT licence; see Licences.txt).' };
+}
+
+/** node.exe with Haus's icon and file properties in place of Node's (resedit). Everything else is left as it is. */
+function brand(buf) {
+  const exe = PE.NtExecutable.from(buf);
+  const res = PE.NtExecutableResource.from(exe);
+  const groups = ResEdit.Resource.IconGroupEntry.fromEntries(res.entries);
+  if (groups.length !== 1) throw new Error(`node.exe was expected to hold one icon group, not ${groups.length}`);
+  ResEdit.Resource.IconGroupEntry.replaceIconsForResource(res.entries, groups[0].id, groups[0].lang, ResEdit.Data.IconFile.from(hausIco()).icons.map(i => i.data));
+  const versions = ResEdit.Resource.VersionInfo.fromEntries(res.entries);
+  if (versions.length !== 1) throw new Error(`node.exe was expected to hold one version block, not ${versions.length}`);
+  const vi = versions[0], [major, minor, patch] = versionParts();
+  vi.setFileVersion(major, minor, patch, 0); vi.setProductVersion(major, minor, patch, 0);   // the numbers first: this also writes text, replaced below
+  for (const lang of vi.getAllLanguagesForStringValues()) {
+    for (const key of Object.keys(vi.getStringValues(lang))) vi.removeStringValue(lang, key);   // nothing of Node's left by oversight
+    vi.setStringValues(lang, PROPERTIES());
+  }
+  vi.outputToResourceEntries(res.entries);
+  res.outputResource(exe);
+  return Buffer.from(exe.generate());
+}
+/** What a fresh parse of the finished exe says: its properties, its icon sizes, and the blob resource compared byte for byte. */
+function readBack(buf, blob) {
+  const res = PE.NtExecutableResource.from(PE.NtExecutable.from(buf));
+  const vi = ResEdit.Resource.VersionInfo.fromEntries(res.entries)[0];
+  const strings = vi.getStringValues(vi.getAllLanguagesForStringValues()[0]);
+  const want = PROPERTIES();
+  for (const [k, v] of Object.entries(want)) if (strings[k] !== v) throw new Error(`Haus.exe property ${k} is "${strings[k]}", not "${v}"`);
+  for (const [k, v] of Object.entries(strings)) if (/node/i.test(k + v) && k !== 'LegalCopyright') throw new Error(`Haus.exe property ${k} still says "${v}"`);
+  const fixed = vi.fixedInfo, [major, minor, patch] = versionParts();
+  if (fixed.fileVersionMS !== ((major << 16) | minor) || fixed.fileVersionLS !== (patch << 16)) throw new Error('Haus.exe: the numeric file version is not the Haus version');
+  const group = ResEdit.Resource.IconGroupEntry.fromEntries(res.entries)[0];
+  const icons = group.icons.map(i => i.width || 256);
+  if (icons.join() !== ICON_SIZES.join()) throw new Error(`Haus.exe icon sizes are ${icons.join()}, not ${ICON_SIZES.join()}`);
+  const sea = res.entries.filter(e => e.id === RESOURCE);
+  if (sea.length !== 1 || !Buffer.from(sea[0].bin).equals(blob)) throw new Error(`Haus.exe: resource ${RESOURCE} is not exactly the blob`);
+  return { strings, icons };
+}
+// A second, unrelated reader of the finished file (binutils), when this machine has one.
+function objdump(file) {
+  try {
+    const out = run('objdump', ['-p', file], { maxBuffer: 256 * 1048576 });
+    const format = /file format (\S+)/.exec(out)?.[1], sub = /^Subsystem\s+\S+\s+\((.+)\)$/m.exec(out)?.[1];
+    if (format !== 'pei-x86-64' || sub !== 'Windows GUI') throw new Error(`objdump reads Haus.exe as ${format}, ${sub}`);
+    return `${format}, ${sub}`;
+  } catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
+}
+
+/** Checks SHASUMS256.txt's detached signature with gpg. Returns who signed, or null when this machine has no gpg.
+ *  Throws when gpg is here and the signature is bad or not by a pinned key. */
+function verifySums(sumsFile, cache) {
+  const tool = ['gpgv', 'gpg'].find(t => { try { run(t, ['--version']); return true; } catch { return false; } });
+  if (!tool) return null;
+  const sig = `${sumsFile}.sig`, ring = join(cache, 'node-release-keys.kbx');
+  run('curl', ['-fsSL', '--max-time', '60', '-o', sig, `${NODE_DIST}/${nodeVersion}/SHASUMS256.txt.sig`]);
+  if (!NODE_KEYRINGS.some(url => { try { run('curl', ['-fsSL', '--max-time', '60', '-o', ring, url]); return true; } catch { return false; } })) throw new Error('could not fetch the Node release keyring to check the signature');
+  const home = mkdtempSync(join(tmpdir(), 'haus-gpg-'));
+  let status = '';
+  try {
+    const args = tool === 'gpgv' ? ['--homedir', home, '--keyring', ring, '--status-fd', '1', sig, sumsFile]
+      : ['--homedir', home, '--no-default-keyring', '--keyring', ring, '--status-fd', '1', '--verify', sig, sumsFile];
+    try { status = run(tool, args); } catch (e) { status = String(e.stdout ?? ''); }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+  // VALIDSIG <signing key> <date> ... <primary key> : only a good signature prints it; the last field is the primary key.
+  const valid = /^\[GNUPG:\] VALIDSIG (.+)$/m.exec(status)?.[1].trim().split(/\s+/);
+  const fingerprint = valid?.[valid.length - 1];
+  if (!valid || !/^\[GNUPG:\] GOODSIG /m.test(status)) throw new Error(`SHASUMS256.txt for ${nodeVersion}: no good signature (${status.replace(/\s+/g, ' ').slice(0, 200) || 'gpg said nothing'})`);
+  if (!Object.hasOwn(NODE_RELEASE_KEYS, fingerprint)) throw new Error(`SHASUMS256.txt for ${nodeVersion} is signed by ${fingerprint}, which is not a pinned Node release key`);
+  return { fingerprint, name: NODE_RELEASE_KEYS[fingerprint] };
+}
+// Node's LICENSE for this exact version: from this machine's own Node folder when it has one, else from Node's repo.
+function nodeLicence(cache) {
+  const local = join(process.execPath, '..', '..', 'LICENSE');
+  if (existsSync(local) && /Node\.js is licensed for use as follows/.test(readFileSync(local, 'utf8'))) return readFileSync(local, 'utf8');
+  const file = join(cache, `LICENSE-${nodeVersion}.txt`);
+  if (!existsSync(file)) run('curl', ['-fsSL', '--max-time', '60', '-o', file, `https://raw.githubusercontent.com/nodejs/node/${nodeVersion}/LICENSE`]);
+  const text = readFileSync(file, 'utf8');
+  if (!/Node\.js is licensed for use as follows/.test(text)) throw new Error('that is not Node\'s LICENSE');
+  return text;
 }
 function stripSignature(buf) {
   const pe = peInfo(buf);
@@ -198,12 +358,22 @@ async function selfTest(exe) {
     const posted = await ask('tools/call', { name: 'haus_post', arguments: { text: 'Hello from the built Haus.' } });
     const read = await ask('tools/call', { name: 'haus_read_room', arguments: {} });
     const diag = await ask('tools/call', { name: 'haus_diagnostics', arguments: {} });
+    const added = await ask('tools/call', { name: 'haus_task_add', arguments: { title: 'Check the built Haus', owner: 'me', status: 'doing' } });
+    const wrote = await ask('tools/call', { name: 'haus_notes_write', arguments: { text: 'Built and run.' } });
+    const notes = await ask('tools/call', { name: 'haus_notes_read', arguments: {} });
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
-    if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== 7 || posted.content[0].text !== 'posted #1'
+    if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== TOOL_COUNT || posted.content[0].text !== 'posted #1'
       || !/#1 Claude \(AI\): Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text)
-      || seen.messages[0]?.text !== 'Hello from the built Haus.' || seen.ai?.who !== 'Claude') throw new Error(`MCP check failed: ${JSON.stringify({ init, tools, posted, read })}`);
-    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP initialize + tools/list (${tools.length}) + haus_post + haus_read_room`);
+      || seen.messages[0]?.text !== 'Hello from the built Haus.' || seen.ai?.who !== 'Claude'
+      || !/added task 1 \[doing\] Check the built Haus \(owner: you\)/.test(added.content[0].text) || seen.tasks[0]?.owner !== 'Claude'
+      || !/^saved/.test(wrote.content[0].text) || !/Built and run\./.test(notes.content[0].text) || seen.notes[0]?.ai !== 'Claude') throw new Error(`MCP check failed: ${JSON.stringify({ init, tools, posted, read, added, wrote, notes })}`);
+    // Quit Haus, as the page does it: the program itself must end.
+    const gone = new Promise(resolve => server.once('exit', code => resolve(code)));
+    const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{}' });
+    const code = await Promise.race([gone, new Promise(r => setTimeout(() => r('still running'), 8000))]);
+    if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
+    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP initialize + tools/list (${tools.length}) + post, read, task, notes; Quit Haus ended the program (exit 0)`);
   } finally {
     server.kill();
     rmSync(home, { recursive: true, force: true });

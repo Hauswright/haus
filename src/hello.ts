@@ -1,0 +1,27 @@
+// Is the program answering on Haus's address really this person's Haus? (review round 9, Low: another local user
+// could take the port first and collect the AI secret from the tool.)
+// The service proves it holds the AI secret without showing it: asked GET /ai/hello?nonce=<random hex>, it answers
+// HMAC-SHA256(secret, "haus-hello:<port>:<nonce>"). The Haus tool checks that answer BEFORE it sends the secret.
+// The port is inside the proof so an answer fetched from a Haus on another port can't be passed along.
+// Limit: the proof and the request that follows are two connections; a program that could swap the listener between
+// them is not stopped by this.
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+
+export const NONCE = /^[a-f0-9]{32,128}$/;
+export function helloProof(token: string, port: number, nonce: string): string {
+  return createHmac('sha256', token).update(`haus-hello:${port}:${nonce}`).digest('hex');
+}
+
+export const NOT_HAUS = 'Something else is answering on Haus\'s address on this computer, and it could not prove it is your Haus. Nothing was sent to it. Tell the person: quit Haus if it is open, restart the computer if that doesn\'t help, then start Haus again.';
+export const OLD_HAUS = 'An older Haus (before v0.2) is running. Tell the person: close it (the black Haus window), then start the new Haus.';
+
+/** 'haus': the proof holds. 'old': something that knows no hello (Haus v0.1 answers 401 here). 'other': a wrong or
+ *  missing proof. Throws what fetch throws when nothing is listening. No secret is sent. */
+export async function whoAnswers(base: string, port: number, token: string, timeoutMs = 4000): Promise<'haus' | 'old' | 'other'> {
+  const nonce = randomBytes(16).toString('hex');
+  const r = await fetch(`${base}/ai/hello?nonce=${nonce}`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+  const j = await r.json().catch(() => null) as { proof?: unknown; error?: unknown } | null;
+  if (r.status === 401 && j?.error === 'not connected') return 'old';
+  const want = Buffer.from(helloProof(token, port, nonce)), got = Buffer.from(typeof j?.proof === 'string' ? j.proof : '');
+  return r.status === 200 && got.length === want.length && timingSafeEqual(got, want) ? 'haus' : 'other';
+}

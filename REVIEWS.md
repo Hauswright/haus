@@ -39,5 +39,11 @@ repeat freezes add nothing; dead passes are swept.
 - Medium (fixed): an AI could post as "you" and read to other AIs as the person. Names like you/Haus/system now get "(AI)"; the tool labels every line "(AI)" or "the person"; AI bubbles carry an AI tag.
 - Medium (fixed): approve carried no id, so a setup suggestion swapped in after the person looked could be applied. Approve now names the suggestion seen; a mismatch is 409.
 - Low (fixed): built on Node 22.24.0 (December security release); caps on open pages (20), waiting AI calls (20), AI writes (30/min); data path shown as ~ in diagnostics; `claude mcp add` quoting; room.json and haus.log 0600 off Windows.
-- Low (open, v0.2): node.exe checked against SHASUMS256 only (no signature check of SHASUMS); the tool doesn't verify it reached the real Haus (another local user taking the port first). Accepted: unsigned exe; same-user local software can act as the person.
+- Low (fixed in v0.2.00): node.exe was checked against SHASUMS256 only (now its gpg signature is checked against pinned Node release keys); the tool didn't verify it reached the real Haus (now a proof before every request that carries the secret; `test/claims.test.mjs`). Accepted: unsigned exe; same-user local software can act as the person.
 - Found clean: host check, cookie + Origin, timing-safe token, AI vs browser routes, XSS (textContent + CSP), prototype pollution, Claude Desktop config write, traversal, body cap, log forging, exact pins with sha512 lockfile, npm audit 0.
+
+## v0.2.00 (2026-12-13): not yet reviewed
+Built by one session; no fresh reviewer has read it. What stands in for a review until round 10: `test/claims.test.mjs`
+checks each stated claim against a running service, and found one real fault (the 21st page got 200, not 429). New
+surface for round 10: `/ai/hello`, the board and notes routes, `/api/quit`, the read marks, the PE edits in
+`tools/build-exe.mjs`, and resedit 3.1.1 / pe-library 2.0.3 (MIT, build-time only, exact pins with sha512 in the lockfile).

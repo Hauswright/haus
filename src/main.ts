@@ -1,17 +1,45 @@
 // Haus.exe entry. No arguments: open your Home (local service + your browser). `--mcp`: the Haus tool your own
 // Claude Code / Claude Desktop starts. `--version`, `--no-open`.
+// On Windows Haus.exe is a windowless program (v0.2): no black console. It runs until "Quit Haus" in Home; starting
+// it again while it runs only opens Home in the browser.
 import { spawn } from 'node:child_process';
-import { startServer, PORT, isExe } from './server.js';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { startServer, PORT, isExe, type HausServer } from './server.js';
+import { whoAnswers } from './hello.js';
 import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
 import { log } from './log.js';
-import { dataDir } from './store.js';
+import { dataDir, aiToken } from './store.js';
 
-function openBrowser(url: string) {
+// Opens an address or a file with whatever this computer uses for it. With no Haus window, the browser opening is the
+// only sign that Haus started: a first way that fails falls back to a second, and never takes Haus down with it.
+function open(target: string) {
+  const ways: [string, string[]][] = process.platform === 'win32' ? [['cmd', ['/c', 'start', '', target]], ['explorer.exe', [target]]]
+    : process.platform === 'darwin' ? [['open', [target]]] : [['xdg-open', [target]]];
+  const tryWay = (i: number) => {
+    if (i >= ways.length) { log('open-failed', { what: /^http/.test(target) ? 'browser' : 'file' }); return; }
+    try {
+      const child = spawn(ways[i][0], ways[i][1], { stdio: 'ignore', detached: true, windowsHide: true });
+      child.on('error', () => tryWay(i + 1));
+      child.unref();
+    } catch { tryWay(i + 1); }
+  };
+  tryWay(0);
+}
+const openBrowser = open;
+
+// Haus.exe has no window of its own (v0.2), so a start that fails would be silent: the reason goes into
+// last-error.txt in the data folder, and on Windows that file is opened for the person.
+function fail(reason: string) {
+  log('start-failed', { error: reason.slice(0, 160) });
+  console.error('Haus could not start:', reason); process.exitCode = 1;
+  if (process.argv.includes('--mcp')) return;
   try {
-    const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-    spawn(cmd, args as string[], { stdio: 'ignore', detached: true, windowsHide: true }).unref();
-  } catch { /* the address is printed anyway */ }
+    const file = join(dataDir(), 'last-error.txt');
+    writeFileSync(file, `Haus ${VERSION} could not start (${new Date().toISOString()}).\r\n\r\n${reason}\r\n\r\nMore detail: haus.log in this folder.\r\n`);
+    if (isExe() && process.platform === 'win32' && !process.argv.includes('--no-open')) open(file);
+  } catch { /* the log has it */ }
 }
 
 async function main() {
@@ -19,18 +47,21 @@ async function main() {
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
   if (argv.includes('--mcp')) { runMcp(); return; }
   const url = `http://127.0.0.1:${PORT}/`;
+  let home: HausServer;
   try {
-    await startServer({ exePath: isExe() ? process.execPath : undefined });
+    // Quit Haus (the button in Home): the service closes, then this program ends. A stuck close can't keep it alive.
+    home = await startServer({ exePath: isExe() ? process.execPath : undefined, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
   } catch (e: any) {
-    if (e.code === 'EADDRINUSE') { console.log(`Haus is already open: ${url}`); if (!argv.includes('--no-open')) openBrowser(url); return; }
-    log('start-failed', { error: String(e.message).slice(0, 120) }); throw e;
+    if (e.code !== 'EADDRINUSE') throw e;
+    // Started a second time: if what holds the address proves it is this person's Haus, just show it.
+    const there = await whoAnswers(`http://127.0.0.1:${PORT}`, PORT, aiToken()).catch(() => 'other' as const);
+    if (there === 'other') { fail(`Another program is using Haus's address (${url}), and it is not Haus. Close that program, or restart the computer, then start Haus again.`); return; }
+    console.log(`Haus is already open: ${url}`); log('second-start', { there });
+    if (!argv.includes('--no-open')) openBrowser(url);
+    return;
   }
   log('home-open', { version: VERSION, port: PORT });
-  console.log(`Haus ${VERSION}\nYour Home is open at ${url} (this computer only).\nData folder: ${dataDir()}\nKeep this window open while you use Haus. Close it to stop.`);
+  console.log(`Haus ${VERSION}\nYour Home is open at ${url} (this computer only).\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
   if (!argv.includes('--no-open')) openBrowser(url);
 }
-main().catch(e => {
-  console.error('Haus could not start:', e.message); process.exitCode = 1;
-  // Started by a double-click, the window would vanish with the reason: keep it up long enough to read.
-  if (isExe() && process.platform === 'win32' && !process.argv.includes('--mcp')) { console.error('This window closes in 30 seconds.'); setTimeout(() => { }, 30_000); }
-});
+main().catch(e => fail(String(e?.message ?? e)));

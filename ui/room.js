@@ -13,12 +13,16 @@ const el = (tag, props = {}, ...kids) => {
 };
 
 const RETRY_MIN_MS = 1500, RETRY_MAX_MS = 20000, NEAR_BOTTOM_PX = 160, COPIED_MS = 1600;
+// Signing takes two presses: the second within CONFIRM_MS, and not sooner than ARM_MS (a double-click is one slip, not two decisions).
+const CONFIRM_MS = 5000, ARM_MS = 500;
 const thread = $('#thread');
 const plans = new Map();      // plan id -> plan
 const cards = new Map();      // plan id -> its card in the thread
 const shown = new Set();      // message ids already in the thread
+const tasks = new Map();      // task id -> task (the shared board)
+const notes = new Map();      // AI name -> its handoff notes
 let currentLook = null, setupNow = null;
-let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true;
+let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false;
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -63,8 +67,20 @@ function fillPlan(card, m) {
         try { setPlan(await api(`/api/plans/${p.id}`, { sign })); }
         catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
-      row.append(el('button', { type: 'button', class: 'solid', text: 'Sign plan', on: { click: decide(true) } }),
-        el('button', { type: 'button', class: 'ghost', text: 'Decline', on: { click: decide(false) } }), note);
+      // Sign plan, then Confirm sign: the first press only arms the button, and it goes back by itself.
+      let armedAt = 0, back = 0;
+      const sign = el('button', { type: 'button', class: 'solid', text: 'Sign plan' });
+      const disarm = () => { armedAt = 0; clearTimeout(back); sign.textContent = 'Sign plan'; sign.classList.remove('confirm'); note.textContent = ''; };
+      sign.addEventListener('click', () => {
+        if (!armedAt) {
+          armedAt = Date.now(); sign.textContent = 'Confirm sign'; sign.classList.add('confirm');
+          note.textContent = `Press Confirm sign within ${CONFIRM_MS / 1000} seconds to sign.`;
+          back = setTimeout(disarm, CONFIRM_MS); return;
+        }
+        if (Date.now() - armedAt < ARM_MS) return;
+        clearTimeout(back); decide(true)();
+      });
+      row.append(sign, el('button', { type: 'button', class: 'ghost', text: 'Decline', on: { click: () => { clearTimeout(back); decide(false)(); } } }), note);
     } else {
       row.append(el('span', { class: `state ${p.state}`, text: `${p.state === 'signed' ? 'You signed this plan' : 'You declined this plan'}${p.decidedAt ? `, ${when(p.decidedAt)}` : ''}.` }));
     }
@@ -137,6 +153,10 @@ function fill(j) {
   for (const [id, card] of cards) if (plans.has(id)) fillPlan(card, card._m);
   thread.removeAttribute('aria-busy');
   welcome(); title(); setPaused(j.paused); setPresence(j.ai); currentLook = j.look; setLook(j.look); setSetup(j.setup);
+  tasks.clear(); for (const t of j.tasks ?? []) tasks.set(t.id, t);
+  notes.clear(); for (const n of j.notes ?? []) notes.set(n.ai, n);
+  drawBoard(); drawNotes();
+  $('#quit').hidden = !j.canQuit;
   if (j.connect) {
     const cfg = JSON.stringify(j.connect.desktop, null, 2);
     $('#desktop-json').textContent = cfg; $('#gemini-json').textContent = cfg; $('#code-cmd').textContent = j.connect.code;
@@ -148,14 +168,15 @@ function fill(j) {
 async function load() {
   try {
     fill(await api('/api/room'));
-    $('#offline').hidden = true; retry = RETRY_MIN_MS;
+    $('#offline').hidden = true; retry = RETRY_MIN_MS; quit = false;
     sessionStorage.removeItem('haus-reloaded');
     return true;
   } catch (e) {
     // Haus was restarted: this page's pass is old. Opening the page again gets a new one (once, never in a loop).
     if (e.status === 401 && !sessionStorage.getItem('haus-reloaded')) { sessionStorage.setItem('haus-reloaded', '1'); location.reload(); return false; }
-    $('#offline').textContent = e.status === 401 ? 'This page lost its pass to Home. Open Home again from the Haus window.'
-      : 'Haus isn\'t answering. If you closed the Haus window, start Haus again; this page reconnects by itself.';
+    $('#offline').textContent = e.status === 401 ? 'This page lost its pass to Home. Start Haus again: it opens Home with a new one.'
+      : quit ? 'Haus has quit. Start Haus again to open Home; this page reconnects by itself.'
+      : 'Haus isn\'t answering. If you quit Haus, start it again; this page reconnects by itself.';
     $('#offline').hidden = false;
     return false;
   }
@@ -171,6 +192,9 @@ function listen() {
   on('presence', setPresence);
   on('look', (l) => { currentLook = l; setLook(l); });
   on('setup', setSetup);
+  on('task', (t) => { tasks.set(t.id, t); drawBoard(); });
+  on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); });
+  on('quit', hasQuit);
   es.onerror = () => { es.close(); reconnect(); };
 }
 // The line dropped (Haus closed, or the computer slept): read the room again, then listen again. Slower each try.
@@ -195,7 +219,7 @@ say.addEventListener('keydown', (e) => {
 });
 
 // ---- sections ----
-const TABS = ['room', 'connect', 'help'];
+const TABS = ['room', 'board', 'connect', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
@@ -253,10 +277,75 @@ $('#diag-show').addEventListener('click', async () => {
       `AI access: ${d.paused ? 'paused' : 'on'}`,
       `last AI: ${d.ai ? `${d.ai.who}, ${d.ai.secondsAgo} s ago` : 'none since Haus started'}`,
       `room: ${d.counts.messages} messages, ${d.counts.plans} plans (${d.counts.waiting} waiting)`,
+      `board: ${d.counts.tasks} tasks, ${d.counts.notebooks} AI notes`,
       'recent events:', ...(d.log.length ? d.log : ['(none)']),
     ].join('\n');
   } catch (e) { out.textContent = `Diagnostics couldn't be read: ${e.message}`; }
   out.hidden = false; $('#diag-copy').hidden = false;
+});
+
+// ---- the board: tasks you and your AIs share. Titles, owners and notes are text from anyone: textContent only. ----
+const COLUMNS = [['blocked', 'Blocked'], ['doing', 'Doing'], ['open', 'Open'], ['done', 'Done']];
+const DONE_SHOWN = 12;
+const holder = (o) => !o ? 'nobody yet' : o === 'you' ? 'You' : o;
+async function changeTask(id, patch) {
+  try { const t = await api(`/api/tasks/${id}`, patch); tasks.set(t.id, t); drawBoard(); $('#task-note').textContent = ''; }
+  catch (e) { $('#task-note').textContent = e.message; }
+}
+function drawBoard() {
+  const all = [...tasks.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+  const count = (s) => all.filter(t => t.status === s).length;
+  const active = all.length - count('done');
+  $('#board-tab').textContent = active ? `Board (${active})` : 'Board';
+  const line = $('#board-line');
+  line.hidden = !active;
+  line.textContent = `Board: ${[['doing', 'doing'], ['blocked', 'blocked'], ['open', 'open']].filter(([s]) => count(s)).map(([s, w]) => `${count(s)} ${w}`).join(', ')}`;
+  const box = $('#tasks');
+  if (!all.length) { box.replaceChildren(el('p', { class: 'hint', text: 'No tasks yet. Ask your AI to put its work on the board, or add one above.' })); return; }
+  box.replaceChildren(...COLUMNS.map(([status, label]) => {
+    const mine = all.filter(t => t.status === status), shownNow = status === 'done' ? mine.slice(0, DONE_SHOWN) : mine;
+    return el('section', { class: `col ${status}`, 'aria-label': `${label}: ${mine.length}` },
+      el('h2', { text: `${label} ${mine.length}` }),
+      ...shownNow.map(t => el('article', { class: 'task', 'data-id': String(t.id) },
+        el('p', { class: 'title', text: t.title }),
+        el('p', { class: 'who', text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }),
+        t.notes ? el('p', { class: 'tnotes', text: t.notes }) : null,
+        el('div', { class: 'row' },
+          status === 'done' ? el('button', { type: 'button', class: 'ghost small', text: 'Reopen', on: { click: () => changeTask(t.id, { status: 'open' }) } })
+            : el('button', { type: 'button', class: 'ghost small', text: 'Done', on: { click: () => changeTask(t.id, { status: 'done' }) } })))),
+      mine.length > shownNow.length ? el('p', { class: 'hint', text: `and ${mine.length - shownNow.length} older` }) : null);
+  }));
+}
+$('#board-line').addEventListener('click', () => show('board'));
+$('#task-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('#task-title'), title = input.value.trim();
+  if (!title) return;
+  $('#task-add').disabled = true;
+  try { const t = await api('/api/tasks', { title }); tasks.set(t.id, t); drawBoard(); input.value = ''; $('#task-note').textContent = ''; }
+  catch (err) { $('#task-note').textContent = err.message; }
+  $('#task-add').disabled = false; input.focus();
+});
+function drawNotes() {
+  const box = $('#notes');
+  const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.ai));
+  if (!notes.size) { box.replaceChildren(el('p', { class: 'hint', text: 'No AI has left notes yet.' })); return; }
+  box.replaceChildren(...[...notes.values()].sort((a, b) => b.at - a.at).map(n => el('details', { class: 'way note', 'data-ai': n.ai, open: open.has(n.ai) },
+    el('summary', {}, el('span', { class: 'ai', text: n.ai }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'hint', text: ` ${n.text.length} characters, saved ${when(n.at)}` })),
+    el('pre', { text: n.text }))));
+}
+
+// ---- Quit Haus: the program has no window of its own, so this is how it stops ----
+function hasQuit() {
+  quit = true;
+  $('#quit-said').textContent = 'Haus has quit. Start Haus again to open Home.';
+  $('#offline').textContent = 'Haus has quit. Start Haus again to open Home; this page reconnects by itself.';
+  $('#offline').hidden = false;
+}
+$('#quit').addEventListener('click', async () => {
+  const b = $('#quit'); b.disabled = true;
+  try { await api('/api/quit', {}); hasQuit(); } catch (e) { $('#quit-said').textContent = e.message; }
+  b.disabled = false;
 });
 
 show(location.hash.slice(1), false);

@@ -7,15 +7,18 @@
 //     NO route to sign a plan: only you can, in the browser
 //   - the AI pause (kill switch): while you have it on, every AI route answers 423 and nothing is read or written
 //   - JSON bodies only, 64 KB max; strict CSP on every page
+//   - v0.2: the service proves to the tool that it is your Haus before the tool sends the AI secret (hello.ts); a
+//     shared task board and each AI's handoff notes (store.ts); "Quit Haus" for you, in the browser only
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, type Message } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, mentions, type Message } from './store.js';
+import { helloProof, NONCE } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
 import { VERSION } from './version.js';
@@ -74,26 +77,30 @@ function body(req: IncomingMessage): Promise<unknown> {
 }
 
 export interface HausServer { server: Server; room: Room; port: number; close(): Promise<void> }
-export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[] }
+export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
+  /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const port = opts.port ?? PORT;
   const room = new Room(opts.dir);
   const token = aiToken(opts.dir);
   const session = randomBytes(24).toString('hex');
-  const waiters = new Set<{ message(m: Message): void; stop(): void }>();
+  const waiters = new Set<{ me: string; message(m: Message): void; stop(): void }>();
   const aiWrites: number[] = [];
   const streams = new Set<ServerResponse>();
   let lastAi: { who: string; at: number } | null = null;        // who last used the AI door (this run only)
   const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of streams) s.write(line); };
   room.on(e => {
-    if (e.kind === 'message' && !e.data.ai) for (const w of [...waiters]) w.message(e.data);
+    // A waiting AI hears the person, and another AI that calls it by name.
+    if (e.kind === 'message') for (const w of [...waiters]) if (hears(w.me, e.data)) w.message(e.data);
     if (e.kind === 'pause' && e.data.paused) for (const w of [...waiters]) w.stop();
     tell(e.kind, e.data);
   });
   const base = { 'Content-Security-Policy': CSP + "; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cache-Control': 'no-store' };
   const json = (res: ServerResponse, code: number, v: unknown, extra: Record<string, string> = {}) => { res.writeHead(code, { ...base, 'Content-Type': 'application/json', ...extra }).end(JSON.stringify(v)); };
+  const send = json;
+  const hears = (ai: string, m: Message) => !m.ai || (m.who !== ai && mentions(ai, m.text));
   const answer = (res: ServerResponse, r: object | string, bad = 400) => json(res, typeof r === 'string' ? bad : 200, typeof r === 'string' ? { error: r } : r);
   const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
   const look = () => { const l = room.look(); return l ? validate(STARTERS[0], l).look : null; };
@@ -106,34 +113,62 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
 
     // ---- your AI (the Haus tool) ----
     if (path.startsWith('/ai/')) {
+      // Proof that this is your Haus, asked for by the tool before it sends the secret. It shows nothing of the room.
+      if (req.method === 'GET' && path === '/ai/hello') {
+        const nonce = url.searchParams.get('nonce') ?? '';
+        if (!NONCE.test(nonce)) { send(res, 400, { error: 'send nonce: 32 to 128 hex characters' }); return; }
+        send(res, 200, { proof: helloProof(token, port, nonce) }); return;
+      }
       const auth = String(req.headers.authorization ?? '');
-      if (!auth.startsWith('Bearer ') || !same(auth.slice(7), token)) { json(res, 401, { error: 'not connected' }); return; }
-      if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
+      if (!auth.startsWith('Bearer ') || !same(auth.slice(7), token)) { send(res, 401, { error: 'not connected' }); return; }
+      if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       const who = plain(req.headers['x-haus-ai'], 40).replace(/\s+/g, ' ') || 'AI';
+      const me = aiName(who);                                     // the name its read mark, tasks and notes go by
+      // Every answer says how much in the room this AI has not read yet, so it need not ask.
+      const json = (r: ServerResponse, code: number, v: unknown, extra: Record<string, string> = {}) => { const u = room.unread(me); send(r, code, v, { 'X-Haus-Unread': String(u.count), 'X-Haus-Mentions': String(u.mentions), ...extra }); };
       const fresh = !lastAi || lastAi.who !== who || Date.now() - lastAi.at > 5000;
       lastAi = { who, at: Date.now() };
       if (fresh) tell('presence', lastAi);
+      const answer = (r: ServerResponse, v: object | string, bad = 400) => json(r, typeof v === 'string' ? bad : 200, typeof v === 'string' ? { error: v } : v);
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       if (req.method === 'GET' && path === '/ai/room') {
-        const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
-        json(res, 200, { messages: room.messages(since, 100), plans: room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000), last: room.lastId() }); return;
+        // With no `since`: what is new since this AI last read; nothing new, the last few for context; a first
+        // visit, the last 30. Each message says whether it is new to this AI and whether it calls it by name.
+        const asked = url.searchParams.get('since'), seen = room.seen(me), was = room.unread(me);
+        let list = asked !== null ? room.messages(Math.max(0, Number(asked) || 0), 100) : seen === 0 ? room.messages(0, 30) : room.messages(seen, 100);
+        if (asked === null && !list.length) list = room.messages(0, 5);
+        const own = (m: Message) => m.ai && m.who === me;
+        const notes = room.notes(me);
+        const out = { messages: list.map(m => ({ ...m, ...(m.id > seen && !own(m) ? { unread: true } : {}), ...(!own(m) && mentions(me, m.text) ? { mention: true } : {}) })),
+          plans: room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
+          board: room.board(me), notes: notes ? { at: notes.at, size: notes.text.length } : null };
+        room.markSeen(me, room.lastId());
+        json(res, 200, out); return;
       }
       if (req.method === 'GET' && path === '/ai/wait') {
         const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
         const ms = Math.min(50_000, Math.max(1000, Number(url.searchParams.get('timeout')) || 25_000));
-        const ready = room.messages(since).filter(m => !m.ai);
-        if (ready.length) { json(res, 200, { messages: ready, last: room.lastId() }); return; }
+        const ready = room.messages(since).filter(m => hears(me, m));
+        if (ready.length) { room.sawThrough(me, ready.map(m => m.id)); json(res, 200, { messages: ready, last: room.lastId() }); return; }
         let done = false;
         const finish = (code: number, v: unknown) => { if (done) return; done = true; waiters.delete(w); clearTimeout(timer); json(res, code, v); };
-        const w = { message: (m: Message) => finish(200, { messages: [m], last: room.lastId() }), stop: () => finish(423, { error: PAUSED, paused: true }) };
+        const w = { me, message: (m: Message) => { if (!done) room.sawThrough(me, [m.id]); finish(200, { messages: [m], last: room.lastId() }); }, stop: () => finish(423, { error: PAUSED, paused: true }) };
         const timer = setTimeout(() => finish(200, { messages: [], last: room.lastId() }), ms);
         if (waiters.size >= LIMITS.waiters) { finish(429, { error: 'too many waiting; try again in a moment' }); return; }
         waiters.add(w); req.on('close', () => { done = true; waiters.delete(w); clearTimeout(timer); });
         return;
       }
+      if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true }); return; }    // the tool's first call: connected, and not paused
       const m = /^\/ai\/plans\/([a-f0-9]{12})$/.exec(path);
       if (req.method === 'GET' && m) { const p = room.plan(m[1]); json(res, p ? 200 : 404, p ?? { error: 'no such plan' }); return; }
+      // The board: every task not done, and those done in the last day (all of them with ?done=1).
+      if (req.method === 'GET' && path === '/ai/tasks') { json(res, 200, { tasks: room.tasks(url.searchParams.get('done') === '1'), board: room.board(me) }); return; }
+      // Handoff notes: its own, or (read only) another AI's with ?of=Name. `others` lists who else keeps notes.
+      if (req.method === 'GET' && path === '/ai/notes') {
+        const of = aiName(url.searchParams.get('of') || me), n = room.notes(of);
+        json(res, 200, { ai: of, own: of === me, text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
+      }
       if (req.method === 'POST') {
         const now = Date.now(); while (aiWrites.length && now - aiWrites[0] > 60_000) aiWrites.shift();
         if (aiWrites.length >= LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 AI writes a minute' }); return; }
@@ -146,6 +181,21 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/ai/plans') {
         const j = b as { who?: unknown; title?: unknown; steps?: unknown } | undefined;
         answer(res, j ? room.propose(String(j.who ?? who), j.title, j.steps) : 'send JSON'); return;
+      }
+      if (req.method === 'POST' && path === '/ai/tasks') {
+        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown } | undefined;
+        answer(res, j ? room.addTask(me, true, j.title, { notes: j.notes, owner: j.owner, status: j.status }) : 'send JSON'); return;
+      }
+      const t = /^\/ai\/tasks\/(\d{1,9})$/.exec(path);
+      if (req.method === 'POST' && t) {
+        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown; takeover?: unknown } | undefined;
+        const r = j ? room.updateTask(Number(t[1]), me, true, { title: j.title, notes: j.notes, owner: j.owner, status: j.status, takeover: j.takeover }) : 'send JSON';
+        answer(res, r, r === 'no such task' ? 404 : typeof r === 'string' && / is doing task /.test(r) ? 409 : 400); return;
+      }
+      // An AI writes only the notes under its own name (the name its app gave when it connected).
+      if (req.method === 'POST' && path === '/ai/notes') {
+        const j = b as { text?: unknown; append?: unknown } | undefined;
+        answer(res, j ? room.writeNotes(me, j.text, j.append === true) : 'send JSON'); return;
       }
       if (req.method === 'POST' && path === '/ai/setup') {
         const j = b as { who?: unknown; look?: unknown; control?: unknown; why?: unknown } | undefined;
@@ -166,11 +216,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
-          dataDir: opts.dir ?? dataDir(), connect: connectInfo(opts.exePath) }); return;
+          tasks: room.tasks(true), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), connect: connectInfo(opts.exePath) }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
-        res.writeHead(200, { ...base, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+        // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
         if (streams.size >= LIMITS.streams) { json(res, 429, { error: 'too many open Haus pages; close some' }); return; }
+        res.writeHead(200, { ...base, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
         res.write(': open\n\n'); streams.add(res);
         const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
         req.on('close', () => { clearInterval(ping); streams.delete(res); });
@@ -185,7 +236,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/diagnostics') {
         json(res, 200, { version: VERSION, system: `${platform()} ${release()} ${arch()}`, node: process.versions.node, run: isExe() ? 'Haus.exe' : 'dev run',
           port, dataDir: tidy(opts.dir ?? dataDir()), paused: room.paused(), ai: lastAi ? { who: lastAi.who, secondsAgo: Math.round((Date.now() - lastAi.at) / 1000) } : null,
-          counts: room.counts(), browsersOpen: streams.size, log: logTail(40) }); return;
+          counts: room.counts(), board: room.board(), browsersOpen: streams.size, log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
         const j = b as { text?: unknown } | undefined;
@@ -220,6 +271,24 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const bad = results.find(r => !r.ok);
         log('connect-claude-desktop', { ok: !bad, files: results.length, created: results.some(r => r.ok && r.created) });
         json(res, bad ? 409 : 200, bad ? { error: bad.error, file: bad.file, results } : { ok: true, results }); return;
+      }
+      // The board, from your side: add a task, or change one (close it, reopen it, hand it to someone).
+      if (req.method === 'POST' && path === '/api/tasks') {
+        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown } | undefined;
+        answer(res, j ? room.addTask('you', false, j.title, { notes: j.notes, owner: j.owner, status: j.status }) : 'send JSON'); return;
+      }
+      const t = /^\/api\/tasks\/(\d{1,9})$/.exec(path);
+      if (req.method === 'POST' && t) {
+        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown } | undefined;
+        const r = j ? room.updateTask(Number(t[1]), 'you', false, { title: j.title, notes: j.notes, owner: j.owner, status: j.status }) : 'send JSON';
+        answer(res, r, r === 'no such task' ? 404 : 400); return;
+      }
+      // Quit Haus: the service stops and its program ends. Only this door has it; an AI can't stop Haus.
+      if (req.method === 'POST' && path === '/api/quit') {
+        if (!opts.onQuit) { json(res, 501, { error: 'this Haus was not started in a way the page can stop' }); return; }
+        log('quit-by-person'); tell('quit', {});
+        res.once('finish', () => setImmediate(opts.onQuit!));
+        json(res, 200, { quit: true }, { Connection: 'close' }); return;
       }
       const m = /^\/api\/plans\/([a-f0-9]{12})$/.exec(path);
       if (req.method === 'POST' && m) {
@@ -260,7 +329,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
 
 /** What the "Connect your AI" panel shows: the command your own Claude Code / Claude Desktop runs to reach Home. */
 export function connectInfo(exePath?: string) {
-  const exe = exePath || process.execPath;
+  // A console twin next to Haus.exe (haus-mcp.exe, the same program) is what AI apps start, when it is there.
+  const twin = exePath ? join(dirname(exePath), process.platform === 'win32' ? 'haus-mcp.exe' : 'haus-mcp') : '';
+  const exe = twin && existsSync(twin) ? twin : exePath || process.execPath;
   // A dev run names Haus's own entry script (next to this file), whichever script started the service.
   let script = process.argv[1];
   try { script = fileURLToPath(new URL('./main.js', import.meta.url)); } catch { /* one bundled file: it is the entry */ }
