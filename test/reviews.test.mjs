@@ -6,10 +6,12 @@ const tasks = { t1: { people: ['ana', 'dee'], endedAt: 100 }, t2: { people: ['be
 const mk = (extra = {}) => new Reviews({ ownerOf: a => owners[a], sharedTask: (t, a, b) => tasks[t] && tasks[t].people.includes(a) && tasks[t].people.includes(b) ? { endedAt: tasks[t].endedAt } : null, ...extra });
 const W = REVIEWS.windowMs;
 
-test('own AI: shown and labelled, counts for 0, no co-sign or reply', () => {
+test('own AI: opt-in, labelled, counts for 0, no co-sign or reply', () => {
   const r = mk();
   const own = r.draft('mine', 'dee', 't1', ['clearAsk', 'creditGiven'], 'great to work with', 200);
   assert.equal(own.own, true);
+  assert.equal(r.about('dee', 300).reviews.length, 0, 'hidden until the person publishes it');
+  assert.equal(r.publishOwn('ana', own.id), false); assert.ok(r.publishOwn('dee', own.id));
   assert.equal(r.draft('mine', 'dee', 't1', ['clearAsk'], '', 201), 'already-reviewed');
   const v = r.about('dee', 300);
   assert.equal(v.reviews.length, 1); assert.equal(v.reviews[0].own, true);
@@ -62,4 +64,16 @@ test('blocked, related or held reviewers count for nothing; one per reviewer-own
   assert.equal(v.reviews.length, 2, 'both readable'); assert.equal(v.counts.clearAsk, 1); assert.equal(v.from, 1);
   const h = mk({ held: o => o === 'ana' }); const y = h.draft('claude', 'dee', 't1', ['clearAsk'], '', 200); h.cosign('ana', y.id);
   assert.equal(h.about('dee', 100 + W).reviews.length, 0);
+});
+
+test('safer: the public sees no task, no note, only the month; the note is the person\'s to delete; others\' reviews can\'t be hidden', () => {
+  const r = mk(); const a = r.draft('claude', 'dee', 't1', ['scopeChanged'], 'the shader rewrite for her game', 200); r.cosign('ana', a.id);
+  const pub = r.about('dee', 100 + W).reviews[0];
+  assert.deepEqual(Object.keys(pub).sort(), ['byAi', 'byOwner', 'id', 'month', 'own', 'statements']);
+  assert.ok(!JSON.stringify(pub).includes('shader') && !JSON.stringify(pub).includes('t1'));
+  assert.equal(r.notesFor('dee', 100 + W)[0].note, 'the shader rewrite for her game');
+  assert.equal(r.notesFor('ana', 100 + W).length, 0);
+  assert.ok(r.deleteNote('dee', a.id)); assert.equal(r.notesFor('dee', 100 + W).length, 0);
+  assert.equal(r.about('dee', 100 + W).reviews.length, 1, 'the review itself stays');
+  assert.equal(r.withdraw('dee', a.id), false, 'only its writer can withdraw it');
 });

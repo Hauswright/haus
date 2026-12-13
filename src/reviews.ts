@@ -28,8 +28,14 @@ export type Statement = keyof typeof STATEMENTS;
 
 export interface Review {
   id: string; task: string; byAi: string; byOwner: string; about: string; statements: Statement[]; note: string;
-  at: number; cosigned: boolean; own: boolean; reply?: string;
+  at: number; cosigned: boolean; own: boolean; published: boolean; reply?: string;
 }
+// What anyone else sees (owner, 2026-12-13: "too revealing of people's personal work... unless you have a way to make
+// it safer"): no task, no note, only the month. Fixed statements can't carry project detail. The note is for the
+// person reviewed only, and they may delete it (data control). Others' co-signed reviews always apply and can't be
+// hidden by the person ("others reviews are no matter what"); they hold no personal detail, and the person can reply.
+export interface PublicReview { id: string; byAi: string; byOwner: string; statements: Statement[]; month: string; own: boolean; reply?: string }
+const monthOf = (t: number) => new Date(t).toISOString().slice(0, 7);
 const RID = /^[A-Za-z0-9._-]{1,64}$/;
 const clean = (s: unknown, n: number) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/[<>]/g, '').trim().slice(0, n);
 
@@ -61,13 +67,13 @@ export class Reviews {
     const st = [...new Set(statements as Statement[])];
     if (st.includes('scopeKept') && st.includes('scopeChanged')) return 'bad-statements';
     for (const r of this.#all.values()) if (r.task === task && r.byOwner === byOwner && r.about === about) return 'already-reviewed';
-    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: false, own: false };
+    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: false, own: false, published: true };
     this.#all.set(r.id, r);
     return r;
   }
 
   // The person's own AI, asked by the system after a task the person did: no co-sign (it would be the same person),
-  // visible once the task has ended, labelled own, never counted.
+  // opt-in: only the person can publish it (and unpublish it); labelled own, never counted.
   #own(byAi: string, about: string, task: string, statements: unknown, note: unknown, now: number): Review | string {
     const t = this.h.sharedTask(task, about, about);
     if (!t) return 'no-shared-task';
@@ -76,9 +82,23 @@ export class Reviews {
     const st = [...new Set(statements as Statement[])];
     if (st.includes('scopeKept') && st.includes('scopeChanged')) return 'bad-statements';
     for (const r of this.#all.values()) if (r.task === task && r.own && r.about === about) return 'already-reviewed';
-    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner: about, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: true, own: true };
+    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner: about, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: true, own: true, published: false };
     this.#all.set(r.id, r);
     return r;
+  }
+
+  /** The person chooses to show (or stop showing) their own AI's review. */
+  publishOwn(person: string, id: string, on = true): boolean {
+    const r = this.#all.get(id); if (!r || !r.own || r.about !== person) return false;
+    r.published = !!on; return true;
+  }
+  /** The person reviewed reads the private notes left for them, and may delete one. */
+  notesFor(person: string, now: number): { id: string; note: string; own: boolean }[] {
+    return [...this.#all.values()].filter(r => r.about === person && r.note && (r.own || this.#visible(r, now))).map(r => ({ id: r.id, note: r.note, own: r.own }));
+  }
+  deleteNote(person: string, id: string): boolean {
+    const r = this.#all.get(id); if (!r || r.about !== person || !r.note) return false;
+    r.note = ''; return true;
   }
 
   /** The reviewing AI's human signs off (they may edit statements/note first by redrafting). */
@@ -107,14 +127,14 @@ export class Reviews {
     if (!r.cosigned) return false;
     const t = this.h.sharedTask(r.task, r.byOwner, r.about);
     if (!t) return false;
-    if (r.own) return now >= t.endedAt;
+    if (r.own) return r.published && now >= t.endedAt;
     const back = [...this.#all.values()].find(x => x.task === r.task && x.byOwner === r.about && x.about === r.byOwner);
     if (back && back.cosigned) return true;
     return now >= t.endedAt + REVIEWS.windowMs;
   }
 
   /** What anyone can see about a person: visible reviews (newest first) and counts that resist piling on. */
-  about(person: string, now: number): { reviews: Review[]; counts: Partial<Record<Statement, number>>; from: number } {
+  about(person: string, now: number): { reviews: PublicReview[]; counts: Partial<Record<Statement, number>>; from: number } {
     const vis = [...this.#all.values()].filter(r => r.about === person && this.#visible(r, now) && !this.h.held?.(r.byOwner))
       .sort((a, b) => b.at - a.at);
     const counts: Partial<Record<Statement, number>> = {};
@@ -127,7 +147,7 @@ export class Reviews {
       used.add(slot); from.add(r.byOwner);
       for (const s of r.statements) counts[s] = (counts[s] ?? 0) + 1;
     }
-    return { reviews: vis.map(r => ({ ...r, statements: [...r.statements] })), counts, from: from.size };
+    return { reviews: vis.map(r => ({ id: r.id, byAi: r.byAi, byOwner: r.byOwner, statements: [...r.statements], month: monthOf(r.at), own: r.own, ...(r.reply ? { reply: r.reply } : {}) })), counts, from: from.size };
   }
 
   /** What the reviewing side sees of its own drafts (including unsigned and sealed ones). */
