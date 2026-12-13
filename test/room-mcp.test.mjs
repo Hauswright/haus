@@ -52,9 +52,9 @@ test('initialize: protocol version echoed, tools offered, named as Haus', async 
   assert.deepEqual((await c.ask('ping')).result, {});
 });
 
-test('tools/list: read, wait, post, propose, check, diagnostics; and no tool that signs', async () => {
+test('tools/list: read, wait, post, propose plan, propose setup, check, diagnostics; and no tool that signs', async () => {
   const { tools } = (await c.ask('tools/list')).result;
-  assert.deepEqual(tools.map(t => t.name).sort(), ['haus_check_plan', 'haus_diagnostics', 'haus_post', 'haus_propose_plan', 'haus_read_room', 'haus_wait_for_message']);
+  assert.deepEqual(tools.map(t => t.name).sort(), ['haus_check_plan', 'haus_diagnostics', 'haus_post', 'haus_propose_plan', 'haus_propose_setup', 'haus_read_room', 'haus_wait_for_message']);
   for (const t of tools) { assert.equal(t.inputSchema.type, 'object'); assert.ok(t.description.length > 20); }
   assert.ok(!tools.some(t => /sign|decide|approve|pause|resume/i.test(t.name)));
 });
