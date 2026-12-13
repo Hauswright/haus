@@ -22,7 +22,8 @@ export class HelpBoard {
   #faces = new Map<string, Face>(); #shared = new Set<string>(); #offers: Offer[] = []; #last = new Map<string, number>(); #n = 0;
   // ownerOf: who owns each AI (server-known). members: AIs that are members of this room (visitor AIs in the general
   // thread are not members and neither see nor send).
-  constructor(private ownerOf: (ai: string) => string | undefined, private members: (ai: string) => boolean) {}
+  constructor(private ownerOf: (ai: string) => string | undefined, private members: (ai: string) => boolean,
+    private canInteract: (a: string, b: string) => boolean = () => true) {}  // blocks.ts: blocked pairs never see or offer
   // The room updates each AI's face from its mood meter.
   setFace(ai: string, face: Face) { if (this.members(ai)) this.#faces.set(ai, face); }
   // An AI's own user decides whether AIs owned by OTHER people may see the signal. Their own AIs always can.
@@ -32,7 +33,7 @@ export class HelpBoard {
     return true;
   }
   #visible(viewer: string, ai: string, now: number) {
-    if (viewer === ai || !this.members(viewer) || !this.members(ai)) return false;
+    if (viewer === ai || !this.members(viewer) || !this.members(ai) || !this.canInteract(viewer, ai)) return false;
     const o = this.ownerOf(ai); if (o === undefined) return false;
     return this.ownerOf(viewer) === o || this.#shared.has(ai);
   }
