@@ -11,7 +11,7 @@
   --line: #c9d1d8; --radius: 6px; --border: 1px; --pad: 14px; --gap: 10px; --scale: 1; --speed: 2.6s;
   --font: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; --glow: none;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; min-width: 0; }
 html { font-size: calc(16px * var(--scale)); }
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); line-height: 1.5;
   transition: background-color .5s ease, color .5s ease; }
@@ -68,7 +68,7 @@ button:disabled { opacity: .45; cursor: default; }
 .tailor select { background: var(--surface); border: var(--border) solid var(--line); border-radius: var(--radius); padding: .4rem; }
 
 /* the preview: a small version of the room */
-.preview { position: sticky; top: 0; height: 100vh; padding: calc(var(--pad) * 2); display: flex; flex-direction: column; gap: .8rem;
+.preview { container-type: inline-size; position: sticky; top: 0; height: 100vh; padding: calc(var(--pad) * 2); display: flex; flex-direction: column; gap: .8rem;
   border-left: var(--border) solid var(--line); background: color-mix(in srgb, var(--bg) 70%, var(--surface)); }
 .preview-label { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: .9rem; }
 .room { flex: 1; min-height: 0; display: grid; grid-template-columns: 9.5rem 1fr; background: var(--surface);
@@ -76,36 +76,48 @@ button:disabled { opacity: .45; cursor: default; }
 .members { border-right: 1px solid var(--line); padding: var(--pad) .6rem; display: flex; flex-direction: column; gap: .5rem; font-size: .9rem; }
 .member { display: grid; grid-template-columns: 1.9rem 1fr; align-items: center; column-gap: .5rem; }
 .member small { grid-column: 2; color: var(--muted); font-size: .72rem; margin-top: -.3rem; }
-.mark { position: relative; width: 1.9rem; height: 1.9rem; border-radius: calc(var(--radius) * .8 + 2px); display: grid; place-items: center;
-  font-size: .8rem; font-weight: 700; background: var(--bg); border: 1px solid var(--line); }
-.mark.ai { background: var(--accent); color: var(--surface); border: 0; }
-.mark.ai.two { background: var(--accent2); }
-.mark.ai.three { background: var(--muted); }
+.mark { position: relative; width: 1.9rem; height: 1.9rem; display: grid; place-items: center; font-size: .8rem; font-weight: 700; }
+.mark.you { border-radius: calc(var(--radius) * .8 + 2px); background: var(--bg); border: 1px solid var(--line); }
+.face { width: 100%; height: 100%; display: grid; place-items: center; background: var(--mc, var(--accent)); color: var(--surface); border-radius: 50%; overflow: hidden; position: relative; }
+[data-shape="square"] .face { border-radius: 4px; }
+[data-shape="hex"] .face { border-radius: 0; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+[data-shape="diamond"] .face { border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+[data-shape="ring"] .face { background: transparent; color: var(--mc, var(--accent)); box-shadow: inset 0 0 0 2px var(--mc, var(--accent)); }
 .mark i { position: absolute; inset: -4px; pointer-events: none; }
 
-/* activity indicators, chosen per user; only the busy AI shows one */
-.busy .mark { box-shadow: var(--glow); }
-[data-ind="hover"] .busy .mark { animation: hover var(--speed) ease-in-out infinite; }
-[data-ind="pulse"] .busy .mark i { border-radius: inherit; border: 2px solid var(--accent); animation: pulse var(--speed) ease-out infinite; }
-[data-ind="orbit"] .busy .mark i { animation: spin var(--speed) linear infinite; }
-[data-ind="orbit"] .busy .mark i::before { content: ''; position: absolute; top: -2px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--accent2); }
-[data-ind="scan"] .busy .mark { overflow: hidden; }
-[data-ind="scan"] .busy .mark i { inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); animation: scan var(--speed) linear infinite; }
-[data-ind="dots"] .busy small::after { content: '...'; display: inline-block; width: 1.2em; overflow: hidden; vertical-align: bottom; animation: dots var(--speed) steps(4) infinite; }
+/* working signs: each AI has its own (data-ind on its row) */
+.busy .face { box-shadow: var(--glow); }
+.busy[data-ind="hover"] .mark { animation: hover var(--speed) ease-in-out infinite; }
+.busy[data-ind="pulse"] .mark i { border-radius: 50%; border: 2px solid var(--mc, var(--accent)); animation: pulse var(--speed) ease-out infinite; }
+.busy[data-ind="orbit"] .mark i { animation: spin var(--speed) linear infinite; }
+.busy[data-ind="orbit"] .mark i::before { content: ''; position: absolute; top: -2px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--mc, var(--accent2)); }
+.busy[data-ind="scan"] .face::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.6), transparent); animation: scan var(--speed) linear infinite; }
+.busy[data-ind="dots"] small::after { content: '...'; display: inline-block; width: 1.2em; overflow: hidden; vertical-align: bottom; animation: dots var(--speed) steps(4) infinite; }
 @keyframes hover { 50% { transform: translateY(-4px); } }
 @keyframes pulse { from { opacity: .9; transform: scale(.9); } to { opacity: 0; transform: scale(1.35); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes dots { from { width: 0; } to { width: 1.2em; } }
 
+/* the per-AI sign editor */
+.signs { display: flex; flex-direction: column; gap: var(--gap); max-width: 38rem; }
+.sign { display: grid; grid-template-columns: 2.4rem 1fr; gap: .4rem .8rem; align-items: center; background: var(--surface);
+  border: var(--border) solid var(--line); border-radius: var(--radius); padding: var(--pad); }
+.sign .mark { grid-row: span 2; }
+.sign .who { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+.sign .who small { color: var(--muted); }
+.sign .who small.mine { color: var(--accent); font-weight: 600; }
+.sign .pick { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sign select { background: var(--bg); border: var(--border) solid var(--line); border-radius: var(--radius); padding: .3rem .4rem; }
 .thread { padding: var(--pad); display: flex; flex-direction: column; gap: var(--gap); overflow: auto; }
-.msg { padding: calc(var(--pad) * .8); border-radius: var(--radius); border: var(--border) solid var(--line); background: var(--bg); max-width: 92%; }
+.msg { overflow-wrap: anywhere; padding: calc(var(--pad) * .8); border-radius: var(--radius); border: var(--border) solid var(--line); background: var(--bg); max-width: 92%; }
 .msg b { font-size: .8rem; color: var(--accent); }
 .msg p { margin: .15rem 0 0; font-size: .92rem; }
 .msg.mine { align-self: flex-end; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 .msg.mine b { color: var(--ink); }
 .card-msg { border-color: var(--accent); }
-.card-msg .row { display: flex; gap: .5rem; margin-top: .6rem; }
+.card-msg .row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+.card-msg .row button, .suggestions .row button { white-space: nowrap; }
 .composer { margin-top: auto; border: var(--border) solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; color: var(--muted); font-size: .9rem; }
 
 .suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
@@ -119,7 +131,7 @@ button:disabled { opacity: .45; cursor: default; }
 @media (max-width: 860px) {
   .frame { grid-template-columns: 1fr; }
   .preview { position: static; height: auto; order: -1; border-left: 0; border-bottom: var(--border) solid var(--line); padding: var(--pad); }
-  .room { height: 19rem; grid-template-columns: 7.5rem 1fr; }
+  .room { height: 22rem; }
   .setup { padding: calc(var(--pad) * 1.6) var(--pad); }
   .intro h1 { font-size: 2rem; }
   .step { padding-left: 2.6rem; }
@@ -143,6 +155,16 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 .chosen-words b { font-size: .8rem; color: var(--accent); }
 .chosen-words q { font-size: 1.05rem; font-weight: 600; quotes: '\201C' '\201D'; }
 
+/* a narrow preview: who-is-here becomes a strip across the top, the thread gets the full width */
+@container (max-width: 560px) {
+  .room { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .members { flex-direction: row; flex-wrap: wrap; gap: .4rem .9rem; border-right: 0; border-bottom: 1px solid var(--line); padding: .6rem var(--pad); }
+  .member { grid-template-columns: 1.7rem auto; }
+  .member small { display: none; }
+  .member.busy small { display: block; }
+  .msg { max-width: 100%; }
+}
+
 </style>
 
 </head>
@@ -160,9 +182,9 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
     <div class="room" id="room">
       <nav class="members" aria-label="Who is here">
         <div class="member" data-who="you"><span class="mark you">Y</span><span>You</span></div>
-        <div class="member busy" data-who="claude"><span class="mark ai"><i></i>C</span><span>Claude</span><small>working</small></div>
-        <div class="member" data-who="gemini"><span class="mark ai two"><i></i>G</span><span>Gemini</span><small>ready</small></div>
-        <div class="member" data-who="local"><span class="mark ai three"><i></i>L</span><span>Local model</span><small>ready</small></div>
+        <div class="member busy" data-who="claude"><span class="mark ai"><span class="face">C</span><i></i></span><span>Claude</span><small>working</small></div>
+        <div class="member busy" data-who="gemini"><span class="mark ai"><span class="face">G</span><i></i></span><span>Gemini</span><small>listening</small></div>
+        <div class="member busy" data-who="local"><span class="mark ai"><span class="face">L</span><i></i></span><span>Local model</span><small>drafting</small></div>
       </nav>
       <section class="thread">
         <article class="msg mine"><b>You</b><p>Can you two sort out the sound timing in the latest build?</p></article>
@@ -423,6 +445,52 @@ function cssVars(l) {
     };
 }
 function hexA(h, a) { const [r, g, b] = rgb(h); return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 100) / 100})`; }
+const SHAPES = ['circle', 'square', 'hex', 'diamond', 'ring'];
+const GLYPHS = ['◆', '✦', '●', '▲', '✳', '☾', '⬡', '✺', '◎', '⟡']; // plus the AI's initial
+function checkMark(m, initial, fallback) {
+    const p = (m && typeof m === 'object' ? m : {});
+    const glyphOk = (g) => typeof g === 'string' && (GLYPHS.includes(g) || g === initial);
+    return {
+        indicator: INDICATORS.includes(p.indicator) ? p.indicator : fallback.indicator,
+        shape: SHAPES.includes(p.shape) ? p.shape : fallback.shape,
+        glyph: glyphOk(p.glyph) ? p.glyph : fallback.glyph,
+        color: isHex(p.color) ? p.color : fallback.color,
+        chosenBy: fallback.chosenBy,
+    };
+}
+class MarkKeeper {
+    #marks = new Map();
+    #initials = new Map();
+    #locked = new Set();
+    add(ai, initial, start) {
+        this.#initials.set(ai, initial.slice(0, 1).toUpperCase());
+        this.#marks.set(ai, { ...checkMark(start, this.#initials.get(ai), { ...start, chosenBy: 'default' }), chosenBy: 'default' });
+    }
+    get(ai) { const m = this.#marks.get(ai); return m && { ...m }; }
+    isLocked(ai) { return this.#locked.has(ai); }
+    // The user picks: it sticks, and the AI can no longer change it, until the user hands it back.
+    userSets(ai, m) {
+        const cur = this.#marks.get(ai);
+        if (!cur)
+            return false;
+        this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai), cur), chosenBy: 'user' });
+        this.#locked.add(ai);
+        return true;
+    }
+    handBack(ai) { this.#locked.delete(ai); }
+    // An AI picks its own sign, only its own (`self` is who is asking, stamped by the server), only when not locked.
+    aiSets(self, ai, m) {
+        const cur = this.#marks.get(ai);
+        if (!cur)
+            return 'unknown';
+        if (self !== ai)
+            return 'not-yours';
+        if (this.#locked.has(ai))
+            return 'user-chose';
+        this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai), cur), chosenBy: 'ai' });
+        return 'set';
+    }
+}
 
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
 
@@ -430,6 +498,30 @@ function hexA(h, a) { const [r, g, b] = rgb(h); return `rgba(${r}, ${g}, ${b}, $
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
   radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
 const keeper = new LookKeeper(BLANK);
+// Each AI's own mark and working sign. If the user leaves it to the AI, the AI picks; these are each AI's picks in
+// the prototype (in the app the AI sends its own choice, checked against the same short list).
+const marks = new MarkKeeper();
+const AIS = [
+  { id: 'claude', name: 'Claude', initial: 'C', own: { indicator: 'orbit', shape: 'hex', glyph: '✦' } },
+  { id: 'gemini', name: 'Gemini', initial: 'G', own: { indicator: 'scan', shape: 'diamond', glyph: '◆' } },
+  { id: 'local', name: 'Local model', initial: 'L', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
+];
+for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'circle', glyph: a.initial, color: '#000000' });
+const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a.id];
+function paintMarks() {
+  const l = keeper.look;
+  for (const a of AIS) {
+    const m = marks.get(a.id);
+    const ind = m.chosenBy === 'default' ? l.indicator : m.indicator;
+    const color = m.chosenBy === 'default' || m.color === '#000000' ? markColor(a, l) : m.color;
+    for (const row of document.querySelectorAll(`[data-who="${a.id}"]`)) {
+      row.dataset.ind = ind; row.dataset.shape = m.shape;
+      row.querySelector('.mark').style.setProperty('--mc', color);
+      row.querySelector('.face').textContent = m.glyph;
+    }
+  }
+  renderSignState();
+}
 let aiLevel = 1;
 const $ = (s, el = document) => el.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -445,7 +537,7 @@ const el = (tag, props = {}, ...kids) => {
 function paint() {
   const l = keeper.look;
   for (const [k, v] of Object.entries(cssVars(l))) document.documentElement.style.setProperty(k, v);
-  $('#room').dataset.ind = l.indicator;
+  paintMarks();
   $('#undo').disabled = false;
   syncTailor(l);
   const meta = document.querySelector('meta[name=theme-color]');
@@ -555,14 +647,44 @@ const ctl = {};
   add('glow', 'Glow', el('input', { type: 'range', min: '0', max: '1', step: '0.1' }));
   const font = el('select'); for (const k of Object.keys(FONTS)) font.append(el('option', { value: k, text: FONT_LABELS[k] }));
   add('font', 'Type', font);
-  const ind = el('select'); for (const [v, t] of [['hover', 'Slow float'], ['scan', 'Light sweep'], ['orbit', 'Orbit'], ['pulse', 'Pulse'], ['dots', 'Dots'], ['none', 'Still']]) ind.append(el('option', { value: v, text: t }));
-  add('indicator', 'Working sign', ind);
   for (const [k, input] of Object.entries(ctl)) input.addEventListener('input', () => {
     const v = input.type === 'range' ? Number(input.value) : input.value; change({ [k]: v }); li.classList.add('done');
   });
   li.append(grid);
 }
 function syncTailor(l) { for (const [k, input] of Object.entries(ctl)) if (document.activeElement !== input) input.value = String(l[k]); }
+
+// each AI's working sign
+const SIGN_NAMES = [['hover', 'Slow float'], ['scan', 'Light sweep'], ['orbit', 'Orbit'], ['pulse', 'Pulse'], ['dots', 'Dots'], ['none', 'Still']];
+const SHAPE_NAMES = { circle: 'Circle', square: 'Square', hex: 'Hexagon', diamond: 'Diamond', ring: 'Ring' };
+const signUi = {};
+{
+  const li = step('Give each AI its own sign', 'Pick how each one looks and shows it is working, or leave it to them: each AI then chooses its own.');
+  const wrap = el('div', { class: 'signs' });
+  for (const a of AIS) {
+    const sel = (opts, key) => { const s = el('select', { 'aria-label': `${a.name}: ${key}` }); for (const [v, t] of opts) s.append(el('option', { value: v, text: t }));
+      s.addEventListener('input', () => { marks.userSets(a.id, { [key]: s.value }); paintMarks(); li.classList.add('done'); }); return s; };
+    const ind = sel(SIGN_NAMES, 'indicator'), shape = sel(SHAPES.map(x => [x, SHAPE_NAMES[x]]), 'shape'), glyph = sel([[a.initial, a.initial], ...GLYPHS.map(g => [g, g])], 'glyph');
+    const state = el('small');
+    const leave = el('button', { type: 'button', class: 'ghost', text: 'Let it choose', on: { click: () => {
+      marks.handBack(a.id); marks.aiSets(a.id, a.id, a.own); paintMarks(); li.classList.add('done');
+    } } });
+    const mark = el('span', { class: 'mark ai' }, el('span', { class: 'face', text: a.initial }), el('i'));
+    const row = el('div', { class: 'sign member busy', 'data-who': a.id }, mark,
+      el('div', { class: 'who' }, el('b', { text: a.name }), state), el('div', { class: 'pick' }, ind, shape, glyph, leave));
+    signUi[a.id] = { ind, shape, glyph, state };
+    wrap.append(row);
+  }
+  li.append(wrap);
+}
+function renderSignState() {
+  for (const a of AIS) {
+    const ui = signUi[a.id]; if (!ui) continue; const m = marks.get(a.id);
+    ui.state.textContent = m.chosenBy === 'user' ? 'Your pick' : m.chosenBy === 'ai' ? `${a.name}'s own choice` : 'Follows your look';
+    ui.state.className = m.chosenBy === 'user' ? 'mine' : '';
+    ui.ind.value = m.chosenBy === 'default' ? keeper.look.indicator : m.indicator; ui.shape.value = m.shape; ui.glyph.value = m.glyph;
+  }
+}
 
 // work files
 {

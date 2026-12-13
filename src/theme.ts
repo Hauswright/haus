@@ -218,3 +218,46 @@ export function cssVars(l: Look): Record<string, string> {
   };
 }
 function hexA(h: string, a: number) { const [r, g, b] = rgb(h); return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 100) / 100})`; }
+
+// ---- each AI's own mark and working sign (owner, 2026-12-13) ----
+// The user can pick an AI's sign; if they leave it to the AI, the AI picks its own. Either way only from this
+// vocabulary (no images or code from an AI), and an AI may only ever change its own mark.
+export type Shape = 'circle' | 'square' | 'hex' | 'diamond' | 'ring';
+export const SHAPES: readonly Shape[] = ['circle', 'square', 'hex', 'diamond', 'ring'];
+export const GLYPHS: readonly string[] = ['◆', '✦', '●', '▲', '✳', '☾', '⬡', '✺', '◎', '⟡']; // plus the AI's initial
+export interface Mark { indicator: Indicator; shape: Shape; glyph: string; color: string; chosenBy: 'user' | 'ai' | 'default' }
+export function checkMark(m: unknown, initial: string, fallback: Mark): Mark {
+  const p = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
+  const glyphOk = (g: unknown) => typeof g === 'string' && (GLYPHS.includes(g) || g === initial);
+  return {
+    indicator: INDICATORS.includes(p.indicator as Indicator) ? p.indicator as Indicator : fallback.indicator,
+    shape: SHAPES.includes(p.shape as Shape) ? p.shape as Shape : fallback.shape,
+    glyph: glyphOk(p.glyph) ? p.glyph as string : fallback.glyph,
+    color: isHex(p.color) ? p.color : fallback.color,
+    chosenBy: fallback.chosenBy,
+  };
+}
+export class MarkKeeper {
+  #marks = new Map<string, Mark>(); #initials = new Map<string, string>(); #locked = new Set<string>();
+  add(ai: string, initial: string, start: Omit<Mark, 'chosenBy'>) {
+    this.#initials.set(ai, initial.slice(0, 1).toUpperCase());
+    this.#marks.set(ai, { ...checkMark(start, this.#initials.get(ai)!, { ...start, chosenBy: 'default' }), chosenBy: 'default' });
+  }
+  get(ai: string): Mark | undefined { const m = this.#marks.get(ai); return m && { ...m }; }
+  isLocked(ai: string) { return this.#locked.has(ai); }
+  // The user picks: it sticks, and the AI can no longer change it, until the user hands it back.
+  userSets(ai: string, m: Partial<Mark>): boolean {
+    const cur = this.#marks.get(ai); if (!cur) return false;
+    this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai)!, cur), chosenBy: 'user' });
+    this.#locked.add(ai); return true;
+  }
+  handBack(ai: string) { this.#locked.delete(ai); }
+  // An AI picks its own sign, only its own (`self` is who is asking, stamped by the server), only when not locked.
+  aiSets(self: string, ai: string, m: Partial<Mark>): 'set' | 'not-yours' | 'user-chose' | 'unknown' {
+    const cur = this.#marks.get(ai); if (!cur) return 'unknown';
+    if (self !== ai) return 'not-yours';
+    if (this.#locked.has(ai)) return 'user-chose';
+    this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai)!, cur), chosenBy: 'ai' });
+    return 'set';
+  }
+}

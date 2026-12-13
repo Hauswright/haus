@@ -1,9 +1,33 @@
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
-import { STARTERS, QUESTIONS, FONTS, FONT_LABELS, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
+import { STARTERS, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
   radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
 const keeper = new LookKeeper(BLANK);
+// Each AI's own mark and working sign. If the user leaves it to the AI, the AI picks; these are each AI's picks in
+// the prototype (in the app the AI sends its own choice, checked against the same short list).
+const marks = new MarkKeeper();
+const AIS = [
+  { id: 'claude', name: 'Claude', initial: 'C', own: { indicator: 'orbit', shape: 'hex', glyph: '✦' } },
+  { id: 'gemini', name: 'Gemini', initial: 'G', own: { indicator: 'scan', shape: 'diamond', glyph: '◆' } },
+  { id: 'local', name: 'Local model', initial: 'L', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
+];
+for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'circle', glyph: a.initial, color: '#000000' });
+const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a.id];
+function paintMarks() {
+  const l = keeper.look;
+  for (const a of AIS) {
+    const m = marks.get(a.id);
+    const ind = m.chosenBy === 'default' ? l.indicator : m.indicator;
+    const color = m.chosenBy === 'default' || m.color === '#000000' ? markColor(a, l) : m.color;
+    for (const row of document.querySelectorAll(`[data-who="${a.id}"]`)) {
+      row.dataset.ind = ind; row.dataset.shape = m.shape;
+      row.querySelector('.mark').style.setProperty('--mc', color);
+      row.querySelector('.face').textContent = m.glyph;
+    }
+  }
+  renderSignState();
+}
 let aiLevel = 1;
 const $ = (s, el = document) => el.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -19,7 +43,7 @@ const el = (tag, props = {}, ...kids) => {
 function paint() {
   const l = keeper.look;
   for (const [k, v] of Object.entries(cssVars(l))) document.documentElement.style.setProperty(k, v);
-  $('#room').dataset.ind = l.indicator;
+  paintMarks();
   $('#undo').disabled = false;
   syncTailor(l);
   const meta = document.querySelector('meta[name=theme-color]');
@@ -129,14 +153,44 @@ const ctl = {};
   add('glow', 'Glow', el('input', { type: 'range', min: '0', max: '1', step: '0.1' }));
   const font = el('select'); for (const k of Object.keys(FONTS)) font.append(el('option', { value: k, text: FONT_LABELS[k] }));
   add('font', 'Type', font);
-  const ind = el('select'); for (const [v, t] of [['hover', 'Slow float'], ['scan', 'Light sweep'], ['orbit', 'Orbit'], ['pulse', 'Pulse'], ['dots', 'Dots'], ['none', 'Still']]) ind.append(el('option', { value: v, text: t }));
-  add('indicator', 'Working sign', ind);
   for (const [k, input] of Object.entries(ctl)) input.addEventListener('input', () => {
     const v = input.type === 'range' ? Number(input.value) : input.value; change({ [k]: v }); li.classList.add('done');
   });
   li.append(grid);
 }
 function syncTailor(l) { for (const [k, input] of Object.entries(ctl)) if (document.activeElement !== input) input.value = String(l[k]); }
+
+// each AI's working sign
+const SIGN_NAMES = [['hover', 'Slow float'], ['scan', 'Light sweep'], ['orbit', 'Orbit'], ['pulse', 'Pulse'], ['dots', 'Dots'], ['none', 'Still']];
+const SHAPE_NAMES = { circle: 'Circle', square: 'Square', hex: 'Hexagon', diamond: 'Diamond', ring: 'Ring' };
+const signUi = {};
+{
+  const li = step('Give each AI its own sign', 'Pick how each one looks and shows it is working, or leave it to them: each AI then chooses its own.');
+  const wrap = el('div', { class: 'signs' });
+  for (const a of AIS) {
+    const sel = (opts, key) => { const s = el('select', { 'aria-label': `${a.name}: ${key}` }); for (const [v, t] of opts) s.append(el('option', { value: v, text: t }));
+      s.addEventListener('input', () => { marks.userSets(a.id, { [key]: s.value }); paintMarks(); li.classList.add('done'); }); return s; };
+    const ind = sel(SIGN_NAMES, 'indicator'), shape = sel(SHAPES.map(x => [x, SHAPE_NAMES[x]]), 'shape'), glyph = sel([[a.initial, a.initial], ...GLYPHS.map(g => [g, g])], 'glyph');
+    const state = el('small');
+    const leave = el('button', { type: 'button', class: 'ghost', text: 'Let it choose', on: { click: () => {
+      marks.handBack(a.id); marks.aiSets(a.id, a.id, a.own); paintMarks(); li.classList.add('done');
+    } } });
+    const mark = el('span', { class: 'mark ai' }, el('span', { class: 'face', text: a.initial }), el('i'));
+    const row = el('div', { class: 'sign member busy', 'data-who': a.id }, mark,
+      el('div', { class: 'who' }, el('b', { text: a.name }), state), el('div', { class: 'pick' }, ind, shape, glyph, leave));
+    signUi[a.id] = { ind, shape, glyph, state };
+    wrap.append(row);
+  }
+  li.append(wrap);
+}
+function renderSignState() {
+  for (const a of AIS) {
+    const ui = signUi[a.id]; if (!ui) continue; const m = marks.get(a.id);
+    ui.state.textContent = m.chosenBy === 'user' ? 'Your pick' : m.chosenBy === 'ai' ? `${a.name}'s own choice` : 'Follows your look';
+    ui.state.className = m.chosenBy === 'user' ? 'mine' : '';
+    ui.ind.value = m.chosenBy === 'default' ? keeper.look.indicator : m.indicator; ui.shape.value = m.shape; ui.glyph.value = m.glyph;
+  }
+}
 
 // work files
 {

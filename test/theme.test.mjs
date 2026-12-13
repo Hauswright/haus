@@ -60,3 +60,22 @@ test('AI changes follow the control level, and every change can be undone', () =
   k.propose('Claude', 1, { bg: '#000000', ink: '#000000', evil: 1 }, 'x');
   assert.ok(!('evil' in k.suggestions[0].patch)); k.accept(0); assert.ok(readable(k.look));
 });
+
+import { MarkKeeper, GLYPHS } from '../dist/theme.js';
+test('each AI\'s working sign: the user\'s pick sticks; left to it, the AI picks its own, and only its own', () => {
+  const k = new MarkKeeper();
+  k.add('claude', 'C', { indicator: 'hover', shape: 'circle', glyph: 'C', color: '#3a6ea5' });
+  k.add('gemini', 'G', { indicator: 'hover', shape: 'circle', glyph: 'G', color: '#2d8a74' });
+  assert.equal(k.aiSets('claude', 'claude', { indicator: 'orbit', shape: 'hex', glyph: '✦' }), 'set');
+  assert.equal(k.get('claude').chosenBy, 'ai'); assert.equal(k.get('claude').shape, 'hex');
+  assert.equal(k.aiSets('claude', 'gemini', { indicator: 'none' }), 'not-yours');
+  assert.equal(k.get('gemini').indicator, 'hover');
+  k.userSets('claude', { indicator: 'pulse' });
+  assert.equal(k.aiSets('claude', 'claude', { indicator: 'scan' }), 'user-chose');
+  assert.equal(k.get('claude').indicator, 'pulse'); assert.equal(k.get('claude').chosenBy, 'user');
+  k.handBack('claude'); assert.equal(k.aiSets('claude', 'claude', { indicator: 'scan' }), 'set');
+  k.aiSets('gemini', 'gemini', { glyph: '<img src=x>', shape: 'star', indicator: 'marquee', color: 'red', extra: 1 });
+  const g = k.get('gemini'); assert.equal(g.glyph, 'G'); assert.equal(g.shape, 'circle'); assert.equal(g.indicator, 'hover'); assert.equal(g.color, '#2d8a74'); assert.ok(!('extra' in g));
+  k.aiSets('gemini', 'gemini', { glyph: 'C' }); assert.equal(k.get('gemini').glyph, 'G', 'not another AI\'s initial');
+  assert.ok(GLYPHS.length >= 8); assert.equal(k.aiSets('x', 'x', {}), 'unknown');
+});
