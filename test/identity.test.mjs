@@ -103,6 +103,19 @@ test('each AI\'s face comes from its key: same key same face, another key anothe
   assert.deepEqual(a, a2);
   let differ = 0; for (let i = 0; i < 50; i++) { const f = keyFace(keyId(vouch(owner.privateKey, owner.publicKey, kp().publicKey, 'helper', ['dev'], 0).cert.aiKey)); if (JSON.stringify(f) !== JSON.stringify(a)) differ++; }
   assert.equal(differ, 50, 'an impostor key under the same name looks different');
-  assert.equal(a.cells.length, 49); for (let r = 0; r < 7; r++) for (let c = 0; c < 3; c++) assert.equal(a.cells[r * 7 + c], a.cells[r * 7 + 6 - c], 'mirrored');
+  assert.equal(a.cells.length, 121); for (let r = 0; r < 11; r++) for (let c = 0; c < 5; c++) assert.equal(a.cells[r * 11 + c], a.cells[r * 11 + 10 - c], 'mirrored');
   assert.throws(() => keyFace('not hex'));
+});
+
+test('near lookalike faces get a warning; random keys are far apart', async () => {
+  const { keyFace, faceDistance, lookalike, LOOKALIKE_MAX } = await import('../dist/theme.js');
+  const { randomBytes } = await import('node:crypto');
+  const claude = randomBytes(32).toString('hex');
+  // a forged key that changes only the last few base-3 digits of the pattern: the face is nearly the same
+  const near = (BigInt('0x' + claude.slice(0, 32)) + 1n).toString(16).padStart(32, '0') + claude.slice(32);
+  assert.ok(faceDistance(keyFace(claude), keyFace(near)) < LOOKALIKE_MAX);
+  assert.deepEqual(lookalike(near, [{ name: 'Claude', key: claude }]), ['Claude']);
+  assert.deepEqual(lookalike(claude, [{ name: 'Claude', key: claude }]), [], 'the same key is not a lookalike');
+  let min = 99; for (let i = 0; i < 2000; i++) min = Math.min(min, faceDistance(keyFace(claude), keyFace(randomBytes(32).toString('hex'))));
+  assert.ok(min >= LOOKALIKE_MAX, `random keys never trip the warning (closest ${min})`);
 });

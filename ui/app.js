@@ -11,17 +11,17 @@ const keeper = new LookKeeper(BLANK);
 // the prototype (in the app the AI sends its own choice, checked against the same short list).
 const marks = new MarkKeeper(allRefs()); // built-in signs plus the signs in the room's packs
 const AIS = [
-  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c', own: { indicator: 'pack:grimoire/sigil', shape: 'hex', glyph: '✦' } },
-  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a', own: { indicator: 'pack:night-garden/fireflies', shape: 'diamond', glyph: '◆' } },
-  { id: 'local', name: 'Local model', initial: 'L', key: '2b8d6f10ce5a7e93d0b4', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
+  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c9d27e5b04a18f6c3d', own: { indicator: 'pack:grimoire/sigil', shape: 'hex', glyph: '✦' } },
+  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a03bd94c7f2e6158a', own: { indicator: 'pack:night-garden/fireflies', shape: 'diamond', glyph: '◆' } },
+  { id: 'local', name: 'Local model', initial: 'L', key: '2b8d6f10ce5a7e93d0b47a1e6c9f25d83b0e', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
 ];
 for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'circle', glyph: a.initial, color: '#000000' });
 // The face drawn from an AI's key (sample keys in the prototype): same key, same face; an impostor looks different.
 function face(a, label = true) {
   const f = keyFace(a.key);
   const g = el('span', { class: 'keyface', role: 'img', 'aria-label': `${a.name}'s key pattern` });
-  g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-bg', f.bg);
-  for (const on of f.cells) g.append(el('i', on ? { class: 'on' } : {}));
+  g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-ink2', f.ink2); g.style.setProperty('--kf-bg', f.bg);
+  for (const v of f.cells) g.append(el('i', v ? { class: v === 1 ? 'on' : 'on2' } : {}));
   return label ? el('span', { class: 'signed' }, g, el('span', { text: `Signed by ${a.name}` })) : g;
 }
 const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a?.id] ?? l.muted;

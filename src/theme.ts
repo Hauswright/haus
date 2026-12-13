@@ -270,18 +270,37 @@ export class MarkKeeper {
 // ---- an AI's face from its key (owner idea, 2026-12-13: changes carry the AI's signature) ----
 // A 5x5 mirrored pattern and two colours derived from the AI's key id (hex). Same key, same face, everywhere; a
 // different key under the same name shows a different face. Like the room's fingerprint words, but for people's eyes.
-export interface KeyFace { size: number; cells: boolean[]; ink: string; bg: string }
-// 7x7, mirrored: 28 bits of pattern plus two hues (~36 bits in all), so finding a key whose face looks the same takes
-// tens of billions of tries, not thousands. Still a quick check for eyes; the signature is the real proof.
-export const FACE_SIZE = 7;
+export interface KeyFace { size: number; cells: number[]; ink: string; ink2: string; bg: string }
+// 11x11, mirrored, each cell one of three states (empty, ink, second ink): 66 free cells, ~105 bits of pattern, from
+// the 128-bit key id (a hash of the AI's public key, so nobody can pick their face; they can only keep generating
+// keys and hope). The odds a random key lands within 12 cells of a given face are about 1 in 2^50 (a quadrillion
+// tries), and even that face still differs in 12 places; `lookalike` warns about anything closer than that.
+// Owner (2026-12-13): "we don't want any near copy risk". 13x13 would need more than the 128-bit id holds.
+export const FACE_SIZE = 11;
+const HALF = Math.ceil(FACE_SIZE / 2);
 export function keyFace(keyIdHex: string): KeyFace {
-  if (typeof keyIdHex !== 'string' || !/^[0-9a-f]{16,}$/.test(keyIdHex)) throw new Error('a key id in hex');
-  const n = FACE_SIZE, half = Math.ceil(n / 2), bits: number[] = [];
-  for (const ch of keyIdHex.slice(0, Math.ceil(n * half / 4))) { const v = parseInt(ch, 16); bits.push(v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1); }
-  const cells: boolean[] = [];
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) cells.push(bits[r * half + Math.min(c, n - 1 - c)] === 1);
-  const h1 = parseInt(keyIdHex.slice(7, 10), 16) % 360, h2 = (h1 + 150 + (parseInt(keyIdHex.slice(10, 12), 16) % 60)) % 360;
-  return { size: n, cells, ink: hsl(h1, 65, 55), bg: hsl(h2, 35, 16) };
+  if (typeof keyIdHex !== 'string' || !/^[0-9a-f]{32,}$/.test(keyIdHex)) throw new Error('a key id in hex (128 bits or more)');
+  const n = FACE_SIZE;
+  let x = BigInt('0x' + keyIdHex.slice(0, 32));
+  const trits: number[] = [];
+  for (let i = 0; i < n * HALF; i++) { trits.push(Number(x % 3n)); x /= 3n; }
+  const cells: number[] = [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) cells.push(trits[r * HALF + Math.min(c, n - 1 - c)]);
+  const rest = Number(x);                                   // ~23 bits left over after the pattern: the colours
+  const h1 = rest % 360, h2 = (h1 + 90 + (Math.floor(rest / 360) % 90)) % 360, h3 = (h1 + 180 + (Math.floor(rest / 32400) % 40)) % 360;
+  return { size: n, cells, ink: hsl(h1, 70, 58), ink2: hsl(h2, 65, 66), bg: hsl(h3, 35, 15) };
+}
+// How many of the 66 free cells differ between two faces (mirrored copies counted once).
+export function faceDistance(a: KeyFace, b: KeyFace): number {
+  let d = 0;
+  for (let r = 0; r < FACE_SIZE; r++) for (let c = 0; c < HALF; c++) if (a.cells[r * FACE_SIZE + c] !== b.cells[r * FACE_SIZE + c]) d++;
+  return d;
+}
+export const LOOKALIKE_MAX = 13; // a new key whose face differs from a known one in 12 cells or fewer gets a warning
+// Returns the names of known AIs whose face this new key resembles (empty if none).
+export function lookalike(newKeyHex: string, known: readonly { name: string; key: string }[]): string[] {
+  const f = keyFace(newKeyHex);
+  return known.filter(k => k.key !== newKeyHex && faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX).map(k => k.name);
 }
 function hsl(h: number, s: number, l: number): string {
   s /= 100; l /= 100; const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);

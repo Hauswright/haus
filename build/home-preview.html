@@ -218,9 +218,10 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 }
 
 /* an AI's face from its key: a 5x5 mirrored pattern */
-.keyface { display: inline-grid; grid-template-columns: repeat(7, 3px); grid-auto-rows: 3px; gap: 1px; padding: 3px; background: var(--kf-bg); border-radius: 3px; vertical-align: middle; }
+.keyface { display: inline-grid; grid-template-columns: repeat(11, 3px); grid-auto-rows: 3px; gap: 1px; padding: 3px; background: var(--kf-bg); border-radius: 3px; vertical-align: middle; }
 .keyface i { display: block; }
 .keyface i.on { background: var(--kf-ink); }
+.keyface i.on2 { background: var(--kf-ink2); }
 .signed { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--muted); margin-left: .3rem; }
 .name-face { display: inline-flex; align-items: center; gap: .5rem; }
 .suggestions li .signed { display: flex; margin: .4rem 0 0; }
@@ -564,23 +565,45 @@ class MarkKeeper {
         return 'set';
     }
 }
-// 7x7, mirrored: 28 bits of pattern plus two hues (~36 bits in all), so finding a key whose face looks the same takes
-// tens of billions of tries, not thousands. Still a quick check for eyes; the signature is the real proof.
-const FACE_SIZE = 7;
+// 11x11, mirrored, each cell one of three states (empty, ink, second ink): 66 free cells, ~105 bits of pattern, from
+// the 128-bit key id (a hash of the AI's public key, so nobody can pick their face; they can only keep generating
+// keys and hope). The odds a random key lands within 12 cells of a given face are about 1 in 2^50 (a quadrillion
+// tries), and even that face still differs in 12 places; `lookalike` warns about anything closer than that.
+// Owner (2026-12-13): "we don't want any near copy risk". 13x13 would need more than the 128-bit id holds.
+const FACE_SIZE = 11;
+const HALF = Math.ceil(FACE_SIZE / 2);
 function keyFace(keyIdHex) {
-    if (typeof keyIdHex !== 'string' || !/^[0-9a-f]{16,}$/.test(keyIdHex))
-        throw new Error('a key id in hex');
-    const n = FACE_SIZE, half = Math.ceil(n / 2), bits = [];
-    for (const ch of keyIdHex.slice(0, Math.ceil(n * half / 4))) {
-        const v = parseInt(ch, 16);
-        bits.push(v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1);
+    if (typeof keyIdHex !== 'string' || !/^[0-9a-f]{32,}$/.test(keyIdHex))
+        throw new Error('a key id in hex (128 bits or more)');
+    const n = FACE_SIZE;
+    let x = BigInt('0x' + keyIdHex.slice(0, 32));
+    const trits = [];
+    for (let i = 0; i < n * HALF; i++) {
+        trits.push(Number(x % 3n));
+        x /= 3n;
     }
     const cells = [];
     for (let r = 0; r < n; r++)
         for (let c = 0; c < n; c++)
-            cells.push(bits[r * half + Math.min(c, n - 1 - c)] === 1);
-    const h1 = parseInt(keyIdHex.slice(7, 10), 16) % 360, h2 = (h1 + 150 + (parseInt(keyIdHex.slice(10, 12), 16) % 60)) % 360;
-    return { size: n, cells, ink: hsl(h1, 65, 55), bg: hsl(h2, 35, 16) };
+            cells.push(trits[r * HALF + Math.min(c, n - 1 - c)]);
+    const rest = Number(x); // ~23 bits left over after the pattern: the colours
+    const h1 = rest % 360, h2 = (h1 + 90 + (Math.floor(rest / 360) % 90)) % 360, h3 = (h1 + 180 + (Math.floor(rest / 32400) % 40)) % 360;
+    return { size: n, cells, ink: hsl(h1, 70, 58), ink2: hsl(h2, 65, 66), bg: hsl(h3, 35, 15) };
+}
+// How many of the 66 free cells differ between two faces (mirrored copies counted once).
+function faceDistance(a, b) {
+    let d = 0;
+    for (let r = 0; r < FACE_SIZE; r++)
+        for (let c = 0; c < HALF; c++)
+            if (a.cells[r * FACE_SIZE + c] !== b.cells[r * FACE_SIZE + c])
+                d++;
+    return d;
+}
+const LOOKALIKE_MAX = 13; // a new key whose face differs from a known one in 12 cells or fewer gets a warning
+// Returns the names of known AIs whose face this new key resembles (empty if none).
+function lookalike(newKeyHex, known) {
+    const f = keyFace(newKeyHex);
+    return known.filter(k => k.key !== newKeyHex && faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX).map(k => k.name);
 }
 function hsl(h, s, l) {
     s /= 100;
@@ -999,17 +1022,17 @@ const keeper = new LookKeeper(BLANK);
 // the prototype (in the app the AI sends its own choice, checked against the same short list).
 const marks = new MarkKeeper(allRefs()); // built-in signs plus the signs in the room's packs
 const AIS = [
-  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c', own: { indicator: 'pack:grimoire/sigil', shape: 'hex', glyph: '✦' } },
-  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a', own: { indicator: 'pack:night-garden/fireflies', shape: 'diamond', glyph: '◆' } },
-  { id: 'local', name: 'Local model', initial: 'L', key: '2b8d6f10ce5a7e93d0b4', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
+  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c9d27e5b04a18f6c3d', own: { indicator: 'pack:grimoire/sigil', shape: 'hex', glyph: '✦' } },
+  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a03bd94c7f2e6158a', own: { indicator: 'pack:night-garden/fireflies', shape: 'diamond', glyph: '◆' } },
+  { id: 'local', name: 'Local model', initial: 'L', key: '2b8d6f10ce5a7e93d0b47a1e6c9f25d83b0e', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
 ];
 for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'circle', glyph: a.initial, color: '#000000' });
 // The face drawn from an AI's key (sample keys in the prototype): same key, same face; an impostor looks different.
 function face(a, label = true) {
   const f = keyFace(a.key);
   const g = el('span', { class: 'keyface', role: 'img', 'aria-label': `${a.name}'s key pattern` });
-  g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-bg', f.bg);
-  for (const on of f.cells) g.append(el('i', on ? { class: 'on' } : {}));
+  g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-ink2', f.ink2); g.style.setProperty('--kf-bg', f.bg);
+  for (const v of f.cells) g.append(el('i', v ? { class: v === 1 ? 'on' : 'on2' } : {}));
   return label ? el('span', { class: 'signed' }, g, el('span', { text: `Signed by ${a.name}` })) : g;
 }
 const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a?.id] ?? l.muted;
