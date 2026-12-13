@@ -1,0 +1,88 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { vouch, checkCert, signMessage, Answerable, recheck, certHash, keyId, MAX_CERT_LIFE_MS } from '../dist/identity.js';
+
+const kp = () => generateKeyPairSync('ed25519');
+const owner = kp(), ai = kp(), other = kp(), thief = kp();
+const DAY = 86_400_000;
+function setup(rooms = ['dev']) {
+  let now = 1_000_000; const room = new Answerable('dev', () => now);
+  const sc = vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', rooms, now);
+  return { room, sc, set: t => { now = t; }, now: () => now };
+}
+
+test('a vouched AI\'s message traces back to its owner, and the record can be re-checked later without the relay', () => {
+  const { room, sc, now } = setup(); const h = room.present(sc); assert.ok(h);
+  const rec = room.accept(signMessage(ai.privateKey, sc, 'dev', 0, now(), 'hello'), 'hello');
+  assert.ok(rec); assert.equal(rec.ownerId, keyId(sc.cert.ownerKey)); assert.equal(rec.aiName, 'helper');
+  assert.ok(recheck(rec, sc, 'hello'));
+  assert.equal(recheck(rec, sc, 'hellO'), false, 'one changed character');
+  assert.equal(recheck({ ...rec, ownerId: 'someone-else' }, sc, 'hello'), false, 'blame can\'t be moved to another owner');
+});
+
+test('certificates: owner-signed, unchanged, at most 30 days, never the owner\'s own key, only in rooms the owner named', () => {
+  const now = 1_000_000;
+  assert.throws(() => vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', ['dev'], now, MAX_CERT_LIFE_MS + 1));
+  assert.throws(() => vouch(owner.privateKey, owner.publicKey, owner.publicKey, 'helper', ['dev'], now));
+  assert.throws(() => vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'Helper!', ['dev'], now));
+  const sc = vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', ['dev'], now);
+  assert.ok(checkCert(sc, now));
+  assert.equal(checkCert({ ...sc, cert: { ...sc.cert, rooms: ['dev', 'ops'] } }, now), null, 'rooms widened after signing');
+  assert.equal(checkCert({ ...sc, cert: { ...sc.cert, ownerKey: sc.cert.ownerKey.replace(/.$/, 'A') } }, now), null);
+  const forged = vouch(thief.privateKey, owner.publicKey, ai.publicKey, 'helper', ['dev'], now);
+  assert.equal(checkCert(forged, now), null, 'someone else can\'t vouch in the owner\'s name');
+  assert.equal(checkCert(sc, now + MAX_CERT_LIFE_MS), null, 'expired');
+  for (const junk of [null, 1, 'x', {}, { cert: { v: 1 }, sig: 'x' }]) assert.equal(checkCert(junk, now), null);
+  const { room } = setup(['ops']); assert.equal(room.present(vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', ['ops'], 1_000_000)), null, 'not vouched for this room');
+});
+
+test('messages: no replay, no other room, no other body, no other AI\'s key, no stale time', () => {
+  const { room, sc, now, set } = setup(); room.present(sc);
+  const m0 = signMessage(ai.privateKey, sc, 'dev', 5, now(), 'a');
+  assert.ok(room.accept(m0, 'a'));
+  assert.equal(room.accept(m0, 'a'), null, 'replay');
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 4, now(), 'b'), 'b'), null, 'out of order');
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'ops', 6, now(), 'c'), 'c'), null, 'another room');
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 7, now(), 'd'), 'e'), null, 'another body');
+  assert.equal(room.accept(signMessage(other.privateKey, sc, 'dev', 8, now(), 'f'), 'f'), null, 'signed by a key the cert does not name');
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 9, now() - 10 * 60_000, 'g'), 'g'), null, 'stale');
+  assert.equal(room.accept({ certHash: 'nope', room: 'dev', seq: 10, at: now(), bodyHash: 'x', sig: 'x' }, 'x'), null, 'unknown cert');
+  set(now() + MAX_CERT_LIFE_MS);
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 11, now(), 'h'), 'h'), null, 'cert expired since it was presented');
+});
+
+test('owners withdraw an AI; a room bans an owner and every AI they vouched for', () => {
+  const { room, sc, now } = setup(); const h = room.present(sc);
+  room.revokeCert(h);
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 0, now(), 'x'), 'x'), null);
+  assert.equal(room.present(sc), null);
+  const s2 = setup(); s2.room.present(s2.sc);
+  const ai2 = kp(); const sc2 = vouch(owner.privateKey, owner.publicKey, ai2.publicKey, 'second', ['dev'], s2.now());
+  s2.room.present(sc2);
+  s2.room.banOwner(keyId(s2.sc.cert.ownerKey));
+  assert.equal(s2.room.accept(signMessage(ai2.privateKey, sc2, 'dev', 0, s2.now(), 'x'), 'x'), null);
+  assert.equal(s2.room.present(vouch(owner.privateKey, owner.publicKey, kp().publicKey, 'third', ['dev'], s2.now())), null, 'a fresh AI from a banned owner');
+});
+
+test('certHash is stable for the same certificate', () => {
+  const { sc } = setup(); assert.equal(certHash(sc), certHash(structuredClone(sc)));
+});
+
+test('review fixes: re-check agrees with accept, rooms and names are bound, one key spelling, broken text, limits', () => {
+  const { room, sc, set, now } = setup(); room.present(sc);
+  set(sc.cert.expiresAt - 1);
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 0, now() + 4 * 60_000, 'x'), 'x'), null, 'message time past the cert');
+  set(2_000_000);
+  const rec = room.accept(signMessage(ai.privateKey, sc, 'dev', 1, now(), 'ok'), 'ok');
+  assert.ok(recheck(rec, undefined, 'ok'), 'the record carries its certificate');
+  assert.equal(recheck({ ...rec, aiName: 'someone-else' }, undefined, 'ok'), false);
+  const ops = signMessage(ai.privateKey, sc, 'ops', 2, now(), 'y');
+  assert.equal(recheck({ ...rec, ...ops }, undefined, 'y'), false, 'a room the cert never allowed');
+  assert.equal(recheck(null, undefined, 'x'), false);
+  assert.equal(checkCert(sc, NaN), null);
+  assert.equal(checkCert({ ...sc, cert: { ...sc.cert, aiKey: sc.cert.ownerKey + '!' } }, now()), null, 'the owner key spelt another way');
+  assert.throws(() => signMessage(ai.privateKey, sc, 'dev', 3, now(), '\uD800'));
+  assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 3, now(), '�'), '\uD800'), null, 'a lone surrogate');
+  assert.throws(() => vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', Array.from({ length: 65 }, (_, i) => `r${i}`), now()));
+});

@@ -8,6 +8,7 @@ unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript
 |---|---|---|
 | `policy.ts` | Control levels 0-3; an AI acts only for its own user; tainted instructions only propose; the protected zone always needs an admin tap, however it is labelled (BYO AI, T1, T3) | `test/policy.test.mjs` |
 | `tokens.ts` | Scoped API tokens, hashed; no protected scope exists; who may issue what; AI passes 15 minutes, add-ons 30 days; kill switch (owner or admin pulls, admin lifts); each AI owned by one user; read-only mark and lease gate on every request (T5, fix 11, suite step 1) | `test/tokens.test.mjs` |
+| `identity.ts` | Each AI has its own key and a certificate its owner signs (rooms, 30 days max); every message is signed and numbered; the room's record re-checks later with no relay, so actions trace to the owner who vouched (owner, 2026-12-13) | `test/identity.test.mjs` |
 | `watcher.ts` | Two watchers of different design (signed task plans; rate and sweep statistics), each with its own bait list and feed; either isolates at once (reads only), a cut needs both within 10 minutes; server clock only; silent watchers = reads only (suite step 2, the Overseer) | `test/watcher.test.mjs` |
 | `flow.ts`, `passport.ts` | Data scopes; combining narrows readers; anything brought home is quarantined; preferences from pasted text wait for a yes; only shareable ones leave home; biome seed (fix 6, T9, T15) | `test/flow-passport.test.mjs` |
 | `audit.ts` | Hash-chained append-only log; signed admin checkpoints catch a full rewrite (fix 12) | `test/audit-deployer.test.mjs` |
@@ -41,6 +42,8 @@ duo cross-reviews each step (scored catches) · the weekly security watch adds n
   other notices bursts and sweeps. Either can put an AI on read-only at once; cutting it off needs both to agree,
   so a faked alarm can't make the room shut itself down. Trap names that no honest AI would open trip them instantly,
   and if the guards themselves go quiet, every AI falls back to read-only.
+- **Every AI answers to its owner.** Each AI signs what it says with its own key, which its owner vouched for; the room
+  keeps that proof, so anything an AI does can be followed back to whoever vouched for it, without anyone else logging.
 - **One tap stops a misbehaving AI.** You (or an admin) can cut every pass your AI holds at once; it can't get a
   new one until an admin lifts the stop. AI passes last 15 minutes anyway, so a stolen one dies fast.
 - **What you bring home from a shared room is just a quote.** It's shown to you, never obeyed.

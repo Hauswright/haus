@@ -10,6 +10,7 @@ and every finding was fixed with a test that fails without the fix.
 | 4 | Watchers + kill switch (new) | 12 | 5 | 5 | 2 | All fixed, 65 tests |
 | 5 | Round-4 fixes | 10 (7 reproduced) | 2 | 5 | 3 | All fixed, 67 tests |
 | 6 | Round-5 fixes | 6 | 0 | 2 | 4 | All fixed, 69 tests |
+| 7 | Signed AI identities (new) | 8 | 0 | 5 | 3 | All fixed, 75 tests |
 
 The trend (5, then 2, then 0 High findings) says the core is converging. It doesn't say it's finished: each round still
 found real bugs. Next checks: a cross-model review by Gemini once the duo is running, and a full review again whenever
