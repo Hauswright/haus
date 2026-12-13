@@ -308,6 +308,24 @@ export function lookalike(newKeyHex: string, known: readonly { name: string; key
   return known.filter(k => k.key !== newKeyHex && (faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX
     || (newName !== undefined && norm(newName) === norm(k.name)))).map(k => k.name);
 }
+// The two-way tie (owner, 2026-12-13): each AI shows its own face AND its owner's face (from the owner key that vouched
+// for it), and the owner's page shows the faces of the AIs they vouched for. An impostor now has to match two faces,
+// and the software warns when a known AI turns up vouched by a different owner, or a known owner's AI has a new key.
+export interface KnownPair { name: string; key: string; ownerKey: string }
+export type PairWarning = 'new-owner-for-known-ai' | 'looks-like-known-ai' | 'known-name-new-key' | 'new-key-for-known-owner-ai';
+export function checkPair(aiKey: string, ownerKey: string, name: string, known: readonly KnownPair[]): { name: string; warning: PairWarning }[] {
+  const out: { name: string; warning: PairWarning }[] = [];
+  const norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  const f = keyFace(aiKey), of = keyFace(ownerKey);
+  for (const k of known) {
+    if (k.key === aiKey) { if (k.ownerKey !== ownerKey) out.push({ name: k.name, warning: 'new-owner-for-known-ai' }); continue; }
+    const sameName = norm(k.name) === norm(name);
+    if (sameName && k.ownerKey === ownerKey) out.push({ name: k.name, warning: 'new-key-for-known-owner-ai' });   // could be a real key change: ask the owner
+    else if (sameName) out.push({ name: k.name, warning: 'known-name-new-key' });
+    else if (faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX || (faceDistance(of, keyFace(k.ownerKey)) < LOOKALIKE_MAX && k.ownerKey !== ownerKey)) out.push({ name: k.name, warning: 'looks-like-known-ai' });
+  }
+  return out;
+}
 function hsl(h: number, s: number, l: number): string {
   s /= 100; l /= 100; const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
   const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));

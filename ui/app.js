@@ -11,6 +11,7 @@ const keeper = new LookKeeper(BLANK);
 // Each AI's own mark and working sign. If the user leaves it to the AI, the AI picks; these are each AI's picks in
 // the prototype (in the app the AI sends its own choice, checked against the same short list).
 const marks = new MarkKeeper(allRefs()); // built-in signs plus the signs in the room's packs
+const OWNER_KEY = '5e0c2a9d71f4b38e06ad9c4127fb58e3'; // your own key in this sample (in the app: your device key)
 const AIS = [
   { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c9d27e5b04a18f6c3d', own: { indicator: 'pack:grimoire/sigil', shape: 'hex', glyph: '✦' } },
   { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a03bd94c7f2e6158a', own: { indicator: 'pack:night-garden/fireflies', shape: 'diamond', glyph: '◆' } },
@@ -25,7 +26,12 @@ function face(a, label = true) {
     on: { click: () => playChime(keyChime(a.key)) } });
   g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-ink2', f.ink2); g.style.setProperty('--kf-bg', f.bg);
   for (const v of f.cells) g.append(el('i', v ? { class: v === 1 ? 'on' : 'on2' } : {}));
-  return label ? el('span', { class: 'signed' }, g, el('span', { text: `Signed by ${a.name}` })) : g;
+  // its owner's face, small, tucked into the corner: the AI and the person who vouched for it, always shown together
+  const o = keyFace(OWNER_KEY), badge = el('span', { class: 'ownerface', role: 'img', 'aria-label': 'vouched for by you' });
+  badge.style.setProperty('--kf-ink', o.ink); badge.style.setProperty('--kf-ink2', o.ink2); badge.style.setProperty('--kf-bg', o.bg);
+  for (const v of o.cells) badge.append(el('i', v ? { class: v === 1 ? 'on' : 'on2' } : {}));
+  const pair = el('span', { class: 'facepair' }, g, badge);
+  return label ? el('span', { class: 'signed' }, pair, el('span', { text: `Signed by ${a.name}, vouched for by you` })) : pair;
 }
 // Sound signature playback: every note starts soft, peaks fast and fades all the way to silence (no clicks, no cut-offs).
 let audio;

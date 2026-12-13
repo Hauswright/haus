@@ -122,3 +122,18 @@ test('near lookalike faces get a warning; random keys are far apart', async () =
   let min = 99; for (let i = 0; i < 500; i++) min = Math.min(min, faceDistance(keyFace(claude), keyFace(randomBytes(32).toString('hex'))));
   assert.ok(min >= LOOKALIKE_MAX, `random keys never trip the warning (closest ${min})`);
 });
+
+test('two-way tie: AI face plus owner face; any change in the pairing is flagged', async () => {
+  const { checkPair } = await import('../dist/theme.js');
+  const { randomBytes } = await import('node:crypto');
+  const h = () => randomBytes(16).toString('hex');
+  const me = h(), claude = h(), stranger = h();
+  const known = [{ name: 'Claude', key: claude, ownerKey: me }];
+  assert.deepEqual(checkPair(claude, me, 'Claude', known), [], 'the real pair passes');
+  assert.deepEqual(checkPair(claude, stranger, 'Claude', known), [{ name: 'Claude', warning: 'new-owner-for-known-ai' }]);
+  assert.deepEqual(checkPair(h(), stranger, 'claude', known), [{ name: 'Claude', warning: 'known-name-new-key' }]);
+  assert.deepEqual(checkPair(h(), me, 'Claude', known), [{ name: 'Claude', warning: 'new-key-for-known-owner-ai' }]);
+  const nearOwner = (BigInt('0x' + me) + 1n).toString(16).padStart(32, '0');
+  assert.deepEqual(checkPair(h(), nearOwner, 'Helper', known), [{ name: 'Claude', warning: 'looks-like-known-ai' }], 'an owner face made to look like mine');
+  assert.deepEqual(checkPair(h(), stranger, 'Helper', known), []);
+});

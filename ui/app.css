@@ -213,6 +213,11 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 .keyface { display: inline-grid; grid-template-columns: repeat(11, 3px); grid-auto-rows: 3px; gap: 1px; padding: 3px; background: var(--kf-bg); border-radius: 3px; vertical-align: middle; }
 .keyface i { display: block; }
 button.keyface { border: 0; cursor: pointer; }
+.facepair { display: inline-flex; align-items: flex-end; gap: 4px; vertical-align: middle; }
+.facepair::before { content: none; }
+.ownerface { position: relative; display: grid; grid-template-columns: repeat(11, 2px); grid-auto-rows: 2px; gap: 1px; padding: 2px; background: var(--kf-bg); border-radius: 3px; }
+.ownerface::before { content: ''; position: absolute; left: -5px; top: 50%; width: 5px; height: 1px; background: var(--muted); }
+.ownerface i { display: block; } .ownerface i.on { background: var(--kf-ink); } .ownerface i.on2 { background: var(--kf-ink2); }
 button.keyface:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .keyface i.on { background: var(--kf-ink); }
 .keyface i.on2 { background: var(--kf-ink2); }
