@@ -26,3 +26,34 @@ unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript
 ## How it's checked (the owner doesn't read specs, so the system checks itself)
 `npm test` (49 tests) · `REVIEWS.md` (three review rounds so far) · an independent reviewer reads the code cold after each step · once Gemini is on, the
 duo cross-reviews each step (scored catches) · the weekly security watch adds new attack cases.
+
+## The defences in plain words (owner, 2026-12-13: "defend and secure data... in simple terms")
+- **Your AI only takes orders from you.** Messages from anyone else, a web page or a voice clip can't make it act;
+  at most it shows you a suggestion to tap.
+- **The locked rooms need a person's key.** Who-can-do-what, sign-in, keys, money and data can only change when a
+  human admin approves with their passkey, and no AI can fake that.
+- **Nobody sees the AI keys.** A separate keeper holds them and adds them to each call itself; the room, the AIs
+  and add-ons never get to see them, and a spending limit stops runaway bills.
+- **Your things stay with the people they were meant for.** Each piece of data knows who may see it, and it can't
+  be moved somewhere wider without your yes.
+- **What you bring home from a shared room is just a quote.** It's shown to you, never obeyed.
+- **The record can't be quietly rewritten.** Every action is chained to the one before, and admins keep signed
+  copies of where the chain stood.
+- **Only the exact update you approved can be installed,** once, on your install, within 15 minutes.
+- **Invites can't be reused or stolen from a preview,** and the room's fingerprint lets you check you joined the
+  right one.
+- **Messages can't hide tricks.** No hidden code, images, reversed text or invisible characters get through as
+  anything but plain, visible text.
+
+## Using machine scale for defence
+A person can test a few cases; a machine can test all of them. Where a rule has a small, finite set of inputs,
+we check every combination instead of examples (`test/policy-exhaustive.test.mjs`: about 4.2 million permission
+combinations, every one obeying the safety rules, in under 4 seconds). That proves those rules for those inputs;
+it does not prove the whole program has no bugs, and nothing can. Next, in order:
+1. **Random-input testing** of every module, with millions of generated inputs per build.
+2. **Bait keys:** fake keys planted where only an attacker would look; any use of one raises the alarm.
+3. **A watcher on the record:** flags odd patterns (an AI asking for many locked changes, spending bursts, logins
+   from new places) to the admins.
+4. **An AI attacker every build:** a fresh reviewer that tries to break each change before it ships, as done three
+   times on v0, and by Gemini once the duo runs.
+5. **The weekly attack watch** (news watch) turns each new attack seen in the world into a test here.
