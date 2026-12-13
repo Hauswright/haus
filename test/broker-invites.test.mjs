@@ -113,6 +113,16 @@ test('the broker builds the provider body itself: no tools, no extra fields, out
 });
 
 test('bad prices are refused up front, so caps can never turn into NaN', () => {
-  for (const bad of [{ inPerMTokCents: 200 }, { inPerMTokCents: NaN, outPerMTokCents: 1 }, { inPerMTokCents: -1, outPerMTokCents: 1 }, { inPerMTokCents: '2', outPerMTokCents: 1 }])
+  for (const bad of [{ inPerMTokCents: 200 }, { inPerMTokCents: NaN, outPerMTokCents: 1 }, { inPerMTokCents: -1, outPerMTokCents: 1 }, { inPerMTokCents: '2', outPerMTokCents: 1 }, { inPerMTokCents: 0, outPerMTokCents: 0 }])
     assert.throws(() => new KeyBroker(caps, { claude: bad }, async () => ({})), /price/);
+});
+
+test('the body that is priced is the body that is sent', async () => {
+  const sent = [];
+  const b = new KeyBroker({ perMemberDayCents: 3, perRoomDayCents: 99, maxConcurrent: 5 }, prices, async (p, body) => { sent.push(body); return { status: 200, body: {} }; });
+  b.setKey('claude', KEY);
+  let n = 0;
+  const shifty = { messages: [{ role: 'user', text: 'x' }], get maxOutputTokens() { return n++ === 0 ? 1 : 32000; } };
+  try { await b.call('claude', shifty, meta('ana')); } catch {}
+  for (const body of sent) assert.ok(b.spentToday('m', 'ana') >= Math.ceil(body.max_tokens * 1000 / 1e6), 'charged for what was sent');
 });

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditLog, verifyChain, checkpoint, checkCheckpoint } from '../dist/audit.js';
@@ -86,12 +88,22 @@ test('used approvals survive a restart and a second deployer process', () => {
   assert.equal(r2.ok, false); assert.equal(r2.reason, 'approval already used');
   const r3 = mkD().check(running, next, ap, now); // after a restart
   assert.equal(r3.reason, 'approval already used');
+  // A truly separate process, sharing only the nonce folder, also refuses it.
+  const dist = fileURLToPath(new URL('../dist/deployer.js', import.meta.url));
+  const script = join(dir, 'other.mjs');
+  writeFileSync(script, `import { FileNonceStore } from ${JSON.stringify(dist)}; console.log(new FileNonceStore(${JSON.stringify(dir)}).claim(${JSON.stringify(ap.nonce)}));`);
+  assert.equal(execFileSync(process.execPath, [script]).toString().trim(), 'false');
 });
 
 test('a build with two paths for the same file is refused', () => {
   const { d, mk, now } = setup();
-  const dup = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't1', 'SRC/UI/THEME.ts': 'evil' });
-  assert.equal(d.check(running, dup, mk(dup, { touchesProtected: true }), now).reason, 'build has two paths for the same file');
+  for (const other of ['SRC/UI/THEME.ts', 'src/ui/theme.ts.', 'src/ui/theme.ts ']) {
+    const dup = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't1', [other]: 'evil' });
+    assert.equal(d.check(running, dup, mk(dup, { touchesProtected: true }), now).reason, 'build has two paths for the same file', other);
+  }
+  const nfc = files({ 'src/policy.ts': 'p1', 'src/ui/caf\u00e9.ts': 'a', 'src/ui/cafe\u0301.ts': 'b' });
+  assert.equal(d.check(running, nfc, mk(nfc, { touchesProtected: true }), now).reason, 'build has two paths for the same file');
+  assert.equal(isProtectedPath('src/ui/x::$DATA'), true);
 });
 
 test('protected paths: every variant of a security file is caught; only UI folders are free', () => {

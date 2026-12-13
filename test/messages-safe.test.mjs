@@ -49,8 +49,12 @@ test('tag characters, the Arabic letter mark, fillers and private-use characters
   assert.match(link[1].host, /hidden characters/);
 });
 
-test('emoji sequences still show in plain text', () => {
-  const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
-  assert.ok(render('hi ' + family).includes(family));
-  assert.ok(render('\u2764\uFE0F').includes('\u2764\uFE0F'));
+test('whole emoji still show; joiners and selectors anywhere else are marked', () => {
+  const family = '\u{1F468}‍\u{1F469}‍\u{1F467}';
+  const rainbow = '\u{1F3F3}️‍\u{1F308}';
+  const scotland = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}';
+  for (const e of [family, rainbow, scotland, '❤️']) assert.ok(render('hi ' + e).includes(e), e);
+  assert.ok(render('©‍©').includes('[U+200D]'), 'a joiner between non-emoji is marked');
+  const khmer = render('a឴឵᠋᠏b');
+  assert.ok(khmer.includes('[U+17B4]') && !/[឴឵᠋᠏]/.test(khmer));
 });

@@ -6,16 +6,19 @@ export function escapeHtml(s: string): string { return s.replace(/[&<>"']/g, c =
 // Direction controls, tag characters ("ASCII smuggling": invisible to people, read by AIs), private-use and filler
 // characters can reverse, hide or smuggle text. Outside links, they become a visible marker, except the joiner and
 // emoji selector inside an emoji sequence (so emoji still show). Inside links, every one becomes a marker.
-const HIDDEN = /[\p{Cf}\p{Co}\p{Zl}\p{Zp}\u034F\u115F\u1160\u180E\u3164\uFFA0\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
-const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}/u;
+const HIDDEN = /[\p{Cf}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u115F\u1160\u3164\uFFA0]/u;
+// Whole emoji (the Unicode "recommended for general interchange" set) are kept as they are; a joiner or selector
+// anywhere else is marked. Built at run time because the `v` flag is newer than the compile target.
+const RGI = new RegExp('\\p{RGI_Emoji}', 'gv');
 const mark = (c: string) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
+const markAll = (s: string) => Array.from(s).map(c => (HIDDEN.test(c) ? mark(c) : c)).join('');
 export function visible(s: string, strict = false): string {
-  const cps = Array.from(s);
-  return cps.map((c, i) => {
-    if (!HIDDEN.test(c)) return c;
-    if (!strict && (c === '\u200D' || c === '\uFE0F') && EMOJI.test(cps[i - 1] ?? '') && (c === '\uFE0F' || EMOJI.test(cps[i + 1] ?? ''))) return c;
-    return mark(c);
-  }).join('');
+  if (strict) return markAll(s);
+  let out = '', last = 0;
+  for (const m of s.matchAll(RGI)) {
+    { out += markAll(s.slice(last, m.index)) + m[0]; last = m.index! + m[0].length; }
+  }
+  return out + markAll(s.slice(last));
 }
 
 export interface Piece { kind: 'text' | 'link'; text: string; host?: string }

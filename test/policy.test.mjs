@@ -78,6 +78,8 @@ test('only exactly level 2 or 3 lets an AI act', () => {
 });
 
 test('every part of a name must be plain', () => {
-  for (const thing of ['theme/../permissions', 'theme.__proto__', 'theme:constructor', 'theme/prototype', 'theme//x', 'theme/', 'layout:a b'])
-    assert.notEqual(decide(ai(3), own('own-user', thing)).verdict, 'allow', thing);
+  for (const thing of ['theme.__proto__', 'theme:constructor', 'theme/prototype', 'theme//x', 'theme/', 'layout:a b'])
+    assert.equal(decide(ai(3), own('own-user', thing)).verdict, 'deny', thing);
+  for (const thing of ['theme/permissions', 'theme/keys', 'layout:audit-log', 'theme/../permissions'])
+    assert.equal(decide(ai(3), own('own-user', thing)).verdict, 'needs-admin-tap', thing);
 });

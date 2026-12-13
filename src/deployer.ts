@@ -3,7 +3,7 @@
 // changed and whether any is protected, and deploys only with a human admin's signature over exactly that build, for
 // this install, used once (nonces kept on disk), before a short expiry. The room server can ask; it cannot grant.
 import { verify, type KeyObject } from 'node:crypto';
-import { openSync, writeSync, fsyncSync, closeSync, mkdirSync } from 'node:fs';
+import { openSync, writeSync, fsyncSync, closeSync, mkdirSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { posix } from 'node:path';
 import { sha256, canonical } from './ids.js';
@@ -15,8 +15,11 @@ export const MAX_APPROVAL_LIFE_MS = 15 * 60 * 1000;
 // Paths are compared in one normal form: forward slashes, no ./ or //, lower case. Anything that leaves the build
 // root or is absolute counts as protected.
 export function normalisePath(p: string): string | null {
-  const n = posix.normalize(String(p).replace(/\\/g, '/')).replace(/^(\.\/)+/, '').toLowerCase();
-  if (n.startsWith('/') || n.startsWith('..') || /^[a-z]:/.test(n) || n.includes('\0')) return null;
+  const raw = String(p).normalize('NFC');
+  if (raw.includes(':') || raw.includes('\0')) return null; // drive letters, Windows streams (x::$DATA)
+  let n = posix.normalize(raw.replace(/\\/g, '/')).replace(/^(\.\/)+/, '').toLowerCase();
+  n = n.split('/').map(seg => seg.replace(/[. ]+$/, '')).join('/'); // Windows ignores trailing dots and spaces
+  if (n.startsWith('/') || n.startsWith('..') || n.split('/').some(seg => seg === '' || seg === '..')) return null;
   return n;
 }
 
@@ -51,6 +54,9 @@ export class FileNonceStore implements NonceStore {
     let fd: number;
     try { fd = openSync(join(this.dir, sha256(n)), 'wx'); } catch { return false; } // exists: already used
     try { writeSync(fd, n); fsyncSync(fd); } finally { closeSync(fd); }
+    // Sync the folder too, so the new file's entry survives a power cut.
+    const dfd = openSync(this.dir, constants.O_RDONLY);
+    try { fsyncSync(dfd); } finally { closeSync(dfd); }
     return true;
   }
 }

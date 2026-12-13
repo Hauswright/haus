@@ -27,7 +27,7 @@ export class KeyBroker {
     for (const p of ['claude', 'gemini'] as Provider[]) {
       const pr = prices?.[p];
       if (!pr) continue;
-      for (const v of [pr.inPerMTokCents, pr.outPerMTokCents]) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new Error(`bad ${p} price`);
+      for (const v of [pr.inPerMTokCents, pr.outPerMTokCents]) if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`bad ${p} price (must be above 0, or caps would be off)`);
     }
     this.#caps = { ...caps }; this.#prices = structuredClone(prices); this.#send = send;
   }
@@ -58,23 +58,23 @@ export class KeyBroker {
     };
   }
 
-  // Worst case for the built body: every character a token at the floor rate, plus the full output allowance.
-  worstCaseCents(p: Provider, r: Request): number {
+  // Worst case for a body already built: every character a token at the floor rate, plus the full output allowance.
+  #worstCase(p: Provider, body: Record<string, unknown>, maxOut: number): number {
     const price = this.#prices[p];
     if (!price) throw new Error(`no price set for ${p}`);
-    const body = this.build(p, r);
     const inTok = Math.ceil(JSON.stringify(body).length / CHARS_PER_TOKEN_FLOOR);
-    const c = Math.ceil((inTok * price.inPerMTokCents + intIn(r.maxOutputTokens, 1, MAX_OUTPUT_TOKENS) * price.outPerMTokCents) / 1e6);
-    if (!Number.isFinite(c) || c < 0) throw new Error('could not price the call');
+    const c = Math.ceil((inTok * price.inPerMTokCents + maxOut * price.outPerMTokCents) / 1e6);
+    if (!Number.isFinite(c) || c < 1) throw new Error('could not price the call');
     return c;
   }
+  worstCaseCents(p: Provider, r: Request): number { const body = this.build(p, r); return this.#worstCase(p, body, outOf(p, body)); }
 
   async call(p: Provider, req: Request, meta: CallMeta, now = Date.now()) {
     const key = this.#keys.get(p);
     if (!key) throw new Error(`no ${p} key set`);
     if (typeof meta?.member !== 'string' || typeof meta?.room !== 'string') throw new Error('member and room required');
-    const reserve = this.worstCaseCents(p, req);
-    const body = this.build(p, req);
+    const body = this.build(p, req); // built once: the same plain copy is priced and sent
+    const reserve = this.#worstCase(p, body, outOf(p, body));
     if (this.#inFlight >= this.#caps.maxConcurrent) throw new Error('too many AI calls at once');
     if (this.spentToday('m', meta.member, now) + reserve > this.#caps.perMemberDayCents) throw new Error('member daily cap reached');
     if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) throw new Error('room daily cap reached');
@@ -96,6 +96,11 @@ export class KeyBroker {
     const d = Math.floor(now / DAY);
     for (const k of [`${d}|m:${meta.member}`, `${d}|r:${meta.room}`]) this.#spent.set(k, (this.#spent.get(k) ?? 0) + cents);
   }
+}
+
+// The output allowance as it stands in the built body (so pricing reads what will actually be sent).
+function outOf(p: Provider, body: Record<string, unknown>): number {
+  return p === 'claude' ? Number(body.max_tokens) : Number((body.generationConfig as { maxOutputTokens: number }).maxOutputTokens);
 }
 
 // Never let a key travel back out. The reply is first turned into plain JSON (dropping Maps, Errors and toJSON

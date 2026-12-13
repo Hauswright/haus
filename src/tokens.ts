@@ -32,7 +32,8 @@ export class TokenStore {
     const scopes = [...new Set(req.scopes)] as Scope[];
     if (req.subjectKind === 'addon') {
       if (issuer.role !== 'admin') throw new Error('only an admin installs add-ons');
-      // An add-on acts for nobody: no one's own space, no general thread.
+      // An add-on acts for nobody: no one's own space, no general thread, and its name can't pass for a person's.
+      if (typeof req.subject !== 'string' || !/^addon:[a-z0-9-]{1,40}$/.test(req.subject)) throw new Error('an add-on subject is addon:<name>');
       if (req.forUser !== undefined) throw new Error('an add-on token acts for no user');
       for (const s of scopes) if (!ADDON_SCOPES.includes(s)) throw new Error(`an add-on may not hold ${s}`);
     } else if (req.subjectKind === 'ai') {

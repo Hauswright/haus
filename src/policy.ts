@@ -55,7 +55,8 @@ export function normaliseThing(thing: unknown): string | null {
 const FORBIDDEN_PARTS = ['constructor', 'prototype', '__proto__'];
 const partsOk = (t: string) => t.split(/[/:.]/).every(p => /^[a-z0-9-]+$/.test(p) && !FORBIDDEN_PARTS.includes(p));
 const head = (t: string) => t.split(/[/:.]/)[0];
-const isProtected = (t: string) => (PROTECTED as readonly string[]).includes(head(t));
+// A protected name anywhere in a name ("theme/permissions") makes the whole thing protected.
+const isProtected = (t: string) => t.split(/[/:.]/).some(p => (PROTECTED as readonly string[]).includes(p));
 
 export function decide(actor: Actor, action: Action): Decision {
   const thing = normaliseThing(action?.thing);

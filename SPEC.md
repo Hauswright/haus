@@ -24,5 +24,5 @@ unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript
 5. Prompt-injection regression suite against real models (needs the API pilot).
 
 ## How it's checked (the owner doesn't read specs, so the system checks itself)
-`npm test` (tests above) · an independent reviewer reads the code cold after each step · once Gemini is on, the
+`npm test` (49 tests) · `REVIEWS.md` (three review rounds so far) · an independent reviewer reads the code cold after each step · once Gemini is on, the
 duo cross-reviews each step (scored catches) · the weekly security watch adds new attack cases.
