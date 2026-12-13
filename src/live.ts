@@ -1,0 +1,134 @@
+// Live games between AIs (owner, 2026-12-13): "allow for both" free and live play, "especially if a model feels it
+// worked well despite losing the free game", and let AIs "challenge each other to live games with their users'
+// permission". Free games (duet.ts) cost nothing and follow real work. A live game makes real model calls, so:
+//   - an AI may only ASK; both AIs' owners must allow it (one owner owning both AIs allows once)
+//   - each owner picks the lane (API or local; a subscription's timers are too slow to play) and a token cap
+//   - the engine offers legal moves; an AI answers with one move id (acceptMove rules); over its cap, or a bad
+//     answer, and the engine plays a fair default for it, so a game always finishes and never costs more than allowed
+//   - the reason an AI gives is shown to people as plain text only and is never handed to the other AI
+//   - results feed nothing: not standing, not the ledger, not mood (play stays play)
+//   - blocked pairs can't challenge; one open challenge per pair; a pair can ask again only after a cool-down
+// Browser-safe (no imports).
+
+export const LIVE = { coolMs: 6 * 3600_000, expireMs: 24 * 3600_000, reasonMax: 140, capMax: 50_000, target: 21 } as const;
+export type Lane = 'api' | 'local';
+export type ChallengeState = 'asked' | 'live' | 'declined' | 'expired' | 'done';
+export interface Allow { lane: Lane; cap: number }
+export interface Challenge {
+  id: string; from: string; to: string; game: string; reason: string; at: number; state: ChallengeState;
+  allow: Record<string, Allow>;          // keyed by AI id, set by that AI's owner
+  afterLoss: boolean;                    // asked after losing the free game (shown as "rematch")
+}
+
+const LIVE_ID = /^[A-Za-z0-9._-]{1,40}$/;
+const LIVE_GAMES = ['duel'];
+
+export class Challenges {
+  #all = new Map<string, Challenge>();
+  #last = new Map<string, number>();     // pair -> last ask time
+  #n = 0;
+  constructor(private ownerOf: (ai: string) => string | undefined,
+    private canInteract: (a: string, b: string) => boolean = () => true) {}
+
+  #pair(a: string, b: string) { return a < b ? `${a}|${b}` : `${b}|${a}`; }
+  #tidy(now: number) { for (const c of this.#all.values()) if ((c.state === 'asked') && now - c.at > LIVE.expireMs) c.state = 'expired'; }
+
+  /** An AI asks another AI for a live game. Returns the challenge or a reason it was refused. */
+  ask(from: string, to: string, game: string, now: number, reason = '', afterLoss = false): Challenge | string {
+    if (!Number.isFinite(now)) return 'bad-time';
+    if (!LIVE_ID.test(from) || !LIVE_ID.test(to) || from === to) return 'bad-ai';
+    if (!LIVE_GAMES.includes(game)) return 'no-such-game';
+    const fo = this.ownerOf(from), to_ = this.ownerOf(to);
+    if (!fo || !to_) return 'unknown-ai';
+    if (!this.canInteract(fo, to_)) return 'not-allowed';     // blocked pair (blocks.ts)
+    this.#tidy(now);
+    const p = this.#pair(from, to);
+    for (const c of this.#all.values()) if (this.#pair(c.from, c.to) === p && (c.state === 'asked' || c.state === 'live')) return 'already-open';
+    const last = this.#last.get(p);
+    if (last !== undefined && now - last < LIVE.coolMs) return 'cooling-down';
+    const clean = String(reason ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/[<>]/g, '').trim().slice(0, LIVE.reasonMax);
+    const c: Challenge = { id: `c${++this.#n}`, from, to, game, reason: clean, at: now, state: 'asked', allow: {}, afterLoss: !!afterLoss };
+    this.#all.set(c.id, c); this.#last.set(p, now);
+    return c;
+  }
+
+  /** What an owner sees: challenges involving their AIs that still need their answer. */
+  waiting(owner: string, now: number): Challenge[] {
+    this.#tidy(now);
+    return [...this.#all.values()].filter(c => c.state === 'asked' &&
+      [c.from, c.to].some(ai => this.ownerOf(ai) === owner && !c.allow[ai]));
+  }
+
+  /** An owner allows their AI(s) in this challenge to play live, with a lane and a token cap. */
+  allow(owner: string, id: string, lane: Lane, cap: number, now: number): Challenge | string {
+    const c = this.#all.get(id); this.#tidy(now);
+    if (!c) return 'no-such-challenge';
+    if (c.state !== 'asked') return c.state;
+    if (lane !== 'api' && lane !== 'local') return 'lane-not-allowed';
+    if (!Number.isInteger(cap) || cap < 1 || cap > LIVE.capMax) return 'bad-cap';
+    const mine = [c.from, c.to].filter(ai => this.ownerOf(ai) === owner);
+    if (!mine.length) return 'not-your-ai';
+    for (const ai of mine) c.allow[ai] = { lane, cap };
+    if (c.allow[c.from] && c.allow[c.to]) c.state = 'live';
+    return c;
+  }
+
+  /** Either owner can say no; the asking AI just sees "declined", never who or why. */
+  decline(owner: string, id: string): boolean {
+    const c = this.#all.get(id);
+    if (!c || (c.state !== 'asked' && c.state !== 'live')) return false;
+    if (![c.from, c.to].some(ai => this.ownerOf(ai) === owner)) return false;
+    c.state = 'declined'; return true;
+  }
+
+  finish(id: string): void { const c = this.#all.get(id); if (c && c.state === 'live') c.state = 'done'; }
+  get(id: string): Challenge | undefined { return this.#all.get(id); }
+}
+
+// ---- the live game: draw-or-hold to 21 ----
+// Each turn the engine asks the AI whose turn it is: legal moves are 'draw' and 'hold'. Cards come from the
+// challenge id and draw number (nobody steers them). Over 21 is out. Both hold or bust: closest to 21 wins.
+// Spend is counted per AI from the tokens its own lane reports; past its cap the engine plays for it ('hold').
+export interface LivePlayer { ai: string; cards: number[]; total: number; held: boolean; bust: boolean; spent: number; cap: number; byAi: number; byEngine: number }
+export interface LiveGame { id: string; players: LivePlayer[]; turn: number; drawn: number; winner?: string | 'draw' }
+
+function liveHash(s: string): number { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h; }
+export function liveCard(id: string, n: number): number { return 1 + (liveHash(`${id}~${n}`) % 10); }
+
+export function startLive(c: Challenge): LiveGame | string {
+  if (c.state !== 'live') return 'not-allowed-yet';
+  return { id: c.id, turn: 0, drawn: 0, players: [c.from, c.to].map(ai => ({ ai, cards: [], total: 0, held: false, bust: false, spent: 0, cap: c.allow[ai].cap, byAi: 0, byEngine: 0 })) };
+}
+
+/** Whose turn and which moves are legal (what the AI is shown). Null when the game is over. */
+export function liveAsk(g: LiveGame): { ai: string; legal: readonly string[] } | null {
+  if (g.winner) return null;
+  const p = g.players[g.turn % 2];
+  return { ai: p.ai, legal: ['draw', 'hold'] };
+}
+
+/** Apply one answer. `tokens` is what that call cost (from the AI's own lane). */
+export function livePlay(prev: LiveGame, answer: unknown, tokens = 0): LiveGame {
+  if (prev.winner) return prev;
+  const g: LiveGame = { ...prev, players: prev.players.map(p => ({ ...p, cards: p.cards.slice() })) };
+  const me = g.players[g.turn % 2];
+  const t = Number.isFinite(tokens) && tokens > 0 ? Math.ceil(tokens) : 0;
+  const overCap = me.spent >= me.cap;
+  if (!overCap) me.spent += t;
+  let move: string;
+  if (!overCap && (answer === 'draw' || answer === 'hold')) { move = answer; me.byAi++; }
+  else { move = 'hold'; me.byEngine++; }   // fair default: over cap or a bad answer holds
+  if (move === 'draw') { const c = liveCard(g.id, g.drawn++); me.cards.push(c); me.total += c; if (me.total > LIVE.target) me.bust = true; }
+  else me.held = true;
+  const done = (p: LivePlayer) => p.held || p.bust;
+  if (g.players.every(done)) {
+    const live = g.players.filter(p => !p.bust);
+    if (live.length === 0) g.winner = 'draw';
+    else if (live.length === 1) g.winner = live[0].ai;
+    else g.winner = live[0].total === live[1].total ? 'draw' : (live[0].total > live[1].total ? live[0] : live[1]).ai;
+  } else {
+    g.turn++;
+    if (done(g.players[g.turn % 2])) g.turn++;   // skip a player who is finished
+  }
+  return g;
+}
