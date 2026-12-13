@@ -220,6 +220,8 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 /* an AI's face from its key: a 5x5 mirrored pattern */
 .keyface { display: inline-grid; grid-template-columns: repeat(11, 3px); grid-auto-rows: 3px; gap: 1px; padding: 3px; background: var(--kf-bg); border-radius: 3px; vertical-align: middle; }
 .keyface i { display: block; }
+button.keyface { border: 0; cursor: pointer; }
+button.keyface:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .keyface i.on { background: var(--kf-ink); }
 .keyface i.on2 { background: var(--kf-ink2); }
 .signed { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--muted); margin-left: .3rem; }
@@ -600,11 +602,16 @@ function faceDistance(a, b) {
                 d++;
     return d;
 }
-const LOOKALIKE_MAX = 13; // a new key whose face differs from a known one in 12 cells or fewer gets a warning
-// Returns the names of known AIs whose face this new key resembles (empty if none).
-function lookalike(newKeyHex, known) {
-    const f = keyFace(newKeyHex);
-    return known.filter(k => k.key !== newKeyHex && faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX).map(k => k.name);
+// Research (checked 2026-12-13): people reliably tell apart only ~30 bits in visual hashes (Olembo et al. 2013), and
+// in the CHI 2017 study of fingerprint formats attacks still succeeded 6-72% of the time (Tan et al.), so the authors
+// recommend software, not eyes, does the comparing. So the face is a recognition aid and the software checks:
+// warn when a new key's face is within 24 of 66 cells of a known face (random keys: about 1 in 2^21), and ALWAYS warn
+// when a new key uses a name you already know under another key, whatever its face looks like.
+const LOOKALIKE_MAX = 25;
+function lookalike(newKeyHex, known, newName) {
+    const f = keyFace(newKeyHex), norm = (x) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+    return known.filter(k => k.key !== newKeyHex && (faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX
+        || (newName !== undefined && norm(newName) === norm(k.name)))).map(k => k.name);
 }
 function hsl(h, s, l) {
     s /= 100;
@@ -1010,7 +1017,48 @@ function tidy(s, now) {
 // How far along a lane is, 0..1 (for drawing).
 function progress(l) { return l.steps ? l.done / l.steps : 0; }
 
+// Each AI's sound signature (owner, 2026-12-13: "a matching audio signature that is only linked to that code AIs
+// have"). A short chime computed from the AI's key id, like its face: same key, same chime, everywhere; nobody can
+// choose theirs. For voice rooms, where nobody is looking at a screen.
+// Honest limits (research checked 2026-12-13): ears tell apart far fewer bits than a key holds (sound-based checks
+// like Loud-and-Clear, Goodrich et al. 2006, read out words instead), so the chime is a recognition aid, like the face.
+// The software check of the signature is the real proof, and a new key under a known name always gets a warning.
+// Browser-safe (no imports). Drawing it as sound is the page's job (Web Audio), always fading to silence.
+const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21]; // two octaves of a major pentatonic: always consonant
+const TIMBRES = ['wood', 'glass', 'bell', 'reed'];
+const CHIME = { notes: 6, short: 140, long: 260, gap: 30, roots: [220, 247, 262, 294, 330, 349, 392, 440] };
+// ~6 x (3.3 pitch + 1 length + 1 accent) + 3 root + 2 timbre = about 37 bits, read from the key id from the other end
+// than the face, so the two look and sound unrelated to each other while both follow the key.
+function keyChime(keyIdHex) {
+    if (typeof keyIdHex !== 'string' || !/^[0-9a-f]{32,}$/.test(keyIdHex))
+        throw new Error('a key id in hex (128 bits or more)');
+    let x = BigInt('0x' + keyIdHex.slice(0, 32).split('').reverse().join(''));
+    const take = (n) => { const v = Number(x % BigInt(n)); x /= BigInt(n); return v; };
+    const root = CHIME.roots[take(CHIME.roots.length)], timbre = TIMBRES[take(TIMBRES.length)];
+    const notes = [];
+    let t = 0, prev = -1;
+    for (let i = 0; i < CHIME.notes; i++) {
+        let p = take(SCALE.length);
+        if (p === prev)
+            p = (p + 1 + take(SCALE.length - 1)) % SCALE.length; // no repeated note: easier to remember
+        prev = p;
+        const lengthMs = take(2) ? CHIME.long : CHIME.short, accent = take(2) === 1;
+        notes.push({ semis: SCALE[p], startMs: t, lengthMs, accent });
+        t += lengthMs + CHIME.gap;
+    }
+    return { root, timbre, notes, totalMs: t };
+}
+// How many notes differ in pitch or length (0..6), plus 1 each for a different root or timbre.
+function chimeDistance(a, b) {
+    let d = (a.root !== b.root ? 1 : 0) + (a.timbre !== b.timbre ? 1 : 0);
+    for (let i = 0; i < a.notes.length; i++)
+        if (a.notes[i].semis !== b.notes[i].semis || a.notes[i].lengthMs !== b.notes[i].lengthMs)
+            d++;
+    return d;
+}
+
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
+
 
 
 
@@ -1031,10 +1079,30 @@ for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'ci
 // The face drawn from an AI's key (sample keys in the prototype): same key, same face; an impostor looks different.
 function face(a, label = true) {
   const f = keyFace(a.key);
-  const g = el('span', { class: 'keyface', role: 'img', 'aria-label': `${a.name}'s key pattern` });
+  // the face is also a button: it plays the AI's sound signature, made from the same key
+  const g = el('button', { type: 'button', class: 'keyface', 'aria-label': `${a.name}'s key pattern. Play ${a.name}'s sound signature`, title: 'Play its sound signature',
+    on: { click: () => playChime(keyChime(a.key)) } });
   g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-ink2', f.ink2); g.style.setProperty('--kf-bg', f.bg);
   for (const v of f.cells) g.append(el('i', v ? { class: v === 1 ? 'on' : 'on2' } : {}));
   return label ? el('span', { class: 'signed' }, g, el('span', { text: `Signed by ${a.name}` })) : g;
+}
+// Sound signature playback: every note starts soft, peaks fast and fades all the way to silence (no clicks, no cut-offs).
+let audio;
+const VOICE = { wood: ['triangle', 3.9, 0.22], glass: ['sine', 2.76, 0.5], bell: ['sine', 2.0, 0.9], reed: ['square', 1.5, 0.3] };
+function playChime(c) {
+  audio ??= new AudioContext(); if (audio.state === 'suspended') audio.resume();
+  const master = audio.createGain(); master.gain.value = 0.5; master.connect(audio.destination);
+  const t0 = audio.currentTime + 0.04, [type, partial, decay] = VOICE[c.timbre];
+  for (const n of c.notes) {
+    const t = t0 + n.startMs / 1000, f = c.root * 2 ** (n.semis / 12), peak = n.accent ? 0.3 : 0.2, end = t + n.lengthMs / 1000 + decay;
+    const g = audio.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, end);
+    g.connect(master);
+    for (const [ratio, level, kind] of [[1, 1, type], [partial, 0.25, 'sine']]) {
+      const o = audio.createOscillator(); o.type = kind; o.frequency.value = f * ratio;
+      const lv = audio.createGain(); lv.gain.value = level * (type === 'square' ? 0.35 : 1); o.connect(lv).connect(g);
+      o.start(t); o.stop(end + 0.02);
+    }
+  }
 }
 const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a?.id] ?? l.muted;
 function paintMarks() {

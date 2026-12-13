@@ -297,11 +297,16 @@ export function faceDistance(a: KeyFace, b: KeyFace): number {
   for (let r = 0; r < FACE_SIZE; r++) for (let c = 0; c < HALF; c++) if (a.cells[r * FACE_SIZE + c] !== b.cells[r * FACE_SIZE + c]) d++;
   return d;
 }
-export const LOOKALIKE_MAX = 13; // a new key whose face differs from a known one in 12 cells or fewer gets a warning
-// Returns the names of known AIs whose face this new key resembles (empty if none).
-export function lookalike(newKeyHex: string, known: readonly { name: string; key: string }[]): string[] {
-  const f = keyFace(newKeyHex);
-  return known.filter(k => k.key !== newKeyHex && faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX).map(k => k.name);
+// Research (checked 2026-12-13): people reliably tell apart only ~30 bits in visual hashes (Olembo et al. 2013), and
+// in the CHI 2017 study of fingerprint formats attacks still succeeded 6-72% of the time (Tan et al.), so the authors
+// recommend software, not eyes, does the comparing. So the face is a recognition aid and the software checks:
+// warn when a new key's face is within 24 of 66 cells of a known face (random keys: about 1 in 2^21), and ALWAYS warn
+// when a new key uses a name you already know under another key, whatever its face looks like.
+export const LOOKALIKE_MAX = 25;
+export function lookalike(newKeyHex: string, known: readonly { name: string; key: string }[], newName?: string): string[] {
+  const f = keyFace(newKeyHex), norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  return known.filter(k => k.key !== newKeyHex && (faceDistance(f, keyFace(k.key)) < LOOKALIKE_MAX
+    || (newName !== undefined && norm(newName) === norm(k.name)))).map(k => k.name);
 }
 function hsl(h: number, s: number, l: number): string {
   s /= 100; l /= 100; const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);

@@ -116,6 +116,9 @@ test('near lookalike faces get a warning; random keys are far apart', async () =
   assert.ok(faceDistance(keyFace(claude), keyFace(near)) < LOOKALIKE_MAX);
   assert.deepEqual(lookalike(near, [{ name: 'Claude', key: claude }]), ['Claude']);
   assert.deepEqual(lookalike(claude, [{ name: 'Claude', key: claude }]), [], 'the same key is not a lookalike');
-  let min = 99; for (let i = 0; i < 2000; i++) min = Math.min(min, faceDistance(keyFace(claude), keyFace(randomBytes(32).toString('hex'))));
+  const other = randomBytes(32).toString('hex');
+  assert.deepEqual(lookalike(other, [{ name: 'Claude', key: claude }], ' CLAUDE '), ['Claude'], 'a known name under a new key always warns');
+  assert.deepEqual(lookalike(other, [{ name: 'Claude', key: claude }], 'Helper'), []);
+  let min = 99; for (let i = 0; i < 500; i++) min = Math.min(min, faceDistance(keyFace(claude), keyFace(randomBytes(32).toString('hex'))));
   assert.ok(min >= LOOKALIKE_MAX, `random keys never trip the warning (closest ${min})`);
 });

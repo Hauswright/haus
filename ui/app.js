@@ -2,6 +2,7 @@
 import { MoodMeter, FACE_WORDS, FACE_STEP_MS } from '/mood.js';
 import { HAUS_PACKS, allRefs, findSign, drawSign, signRef } from '/packs.js';
 import { emptyScene, advance, progress } from '/play.js';
+import { keyChime } from '/chime.js';
 import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
@@ -19,10 +20,30 @@ for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'ci
 // The face drawn from an AI's key (sample keys in the prototype): same key, same face; an impostor looks different.
 function face(a, label = true) {
   const f = keyFace(a.key);
-  const g = el('span', { class: 'keyface', role: 'img', 'aria-label': `${a.name}'s key pattern` });
+  // the face is also a button: it plays the AI's sound signature, made from the same key
+  const g = el('button', { type: 'button', class: 'keyface', 'aria-label': `${a.name}'s key pattern. Play ${a.name}'s sound signature`, title: 'Play its sound signature',
+    on: { click: () => playChime(keyChime(a.key)) } });
   g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-ink2', f.ink2); g.style.setProperty('--kf-bg', f.bg);
   for (const v of f.cells) g.append(el('i', v ? { class: v === 1 ? 'on' : 'on2' } : {}));
   return label ? el('span', { class: 'signed' }, g, el('span', { text: `Signed by ${a.name}` })) : g;
+}
+// Sound signature playback: every note starts soft, peaks fast and fades all the way to silence (no clicks, no cut-offs).
+let audio;
+const VOICE = { wood: ['triangle', 3.9, 0.22], glass: ['sine', 2.76, 0.5], bell: ['sine', 2.0, 0.9], reed: ['square', 1.5, 0.3] };
+function playChime(c) {
+  audio ??= new AudioContext(); if (audio.state === 'suspended') audio.resume();
+  const master = audio.createGain(); master.gain.value = 0.5; master.connect(audio.destination);
+  const t0 = audio.currentTime + 0.04, [type, partial, decay] = VOICE[c.timbre];
+  for (const n of c.notes) {
+    const t = t0 + n.startMs / 1000, f = c.root * 2 ** (n.semis / 12), peak = n.accent ? 0.3 : 0.2, end = t + n.lengthMs / 1000 + decay;
+    const g = audio.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, end);
+    g.connect(master);
+    for (const [ratio, level, kind] of [[1, 1, type], [partial, 0.25, 'sine']]) {
+      const o = audio.createOscillator(); o.type = kind; o.frequency.value = f * ratio;
+      const lv = audio.createGain(); lv.gain.value = level * (type === 'square' ? 0.35 : 1); o.connect(lv).connect(g);
+      o.start(t); o.stop(end + 0.02);
+    }
+  }
 }
 const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a?.id] ?? l.muted;
 function paintMarks() {
