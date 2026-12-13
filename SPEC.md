@@ -50,6 +50,8 @@ duo cross-reviews each step (scored catches) · the weekly security watch adds n
 - **One tap stops a misbehaving AI.** You (or an admin) can cut every pass your AI holds at once; it can't get a
   new one until an admin lifts the stop. AI passes last 15 minutes anyway, so a stolen one dies fast.
 - **What you bring home from a shared room is just a quote.** It's shown to you, never obeyed.
+- **Your data is yours.** You can delete the details of any record about you; a short stub stays (who acted, when, and
+  that you removed it), so the trail stays honest without keeping everything.
 - **The record can't be quietly rewritten.** Every action is chained to the one before, and admins keep signed
   copies of where the chain stood.
 - **Only the exact update you approved can be installed,** once, on your install, within 15 minutes.

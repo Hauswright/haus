@@ -111,3 +111,25 @@ test('protected paths: every variant of a security file is caught; only UI folde
     assert.equal(isProtectedPath(p), true, p);
   for (const p of ['src/ui/theme.ts', 'src/client/panel.ts', 'assets/logo.png']) assert.equal(isProtectedPath(p), false, p);
 });
+
+test('users control their own data: details can be deleted, the signed stub and the chain still check', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const log = new AuditLog();
+  log.append('ana-ai', 'look', { patch: { scale: 1.1 } }, 1, 'ana');
+  log.append('bo-ai', 'post', { text: 'hi' }, 2, 'bo');
+  const cp = checkpoint(log.head(), privateKey);
+  assert.throws(() => log.remove(0, { id: 'bo', kind: 'human', role: 'member' }, 3), /about/);
+  assert.throws(() => log.remove(0, { id: 'ana-ai', kind: 'ai' }, 3));
+  assert.ok(log.remove(0, { id: 'ana', kind: 'human', role: 'member' }, 3));
+  const e = log.entries();
+  assert.equal(e[0].detail, undefined); assert.equal(e[0].salt, undefined); assert.equal(e[0].actor, 'ana-ai'); assert.deepEqual(e[0].removed, { by: 'ana', at: 3 });
+  assert.equal(e[2].action, 'removed-details');
+  assert.ok(verifyChain(e).ok); assert.ok(checkCheckpoint(e, cp, publicKey), 'old checkpoints still hold');
+  const quiet = e.map(x => ({ ...x })); quiet[1] = { ...quiet[1], detail: undefined, salt: undefined, removed: { by: 'host', at: 9 } };
+  assert.equal(verifyChain(quiet).ok, false, 'details stripped without a logged removal');
+  const noFlag = e.map(x => ({ ...x })); noFlag[1] = { ...noFlag[1], detail: undefined };
+  assert.equal(verifyChain(noFlag).ok, false);
+  const blame = e.map(x => ({ ...x })); blame[0] = { ...blame[0], actor: 'bo-ai' };
+  assert.equal(verifyChain(blame).ok, false, 'the stub still names who acted');
+  assert.equal(log.remove(0, { id: 'root', kind: 'human', role: 'admin' }, 4), false, 'already removed');
+});
