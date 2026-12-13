@@ -71,7 +71,7 @@ test('blocked, related or held reviewers count for nothing; one per reviewer-own
 test('safer: the public sees no task, no note, only the month; the note is the person\'s to delete; others\' reviews can\'t be hidden', () => {
   const r = mk(); const a = r.draft('claude', 'dee', 't1', ['scopeChanged'], 'the shader rewrite for her game', 200); r.cosign('ana', a.id);
   const pub = r.about('dee', 100 + W).reviews[0];
-  assert.deepEqual(Object.keys(pub).sort(), ['byAi', 'byOwner', 'id', 'month', 'own', 'statements']);
+  assert.deepEqual(Object.keys(pub).sort(), ['byAi', 'byOwner', 'history', 'id', 'month', 'own', 'stamped', 'statements', 'v']);
   assert.ok(!JSON.stringify(pub).includes('shader') && !JSON.stringify(pub).includes('t1'));
   assert.equal(r.notesFor('dee', 100 + W)[0].note, 'the shader rewrite for her game');
   assert.equal(r.notesFor('ana', 100 + W).length, 0);
@@ -86,4 +86,28 @@ test('own AI review declined: stays unpublished, and the decline is on record', 
   const v = r.about('dee', 300);
   assert.equal(v.reviews.length, 0); assert.equal(v.ownDeclined, 1);
   assert.equal(r.draft('mine', 'dee', 't1', ['clearAsk'], '', 201), 'already-reviewed', 'no redraft for the same task');
+});
+
+test('rewrites are stamped and dated; earlier versions stay on record', () => {
+  const D = 86_400_000, T0 = 20 * D;
+  const r = mk(); const own = r.draft('mine', 'dee', 't1', ['scopeChanged'], '', T0);
+  r.decideOwn('dee', own.id, false);
+  r.revise('mine', own.id, ['scopeKept'], '', T0 + D); r.decideOwn('dee', own.id, false);
+  r.revise('mine', own.id, ['scopeKept', 'clearAsk'], '', T0 + 2 * D); r.decideOwn('dee', own.id, true);
+  const v = r.about('dee', T0 + 3 * D);
+  assert.equal(v.reviews.length, 1);
+  const pub = v.reviews[0];
+  assert.equal(pub.v, 3); assert.equal(pub.stamped, new Date(T0 + 2 * D).toISOString().slice(0, 10));
+  assert.deepEqual(pub.history.map(h => h.state), ['declined', 'declined']);
+  assert.deepEqual(pub.history[0].statements, [], 'declined words stay hidden; the fact and date show');
+  assert.equal(v.ownDeclined, 2);
+  assert.equal(r.revise('claude', own.id, ['clearAsk'], '', T0), 'not-yours');
+  // others' review: a rewrite needs the human's co-sign again; the shown version stays readable in history
+  const o = r.draft('claude', 'dee', 't1', ['clearAsk'], '', T0); r.cosign('ana', o.id);
+  r.revise('claude', o.id, ['leftUnfinished'], '', T0 + 20 * D);
+  let w = r.about('dee', T0 + 30 * D).reviews.find(x => x.byAi === 'claude');
+  assert.equal(w, undefined, 'new version waits for its co-sign');
+  r.cosign('ana', o.id);
+  w = r.about('dee', T0 + 30 * D).reviews.find(x => x.byAi === 'claude');
+  assert.deepEqual(w.history[0], { v: 1, statements: ['clearAsk'], stamped: new Date(T0).toISOString().slice(0, 10), state: 'shown' });
 });

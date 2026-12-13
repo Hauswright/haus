@@ -29,12 +29,19 @@ export type Statement = keyof typeof STATEMENTS;
 export interface Review {
   id: string; task: string; byAi: string; byOwner: string; about: string; statements: Statement[]; note: string;
   at: number; cosigned: boolean; own: boolean; published: boolean; ownChoice?: 'published' | 'declined'; reply?: string;
+  v: number; history: Version[];
 }
+// Rewrites (owner, 2026-12-13: "AI should be allowed to rewrite their own reviews but it should be stamped and dated"):
+// every earlier version stays on record with its date and what became of it, so a run of rewrites (for example a
+// person pushing their AI for nicer words) is visible. Statements of an earlier version show only if it was shown.
+export type VersionState = 'shown' | 'declined' | 'not-signed' | 'not-decided';
+export interface Version { v: number; statements: Statement[]; stamped: string; state: VersionState }
+const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
 // What anyone else sees (owner, 2026-12-13: "too revealing of people's personal work... unless you have a way to make
 // it safer"): no task, no note, only the month. Fixed statements can't carry project detail. The note is for the
 // person reviewed only, and they may delete it (data control). Others' co-signed reviews always apply and can't be
 // hidden by the person ("others reviews are no matter what"); they hold no personal detail, and the person can reply.
-export interface PublicReview { id: string; byAi: string; byOwner: string; statements: Statement[]; month: string; own: boolean; reply?: string }
+export interface PublicReview { id: string; byAi: string; byOwner: string; statements: Statement[]; month: string; own: boolean; reply?: string; v: number; stamped: string; history: Version[] }
 const monthOf = (t: number) => new Date(t).toISOString().slice(0, 7);
 const RID = /^[A-Za-z0-9._-]{1,64}$/;
 const clean = (s: unknown, n: number) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/[<>]/g, '').trim().slice(0, n);
@@ -67,7 +74,7 @@ export class Reviews {
     const st = [...new Set(statements as Statement[])];
     if (st.includes('scopeKept') && st.includes('scopeChanged')) return 'bad-statements';
     for (const r of this.#all.values()) if (r.task === task && r.byOwner === byOwner && r.about === about) return 'already-reviewed';
-    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: false, own: false, published: true };
+    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: false, own: false, published: true, v: 1, history: [] };
     this.#all.set(r.id, r);
     return r;
   }
@@ -82,8 +89,24 @@ export class Reviews {
     const st = [...new Set(statements as Statement[])];
     if (st.includes('scopeKept') && st.includes('scopeChanged')) return 'bad-statements';
     for (const r of this.#all.values()) if (r.task === task && r.own && r.about === about) return 'already-reviewed';
-    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner: about, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: true, own: true, published: false };
+    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner: about, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: true, own: true, published: false, v: 1, history: [] };
     this.#all.set(r.id, r);
+    return r;
+  }
+
+  /** The writing AI rewrites its review. The old version goes to the dated history; the new one needs its human's
+   *  co-sign again (others' reviews) or the person's publish-or-decline again (own AI's). */
+  revise(byAi: string, id: string, statements: unknown, note: unknown, now: number): Review | string {
+    const r = this.#all.get(id);
+    if (!r || r.byAi !== byAi || !Number.isFinite(now)) return 'not-yours';
+    if (!Array.isArray(statements) || statements.length > 4 || !statements.every(x => typeof x === 'string' && x in STATEMENTS)) return 'bad-statements';
+    const st = [...new Set(statements as Statement[])];
+    if (st.includes('scopeKept') && st.includes('scopeChanged')) return 'bad-statements';
+    const state: VersionState = r.own ? (r.ownChoice === 'published' ? 'shown' : r.ownChoice === 'declined' ? 'declined' : 'not-decided')
+      : (r.cosigned && this.#visible(r, now) ? 'shown' : r.cosigned ? 'not-decided' : 'not-signed');
+    r.history.push({ v: r.v, statements: state === 'shown' ? [...r.statements] : [], stamped: dayOf(r.at), state });
+    r.v++; r.statements = st; r.note = clean(note, REVIEWS.noteMax); r.at = now; r.reply = undefined;
+    if (r.own) { r.ownChoice = undefined; r.published = false; } else r.cosigned = false;
     return r;
   }
 
@@ -148,7 +171,8 @@ export class Reviews {
       used.add(slot); from.add(r.byOwner);
       for (const s of r.statements) counts[s] = (counts[s] ?? 0) + 1;
     }
-    return { reviews: vis.map(r => ({ id: r.id, byAi: r.byAi, byOwner: r.byOwner, statements: [...r.statements], month: monthOf(r.at), own: r.own, ...(r.reply ? { reply: r.reply } : {}) })), counts, from: from.size, ownDeclined: [...this.#all.values()].filter(r => r.own && r.about === person && r.ownChoice === 'declined').length };
+    return { reviews: vis.map(r => ({ id: r.id, byAi: r.byAi, byOwner: r.byOwner, statements: [...r.statements], month: monthOf(r.at), own: r.own, ...(r.reply ? { reply: r.reply } : {}), v: r.v, stamped: dayOf(r.at), history: r.history.map(h => ({ ...h, statements: [...h.statements] })) })),
+      counts, from: from.size, ownDeclined: [...this.#all.values()].filter(r => r.own && r.about === person).reduce((n, r) => n + (r.ownChoice === 'declined' ? 1 : 0) + r.history.filter(h => h.state === 'declined').length, 0) };
   }
 
   /** What the reviewing side sees of its own drafts (including unsigned and sealed ones). */
