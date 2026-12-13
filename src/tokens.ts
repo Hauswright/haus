@@ -37,6 +37,29 @@ export class TokenStore {
     this.#gate = gate;
   }
   isReadOnly(subject: string) { return this.#readOnly.has(subject); }
+
+  // Read, don't write, after poison (owner, 2026-12-13: "for poisoned content the best defense is to read but not
+  // write where we can"). Once an AI has read anything untrusted in a task, its passes work for reading only until its
+  // own user (or an admin) taps to clear it; the room's wiring also clears it when the user signs a new task plan.
+  // Meanwhile its writes become suggestions for that tap.
+  #tainted = new Set<string>();
+  isTainted(subject: string) { return this.#tainted.has(subject); }
+  taintLine(): (subject: string, reason: string, now?: number) => void {
+    return (subject, reason, now = Date.now()) => {
+      if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
+      if (this.#tainted.has(subject)) return;
+      this.#tainted.add(subject);
+      this.#history.push({ subject, what: 'read-only', by: `taint:${String(reason).slice(0, 80)}`, at: now });
+      if (this.#history.length > 10_000) this.#history.shift();
+    };
+  }
+  clearTaint(by: Issuer, subject: string, now = Date.now()): boolean {
+    if (by?.kind !== 'human' || typeof by.id !== 'string' || (by.role !== 'admin' && this.#owners.get(subject) !== by.id))
+      throw new Error('only the AI\'s own user or an admin may clear it');
+    if (!this.#tainted.delete(subject)) return false;
+    this.#history.push({ subject, what: 'lift', by: by.id, at: now });
+    return true;
+  }
   clearReadOnly(by: Issuer, subject: string, now = Date.now()): boolean {
     if (by?.kind !== 'human' || by.role !== 'admin' || typeof by.id !== 'string') throw new Error('only an admin may clear read-only');
     if (!this.#readOnly.delete(subject)) return false;
@@ -148,7 +171,7 @@ export class TokenStore {
     if (need.endsWith(':channel') && (typeof channel !== 'string' || !rec.channels.includes(channel))) return null;
     const lease = this.#gate ? this.#gate(rec.subject) : 'read-only'; // no watchers wired = reads only
     if (lease === 'none') return null;
-    if (!need.startsWith('read:') && (lease !== 'full' || this.#readOnly.has(rec.subject))) return null;
+    if (!need.startsWith('read:') && (lease !== 'full' || this.#readOnly.has(rec.subject) || this.#tainted.has(rec.subject))) return null;
     return rec;
   }
 

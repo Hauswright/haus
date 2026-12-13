@@ -42,6 +42,9 @@ duo cross-reviews each step (scored catches) · the weekly security watch adds n
   other notices bursts and sweeps. Either can put an AI on read-only at once; cutting it off needs both to agree,
   so a faked alarm can't make the room shut itself down. Trap names that no honest AI would open trip them instantly,
   and if the guards themselves go quiet, every AI falls back to read-only.
+- **Read, don't write, after poison (owner).** Once an AI has read anything from outside your trust (other people's
+  messages, the general thread, the web, uploads), it can still read but can't change anything for the rest of that task;
+  what it wants to change comes to you as a suggestion to tap.
 - **Every AI answers to its owner.** Each AI signs what it says with its own key, which its owner vouched for; the room
   keeps that proof, so anything an AI does can be followed back to whoever vouched for it, without anyone else logging.
 - **One tap stops a misbehaving AI.** You (or an admin) can cut every pass your AI holds at once; it can't get a

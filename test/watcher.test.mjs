@@ -19,7 +19,7 @@ function room() {
   const tokens = new TokenStore();
   const pass = tokens.issue(anaH, { subject: 'ai:helper', subjectKind: 'ai', forUser: 'ana', scopes: ['read:own-space', 'write:own-space'] }, 0);
   const A = new PlanWatcher(baitA, keys, s => tokens.ownerOf(s)), B = new RateWatcher(baitB);
-  const w = new Watchers(A, B, { readOnly: tokens.readOnlyLine(), kill: tokens.killLine() }, clock, x => tokens.ownerOf(x) !== undefined);
+  const w = new Watchers(A, B, { readOnly: tokens.readOnlyLine(), kill: tokens.killLine(), taint: tokens.taintLine() }, clock, x => tokens.ownerOf(x) !== undefined);
   tokens.setGate(x => w.lease(x));
   return { tokens, pass, A, B, w, set: t => { now = t; }, tick: d => (now += d),
     can: scope => tokens.verify(pass, scope, undefined, now) !== null, beat: () => { w.heartbeat('a'); w.heartbeat('b'); } };
@@ -199,4 +199,21 @@ test('third review: a feed field is read once, so a getter cannot pass the check
   let n = 0; const sly = { subject: 'ai:helper', verb: 'read', thing: 'notes/a', at: 0, get spendCents() { return n++ ? -1e9 : 0; } };
   r.w.see('a', sly);
   assert.equal(r.w.see('a', { subject: 'ai:helper', verb: 'read', thing: 'notes/a', at: 0, spendCents: 60 }), 'isolate', 'spend still counts');
+});
+
+test('read, don\'t write, after poison: reading untrusted content turns writes off for the task until its own user taps', () => {
+  const r = room(); r.A.file(signPlan(plan({ things: ['notes/', 'general/'] }), ana.privateKey), 0); r.beat();
+  assert.ok(r.can('write:own-space'));
+  assert.deepEqual(act(r, 'general/thread-1'), { a: 'ok', b: 'ok' }, 'reading it is allowed and not an alarm');
+  assert.equal(r.w.lease('ai:helper'), 'full');
+  assert.equal(r.can('write:own-space'), false, 'but no more writes');
+  assert.ok(r.can('read:own-space'));
+  act(r, 'general/thread-2');
+  assert.throws(() => r.tokens.clearTaint(eveH, 'ai:helper', 0));
+  assert.throws(() => r.tokens.clearTaint({ id: 'ai:helper', kind: 'ai' }, 'ai:helper', 0), 'an AI cannot clear itself');
+  assert.ok(r.tokens.clearTaint(anaH, 'ai:helper', 0));
+  assert.ok(r.can('write:own-space'));
+  act(r, 'notes/x'); assert.ok(r.can('write:own-space'), 'trusted reads leave writing on');
+  r.w.see('b', { subject: 'ai:helper', verb: 'read', thing: 'web/page', spendCents: 0, at: r.tick(0) });
+  assert.ok(r.can('write:own-space'), 'only the audit-log feed marks taint');
 });

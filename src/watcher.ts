@@ -151,13 +151,17 @@ export class RateWatcher {
 
 export const HEARTBEAT_MS = 60_000;
 export const MAX_SKEW_MS = 5_000;       // a feed's act may be at most this far from the server clock
-export const VOTE_WINDOW_MS = 600_000;  // both cut votes must fall within 10 minutes of each other
+export const VOTE_WINDOW_MS = 600_000;
+export const UNTRUSTED_DEFAULT: readonly string[] = ['general/', 'web/', 'uploads/', 'visitors/', 'inbox/'];  // both cut votes must fall within 10 minutes of each other
 // The pair. Holds two narrow lines (read-only, freeze) and decides leases. Lifting is a human admin's tap.
 export class Watchers {
   #isolated = new Map<string, string>(); #cut = new Set<string>();
   #votes = new Map<string, { a?: { why: string; at: number }; b?: { why: string; at: number } }>(); #beat = { a: -Infinity, b: -Infinity };
-  constructor(private a: PlanWatcher, private b: RateWatcher, private lines: { readOnly: Line; kill: Line },
-              private clock: () => number, private known: (subject: string) => boolean) {}
+  // untrusted: where poison can come from (other people's messages, the general thread, the web, uploads).
+  constructor(private a: PlanWatcher, private b: RateWatcher,
+              private lines: { readOnly: Line; kill: Line; taint?: (s: string, why: string, now?: number) => void },
+              private clock: () => number, private known: (subject: string) => boolean,
+              private untrusted: readonly string[] = UNTRUSTED_DEFAULT) {}
   // Each feed calls with its own name: 'a' is the audit-log feed, 'b' the broker and network counters.
   see(feed: 'a' | 'b', raw: Act): Vote | undefined {
     if (feed !== 'a' && feed !== 'b') throw new Error('name the feed');
@@ -176,6 +180,9 @@ export class Watchers {
     const w = feed === 'a' ? this.a : this.b;
     let v: Vote;
     try {
+      // Feed A (the audit log) marks taint: an AI that read untrusted content writes nothing more this task.
+      if (good && feed === 'a' && this.lines.taint && this.untrusted.some(u => thing === u.slice(0, -1) || thing!.startsWith(u)))
+        this.lines.taint(subject, `${verb.slice(0, 20)} ${thing!.slice(0, 60)}`, now);
       if (good) v = w.see(act, thing!);
       else if (w.bait.hit(lenientThing(r0.thing))) v = 'cut';  // a misspelt bait name is still bait
       else v = feed === 'a' ? this.a.outside(subject, now) : 'isolate';
