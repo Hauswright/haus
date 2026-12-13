@@ -1,7 +1,7 @@
 // Opens Home in a real (headless) browser and walks the first-run path: welcome, writing, an AI message, a plan
 // signed (two presses; one press or a double-click signs nothing), the AI pause, the board and the AIs' notes, the
 // Connect tab (one key per connection, shown only on a press; the connected AIs and Revoke) and the Help tab, the look carried over from the setup page, Quit Haus, and a restart.
-// v0.3: who is here (your name, an AI's status that clears itself), the reason with a decline, the progress bar on a
+// v0.2.10: who is here (your name, an AI's status that clears itself), the reason with a decline, the progress bar on a
 // signed plan, a question answered with a tap, a reply with its quoted line, a message for one AI, and mentions,
 // file chips and code blocks, all placed as text.
 // Fails on any console error or blocked (CSP) load. Screenshots: /tmp/haus-shots. Needs Playwright (not a

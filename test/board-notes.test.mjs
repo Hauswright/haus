@@ -177,7 +177,7 @@ test('handoff notes through the service: an AI writes only under its own name; a
 test('reading the room: unread since the last read, mentions marked, own lines never counted; other answers carry the count', async () => {
   home.room.post('you', false, 'Claude, the board is yours'); home.room.post('Gemini', true, 'I took task 2');
   const post = await ai('/ai/messages', { text: 'on it' });
-  // v0.3: what the person did on the board earlier in this file is in the room too, as lines Haus wrote
+  // v0.2.10: what the person did on the board earlier in this file is in the room too, as lines Haus wrote
   const sys = home.room.messages().filter(m => m.sys).length;
   assert.ok(sys > 0);
   assert.deepEqual([post.unread, post.mentions], [String(2 + sys), '1'], 'a post tells the AI what is waiting (two lines and the person\'s board changes), one by name');
@@ -204,7 +204,7 @@ test('a waiting AI also hears another AI that calls it by name; the read mark ne
   await ai('/ai/messages', { text: 'Claude: your turn' }, 'Gemini');
   const r = await waiting;
   assert.deepEqual(r.json.messages.map(m => m.text), ['Claude: your turn']);
-  // v0.3: the line the wait handed over is remembered as given, so it is not counted (or handed over) again
+  // v0.2.10: the line the wait handed over is remembered as given, so it is not counted (or handed over) again
   assert.equal((await ai('/ai/ping')).unread, '1', 'Gemini\'s earlier line was not handed over: the mark stays before it and it is still unread');
   assert.deepEqual([home.room.seen('Claude') < home.room.lastId() - 1, home.room.got('Claude')], [true, [home.room.lastId()]]);
   const quiet = ai(`/ai/wait?since=${home.room.lastId()}&timeout=15000`);

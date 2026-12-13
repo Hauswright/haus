@@ -128,7 +128,8 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const a = src.indexOf('// ---- your AI (the Haus tool) ----'), b = src.indexOf('// ---- you, in the browser ----'), c = src.indexOf('// ---- pages and files ----');
   assert.ok(a > 0 && b > a && c > b, 'the three parts are where this check expects them');
   const aiPart = src.slice(a, b), browserPart = src.slice(b, c);
-  const personOnly = ['room.decide(', 'room.decideSetup(', 'room.answerAsk(', 'room.setPerson(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo('];
+  const personOnly = ['room.decide(', 'room.decideSetup(', 'room.answerAsk(', 'room.setPerson(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo(',
+    'room.setControl(', 'room.setSelfName(', 'room.tipDone(', 'room.decideDrafts(', 'room.undoDrafts(', 'keys.renameByPerson('];   // v0.2.10: the level, self-names, tips, draft cards, renaming an AI
   for (const name of personOnly) {
     assert.ok(!aiPart.includes(name), `the AI part calls ${name}`);
     assert.ok(browserPart.includes(name), `${name} is in the browser part (so this check looks for the right names)`);
@@ -139,7 +140,7 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const mcp = readFileSync(join(ROOT, 'src', 'mcp.ts'), 'utf8');
   assert.ok(!/['"`]\/api\//.test(mcp), 'mcp.ts names no /api/ route'); assert.ok(!/cookie/i.test(mcp));
   const names = [...mcp.matchAll(/\{ name: '(haus_[a-z_]+)'/g)].map(m => m[1]);
-  assert.equal(names.length, 18); assert.ok(!names.some(n => /sign|decide|approve|answer|pause|resume|quit|connect|look/.test(n)), names.join());
+  assert.equal(names.length, 20); assert.ok(!names.some(n => /sign|decide|approve|answer|pause|resume|quit|connect|look/.test(n)), names.join());
 });
 
 test('claim: what an AI writes reaches the page as data, never as markup; the pages allow no inline script', async () => {
@@ -257,7 +258,7 @@ test('claim: the tool refuses a fake Haus, and the secret is never sent to it', 
   }
   // a Haus from before v0.2 (it answers 401 "not connected" to hello): named as that, and still not given the secret
   const old = await fakeHaus(PORT + 30, async () => ({ status: 401, body: { error: 'not connected' } })), t = tool(PORT + 30, dir);
-  try { await t.start(); assert.equal((await t.use('haus_read_room')).content[0].text, `Haus: ${OLD_HAUS}`); assert.ok(old.got.every(g => g.auth === undefined)); }
+  try { await t.start(); assert.equal((await t.use('haus_read_room', { brief: false })).content[0].text, `Haus: ${OLD_HAUS}`); assert.ok(old.got.every(g => g.auth === undefined)); }
   finally { await t.stop(); await old.close(); }
   // something that says it has no such key: the AI is told to ask for a new connection, and the key still isn't sent
   const none = await fakeHaus(PORT + 30, async () => ({ status: 404, body: { error: 'no such key' } })), t2 = tool(PORT + 30, dir);
@@ -265,7 +266,7 @@ test('claim: the tool refuses a fake Haus, and the secret is never sent to it', 
   finally { await t2.stop(); await none.close(); }
   // a tool started with no key of its own (a connection from before round 10) proves the old secret the same way
   const fake = await fakeHaus(PORT + 30, async () => ({ status: 200, body: { proof: 'f'.repeat(64) } })), t3 = tool(PORT + 30, dir, '');
-  try { await t3.start(); assert.equal((await t3.use('haus_read_room')).content[0].text, `Haus: ${NOT_HAUS}`); assert.ok(fake.got.length && fake.got.every(g => g.auth === undefined && !g.url.includes('key='))); }
+  try { await t3.start(); assert.equal((await t3.use('haus_read_room', { brief: false })).content[0].text, `Haus: ${NOT_HAUS}`); assert.ok(fake.got.length && fake.got.every(g => g.auth === undefined && !g.url.includes('key='))); }
   finally { await t3.stop(); await fake.close(); }
 });
 

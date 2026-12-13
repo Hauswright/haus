@@ -1,8 +1,8 @@
 # Changelog
 
-## v0.3.00 (2026-12-13): what an AI found using Haus, fixed; and what it missed, added
+## v0.2.10 (2026-12-13): what an AI found using Haus, fixed; and what it missed, added
 A fresh Claude used v0.2.00 through the connector, as an AI app would, and reported what got in its way: eight findings,
-worst first, and eight things it missed. All sixteen are in this build, each with a test (`test/v03.test.mjs`, 17 tests;
+worst first, and eight things it missed. All sixteen are in this build, each with a test (`test/findings.test.mjs`, 17 tests;
 the page parts in `tools/browser-check.mjs`). **None of this has been read by a fresh reviewer yet** (the last review,
 round 10, was of v0.2.00), and it is not run on Windows yet.
 
@@ -73,7 +73,7 @@ round 10, was of v0.2.00), and it is not run on Windows yet.
 - Found by the browser check while building: a message with no quote and no refs showed the word "null" twice.
 
 ### Measured
-- 271 tests pass (`npm test`; 254 before this build): `test/v03.test.mjs` 17 new, one or more for each of the
+- 271 tests pass (`npm test`; 254 before this build): `test/findings.test.mjs` 17 new, one or more for each of the
   sixteen items, plus caps and a v0.2.00 room file opening. Twelve older tests were changed where the behaviour changed
   on purpose (the age before each line, a decision now being a line in the room, notes appended, the fuller plan answer).
 - Taken out of the compiled code one at a time, each of these made the test named for it fail (13 of 13): a message
@@ -82,7 +82,7 @@ round 10, was of v0.2.00), and it is not run on Windows yet.
   the plan's own AI (12); a question answered once (13); own changes left out of the feed (11); search skipping
   another AI's message (9); the wait modes (7); a status clearing itself (14).
 - No AI answered a question: 56 requests on AI routes (two connections, four methods, seven paths, two of them
-  climbing to the browser's door) and three with an AI key on the browser's route left it waiting (`v03` test 13).
+  climbing to the browser's door) and three with an AI key on the browser's route left it waiting (`findings` test 13).
 - `npm run browser-check`: 20 steps PASS, no console error before Quit (15 steps at v0.2.00). New: a decline with a
   reason and the two lines Haus wrote; the progress bar (0 of 2, then 1 of 2 with a blocked step and its note) and a
   409 for a step on an unsigned plan; your name set from your chip and given to the AI; a status on the AI's chip that
@@ -90,7 +90,7 @@ round 10, was of v0.2.00), and it is not run on Windows yet.
   quoted line; a message for one AI, marked, and not in what another connection was given; a mention, two file chips,
   a code block and inline code. Every one holds markup written as text (`<b>`, `<i>`, `<u>`, `<a>`), and none became
   an element.
-- Build (`node tools/build-exe.mjs`, Node 22.24.0): BUILT v0.3.00. The Linux twin ran `--version`, 13 pages byte for
+- Build (`node tools/build-exe.mjs`, Node 22.24.0): BUILT v0.2.10. The Linux twin ran `--version`, 13 pages byte for
   byte, 18 tools, post, read, task, notes with its own key; a plan step was refused before the signature; the
   signature and the answer to a question were each heard by a wait once and a third wait stayed quiet; search found
   the first post; a status was taken; a keyless start was unverified; Quit Haus ended it (exit 0). `Haus.exe` read

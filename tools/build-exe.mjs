@@ -368,7 +368,7 @@ async function selfTest(exe) {
     const added = await ask('tools/call', { name: 'haus_task_add', arguments: { title: 'Check the built Haus', owner: 'me', status: 'doing' } });
     const wrote = await ask('tools/call', { name: 'haus_notes_write', arguments: { text: 'Built and run.' } });
     const notes = await ask('tools/call', { name: 'haus_notes_read', arguments: {} });
-    // v0.3: no step of a plan moves before the person signs; their signature and their answer to a question reach
+    // v0.2.10: no step of a plan moves before the person signs; their signature and their answer to a question reach
     // the tool by themselves, once; search finds the first post; a status is taken
     const use = (name, args) => ask('tools/call', { name, arguments: args });
     const person = (path, body) => fetch(B + path, { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -388,7 +388,7 @@ async function selfTest(exe) {
     const v3 = { early: early.content[0].text, heard: heard.content[0].text, stepped: stepped.content[0].text, answer: answer.content[0].text, quiet: quiet.content[0].text, found: found.content[0].text, status: status.content[0].text };
     if (early.isError !== true || !/not signed yet/.test(v3.early) || !v3.heard.includes(`Haus: The person signed plan ${pid} by Claude.`) || !/step 1 of 2 is done\. 1 of 2 done\./.test(v3.stepped)
       || !v3.answer.includes(`Haus: The person answered question ${qid} from Claude: option 1.`) || !/Answer: Yes/.test(v3.answer) || !/^\(they stayed quiet\)/.test(v3.quiet)
-      || !/Hello from the built Haus\./.test(v3.found) || !/^status set, 1m left: checking the build/.test(v3.status)) throw new Error(`v0.3 check failed: ${JSON.stringify(v3)}`);
+      || !/Hello from the built Haus\./.test(v3.found) || !/^status set, 1m left: checking the build/.test(v3.status)) throw new Error(`v0.2.10 check failed: ${JSON.stringify(v3)}`);
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
     if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== TOOL_COUNT || posted.content[0].text !== 'posted #1'

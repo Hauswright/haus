@@ -13,11 +13,19 @@ import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { dataDir, plain, fold, reservedName } from './store.js';
 
-export const KEYS = { max: 16, maxName: 40 } as const;
+export const KEYS = { max: 16, maxName: 40, maxOwnName: 24, maxOwnWords: 3, formerlyDays: 30, maxWas: 20 } as const;
 /** The connections Home offers by name, and what each AI is called. */
 export const KINDS = { 'claude-desktop': 'Claude', 'claude-code': 'Claude Code', gemini: 'Gemini' } as const;
 export type Kind = keyof typeof KINDS | 'other';
-export interface AiKey { id: string; name: string; kind: Kind; key: string; at: number }
+// v0.2.10: a connection's name can change. `was`: every name it had before, when it changed and who changed it,
+// kept for as long as the connection is. `chose`: when the AI picked its own name (once; the person had allowed it).
+// The key itself never changes with the name: the connection is the same one, under a new name.
+export interface Former { name: string; at: number; by: 'ai' | 'person' }
+export interface AiKey { id: string; name: string; kind: Kind; key: string; at: number; chose?: number; was?: Former[] }
+/** A name an AI gives itself: a few plain words, so a name can't carry a sentence to the AIs that read it. */
+export const OWN_NAME = /^\p{L}[\p{L}\p{N}'.-]*( [\p{L}\p{N}][\p{L}\p{N}'.-]*){0,2}$/u;
+/** The name a connection went by until lately (30 days): shown next to its new one. */
+export const formerly = (k: { was?: Former[] }, now = Date.now()): Former | undefined => { const last = k.was?.[k.was.length - 1]; return last && now - last.at < KEYS.formerlyDays * 86_400_000 ? last : undefined; };
 export type AiKeyInfo = Omit<AiKey, 'key'>;
 export const KEY_ID = /^[a-f0-9]{16}$/;
 export const KEY_FORMAT = /^[a-f0-9]{16}\.[a-f0-9]{64}$/;
@@ -45,7 +53,8 @@ export class AiKeys {
       for (const k of j.keys as AiKey[]) {
         if (!valid(k) || seen.has(k.id) || seen.has(fold(k.name)) || this.#keys.length >= KEYS.max) continue;
         seen.add(k.id); seen.add(fold(k.name));
-        this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0 });
+        const was = Array.isArray(k.was) ? k.was.filter(w => w && typeof w.name === 'string' && !!w.name && w.name.length <= KEYS.maxName && Number.isFinite(w.at) && (w.by === 'ai' || w.by === 'person')).slice(-KEYS.maxWas).map(w => ({ name: w.name, at: w.at, by: w.by })) : [];
+        this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0, ...(Number.isFinite(k.chose) ? { chose: k.chose } : {}), ...(was.length ? { was } : {}) });
       }
       this.#legacy = j.legacy !== false;
     } catch {
@@ -65,7 +74,7 @@ export class AiKeys {
   }
 
   /** The connections, without their secrets. */
-  list(): AiKeyInfo[] { this.#fresh(); return this.#keys.map(({ id, name, kind, at }) => ({ id, name, kind, at })); }
+  list(): AiKeyInfo[] { this.#fresh(); return this.#keys.map(({ id, name, kind, at, chose, was }) => ({ id, name, kind, at, ...(chose ? { chose } : {}), ...(was?.length ? { was: was.map(w => ({ ...w })) } : {}) })); }
   names(): string[] { return this.#keys.map(k => k.name); }
   byId(id: string): AiKey | undefined { let k = this.#keys.find(x => x.id === id); if (!k) { this.#fresh(); k = this.#keys.find(x => x.id === id); } return k; }
   /** The connection whose name reads like this one. */
@@ -90,12 +99,45 @@ export class AiKeys {
     if (reservedName(fold(wanted)) || /\((unverified|ai)\)/i.test(fold(wanted))) return 'that name reads as you, as Haus or as a label Haus adds itself; pick another';
     const had = (kind !== 'other' && this.#keys.find(k => k.kind === kind)) || this.byName(wanted);
     if (had) return { key: { ...had }, made: false };
+    const once = this.#keys.find(k => k.was?.some(w => fold(w.name) === fold(wanted)));
+    if (once) return `${once.name} went by that name before; pick another for this AI`;
     if (this.#keys.length >= KEYS.max) return `Haus keeps ${KEYS.max} AI connections at most. Revoke one you no longer use first.`;
     const id = randomBytes(8).toString('hex');
     const key: AiKey = { id, name: wanted, kind, key: `${id}.${randomBytes(32).toString('hex')}`, at: Date.now() };
     this.#keys.push(key); this.#save();
     return { key: { ...key }, made: true };
   }
+  // One gate for every new name. Refused: empty or too long; a name that reads as the person, as Haus or as a label
+  // Haus adds; the name another connection has now or ever had (letter case and compatibility forms folded away);
+  // a name Haus gives another kind of AI app (a connection that is not Gemini can't be called Gemini).
+  #rename(id: string, wanted: unknown, by: 'ai' | 'person', taken: (folded: string) => boolean): { key: AiKey; old: string } | string {
+    this.#fresh();
+    const k = this.#keys.find(x => x.id === id);
+    if (!k) return 'no such connection';
+    if (typeof wanted !== 'string') return 'send name';
+    const n = plain(wanted, KEYS.maxName * 4).replace(/\s+/g, ' ').trim(), f = fold(n);
+    if (!n) return 'a name can\'t be empty';
+    if (n.length > KEYS.maxName) return `a name is ${KEYS.maxName} characters at most`;
+    if (by === 'ai') {
+      if (k.chose) return `you chose your name already (${k.name}); only the person can rename you now`;
+      if (k.was?.some(w => w.by === 'person')) return `the person gave you your name (${k.name}); only they can change it`;
+      if (n.length > KEYS.maxOwnName || !OWN_NAME.test(n)) return `a name you give yourself is one to ${KEYS.maxOwnWords} plain words, ${KEYS.maxOwnName} characters at most: letters and digits, starting with a letter`;
+    }
+    if (reservedName(f) || /^(ai|assistant|user|human|everyone|nobody|anyone|all)$/.test(f) || /\((unverified|ai)\)/i.test(f) || taken(f)) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick another';
+    if (Object.entries(KINDS).some(([kind, name]) => fold(name) === f && kind !== k.kind)) return 'that is the name Haus gives another kind of AI app; pick another';
+    const other = this.#keys.find(x => x !== k && (fold(x.name) === f || x.was?.some(w => fold(w.name) === f)));
+    if (other) return `${fold(other.name) === f ? 'another connected AI has' : `${other.name} went by`} a name that reads like that; pick another`;
+    const old = k.name;
+    if (by === 'ai') k.chose = Date.now();
+    if (n !== old) { k.was = [...(k.was ?? []), { name: old, at: Date.now(), by }].slice(-KEYS.maxWas); k.name = n; }
+    this.#save();
+    return { key: { ...k }, old };
+  }
+  /** The AI names itself: once, when the person allows it (the service checks that), a few plain words. Keeping
+   *  the name it has counts as its choice too. */
+  chooseName(id: string, wanted: unknown, taken: (folded: string) => boolean = () => false) { return this.#rename(id, wanted, 'ai', taken); }
+  /** The person renames a connection (the browser route only). */
+  renameByPerson(id: string, wanted: unknown, taken: (folded: string) => boolean = () => false) { return this.#rename(id, wanted, 'person', taken); }
   revoke(id: string): AiKeyInfo | undefined {
     this.#fresh();
     const k = this.#keys.find(x => x.id === id);

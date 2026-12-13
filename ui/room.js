@@ -22,7 +22,7 @@ const shown = new Set();      // message ids already in the thread
 const tasks = new Map();      // task id -> task (the shared board)
 const notes = new Map();      // AI name -> its handoff notes
 const byId = new Map();       // message id -> message (for the line a reply quotes)
-const asks = new Map();       // question id -> question (v0.3: an AI asks, you tap an answer)
+const asks = new Map();       // question id -> question (v0.2.10: an AI asks, you tap an answer)
 const askCards = new Map();   // question id -> its card in the thread
 let personName = 'the person', replyTo = null;
 const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300;
@@ -105,7 +105,7 @@ function fillPlan(card, m) {
   card.append(el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }));
 }
 
-// ---- what a message may hold besides plain words (v0.3). Everything is built from text nodes: no markup is read. ----
+// ---- what a message may hold besides plain words (v0.2.10). Everything is built from text nodes: no markup is read. ----
 // Names that are highlighted where a message calls them: every connected AI, and you.
 function mentionRe() {
   const names = [...(aisNow?.list ?? []).map(k => k.name), personName === 'the person' ? '' : personName].filter(Boolean).sort((a, b) => b.length - a.length);
