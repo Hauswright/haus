@@ -1,6 +1,6 @@
 // Opens Home in a real (headless) browser and walks the first-run path: welcome, writing, an AI message, a plan
 // signed (two presses; one press or a double-click signs nothing), the AI pause, the board and the AIs' notes, the
-// Connect and Help tabs, the look carried over from the setup page, Quit Haus, and a restart.
+// Connect tab (one key per connection, shown only on a press; the connected AIs and Revoke) and the Help tab, the look carried over from the setup page, Quit Haus, and a restart.
 // Fails on any console error or blocked (CSP) load. Screenshots: /tmp/haus-shots. Needs Playwright (not a
 // dependency of Haus): set PLAYWRIGHT_MODULE, or have it under /opt/node-tools or /opt/npm-tools.
 import { createRequire } from 'node:module';
@@ -18,8 +18,9 @@ const { chromium } = createRequire(import.meta.url)(found);
 const { startServer } = await import('../dist/server.js');
 let quits = 0;
 const home = await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], onQuit: () => { quits++; void home.close(); } });
-const token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
-const ai = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'x-haus-ai': 'Claude', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+// The AI here is a connection the person made earlier (Claude Desktop): it carries that connection's own key.
+const token = home.keys.mint('claude-desktop').key.key;
+const ai = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
 mkdirSync(SHOTS, { recursive: true });
 
 const browser = await chromium.launch();
@@ -108,6 +109,26 @@ try {
     await page.click('.col.done .task button');              // Reopen
     await page.waitForFunction(() => !document.querySelector('.col.done .task'));
   });
+  await step('your task: an AI can only say it looks done; "Not yet" clears that, "Confirm done" closes it', async () => {
+    assert.equal((await ai('/ai/tasks/3', { status: 'done' })).status, 403, 'the AI can\'t close "Buy paper"');
+    assert.equal((await ai('/ai/tasks/3', { suggestDone: true, notes: '<i>bought</i>' })).status, 200);
+    await page.waitForSelector('.col.open .task[data-id="3"] .suggest');
+    assert.equal(await page.textContent('.col.open .task[data-id="3"] .suggest'), 'Claude (AI) thinks this is done. Only you close it.');
+    assert.equal(await page.textContent('.col.open .task[data-id="3"] .tnotes'), 'Claude (AI): <i>bought</i>'); assert.equal(await page.locator('#board .task i').count(), 0);
+    assert.deepEqual(await page.locator('.col.open .task[data-id="3"] button').allTextContents(), ['Confirm done', 'Not yet']);
+    await page.screenshot({ path: `${SHOTS}/3a-suggest-done.png`, fullPage: true });
+    await page.click('.col.open .task[data-id="3"] button.ghost');      // Not yet
+    await page.waitForFunction(() => !document.querySelector('.task[data-id="3"] .suggest'));
+    assert.deepEqual(await page.locator('.col.open .task[data-id="3"] button').allTextContents(), ['Done']);
+    await ai('/ai/tasks/3', { suggestDone: true });
+    await page.waitForSelector('.col.open .task[data-id="3"] .suggest');
+    await page.click('.col.open .task[data-id="3"] button.solid');      // Confirm done
+    await page.waitForSelector('.col.done .task[data-id="3"]');
+    const t = (await (await ai('/ai/tasks?done=1')).json()).tasks.find(x => x.id === 3);
+    assert.deepEqual([t.status, t.updatedBy, t.suggest], ['done', 'you', undefined]);
+    await page.click('.col.done .task[data-id="3"] button');            // Reopen, so the counts below stay as they were
+    await page.waitForSelector('.col.open .task[data-id="3"]');
+  });
   await step('AI handoff notes: shown to you as text, live; nothing on the page writes them', async () => {
     assert.match(await page.textContent('#notes'), /No AI has left notes yet/);
     await ai('/ai/notes', { text: 'Stopped at the title.\n<script>alert(1)</script>' });
@@ -131,16 +152,77 @@ try {
     await page.waitForSelector('#paused', { state: 'hidden' });
     assert.equal((await ai('/ai/room')).status, 200);
   });
-  await step('Connect tab: the three ways are filled in; the Claude Desktop button writes the settings', async () => {
+  await step('Connect tab: no key is on the page until you press; each way shows its own connection\'s key; the Claude Desktop button writes the settings', async () => {
     await page.click('.tab[data-tab=connect]');
-    const j = JSON.parse(await page.textContent('#desktop-json'));
-    assert.deepEqual(j.mcpServers.haus.args.slice(-1), ['--mcp']);
-    assert.match(await page.textContent('#code-cmd'), /^claude mcp add .*haus -- .*--mcp$/);
-    assert.equal(await page.textContent('#gemini-json'), await page.textContent('#desktop-json'));
+    const secret = token.split('.')[1];
+    assert.ok(!(await page.content()).includes(secret), 'the page holds no key before a press');
+    for (const id of ['desktop-json', 'code-cmd', 'gemini-json', 'other-json']) { assert.equal(await page.isHidden(`#${id}`), true, id); assert.equal(await page.textContent(`#${id}`), ''); }
+    assert.deepEqual(await page.locator('#ais .conn .ai').allTextContents(), ['Claude']);
+    assert.match(await page.textContent('#ais .conn'), /^ClaudeAI Claude Desktop, connected .*; last here .* Revoke$/);
     await page.click('#add-desktop');
     await page.waitForFunction(() => /quit Claude Desktop/.test(document.querySelector('#desktop-said').textContent));
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers.haus, j.mcpServers.haus);
+    const written = JSON.parse(readFileSync(join(dir, 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers.haus;
+    assert.equal(written.env.HAUS_AI_KEY, token, 'the button wrote the key of the Claude Desktop connection'); assert.deepEqual(written.args.slice(-1), ['--mcp']);
+    await page.click('#connect details summary');
+    await page.click('button.show[data-kind="claude-desktop"]');
+    await page.waitForSelector('#desktop-json:not([hidden])');
+    assert.deepEqual(JSON.parse(await page.textContent('#desktop-json')).mcpServers.haus, written, 'by hand: the same settings');
+    assert.equal(await page.isVisible('[data-copy="desktop-json"]'), true);
+    await page.click('button.show[data-kind="claude-code"]');
+    await page.waitForSelector('#code-cmd:not([hidden])');
+    const cmd = await page.textContent('#code-cmd');
+    assert.match(cmd, /^claude mcp add --env HAUS_AI_KEY=[a-f0-9]{16}\.[a-f0-9]{64} .*--transport stdio haus -- .*--mcp$/); assert.ok(!cmd.includes(secret), 'Claude Code has its own key');
+    await page.click('button.show[data-kind="gemini"]');
+    await page.waitForSelector('#gemini-json:not([hidden])');
+    const gem = JSON.parse(await page.textContent('#gemini-json')).mcpServers.haus.env.HAUS_AI_KEY;
+    assert.match(gem, /^[a-f0-9]{16}\.[a-f0-9]{64}$/); assert.notEqual(gem, token); assert.ok(!cmd.includes(gem));
+    await page.waitForFunction(() => document.querySelectorAll('#ais .conn').length === 3);
+    assert.deepEqual(await page.locator('#ais .conn .ai').allTextContents(), ['Claude', 'Claude Code', 'Gemini']);
+    // another AI app, named by you: its name is text; a name that reads like a connected one gets that one's settings
+    const evil = '<img src=x onerror=alert(1)>';
+    await page.fill('#other-name', evil); await page.press('#other-name', 'Enter');
+    await page.waitForSelector('#other-json:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ais .conn').length === 4);
+    assert.equal(await page.locator('#ais .conn .ai').nth(3).textContent(), evil); assert.equal(await page.locator('#ais img').count(), 0);
+    await page.fill('#other-name', 'GEMINI'); await page.press('#other-name', 'Enter');
+    await page.waitForFunction(() => /already has a name that reads like that \(Gemini\)/.test(document.querySelector('#other-said').textContent));
+    assert.equal(JSON.parse(await page.textContent('#other-json')).mcpServers.haus.env.HAUS_AI_KEY, gem);
+    const quiet = errors.length;
+    await page.fill('#other-name', 'you'); await page.press('#other-name', 'Enter');
+    await page.waitForFunction(() => /reads as you, as Haus/.test(document.querySelector('#other-said').textContent));
+    assert.deepEqual(errors.splice(quiet).map(e => /status of 400/.test(e)), [true], 'the one refusal (400) the browser notes for that name, and nothing else');
+    assert.equal(await page.isHidden('#other-json'), true, 'a refused name leaves no other AI\'s settings on show');
+    assert.equal(await page.locator('#ais .conn').count(), 4);
     await page.screenshot({ path: `${SHOTS}/4-connect.png`, fullPage: true });
+  });
+  await step('Connected AIs: Revoke takes two presses, and that AI is refused at once; the old shared key can be turned off', async () => {
+    const gem = JSON.parse(await page.textContent('#gemini-json')).mcpServers.haus.env.HAUS_AI_KEY;
+    const asGemini = () => fetch(B + '/ai/ping', { headers: { authorization: `Bearer ${gem}` } });
+    assert.equal((await asGemini()).status, 200);
+    const revoke = page.locator('#ais .conn').nth(2).locator('button');
+    await revoke.dblclick();                                  // a slip of the hand
+    assert.equal(await revoke.textContent(), 'Confirm revoke');
+    await page.waitForTimeout(300);
+    assert.equal((await asGemini()).status, 200, 'a double-click revokes nothing');
+    await page.waitForTimeout(400);
+    await revoke.click();
+    await page.waitForFunction(() => document.querySelectorAll('#ais .conn').length === 3);
+    assert.equal((await asGemini()).status, 401, 'Gemini\'s key is dead');
+    assert.ok(!(await page.content()).includes(gem.split('.')[1]), 'and its settings are off the page');
+    assert.equal((await ai('/ai/ping')).status, 200, 'Claude\'s is not');
+    assert.ok(!(await page.locator('#ais .conn .ai').allTextContents()).includes('Gemini'));
+    const oldKey = readFileSync(join(dir, 'ai-token'), 'utf8').trim(), asOld = () => fetch(B + '/ai/ping', { headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } });
+    assert.deepEqual([(await asOld()).status, (await (await asOld()).json()).you], [200, 'Claude (unverified)']);
+    await page.waitForFunction(() => /Last used by Claude \(unverified\)/.test(document.querySelector('#old-key').textContent) || true);
+    assert.match(await page.textContent('#old-key'), /share one old key/);
+    await page.click('#old-key button');
+    await page.waitForFunction(() => /The old shared key is off/.test(document.querySelector('#old-key').textContent));
+    assert.equal((await asOld()).status, 401);
+    await page.screenshot({ path: `${SHOTS}/4b-connected-ais.png`, fullPage: true });
+    await page.click('#old-key button');
+    await page.waitForFunction(() => /share one old key/.test(document.querySelector('#old-key').textContent));
+    assert.equal((await asOld()).status, 200);
+    await ai('/ai/ping');                                     // Claude is the last one seen again, as before this step
   });
   await step('Help tab: diagnostics hold no message text', async () => {
     await page.click('.tab[data-tab=help]');

@@ -38,7 +38,7 @@
   </main>
   <main id="board" class="pane" hidden>
     <h1>Board</h1>
-    <p class="lede">The tasks you and your AIs share. Your AIs add tasks, take them and finish them through Haus. You can add, close and reopen them here.</p>
+    <p class="lede">The tasks you and your AIs share. Your AIs add tasks, take them and finish them through Haus. A task you add, or one handed to you, is yours: an AI can add a note to it or say it looks done, and only you close it. You can add, close and reopen tasks here.</p>
     <form class="add" id="task-form">
       <label class="sr" for="task-title">A new task</label>
       <input id="task-title" type="text" maxlength="200" autocomplete="off" placeholder="Add a task for the board">
@@ -52,7 +52,7 @@
   </main>
   <main id="connect" class="pane" hidden>
     <h1>Bring your AI into Home</h1>
-    <p class="lede">Haus doesn't sign in to any AI for you. Your own AI app connects to Haus as a tool, on your own plan. Pick the one you use.</p>
+    <p class="lede">Haus doesn't sign in to any AI for you. Your own AI app connects to Haus as a tool, on your own plan. Each connection gets its own key, so Haus knows which AI is which and one AI can't write as another. Pick the one you use.</p>
     <section class="way">
       <h2>Claude Desktop</h2>
       <ol>
@@ -60,20 +60,45 @@
         <li>Quit Claude Desktop fully (also from the tray) and open it again.</li>
         <li>In a chat, say: <q>Join my Haus room and say hello.</q></li>
       </ol>
-      <details><summary>Do it by hand instead</summary><p>Settings, Developer, Edit config, then add this:</p><pre id="desktop-json"></pre><button type="button" class="ghost copy" data-copy="desktop-json">Copy</button></details>
+      <details><summary>Do it by hand instead</summary><p>Settings, Developer, Edit config, then add what this shows:</p>
+        <p><button type="button" class="ghost show" data-kind="claude-desktop" data-out="desktop-json">Show the settings</button> <span class="said bad" role="alert"></span></p>
+        <pre id="desktop-json" hidden></pre><button type="button" class="ghost copy" data-copy="desktop-json" hidden>Copy</button></details>
     </section>
     <section class="way">
       <h2>Claude Code</h2>
-      <ol><li>Run this once in a terminal:</li></ol>
-      <pre id="code-cmd"></pre><button type="button" class="ghost copy" data-copy="code-cmd">Copy</button>
+      <ol>
+        <li><button type="button" class="ghost show" data-kind="claude-code" data-out="code-cmd" data-part="code">Show the command</button> <span class="said bad" role="alert"></span></li>
+        <li>Run it once in a terminal.</li>
+      </ol>
+      <pre id="code-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="code-cmd" hidden>Copy</button>
     </section>
     <section class="way">
       <h2>Gemini (Antigravity CLI, or the older Gemini CLI)</h2>
       <ol>
         <li>Sign in with the Google account that has your plan.</li>
-        <li>Add this server to its MCP settings: Antigravity uses <code>mcp_config.json</code> (Google's docs name more than one place for it; <code>agy</code> shows the one it reads), the older Gemini CLI uses <code>~/.gemini/settings.json</code>.</li>
+        <li><button type="button" class="ghost show" data-kind="gemini" data-out="gemini-json">Show the settings</button> <span class="said bad" role="alert"></span></li>
+        <li>Add that server to its MCP settings: Antigravity uses <code>mcp_config.json</code> (Google's docs name more than one place for it; <code>agy</code> shows the one it reads), the older Gemini CLI uses <code>~/.gemini/settings.json</code>.</li>
       </ol>
-      <pre id="gemini-json"></pre><button type="button" class="ghost copy" data-copy="gemini-json">Copy</button>
+      <pre id="gemini-json" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-json" hidden>Copy</button>
+    </section>
+    <section class="way">
+      <h2>Another AI app</h2>
+      <p>Any app that can start a local MCP server. Give the AI the name it should have in the room, then add what this shows to that app's MCP settings.</p>
+      <form class="add" id="other-form">
+        <label class="sr" for="other-name">The AI's name in the room</label>
+        <input id="other-name" type="text" maxlength="40" autocomplete="off" placeholder="The AI's name in the room">
+        <button type="submit" class="ghost" id="other-show">Show its settings</button>
+      </form>
+      <p class="said bad" id="other-said" role="alert"></p>
+      <pre id="other-json" hidden></pre><button type="button" class="ghost copy" data-copy="other-json" hidden>Copy</button>
+    </section>
+    <p class="note">What is shown holds that connection's key. Put it only into that AI app's settings: whoever has it can write in your room under that AI's name.</p>
+    <section class="way">
+      <h2>Connected AIs</h2>
+      <p class="hint">One line for each connection you made. Revoke one and Haus stops answering it at once; to bring that AI back, connect it again above.</p>
+      <div id="ais" aria-live="polite"></div>
+      <p class="said bad" id="ais-said" role="alert"></p>
+      <div id="old-key"></div>
     </section>
     <p class="note">What to expect: your AI works in Haus while you're talking with it in its own app. It reads the room, posts, and asks you to sign plans here. It doesn't sit in the room on its own yet.</p>
   </main>
@@ -95,6 +120,10 @@
     <section class="way">
       <h2>The board and AI notes</h2>
       <p>The Board tab holds the tasks you and your AIs share, and the notes each AI leaves for its own next session. Both are kept in the same folder as the room and are part of the copy you can save.</p>
+    </section>
+    <section class="way">
+      <h2>Which AI is which</h2>
+      <p>Each AI app you connect gets its own key, and Haus takes the AI's name from that key, not from what the AI says. The Connect tab lists the connections and can revoke one. An AI connected before this version has no key of its own: Haus shows it as <q>(unverified)</q>, lets it read and post only, and it will ask you to connect it again.</p>
     </section>
     <section class="way">
       <h2>If something is wrong</h2>

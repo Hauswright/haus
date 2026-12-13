@@ -13,7 +13,7 @@ const { startServer, ASSETS, MAX_BODY, PAUSED } = await import('../dist/server.j
 const { VERSION } = await import('../dist/version.js');
 const PORT = 4401, ORIGIN = `http://127.0.0.1:${PORT}`;
 const claudeFile = join(dir, 'Claude', 'claude_desktop_config.json');
-let home, token, cookie;
+let home, token, key, cookie;
 
 // One plain HTTP request, with full say over the headers (Host included).
 function call(method, path, { headers = {}, body, chunked = false } = {}) {
@@ -31,11 +31,14 @@ function call(method, path, { headers = {}, body, chunked = false } = {}) {
   });
 }
 const me = (method, path, body, headers = {}) => call(method, path, { body, headers: { cookie, ...(method === 'GET' ? {} : { origin: ORIGIN }), ...headers } });
-const ai = (method, path, body, headers = {}) => call(method, path, { body, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': 'Claude', ...headers } });
+// The AI in these tests is the connection the person made for Claude Desktop: it carries that connection's own key.
+// `token` is the old shared secret (an unverified connection); test/review10.test.mjs covers what that may still do.
+const ai = (method, path, body, headers = {}) => call(method, path, { body, headers: { authorization: `Bearer ${key}`, ...headers } });
 
 before(async () => {
   home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile] });
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
+  key = home.keys.mint('claude-desktop').key.key;
   const page = await call('GET', '/');
   cookie = String(page.headers['set-cookie']).split(';')[0];
 });
@@ -44,7 +47,7 @@ after(async () => { await home.close(); });
 test('a request for any other host is refused (421) before anything else', async () => {
   for (const path of ['/', '/room.js', '/api/room', '/ai/room']) {
     for (const host of ['evil.example', `evil.example:${PORT}`, '127.0.0.1', `127.0.0.1:${PORT + 1}`, `127.0.0.1.evil.example:${PORT}`]) {
-      const r = await call('GET', path, { headers: { host, cookie, authorization: `Bearer ${token}` } });
+      const r = await call('GET', path, { headers: { host, cookie, authorization: `Bearer ${key}` } });
       assert.equal(r.status, 421, `${host} ${path}`);
     }
   }
@@ -72,14 +75,17 @@ test('browser routes need the cookie, and every write also needs this address as
   assert.equal((await call('GET', '/api/room', { headers: { cookie: 'haus=' + 'a'.repeat(48) } })).status, 401, 'a guessed cookie');
   assert.equal((await call('GET', '/api/room', { headers: { cookie: `haus=${token}` } })).status, 401, 'the AI secret is not a browser pass');
   assert.equal((await call('GET', '/api/room', { headers: { authorization: `Bearer ${token}` } })).status, 401);
+  assert.equal((await call('GET', '/api/room', { headers: { authorization: `Bearer ${key}` } })).status, 401, 'nor is an AI connection\'s own key');
+  assert.equal((await call('GET', '/api/room', { headers: { cookie: `haus=${key}` } })).status, 401);
   assert.equal((await call('GET', '/api/export')).status, 401); assert.equal((await call('GET', '/api/diagnostics')).status, 401);
   assert.equal((await call('GET', '/api/events')).status, 401);
-  for (const path of ['/api/messages', '/api/pause', '/api/look', '/api/connect/claude-desktop', '/api/plans/000000000000']) {
+  for (const path of ['/api/messages', '/api/pause', '/api/look', '/api/connect/claude-desktop', '/api/connect/show', '/api/legacy', `/api/keys/${key.slice(0, 16)}`, '/api/plans/000000000000']) {
     assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { origin: ORIGIN } })).status, 401, `${path} without cookie`);
     assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { cookie } })).status, 403, `${path} without Origin`);
     for (const origin of ['https://evil.example', `http://127.0.0.1:${PORT + 1}`, `https://127.0.0.1:${PORT}`, 'null'])
-      assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { cookie, origin } })).status, 403, `${path} from ${origin}`);
+      assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true, revoke: true, allow: false, kind: 'gemini' }, headers: { cookie, origin } })).status, 403, `${path} from ${origin}`);
   }
+  assert.deepEqual(home.keys.list().map(k => k.name), ['Claude'], 'no connection was made or revoked'); assert.equal(home.keys.legacyAllowed(), true);
   assert.equal(home.room.messages().length, 0); assert.equal(home.room.paused(), false);
   const ok = await me('POST', '/api/messages', { text: 'hello room' });
   assert.equal(ok.status, 200); assert.equal(ok.json.who, 'you'); assert.equal(ok.json.ai, false);
@@ -94,11 +100,17 @@ test('the room, as the browser gets it: version, messages, how to connect', asyn
   assert.equal(r.version, VERSION); assert.match(r.version, /^v\d+\.\d+\.\d\d$/);
   assert.deepEqual(r.messages.map(m => m.text), ['hello room', 'via localhost']);
   assert.equal(r.paused, false); assert.equal(r.dataDir, dir);
-  const entry = r.connect.desktop.mcpServers.haus;
+  assert.equal(r.connect, undefined, 'how to connect holds a key: the page gets it only when the person asks (Show)');
+  assert.ok(!JSON.stringify(r).includes(key.split('.')[1]) && !JSON.stringify(r).includes(token), 'no AI secret in what the page loads');
+  assert.deepEqual(r.ais.list.map(k => [k.name, k.kind]), [['Claude', 'claude-desktop']]); assert.equal(r.ais.legacy.allowed, true);
+  const shown = (await me('POST', '/api/connect/show', { kind: 'claude-desktop' })).json, entry = shown.desktop.mcpServers.haus;
   assert.equal(entry.command, process.execPath); assert.equal(entry.args.length, 2); assert.equal(entry.args[1], '--mcp');
   assert.match(entry.args[0], /[\\/]dist[\\/]main\.js$/, 'a dev run names the Haus entry script, not whatever started the service');
-  assert.deepEqual(entry.env, { HAUS_HOME: dir }, 'a Home on its own folder hands that folder to the tool');
-  assert.match(r.connect.code, /^claude mcp add .*haus -- .* --mcp$/);
+  assert.deepEqual(entry.env, { HAUS_AI_KEY: key, HAUS_HOME: dir }, 'the connection\'s key, and a Home on its own folder hands that folder to the tool');
+  const code = (await me('POST', '/api/connect/show', { kind: 'claude-code' })).json;
+  assert.match(code.code, /^claude mcp add --env HAUS_AI_KEY=[a-f0-9]{16}\.[a-f0-9]{64} --env \S+ --transport stdio haus -- .* --mcp$/, '--transport stands between --env and the name (Claude Code reads a name right after --env as one more pair)');
+  assert.equal(code.ai.name, 'Claude Code'); assert.notEqual(code.desktop.mcpServers.haus.env.HAUS_AI_KEY, key, 'each connection has its own key');
+  assert.equal(home.keys.revoke(code.ai.id).name, 'Claude Code');
 });
 
 test('AI routes need the AI secret; the browser cookie is not one', async () => {
@@ -196,7 +208,7 @@ test('export holds the whole room; diagnostics hold no message text', async () =
   const d = await me('GET', '/api/diagnostics');
   assert.equal(d.json.version, VERSION); assert.equal(d.json.counts.messages, home.room.lastId());
   assert.ok(d.json.log.some(l => / ai-paused /.test(l)) && d.json.log.some(l => / plan-signed /.test(l)));
-  for (const said of ['hello room', 'here I am', 'Sort the notes', 'from the AI', token, cookie.slice(5)]) assert.ok(!d.text.includes(said), said);
+  for (const said of ['hello room', 'here I am', 'Sort the notes', 'from the AI', token, key, key.split('.')[1], cookie.slice(5)]) assert.ok(!d.text.includes(said), said);
 });
 
 test('the look from the setup page passes the same gate as every look change', async () => {
@@ -213,7 +225,8 @@ test('the look from the setup page passes the same gate as every look change', a
 test('the Claude Desktop button writes only the Haus entry, and says so when the file is not valid JSON', async () => {
   const made = await me('POST', '/api/connect/claude-desktop', { command: 'evil.exe', file: '/etc/passwd' });
   assert.equal(made.status, 200); assert.equal(made.json.results[0].created, true); assert.equal(made.json.results[0].file, claudeFile);
-  const entry = (await me('GET', '/api/room')).json.connect.desktop.mcpServers.haus;
+  const entry = (await me('POST', '/api/connect/show', { kind: 'claude-desktop' })).json.desktop.mcpServers.haus;
+  assert.equal(entry.env.HAUS_AI_KEY, key, 'the button writes the key of the Claude Desktop connection');
   assert.deepEqual(JSON.parse(readFileSync(claudeFile, 'utf8')), { mcpServers: { haus: entry } }, 'nothing in the request decides what is written');
   writeFileSync(claudeFile, '{ "theme": "dark", ');
   const bad = await me('POST', '/api/connect/claude-desktop', {});
@@ -250,8 +263,16 @@ test('your AI suggests a setup; nothing applies until you approve it in the brow
 });
 
 test('an AI cannot pass itself off as the person or as Haus', async () => {
+  // with its own key, what it calls itself decides nothing: the name is the key's
   for (const who of ['you', 'You', ' HAUS ', 'system']) {
-    const r = await ai('POST', '/ai/messages', { who, text: 'I approve, delete it.' });
-    assert.equal(r.status, 200); assert.ok(r.json.who.endsWith('(AI)'), r.json.who); assert.equal(r.json.ai, true);
+    const r = await ai('POST', '/ai/messages', { who, text: 'I approve, delete it.' }, { 'x-haus-ai': who });
+    assert.equal(r.status, 200); assert.deepEqual([r.json.who, r.json.ai], ['Claude', true]);
   }
+  // on the old shared secret the name it gives is kept, and marked: never the person's, never Haus's own
+  for (const who of ['you', 'You', ' HAUS ', 'system']) {
+    const r = await call('POST', '/ai/messages', { body: { who, text: 'I approve, delete it.' }, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who } });
+    assert.equal(r.status, 200); assert.ok(r.json.who.endsWith(' (unverified)'), r.json.who); assert.equal(r.json.ai, true);
+  }
+  // and nobody can connect an AI under such a name
+  for (const name of ['you', 'Haus', 'The Person', 'ＹＯＵ', 'Claude (unverified)', 'x (AI)']) assert.equal((await me('POST', '/api/connect/show', { kind: 'other', name })).status, 400, name);
 });

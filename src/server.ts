@@ -3,8 +3,10 @@
 //   - listens on 127.0.0.1 only; answers only to Host 127.0.0.1/localhost on its port (no DNS-rebinding pages)
 //   - the browser gets a fresh secret cookie (HttpOnly, SameSite=Strict) when it opens Home; every browser write needs
 //     that cookie AND an Origin of this very address, so other web pages can't post or sign for you
-//   - an AI connection carries the AI secret from your data folder; it can read, post and propose plans, but it has
-//     NO route to sign a plan: only you can, in the browser
+//   - an AI connection carries its own key (keys.ts), made when you connected that AI app in Home; who the AI is
+//     comes from the key alone, never from what it says about itself. It can read, post and propose plans, but it has
+//     NO route to sign a plan: only you can, in the browser. A connection still on the old shared secret is
+//     "<name> (unverified)": it reads and posts, and keeps no notes, tasks or read mark
 //   - the AI pause (kill switch): while you have it on, every AI route answers 423 and nothing is read or written
 //   - JSON bodies only, 64 KB max; strict CSP on every page
 //   - v0.2: the service proves to the tool that it is your Haus before the tool sends the AI secret (hello.ts); a
@@ -17,8 +19,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, mentions, type Message } from './store.js';
-import { helloProof, NONCE } from './hello.js';
+import { Room, aiToken, dataDir, plain, aiName, mentions, fold, PERSONS_TASK, type Message } from './store.js';
+import { AiKeys, KEY_ID, RECONNECT, type AiKey } from './keys.js';
+import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
 import { VERSION } from './version.js';
@@ -26,7 +29,11 @@ import { log, logTail } from './log.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
-export const LIMITS = { streams: 20, waiters: 20, aiWritesPerMinute: 30 } as const;
+// Round 10: reads too, counted for each AI connection by itself (one AI in a loop can't lock the others out).
+export const LIMITS = { streams: 20, waiters: 20, aiWritesPerMinute: 30, aiReadsPerMinute: 120 } as const;
+export const LEGACY_OFF = 'This connection uses the old shared key, which the person has turned off. Ask them to reconnect you: in Haus, the "Connect your AI" tab.';
+/** What an AI on the old shared secret is called: the name it gives (letters, digits, spaces, . _ - only), marked. */
+export const legacyName = (said: unknown) => `${plain(said, 80).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 26).trim() || 'AI'} (unverified)`;
 export const MAX_BODY = 65536;
 export const PAUSED = 'AI access to this Home is paused by the person. Nothing was read or changed. Tell them, and wait until they resume it in Haus.';
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
@@ -76,19 +83,27 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; port: number; close(): Promise<void> }
+export interface HausServer { server: Server; room: Room; keys: AiKeys; port: number; close(): Promise<void> }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
   /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const port = opts.port ?? PORT;
   const room = new Room(opts.dir);
-  const token = aiToken(opts.dir);
+  const token = aiToken(opts.dir);                               // the old shared secret: an unverified connection, and the second-start check
+  const keys = new AiKeys(opts.dir);
   const session = randomBytes(24).toString('hex');
-  const waiters = new Set<{ me: string; message(m: Message): void; stop(): void }>();
+  const waiters = new Set<{ me: string; slot: string; message(m: Message): void; stop(): void; drop(): void }>();
   const aiWrites: number[] = [];
+  const aiReads = new Map<string, number[]>();                   // key id (or 'legacy') -> times of its reads this minute
+  const used = new Map<string, number>();                        // key id -> when it was last used (this run only)
+  const toldAis = new Map<string, number>();                     // key id (or 'legacy') -> when the pages last heard of it
   const streams = new Set<ServerResponse>();
-  let lastAi: { who: string; at: number } | null = null;        // who last used the AI door (this run only)
+  let lastAi: { who: string; at: number; verified: boolean } | null = null;   // who last used the AI door (this run only)
+  let lastLegacy: { who: string; at: number } | null = null;     // the last connection on the old shared secret
+  const flushOnExit = () => { try { room.flush(); } catch { /* the folder is gone */ } };
+  process.on('exit', flushOnExit);
+  const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0 })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy } });
   const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of streams) s.write(line); };
   room.on(e => {
     // A waiting AI hears the person, and another AI that calls it by name.
@@ -115,59 +130,90 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (path.startsWith('/ai/')) {
       // Proof that this is your Haus, asked for by the tool before it sends the secret. It shows nothing of the room.
       if (req.method === 'GET' && path === '/ai/hello') {
-        const nonce = url.searchParams.get('nonce') ?? '';
+        const nonce = url.searchParams.get('nonce') ?? '', id = url.searchParams.get('key');
         if (!NONCE.test(nonce)) { send(res, 400, { error: 'send nonce: 32 to 128 hex characters' }); return; }
-        send(res, 200, { proof: helloProof(token, port, nonce) }); return;
+        if (id === null) { send(res, 200, { proof: helloProof(token, port, nonce) }); return; }
+        // A connection with its own key is answered with the proof of THAT key, or told Haus has no such key.
+        const k = KEY_ID.test(id) ? keys.byId(id) : undefined;
+        if (!k) { send(res, 404, { error: NO_KEY }); return; }
+        send(res, 200, { proof: helloProof(k.key, port, nonce) }); return;
       }
-      const auth = String(req.headers.authorization ?? '');
-      if (!auth.startsWith('Bearer ') || !same(auth.slice(7), token)) { send(res, 401, { error: 'not connected' }); return; }
+      const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+      const key = keys.find(bearer);
+      if (!key && !(bearer && same(bearer, token))) { send(res, 401, { error: 'not connected' }); return; }
+      if (!key && !keys.legacyAllowed()) { send(res, 401, { error: LEGACY_OFF }); return; }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
-      const who = plain(req.headers['x-haus-ai'], 40).replace(/\s+/g, ' ') || 'AI';
-      const me = aiName(who);                                     // the name its read mark, tasks and notes go by
+      // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
+      // the AI says about itself (the x-haus-ai header, a `who` in the body) decides nothing for a keyed connection.
+      // The old shared secret names nobody: its bearer is "<what it says> (unverified)" and may only read and post.
+      const verified = !!key, slot = key ? key.id : 'legacy';
+      const me = key ? key.name : legacyName(req.headers['x-haus-ai']);   // the name its lines, read mark, tasks and notes go by
+      const unreadNow = () => verified ? room.unread(me) : { count: 0, mentions: 0 };
       // Every answer says how much in the room this AI has not read yet, so it need not ask.
-      const json = (r: ServerResponse, code: number, v: unknown, extra: Record<string, string> = {}) => { const u = room.unread(me); send(r, code, v, { 'X-Haus-Unread': String(u.count), 'X-Haus-Mentions': String(u.mentions), ...extra }); };
-      const fresh = !lastAi || lastAi.who !== who || Date.now() - lastAi.at > 5000;
-      lastAi = { who, at: Date.now() };
+      const json = (r: ServerResponse, code: number, v: unknown, extra: Record<string, string> = {}) => { const u = unreadNow(); send(r, code, v, { 'X-Haus-Unread': String(u.count), 'X-Haus-Mentions': String(u.mentions), ...extra }); };
+      const fresh = !lastAi || lastAi.who !== me || Date.now() - lastAi.at > 5000;
+      lastAi = { who: me, at: Date.now(), verified };
+      if (key) used.set(key.id, lastAi.at); else lastLegacy = { who: me, at: lastAi.at };
       if (fresh) tell('presence', lastAi);
+      // The page's list of connections says when each was last here: told at most once in 5 seconds for one connection.
+      if (lastAi.at - (toldAis.get(slot) ?? 0) > 5000) { toldAis.set(slot, lastAi.at); tell('ais', ais()); }
+      if (req.method === 'GET') {
+        const now = Date.now(), reads = aiReads.get(slot) ?? [];
+        while (reads.length && now - reads[0] > 60_000) reads.shift();
+        if (reads.length >= LIMITS.aiReadsPerMinute) { json(res, 429, { error: `slow down: Home takes ${LIMITS.aiReadsPerMinute} reads a minute from one AI` }); return; }
+        reads.push(now); aiReads.set(slot, reads);
+      }
+      // Whose task: the AI itself ("me"), the person, nobody, or an AI the person connected. No other name.
+      const ownerOf = (o: unknown): { owner?: string } | string => {
+        if (o === undefined) return {};
+        const n = plain(o, 160).replace(/\s+/g, ' ').trim();
+        if (!n) return { owner: '' };
+        if (fold(n) === 'me' || fold(n) === fold(me)) return { owner: me };
+        if (/^(you|the person|person|owner)$/i.test(n)) return { owner: 'you' };
+        const k = keys.byName(n);
+        return k ? { owner: k.name } : `no connected AI reads as "${n.slice(0, 40)}". owner is "me", "person", "" (nobody) or one of: ${keys.names().join(', ')}`;
+      };
       const answer = (r: ServerResponse, v: object | string, bad = 400) => json(r, typeof v === 'string' ? bad : 200, typeof v === 'string' ? { error: v } : v);
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       if (req.method === 'GET' && path === '/ai/room') {
         // With no `since`: what is new since this AI last read; nothing new, the last few for context; a first
         // visit, the last 30. Each message says whether it is new to this AI and whether it calls it by name.
-        const asked = url.searchParams.get('since'), seen = room.seen(me), was = room.unread(me);
+        const asked = url.searchParams.get('since'), seen = verified ? room.seen(me) : 0, was = unreadNow();
         let list = asked !== null ? room.messages(Math.max(0, Number(asked) || 0), 100) : seen === 0 ? room.messages(0, 30) : room.messages(seen, 100);
         if (asked === null && !list.length) list = room.messages(0, 5);
-        const own = (m: Message) => m.ai && m.who === me;
-        const notes = room.notes(me);
-        const out = { messages: list.map(m => ({ ...m, ...(m.id > seen && !own(m) ? { unread: true } : {}), ...(!own(m) && mentions(me, m.text) ? { mention: true } : {}) })),
+        const own = (m: Message) => verified && m.ai && m.who === me;
+        const notes = verified ? room.notes(me) : undefined;
+        const out = { you: me, verified, ...(verified ? {} : { notice: RECONNECT }),
+          messages: list.map(m => ({ ...m, ...(verified && m.id > seen && !own(m) ? { unread: true } : {}), ...(verified && !own(m) && mentions(me, m.text) ? { mention: true } : {}) })),
           plans: room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           board: room.board(me), notes: notes ? { at: notes.at, size: notes.text.length } : null };
-        room.markSeen(me, room.lastId());
+        if (verified) room.markSeen(me, room.lastId());           // written a moment later, together (store.ts)
         json(res, 200, out); return;
       }
       if (req.method === 'GET' && path === '/ai/wait') {
         const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
         const ms = Math.min(50_000, Math.max(1000, Number(url.searchParams.get('timeout')) || 25_000));
         const ready = room.messages(since).filter(m => hears(me, m));
-        if (ready.length) { room.sawThrough(me, ready.map(m => m.id)); json(res, 200, { messages: ready, last: room.lastId() }); return; }
+        if (ready.length) { if (verified) room.sawThrough(me, ready.map(m => m.id)); json(res, 200, { messages: ready, last: room.lastId() }); return; }
         let done = false;
         const finish = (code: number, v: unknown) => { if (done) return; done = true; waiters.delete(w); clearTimeout(timer); json(res, code, v); };
-        const w = { me, message: (m: Message) => { if (!done) room.sawThrough(me, [m.id]); finish(200, { messages: [m], last: room.lastId() }); }, stop: () => finish(423, { error: PAUSED, paused: true }) };
+        const w = { me, slot, message: (m: Message) => { if (!done && verified) room.sawThrough(me, [m.id]); finish(200, { messages: [m], last: room.lastId() }); }, stop: () => finish(423, { error: PAUSED, paused: true }),
+          drop: () => finish(401, { error: 'not connected' }) };
         const timer = setTimeout(() => finish(200, { messages: [], last: room.lastId() }), ms);
         if (waiters.size >= LIMITS.waiters) { finish(429, { error: 'too many waiting; try again in a moment' }); return; }
         waiters.add(w); req.on('close', () => { done = true; waiters.delete(w); clearTimeout(timer); });
         return;
       }
-      if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true }); return; }    // the tool's first call: connected, and not paused
+      if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true, you: me, verified }); return; }    // the tool's first call: connected, not paused, and who Haus takes it for
       const m = /^\/ai\/plans\/([a-f0-9]{12})$/.exec(path);
       if (req.method === 'GET' && m) { const p = room.plan(m[1]); json(res, p ? 200 : 404, p ?? { error: 'no such plan' }); return; }
       // The board: every task not done, and those done in the last day (all of them with ?done=1).
-      if (req.method === 'GET' && path === '/ai/tasks') { json(res, 200, { tasks: room.tasks(url.searchParams.get('done') === '1'), board: room.board(me) }); return; }
+      if (req.method === 'GET' && path === '/ai/tasks') { json(res, 200, { you: me, verified, tasks: room.tasks(url.searchParams.get('done') === '1'), board: room.board(me) }); return; }
       // Handoff notes: its own, or (read only) another AI's with ?of=Name. `others` lists who else keeps notes.
       if (req.method === 'GET' && path === '/ai/notes') {
-        const of = aiName(url.searchParams.get('of') || me), n = room.notes(of);
-        json(res, 200, { ai: of, own: of === me, text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
+        const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
+        json(res, 200, { ai: of, own: verified && of === me, text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
       }
       if (req.method === 'POST') {
         const now = Date.now(); while (aiWrites.length && now - aiWrites[0] > 60_000) aiWrites.shift();
@@ -175,33 +221,38 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         aiWrites.push(now);
       }
       if (req.method === 'POST' && path === '/ai/messages') {
-        const j = b as { who?: unknown; text?: unknown } | undefined;
-        answer(res, j ? room.post(String(j.who ?? who), true, j.text) : 'send JSON'); return;
+        const j = b as { text?: unknown } | undefined;
+        answer(res, j ? room.post(me, true, j.text) : 'send JSON'); return;
       }
       if (req.method === 'POST' && path === '/ai/plans') {
-        const j = b as { who?: unknown; title?: unknown; steps?: unknown } | undefined;
-        answer(res, j ? room.propose(String(j.who ?? who), j.title, j.steps) : 'send JSON'); return;
+        const j = b as { title?: unknown; steps?: unknown } | undefined;
+        answer(res, j ? room.propose(me, j.title, j.steps) : 'send JSON'); return;
       }
+      // The board and the notes go by name, so they are for connections whose name Haus can vouch for.
+      if (req.method === 'POST' && !verified && (path === '/ai/notes' || path.startsWith('/ai/tasks'))) { json(res, 403, { error: RECONNECT }); return; }
       if (req.method === 'POST' && path === '/ai/tasks') {
         const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown } | undefined;
-        answer(res, j ? room.addTask(me, true, j.title, { notes: j.notes, owner: j.owner, status: j.status }) : 'send JSON'); return;
+        const o = j ? ownerOf(j.owner) : 'send JSON';
+        answer(res, typeof o === 'string' ? o : room.addTask(me, true, j!.title, { notes: j!.notes, status: j!.status, ...o })); return;
       }
       const t = /^\/ai\/tasks\/(\d{1,9})$/.exec(path);
       if (req.method === 'POST' && t) {
-        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown; takeover?: unknown } | undefined;
-        const r = j ? room.updateTask(Number(t[1]), me, true, { title: j.title, notes: j.notes, owner: j.owner, status: j.status, takeover: j.takeover }) : 'send JSON';
-        answer(res, r, r === 'no such task' ? 404 : typeof r === 'string' && / is doing task /.test(r) ? 409 : 400); return;
+        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown; takeover?: unknown; suggestDone?: unknown } | undefined;
+        const o = j ? ownerOf(j.owner) : 'send JSON';
+        // suggestDone from an AI is only ever "true": the answer to it (false) is the person's, in the browser.
+        const r = typeof o === 'string' ? o : room.updateTask(Number(t[1]), me, true, { title: j!.title, notes: j!.notes, status: j!.status, takeover: j!.takeover, ...(j!.suggestDone === true ? { suggestDone: true } : {}), ...o });
+        answer(res, r, r === 'no such task' ? 404 : typeof r === 'string' && r.endsWith(PERSONS_TASK) ? 403 : typeof r === 'string' && / is doing task /.test(r) ? 409 : 400); return;
       }
-      // An AI writes only the notes under its own name (the name its app gave when it connected).
+      // An AI writes only the notes under its own name: the name of its key.
       if (req.method === 'POST' && path === '/ai/notes') {
         const j = b as { text?: unknown; append?: unknown } | undefined;
-        answer(res, j ? room.writeNotes(me, j.text, j.append === true) : 'send JSON'); return;
+        answer(res, j ? room.writeNotes(me, j.text, j.append === true, keys.names()) : 'send JSON'); return;
       }
       if (req.method === 'POST' && path === '/ai/setup') {
-        const j = b as { who?: unknown; look?: unknown; control?: unknown; why?: unknown } | undefined;
+        const j = b as { look?: unknown; control?: unknown; why?: unknown } | undefined;
         if (!j || typeof j.look !== 'object' || j.look === null || Array.isArray(j.look)) { json(res, 400, { error: 'send look (an object), control and why' }); return; }
         const v = validate(STARTERS[0], j.look);
-        const r = room.proposeSetup(String(j.who ?? who), { ...v.look }, j.control, j.why);
+        const r = room.proposeSetup(me, { ...v.look }, j.control, j.why);
         if (typeof r !== 'string') tell('setup', r);
         answer(res, typeof r === 'string' ? r : { ...r, dropped: v.dropped }); return;
       }
@@ -216,7 +267,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
-          tasks: room.tasks(true), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), connect: connectInfo(opts.exePath) }); return;
+          tasks: room.tasks(true), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais() }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -236,6 +287,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/diagnostics') {
         json(res, 200, { version: VERSION, system: `${platform()} ${release()} ${arch()}`, node: process.versions.node, run: isExe() ? 'Haus.exe' : 'dev run',
           port, dataDir: tidy(opts.dir ?? dataDir()), paused: room.paused(), ai: lastAi ? { who: lastAi.who, secondsAgo: Math.round((Date.now() - lastAi.at) / 1000) } : null,
+          connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
           counts: room.counts(), board: room.board(), browsersOpen: streams.size, log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
@@ -264,13 +316,47 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const l = look(); tell('look', l);
         json(res, 200, { look: l }); return;
       }
+      // Your Connect actions. Each makes (or reuses) the key of that one connection; only this door can.
+      const made = (m: { key: AiKey; made: boolean }) => { if (m.made) { log('key-made', { kind: m.key.kind, id: m.key.id }); tell('ais', ais()); } return m.key; };
       // Writes the one entry mcpServers.haus into Claude Desktop's settings. Nothing in the request decides what is written.
       if (req.method === 'POST' && path === '/api/connect/claude-desktop') {
-        const entry = connectInfo(opts.exePath).desktop.mcpServers.haus;
+        const m = keys.mint('claude-desktop');
+        if (typeof m === 'string') { json(res, 409, { error: m }); return; }
+        const entry = connectInfo(opts.exePath, made(m).key).desktop.mcpServers.haus;
         const results = (opts.claudeConfigs ?? claudeDesktopConfigs()).map(f => addToClaudeDesktop(f, entry));
         const bad = results.find(r => !r.ok);
         log('connect-claude-desktop', { ok: !bad, files: results.length, created: results.some(r => r.ok && r.created) });
         json(res, bad ? 409 : 200, bad ? { error: bad.error, file: bad.file, results } : { ok: true, results }); return;
+      }
+      // What to paste or run for one connection: Claude Desktop by hand, Claude Code, Gemini, or another AI app you name.
+      // The answer holds that connection's key, so it is given only here, to you, when you ask for it.
+      if (req.method === 'POST' && path === '/api/connect/show') {
+        const j = b as { kind?: unknown; name?: unknown } | undefined;
+        const m = j ? keys.mint(j.kind, j.name) : 'send JSON';
+        if (typeof m === 'string') { json(res, / at most\. Revoke/.test(m) ? 409 : 400, { error: m }); return; }
+        const k = made(m);
+        json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind }, ...connectInfo(opts.exePath, k.key) }); return;
+      }
+      // Revoke a connection: its key is forgotten, a call of its that is waiting is let go, its next request gets 401.
+      const kid = /^\/api\/keys\/([a-f0-9]{16})$/.exec(path);
+      if (req.method === 'POST' && kid) {
+        const j = b as { revoke?: unknown } | undefined;
+        if (!j || j.revoke !== true) { json(res, 400, { error: 'say revoke: true' }); return; }
+        const gone = keys.revoke(kid[1]);
+        if (!gone) { json(res, 404, { error: 'no such connection' }); return; }
+        for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
+        used.delete(gone.id); aiReads.delete(gone.id); toldAis.delete(gone.id);
+        log('key-revoked', { kind: gone.kind, id: gone.id }); tell('ais', ais());
+        json(res, 200, { revoked: gone.id, ais: ais() }); return;
+      }
+      // The old shared key (connections made before v0.2.00's keys): allowed as "unverified", or turned off.
+      if (req.method === 'POST' && path === '/api/legacy') {
+        const j = b as { allow?: unknown } | undefined;
+        if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
+        keys.setLegacy(j.allow);
+        if (!j.allow) for (const w of [...waiters]) if (w.slot === 'legacy') w.drop();
+        log(j.allow ? 'old-key-allowed' : 'old-key-off'); tell('ais', ais());
+        json(res, 200, { ais: ais() }); return;
       }
       // The board, from your side: add a task, or change one (close it, reopen it, hand it to someone).
       if (req.method === 'POST' && path === '/api/tasks') {
@@ -279,8 +365,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       const t = /^\/api\/tasks\/(\d{1,9})$/.exec(path);
       if (req.method === 'POST' && t) {
-        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown } | undefined;
-        const r = j ? room.updateTask(Number(t[1]), 'you', false, { title: j.title, notes: j.notes, owner: j.owner, status: j.status }) : 'send JSON';
+        const j = b as { title?: unknown; notes?: unknown; owner?: unknown; status?: unknown; suggestDone?: unknown } | undefined;
+        // suggestDone: false is your "not yet" to an AI that thinks your task is done.
+        const r = j ? room.updateTask(Number(t[1]), 'you', false, { title: j.title, notes: j.notes, owner: j.owner, status: j.status, ...(j.suggestDone === false ? { suggestDone: false } : {}) }) : 'send JSON';
         answer(res, r, r === 'no such task' ? 404 : 400); return;
       }
       // Quit Haus: the service stops and its program ends. Only this door has it; an AI can't stop Haus.
@@ -320,15 +407,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   });
 
   return new Promise((resolve, reject) => {
-    server.once('error', reject);
+    server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
     server.listen(port, '127.0.0.1', () => {
-      resolve({ server, room, port, close: () => new Promise(r => { for (const w of [...waiters]) w.stop(); for (const s of streams) s.end(); server.closeAllConnections?.(); server.close(() => r()); }) });
+      resolve({ server, room, keys, port, close: () => new Promise(r => {
+        for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
+        flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now
+        server.closeAllConnections?.(); server.close(() => r());
+      }) });
     });
   });
 }
 
-/** What the "Connect your AI" panel shows: the command your own Claude Code / Claude Desktop runs to reach Home. */
-export function connectInfo(exePath?: string) {
+/** What the "Connect your AI" panel shows for one connection: the command your own Claude Code / Claude Desktop runs
+ *  to reach Home, carrying that connection's key as HAUS_AI_KEY. */
+export function connectInfo(exePath?: string, key?: string) {
   // A console twin next to Haus.exe (haus-mcp.exe, the same program) is what AI apps start, when it is there.
   const twin = exePath ? join(dirname(exePath), process.platform === 'win32' ? 'haus-mcp.exe' : 'haus-mcp') : '';
   const exe = twin && existsSync(twin) ? twin : exePath || process.execPath;
@@ -338,12 +430,15 @@ export function connectInfo(exePath?: string) {
   const args = exePath || isExe() ? ['--mcp'] : [script, '--mcp'];
   // A Home opened on its own folder or port (tests, a second Home) hands the same ones to the tool.
   const env: Record<string, string> = {};
+  if (key) env.HAUS_AI_KEY = key;
   for (const k of ['HAUS_HOME', 'HAUS_PORT']) if (process.env[k]) env[k] = process.env[k]!;
   const entry: McpEntry = { command: exe, args, ...(Object.keys(env).length ? { env } : {}) };
   const q = (a: string) => /^[\w:\\/.=-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`;
   return {
     desktop: { mcpServers: { haus: entry } },
-    code: `claude mcp add ${Object.entries(env).map(([k, v]) => `--env ${q(`${k}=${v}`)} `).join('')}haus -- ${[exe, ...args].map(q).join(' ')}`,
+    // `--transport stdio` stands between --env and the name on purpose: --env takes several pairs, and a name right
+    // after it is read as one more pair and refused (Claude Code docs, code.claude.com/docs/en/mcp, read 2026-12-13).
+    code: `claude mcp add ${Object.entries(env).map(([k, v]) => `--env ${q(`${k}=${v}`)} `).join('')}--transport stdio haus -- ${[exe, ...args].map(q).join(' ')}`,
   };
 }
 export const isExe = () => !!sea;

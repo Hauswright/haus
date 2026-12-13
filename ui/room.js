@@ -119,7 +119,7 @@ function setPresence(ai) {
   if (ai !== undefined) lastAi = ai;
   const p = $('#presence');
   p.classList.toggle('on', !!lastAi && !paused);
-  p.textContent = lastAi ? `${lastAi.who} last checked in at ${clock(lastAi.at)}.` : 'No AI has checked in since Haus started.';
+  p.textContent = lastAi ? `${lastAi.who} last checked in at ${clock(lastAi.at)}.${lastAi.verified === false ? ' It is on the old shared key: connect it again under Connect your AI.' : ''}` : 'No AI has checked in since Haus started.';
 }
 function setPaused(on) {
   paused = !!on;
@@ -157,10 +157,7 @@ function fill(j) {
   notes.clear(); for (const n of j.notes ?? []) notes.set(n.ai, n);
   drawBoard(); drawNotes();
   $('#quit').hidden = !j.canQuit;
-  if (j.connect) {
-    const cfg = JSON.stringify(j.connect.desktop, null, 2);
-    $('#desktop-json').textContent = cfg; $('#gemini-json').textContent = cfg; $('#code-cmd').textContent = j.connect.code;
-  }
+  drawAis(j.ais);
   $('#data-dir').textContent = j.dataDir ?? '';
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
@@ -194,6 +191,7 @@ function listen() {
   on('setup', setSetup);
   on('task', (t) => { tasks.set(t.id, t); drawBoard(); });
   on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); });
+  on('ais', drawAis);
   on('quit', hasQuit);
   es.onerror = () => { es.close(); reconnect(); };
 }
@@ -263,6 +261,75 @@ $('#add-desktop').addEventListener('click', async () => {
   b.disabled = false;
 });
 
+// ---- one key per connection: shown only when you ask, for the AI app you name ----
+// What comes back holds that connection's key, so the page never has it before you press.
+// Settings on the page are taken off it again when they may no longer be true: a name was refused, a connection revoked.
+function hideWay(out) {
+  out.textContent = ''; out.hidden = true;
+  const c = document.querySelector(`[data-copy="${out.id}"]`); if (c) c.hidden = true;
+}
+async function showWay(kind, out, part, name, said, button) {
+  button.disabled = true; said.textContent = '';
+  try {
+    const j = await api('/api/connect/show', name === undefined ? { kind } : { kind, name });
+    out.textContent = part === 'code' ? j.code : JSON.stringify(j.desktop, null, 2);
+    out.hidden = false;
+    const c = document.querySelector(`[data-copy="${out.id}"]`); if (c) c.hidden = false;
+    button.disabled = false;
+    return j;
+  } catch (e) { hideWay(out); said.textContent = e.message; button.disabled = false; return null; }
+}
+for (const b of document.querySelectorAll('button.show')) b.addEventListener('click', () => showWay(b.dataset.kind, document.getElementById(b.dataset.out), b.dataset.part, undefined, b.parentElement.querySelector('.said'), b));
+$('#other-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('#other-name'), name = input.value.trim(), said = $('#other-said');
+  if (!name) { said.textContent = 'Give this AI a name first.'; return; }
+  const j = await showWay('other', $('#other-json'), 'json', name, said, $('#other-show'));
+  if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings.`;
+});
+
+// ---- the connections you made: who is who, and Revoke ----
+const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code', gemini: 'Gemini', other: 'another AI app' };
+// Revoke, then Confirm revoke: the same two presses as signing. Which line is armed is kept here, not on the
+// button, because the list is drawn again whenever an AI checks in.
+let aisNow = null, revoking = { id: '', at: 0, back: 0 };
+function drawAis(a) {
+  if (!a) return;
+  aisNow = a;
+  const box = $('#ais'), list = a.list ?? [];
+  box.replaceChildren(...(list.length ? list.map(k => {
+    const armed = revoking.id === k.id && Date.now() - revoking.at < CONFIRM_MS;
+    const b = el('button', { type: 'button', class: `ghost small${armed ? ' confirm' : ''}`, text: armed ? 'Confirm revoke' : 'Revoke' });
+    b.addEventListener('click', async () => {
+      if (!(revoking.id === k.id && Date.now() - revoking.at < CONFIRM_MS)) {
+        clearTimeout(revoking.back);
+        revoking = { id: k.id, at: Date.now(), back: setTimeout(() => { revoking = { id: '', at: 0, back: 0 }; drawAis(aisNow); }, CONFIRM_MS) };
+        drawAis(aisNow); return;
+      }
+      if (Date.now() - revoking.at < ARM_MS) return;
+      clearTimeout(revoking.back); revoking = { id: '', at: 0, back: 0 }; b.disabled = true;
+      try {
+        drawAis((await api(`/api/keys/${k.id}`, { revoke: true })).ais); $('#ais-said').textContent = '';
+        for (const id of ['desktop-json', 'code-cmd', 'gemini-json', 'other-json']) hideWay($(`#${id}`));   // one of them may show the key that is gone
+      }
+      catch (e) { $('#ais-said').textContent = e.message; drawAis(aisNow); }
+    });
+    return el('p', { class: 'conn', 'data-id': k.id },
+      el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
+      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'} ` }), b);
+  }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
+  const old = a.legacy ?? { allowed: true, last: null };
+  const flip = el('button', { type: 'button', class: 'ghost small', text: old.allowed ? 'Turn the old key off' : 'Allow the old key again' });
+  flip.addEventListener('click', async () => {
+    flip.disabled = true;
+    try { drawAis((await api('/api/legacy', { allow: !old.allowed })).ais); $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; flip.disabled = false; }
+  });
+  $('#old-key').replaceChildren(el('p', { class: 'hint' },
+    el('span', { text: old.allowed
+      ? `AI apps you connected before this version share one old key. Haus can't tell them apart, so it shows such an AI as "(unverified)" and lets it read and post only.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} Once every AI is connected again above, turn it off. `
+      : 'The old shared key is off: only the connections listed here reach Haus. ' }), flip));
+}
+
 // ---- diagnostics: version, system, counts and events. Never what anyone wrote. ----
 $('#diag-show').addEventListener('click', async () => {
   const out = $('#diag');
@@ -310,9 +377,12 @@ function drawBoard() {
         el('p', { class: 'title', text: t.title }),
         el('p', { class: 'who', text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }),
         t.notes ? el('p', { class: 'tnotes', text: t.notes }) : null,
+        // An AI can't close your task. It can say it looks done; you confirm, or say not yet.
+        t.suggest && status !== 'done' ? el('p', { class: 'tnotes suggest', text: `${t.suggest.by} (AI) thinks this is done. Only you close it.` }) : null,
         el('div', { class: 'row' },
           status === 'done' ? el('button', { type: 'button', class: 'ghost small', text: 'Reopen', on: { click: () => changeTask(t.id, { status: 'open' }) } })
-            : el('button', { type: 'button', class: 'ghost small', text: 'Done', on: { click: () => changeTask(t.id, { status: 'done' }) } })))),
+            : el('button', { type: 'button', class: t.suggest ? 'solid small' : 'ghost small', text: t.suggest ? 'Confirm done' : 'Done', on: { click: () => changeTask(t.id, { status: 'done' }) } }),
+          t.suggest && status !== 'done' ? el('button', { type: 'button', class: 'ghost small', text: 'Not yet', on: { click: () => changeTask(t.id, { suggestDone: false }) } }) : null))),
       mine.length > shownNow.length ? el('p', { class: 'hint', text: `and ${mine.length - shownNow.length} older` }) : null);
   }));
 }

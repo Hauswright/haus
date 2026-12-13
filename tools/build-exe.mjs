@@ -7,7 +7,8 @@
 //           --version, the service on a spare port, every page, and the MCP handshake
 //        b) the official Windows node.exe of the SAME Node version (downloaded from nodejs.org, sha256 checked against
 //           its SHASUMS256.txt, and that file's signature checked with gpg against the Node release keys pinned
-//           below)                             -> Haus.exe, checked as far as a file can be without running it
+//           below; with no gpg the build FAILS unless HAUS_ALLOW_NO_GPG=1, which marks SHA256.txt as unchecked)
+//                                              -> Haus.exe, checked as far as a file can be without running it
 //      Before the blob goes in, the exe's icon and file properties are changed from Node.js to Haus (resedit, a
 //      build-time tool). After it, the Subsystem field of the PE header is set to 2 (Windows GUI): no console window.
 //      haus-mcp.exe is the same program with Subsystem 3 (console), kept as a fallback for AI apps.
@@ -27,6 +28,7 @@ import { createRequire } from 'node:module';
 import * as PE from 'pe-library';
 import * as ResEdit from 'resedit';
 import { hausIco, ICON_SIZES } from './icon.mjs';
+import { gpgPolicy, NO_GPG_ENV } from './gpg-policy.mjs';
 
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';   // the sentinel Node's SEA docs name
 const RESOURCE = 'NODE_SEA_BLOB';
@@ -106,7 +108,7 @@ if (!flags.has('--no-windows')) {
   const stock = join(cache, `node-${nodeVersion}-win-x64.exe`);
   const sumsFile = join(cache, `SHASUMS256-${nodeVersion}.txt`);
   run('curl', ['-fsSL', '--max-time', '60', '-o', sumsFile, `${NODE_DIST}/${nodeVersion}/SHASUMS256.txt`]);
-  const signedBy = verifySums(sumsFile, cache);                    // before any line of it is believed
+  const { signedBy, warning: unchecked } = verifySums(sumsFile, cache);   // before any line of it is believed; no gpg stops the build here
   const sums = readFileSync(sumsFile, 'utf8');
   const want = new RegExp('^([a-f0-9]{64})  win-x64/node\\.exe$', 'm').exec(sums)?.[1];
   if (!want) throw new Error(`SHASUMS256.txt for ${nodeVersion} names no win-x64/node.exe`);
@@ -116,7 +118,7 @@ if (!flags.has('--no-windows')) {
   const got = sha256(readFileSync(stock));
   if (got !== want) { rmSync(stock); throw new Error(`node.exe sha256 ${got} is not the published ${want}`); }
   say(`node.exe ${mb(statSync(stock).size)}  ${nodeVersion} win-x64, sha256 matches nodejs.org SHASUMS256.txt (${want.slice(0, 16)}...)`);
-  say(`sums     ${signedBy ? `SHASUMS256.txt: good gpg signature by ${signedBy.name} (${signedBy.fingerprint}), a pinned Node release key` : 'SHASUMS256.txt signature NOT checked: no gpg on this machine. Only the sha256 check stands.'}`);
+  say(`sums     ${signedBy ? `SHASUMS256.txt: good gpg signature by ${signedBy.name} (${signedBy.fingerprint}), a pinned Node release key` : `!!! WARNING: SHASUMS256.txt signature NOT checked (no gpg; ${NO_GPG_ENV}=1). Only the sha256 check stands. SHA256.txt says so. Not a build to hand out.`}`);
 
   // Node's own signature can't cover a changed file, so it is taken off before the blob goes in (Node's docs:
   // `signtool remove /s`). What comes out is plainly unsigned rather than carrying a broken signature.
@@ -158,7 +160,7 @@ if (!flags.has('--no-windows')) {
   const zipName = `Haus-${VERSION}-win-x64.zip`;
   const zipped = zip([{ name: 'Haus.exe', data: done }, { name: 'haus-mcp.exe', data: consoleExe }, { name: 'Start here.txt', data: Buffer.from(start) }, { name: 'Licences.txt', data: licence }]);
   writeFileSync(join(release, zipName), zipped);
-  writeFileSync(join(release, 'SHA256.txt'), `${sha256(done)}  Haus.exe\r\n${sha256(zipped)}  ${zipName}\r\n${sha256(consoleExe)}  haus-mcp.exe\r\n`);
+  writeFileSync(join(release, 'SHA256.txt'), `${unchecked ? unchecked + '\r\n' : ''}${sha256(done)}  Haus.exe\r\n${sha256(zipped)}  ${zipName}\r\n${sha256(consoleExe)}  haus-mcp.exe\r\n`);
   say(`zip      ${mb(zipped.length)}  ${join(release, zipName)}`);
   say(`sha256   Haus.exe ${sha256(done)}`);
 }
@@ -251,11 +253,13 @@ function objdump(file) {
   } catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
 }
 
-/** Checks SHASUMS256.txt's detached signature with gpg. Returns who signed, or null when this machine has no gpg.
- *  Throws when gpg is here and the signature is bad or not by a pinned key. */
+/** Checks SHASUMS256.txt's detached signature with gpg. Returns who signed. Throws when the signature is bad or not
+ *  by a pinned key, and when this machine has no gpg (gpg-policy.mjs: unless the build was told to go on without it;
+ *  then `warning` is the text SHA256.txt must carry). */
 function verifySums(sumsFile, cache) {
   const tool = ['gpgv', 'gpg'].find(t => { try { run(t, ['--version']); return true; } catch { return false; } });
-  if (!tool) return null;
+  const warning = gpgPolicy(tool);
+  if (!tool) return { signedBy: null, warning };
   const sig = `${sumsFile}.sig`, ring = join(cache, 'node-release-keys.kbx');
   run('curl', ['-fsSL', '--max-time', '60', '-o', sig, `${NODE_DIST}/${nodeVersion}/SHASUMS256.txt.sig`]);
   if (!NODE_KEYRINGS.some(url => { try { run('curl', ['-fsSL', '--max-time', '60', '-o', ring, url]); return true; } catch { return false; } })) throw new Error('could not fetch the Node release keyring to check the signature');
@@ -271,7 +275,7 @@ function verifySums(sumsFile, cache) {
   const fingerprint = valid?.[valid.length - 1];
   if (!valid || !/^\[GNUPG:\] GOODSIG /m.test(status)) throw new Error(`SHASUMS256.txt for ${nodeVersion}: no good signature (${status.replace(/\s+/g, ' ').slice(0, 200) || 'gpg said nothing'})`);
   if (!Object.hasOwn(NODE_RELEASE_KEYS, fingerprint)) throw new Error(`SHASUMS256.txt for ${nodeVersion} is signed by ${fingerprint}, which is not a pinned Node release key`);
-  return { fingerprint, name: NODE_RELEASE_KEYS[fingerprint] };
+  return { signedBy: { fingerprint, name: NODE_RELEASE_KEYS[fingerprint] }, warning: '' };
 }
 // Node's LICENSE for this exact version: from this machine's own Node folder when it has one, else from Node's repo.
 function nodeLicence(cache) {
@@ -341,9 +345,12 @@ async function selfTest(exe) {
     const page = await fetch(B + '/');
     const cookie = String(page.headers.get('set-cookie')).split(';')[0];
     const room = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
-    const entry = room.connect.desktop.mcpServers.haus;
-    if (room.version !== VERSION || entry.command !== exe || entry.args.join(' ') !== '--mcp') throw new Error(`/api/room: ${JSON.stringify(room.connect)}`);
-    // the MCP handshake, started the way the Connect tab tells an AI app to start it
+    // the person's Connect action for Claude Desktop ("Do it by hand"): it makes that connection's own key
+    const shown = await (await fetch(B + '/api/connect/show', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{"kind":"claude-desktop"}' })).json();
+    const entry = shown.desktop?.mcpServers.haus;
+    if (room.version !== VERSION || entry?.command !== exe || entry.args.join(' ') !== '--mcp' || !/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(entry.env?.HAUS_AI_KEY ?? '') || shown.ai?.name !== 'Claude') throw new Error(`/api/connect/show: ${JSON.stringify({ ...shown, desktop: '(not printed: it holds a key)' })}`);
+    // the MCP handshake, started the way the Connect tab tells an AI app to start it: with the connection's key and
+    // under a client name that is NOT Claude, so the name in the room can only have come from the key
     const tool = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
     const answers = new Map();
     createInterface({ input: tool.stdout }).on('line', l => { const m = JSON.parse(l); answers.get(m.id)?.(m); });
@@ -353,7 +360,7 @@ async function selfTest(exe) {
       answers.set(n, m => { clearTimeout(t); resolve(m.result ?? m); });
       tool.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
     });
-    const init = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '0' } });
+    const init = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'some-other-app', version: '0' } });
     const tools = (await ask('tools/list')).tools.map(t => t.name);
     const posted = await ask('tools/call', { name: 'haus_post', arguments: { text: 'Hello from the built Haus.' } });
     const read = await ask('tools/call', { name: 'haus_read_room', arguments: {} });
@@ -364,16 +371,32 @@ async function selfTest(exe) {
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
     if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== TOOL_COUNT || posted.content[0].text !== 'posted #1'
-      || !/#1 Claude \(AI\): Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text)
+      || !/#1 Claude \(AI, you\): Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text) || !/its own key, known to Haus as Claude/.test(diag.content[0].text)
       || seen.messages[0]?.text !== 'Hello from the built Haus.' || seen.ai?.who !== 'Claude'
       || !/added task 1 \[doing\] Check the built Haus \(owner: you\)/.test(added.content[0].text) || seen.tasks[0]?.owner !== 'Claude'
       || !/^saved/.test(wrote.content[0].text) || !/Built and run\./.test(notes.content[0].text) || seen.notes[0]?.ai !== 'Claude') throw new Error(`MCP check failed: ${JSON.stringify({ init, tools, posted, read, added, wrote, notes })}`);
+    // the same program started with NO key (a connection made before round 10): unverified, reads and posts, keeps no notes
+    const old = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env, HAUS_AI_KEY: '' }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+    const oldAnswers = new Map(); let oldId = 0;
+    createInterface({ input: old.stdout }).on('line', l => { const m = JSON.parse(l); oldAnswers.get(m.id)?.(m); });
+    const askOld = (method, params) => new Promise((resolve, reject) => {
+      const n = ++oldId; const t = setTimeout(() => reject(new Error(`the keyless tool gave no answer to ${method}`)), 15000);
+      oldAnswers.set(n, m => { clearTimeout(t); resolve(m.result ?? m); });
+      old.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+    });
+    await askOld('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '0' } });
+    const oldPost = await askOld('tools/call', { name: 'haus_post', arguments: { text: 'From an old connection.' } });
+    const oldNotes = await askOld('tools/call', { name: 'haus_notes_write', arguments: { text: 'Overwritten?' } });
+    old.stdin.end();
+    const after = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
+    if (!/^posted #2 as Claude \(unverified\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/reconnect you/.test(oldNotes.content[0].text)
+      || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.' || after.messages[1]?.who !== 'Claude (unverified)') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
     // Quit Haus, as the page does it: the program itself must end.
     const gone = new Promise(resolve => server.once('exit', code => resolve(code)));
     const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{}' });
     const code = await Promise.race([gone, new Promise(r => setTimeout(() => r('still running'), 8000))]);
     if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
-    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP initialize + tools/list (${tools.length}) + post, read, task, notes; Quit Haus ended the program (exit 0)`);
+    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
   } finally {
     server.kill();
     rmSync(home, { recursive: true, force: true });

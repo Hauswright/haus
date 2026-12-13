@@ -42,13 +42,14 @@ test('updating: only the fields sent change; taking a task sets the owner; a tas
   assert.match(r.updateTask(t.id, 'Claude', true, { status: 'finished' }), /status is one of/);
   assert.equal(r.updateTask(t.id, 'Claude', true, { title: ' ' }), 'a task needs a title');
   const mine = r.addTask('you', false, 'The person is on this', { status: 'doing' });
-  assert.match(r.updateTask(mine.id, 'Claude', true, { status: 'done' }), /^The person is doing task/);
+  assert.match(r.updateTask(mine.id, 'Claude', true, { status: 'done' }), /^Task 2 is the person's: an AI can't change its title, status or owner/);
 });
 
-test('a full board drops its oldest finished task; with none finished the new one is refused', () => {
+test('a full board drops its oldest finished AI task; with none finished the new one is refused', () => {
   const r = new Room(tmp());
   for (let i = 0; i < STORE.maxTasks; i++) r.addTask('Claude', true, `t${i}`);
-  assert.match(r.addTask('Claude', true, 'one too many'), /the board is full \(200 tasks, none done\)/);
+  assert.match(r.addTask('Claude', true, 'one too many'), /the board is full \(200 tasks\) and no finished AI task is left to drop/);
+  assert.match(r.addTask('you', false, 'one too many'), /the board is full \(200 tasks, none done\)/);
   r.updateTask(5, 'Claude', true, { status: 'done' });
   const t = r.addTask('Claude', true, 'fits now');
   assert.equal(t.id, STORE.maxTasks + 1);
@@ -107,6 +108,7 @@ test('what an AI has read: unread counts leave out its own lines, mentions go by
   r.markSeen('Claude', r.lastId());
   assert.deepEqual(r.unread('Claude'), { count: 0, mentions: 0 });
   r.markSeen('Claude', 1); assert.equal(r.seen('Claude'), 4, 'the mark never goes back');
+  r.flush();                                          // marks are written a moment later, or when the service closes
   assert.equal(new Room(d).seen('Claude'), 4);
   r.post('you', false, 'five'); r.post('Gemini', true, 'six'); r.post('you', false, 'seven');
   r.sawThrough('Claude', [7]); assert.equal(r.seen('Claude'), 4, 'a wait that handed over #7 does not hide #5 and #6');
@@ -119,13 +121,15 @@ test('what an AI has read: unread counts leave out its own lines, mentions go by
 // ---- through the service ----
 const PORT = 4405, B = `http://127.0.0.1:${PORT}`;
 let home, token, cookie, quits = 0;
-const ai = (path, body, who = 'Claude') => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
+const keys = {};                                      // each AI's own key, from the connection the person made for it
+const ai = (path, body, who = 'Claude') => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${keys[who]}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => ({ status: r.status, json: await r.json(), unread: r.headers.get('x-haus-unread'), mentions: r.headers.get('x-haus-mentions') }));
 const me = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { cookie, ...(body ? { origin: B, 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => ({ status: r.status, json: await r.json() }));
 before(async () => {
   home = await startServer({ port: PORT, dir, onQuit: () => { quits++; } });
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
+  keys.Claude = home.keys.mint('claude-desktop').key.key; keys.Gemini = home.keys.mint('gemini').key.key;
   cookie = String((await fetch(B + '/')).headers.get('set-cookie')).split(';')[0];
 });
 after(async () => { await home.close(); });
@@ -147,7 +151,7 @@ test('the board through both doors: an AI adds and takes tasks, a second AI is t
   assert.deepEqual((await me('/api/room')).json.tasks.map(x => x.id), [1, 2], 'the page gets the same board');
   // the browser cookie is no pass for the AI door, and the AI secret none for the browser's
   assert.equal((await fetch(B + '/ai/tasks', { headers: { cookie } })).status, 401);
-  assert.equal((await fetch(B + '/api/tasks', { method: 'POST', headers: { authorization: `Bearer ${token}`, origin: B, 'content-type': 'application/json' }, body: '{"title":"x"}' })).status, 401);
+  for (const secret of [token, keys.Claude]) assert.equal((await fetch(B + '/api/tasks', { method: 'POST', headers: { authorization: `Bearer ${secret}`, origin: B, 'content-type': 'application/json' }, body: '{"title":"x"}' })).status, 401);
   assert.equal((await fetch(B + '/api/tasks', { method: 'POST', headers: { cookie, origin: 'http://evil.example', 'content-type': 'application/json' }, body: '{"title":"x"}' })).status, 403);
 });
 
@@ -157,7 +161,7 @@ test('handoff notes through the service: an AI writes only under its own name; a
   assert.deepEqual([w.status, w.json.ai], [200, 'Claude']);
   assert.equal((await ai('/ai/notes', { text: 'Then: tests.', append: true })).json.text, 'Where I stopped: task 2.\nThen: tests.');
   // Gemini asks for Claude's notes: reads them; its own write, whatever name it puts in the body, lands under Gemini
-  const peek = (await ai('/ai/notes?of=Claude', undefined, 'Gemini')).json;
+  const peek = (await ai('/ai/notes?of=claude', undefined, 'Gemini')).json;
   assert.deepEqual([peek.ai, peek.own, peek.text], ['Claude', false, 'Where I stopped: task 2.\nThen: tests.']);
   const sly = (await ai('/ai/notes', { text: 'overwritten?', ai: 'Claude', who: 'Claude', of: 'Claude' }, 'Gemini')).json;
   assert.equal(sly.ai, 'Gemini');

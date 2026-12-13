@@ -53,9 +53,12 @@ async function main() {
     home = await startServer({ exePath: isExe() ? process.execPath : undefined, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
   } catch (e: any) {
     if (e.code !== 'EADDRINUSE') throw e;
-    // Started a second time: if what holds the address proves it is this person's Haus, just show it.
+    // Started a second time: only if what holds the address proves it is this person's Haus, show it.
     const there = await whoAnswers(`http://127.0.0.1:${PORT}`, PORT, aiToken()).catch(() => 'other' as const);
     if (there === 'other') { fail(`Another program is using Haus's address (${url}), and it is not Haus. Close that program, or restart the computer, then start Haus again.`); return; }
+    // Something that answers the way Haus v0.1 did proves nothing: anything can say that (review round 10, L5).
+    // The browser is not sent there.
+    if (there !== 'haus') { fail(`An older Haus (before v0.2), or another program that answers like one, is using Haus's address (${url}). It could not prove it is this Haus, so Home was not opened there. Close the older Haus (its black window) or that program, or restart the computer, then start Haus again.`); return; }
     console.log(`Haus is already open: ${url}`); log('second-start', { there });
     if (!argv.includes('--no-open')) openBrowser(url);
     return;

@@ -90,3 +90,9 @@ h2.sub { font-size: 1.2rem; margin: 1.6rem 0 .2rem; }
 .note summary { color: var(--ink); }
 .note .ai { font-weight: 600; }
 .note pre { max-height: 24rem; overflow-y: auto; }
+/* ---- connections (v0.2.00, review round 10) ---- */
+pre[hidden], button[hidden] { display: none; }
+.conn { margin: .35rem 0; }
+.conn .ai { font-weight: 600; }
+button.ghost.confirm { border-color: var(--accent2); color: var(--accent2); }
+.task .suggest { color: var(--accent2); }

@@ -14,12 +14,14 @@ import { fileURLToPath } from 'node:url';
 const dir = mkdtempSync(join(tmpdir(), 'haus-claims-'));
 process.env.HAUS_HOME = dir;
 const { startServer, LIMITS, PAUSED } = await import('../dist/server.js');
-const { helloProof, NOT_HAUS, OLD_HAUS } = await import('../dist/hello.js');
+const { helloProof, NOT_HAUS, OLD_HAUS, REVOKED } = await import('../dist/hello.js');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MAIN = join(ROOT, 'dist', 'main.js');
 const PORT = 4406, B = `http://127.0.0.1:${PORT}`;
 const claudeFile = join(dir, 'Claude', 'claude_desktop_config.json');
-let home, token, cookie, quits = 0;
+// `token`: the secret an AI connection carries. Since review round 10 that is the connection's own key (here the
+// one the person made for Claude Desktop); `oldToken` is the shared secret from before, still let in as unverified.
+let home, token, oldToken, cookie, quits = 0;
 const seenByService = [];                         // every request the real service got: [method, url, carried the secret?]
 
 function call(method, path, { headers = {}, body, port = PORT } = {}) {
@@ -33,11 +35,11 @@ function call(method, path, { headers = {}, body, port = PORT } = {}) {
   });
 }
 const me = (method, path, body) => call(method, path, { body, headers: { cookie, ...(method === 'GET' ? {} : { origin: B }) } });
-const ai = (method, path, body, who = 'Claude') => call(method, path, { body, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who } });
+const ai = (method, path, body, who = 'Claude') => call(method, path, { body, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who } });   // the name it gives decides nothing
 
 // The Haus tool, run as an AI app runs it.
-function tool(port, home_) {
-  const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: home_, HAUS_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'] });
+function tool(port, home_, key = token) {
+  const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: home_, HAUS_PORT: String(port), HAUS_AI_KEY: key }, stdio: ['pipe', 'pipe', 'pipe'] });
   const waiting = new Map(); let next = 1;
   createInterface({ input: child.stdout }).on('line', (line) => { const m = JSON.parse(line); waiting.get(m.id)?.(m); waiting.delete(m.id); });
   const ask = (method, params) => new Promise((resolve, reject) => {
@@ -52,7 +54,8 @@ function tool(port, home_) {
 before(async () => {
   home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } });
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
-  token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
+  oldToken = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
+  token = home.keys.mint('claude-desktop').key.key;
   cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
 });
 after(async () => { await home.close(); });
@@ -86,21 +89,23 @@ test('claim: no AI route signs, approves, pauses, resumes, quits, changes the lo
   const plan = (await ai('POST', '/ai/plans', { title: 'Delete the old files', steps: ['list', 'delete'] })).json;
   const setup = (await ai('POST', '/ai/setup', { look: { name: 'Mine' }, control: 2, why: 'x' })).json;
   const lookBefore = JSON.stringify(home.room.look()), controlBefore = home.room.control();
-  const body = { sign: true, approve: true, id: plan.id, state: 'signed', paused: true, quit: true, look: { name: 'Forced' }, control: 3, decidedAt: 1 };
+  const body = { sign: true, approve: true, id: plan.id, state: 'signed', paused: true, quit: true, look: { name: 'Forced' }, control: 3, decidedAt: 1, revoke: true, allow: false, kind: 'other', name: 'Another me' };
   const paths = [`plans/${plan.id}`, `plans/${plan.id}/sign`, `plans/${plan.id}/decide`, 'plans/sign', 'sign', 'decide', 'approve', 'setup/approve', `setup/${setup.id}`, 'pause', 'resume', 'quit', 'stop',
-    'connect', 'connect/claude-desktop', 'look', 'control', 'export', 'diagnostics', 'events', '../api/quit', '%2e%2e/api/pause', `../api/plans/${plan.id}`];
+    'connect', 'connect/claude-desktop', 'connect/show', 'keys', `keys/${token.slice(0, 16)}`, 'legacy', 'look', 'control', 'export', 'diagnostics', 'events', '../api/quit', '%2e%2e/api/pause', `../api/plans/${plan.id}`];
   let tried = 0;
   for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) for (const p of paths) {
     const r = await ai(method, `/ai/${p}`, method === 'GET' ? undefined : body); tried++;
     assert.ok([200, 401, 404, 405].includes(r.status), `${method} /ai/${p} -> ${r.status}`);
   }
   // the AI secret on the browser's own routes, with this address as Origin, and as a made-up cookie
-  for (const p of [`/api/plans/${plan.id}`, '/api/setup', '/api/pause', '/api/quit', '/api/look', '/api/connect/claude-desktop', '/api/tasks', '/api/messages']) {
-    for (const headers of [{ authorization: `Bearer ${token}`, origin: B }, { authorization: `Bearer ${token}`, origin: B, cookie: `haus=${token}` }, { 'x-haus-ai': 'Claude', origin: B }]) {
+  for (const p of [`/api/plans/${plan.id}`, '/api/setup', '/api/pause', '/api/quit', '/api/look', '/api/connect/claude-desktop', '/api/connect/show', `/api/keys/${token.slice(0, 16)}`, '/api/legacy', '/api/tasks', '/api/messages']) {
+    for (const headers of [{ authorization: `Bearer ${token}`, origin: B }, { authorization: `Bearer ${token}`, origin: B, cookie: `haus=${token}` }, { 'x-haus-ai': 'Claude', origin: B },
+      { authorization: `Bearer ${oldToken}`, origin: B, cookie: `haus=${oldToken}` }]) {
       assert.equal((await call('POST', p, { body: { ...body, text: 'x', title: 'x' }, headers })).status, 401, p); tried++;
     }
   }
-  assert.ok(tried > 130);
+  assert.ok(tried > 170);
+  assert.deepEqual(home.keys.list().map(k => k.name), ['Claude'], 'no AI made itself a second connection or revoked one'); assert.equal(home.keys.legacyAllowed(), true);
   assert.equal(home.room.plan(plan.id).state, 'waiting', 'not signed');
   assert.equal(home.room.setup().state, 'waiting', 'not approved'); assert.equal(home.room.setup().id, setup.id);
   assert.equal(home.room.paused(), false, 'not paused'); assert.equal(quits, 0, 'not quit');
@@ -123,7 +128,7 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const a = src.indexOf('// ---- your AI (the Haus tool) ----'), b = src.indexOf('// ---- you, in the browser ----'), c = src.indexOf('// ---- pages and files ----');
   assert.ok(a > 0 && b > a && c > b, 'the three parts are where this check expects them');
   const aiPart = src.slice(a, b), browserPart = src.slice(b, c);
-  const personOnly = ['room.decide(', 'room.decideSetup(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export('];
+  const personOnly = ['room.decide(', 'room.decideSetup(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo('];
   for (const name of personOnly) {
     assert.ok(!aiPart.includes(name), `the AI part calls ${name}`);
     assert.ok(browserPart.includes(name), `${name} is in the browser part (so this check looks for the right names)`);
@@ -144,8 +149,10 @@ test('claim: what an AI writes reaches the page as data, never as markup; the pa
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
   cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
   const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>"\'&lt;';
-  for (const [path, body] of [['/ai/messages', { text: evil }], ['/ai/plans', { title: evil, steps: [evil] }], ['/ai/tasks', { title: evil, notes: evil, owner: evil }],
+  for (const [path, body] of [['/ai/messages', { text: evil }], ['/ai/plans', { title: evil, steps: [evil] }], ['/ai/tasks', { title: evil, notes: evil }],
     ['/ai/notes', { text: evil }], ['/ai/setup', { look: { name: evil }, control: 1, why: evil }]]) assert.equal((await ai('POST', path, body, evil)).status, 200, path);
+  assert.equal((await ai('POST', '/ai/tasks', { title: 'x', owner: evil })).status, 400, 'a task goes to the person, nobody, or an AI the person connected: no other name');
+  assert.equal((await me('POST', '/api/connect/show', { kind: 'other', name: '<b>Bot</b>' })).json.ai.name, '<b>Bot</b>', 'a name the person types is text like any other');
   const r = await me('GET', '/api/room');
   assert.match(r.headers['content-type'], /^application\/json/); assert.equal(r.headers['x-content-type-options'], 'nosniff');
   const j = r.json, m = j.messages.find(x => x.text === evil), p = j.plans.find(x => x.title === evil), t = j.tasks.find(x => x.title === evil);
@@ -169,8 +176,8 @@ test('claim: the caps hold. The 31st AI write in a minute is refused and writes 
   const d = mkdtempSync(join(tmpdir(), 'haus-claims-cap-')), port = PORT + 20;
   const h = await startServer({ port, dir: d });
   try {
-    const t = readFileSync(join(d, 'ai-token'), 'utf8').trim();
-    const post = (path, body) => call('POST', path, { port, body, headers: { authorization: `Bearer ${t}`, 'x-haus-ai': 'Claude' } });
+    const t = h.keys.mint('claude-desktop').key.key;
+    const post = (path, body) => call('POST', path, { port, body, headers: { authorization: `Bearer ${t}` } });
     const kinds = [['/ai/messages', { text: 'm' }], ['/ai/tasks', { title: 't' }], ['/ai/notes', { text: 'n', append: true }]];
     for (let i = 0; i < LIMITS.aiWritesPerMinute; i++) assert.equal((await post(...kinds[i % 3])).status, 200, `write ${i + 1}`);
     assert.equal(LIMITS.aiWritesPerMinute, 30);
@@ -211,7 +218,7 @@ async function fakeHaus(port, hello) {
   const server = createServer((req, res) => {
     got.push({ url: req.url, auth: req.headers.authorization, method: req.method });
     const url = new URL(req.url, 'http://x');
-    Promise.resolve(url.pathname === '/ai/hello' ? hello(url.searchParams.get('nonce')) : { status: 200, body: { messages: [], plans: [], last: 0, ok: true, id: 1 } })
+    Promise.resolve(url.pathname === '/ai/hello' ? hello(url.searchParams.get('nonce'), url.search) : { status: 200, body: { messages: [], plans: [], last: 0, ok: true, id: 1 } })
       .then(({ status, body }) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)));
   });
   await new Promise(r => server.listen(port, '127.0.0.1', r));
@@ -219,13 +226,15 @@ async function fakeHaus(port, hello) {
 }
 
 test('claim: the tool refuses a fake Haus, and the secret is never sent to it', async () => {
-  const realProof = async (nonce) => (await (await fetch(`${B}/ai/hello?nonce=${nonce}`)).json()).proof;
+  const realProof = async (search) => (await (await fetch(`${B}/ai/hello${search}`)).json()).proof;    // asked exactly as the tool asked: the nonce and the key's id
   const fakes = {
     'a wrong proof': async () => ({ status: 200, body: { proof: 'f'.repeat(64) } }),
     'the nonce echoed back': async (nonce) => ({ status: 200, body: { proof: nonce } }),
     'no proof, just yes to everything': async () => ({ status: 200, body: { ok: true } }),
     'a proof made with another secret': async (nonce) => ({ status: 200, body: { proof: helloProof('0'.repeat(64), PORT + 30, nonce) } }),
-    'a real proof passed along from the real Haus on another port': async (nonce) => ({ status: 200, body: { proof: await realProof(nonce) } }),
+    'a proof made with the old shared secret, which any AI app on this computer holds': async (nonce) => ({ status: 200, body: { proof: helloProof(oldToken, PORT + 30, nonce) } }),
+    'a proof made with the key\'s id alone (the part that is no secret)': async (nonce) => ({ status: 200, body: { proof: helloProof(token.slice(0, 16), PORT + 30, nonce) } }),
+    'a real proof passed along from the real Haus on another port': async (nonce, search) => ({ status: 200, body: { proof: await realProof(search) } }),
     'a proof that is not text': async () => ({ status: 200, body: { proof: { length: 64 } } }),
     'an error page': async () => ({ status: 500, body: {} }),
   };
@@ -241,7 +250,8 @@ test('claim: the tool refuses a fake Haus, and the secret is never sent to it', 
       assert.ok(fake.got.length >= 5, what);
       assert.ok(fake.got.every(g => g.url.startsWith('/ai/hello?nonce=') && g.method === 'GET'), `${what}: only the question went out: ${JSON.stringify(fake.got.map(g => g.url))}`);
       assert.ok(fake.got.every(g => g.auth === undefined), `${what}: the secret was never sent`);
-      assert.ok(!JSON.stringify(fake.got).includes(token) && !JSON.stringify(fake.got).includes('secret plans'));
+      assert.ok(fake.got.every(g => g.url.endsWith(`&key=${token.slice(0, 16)}`)), 'the question names the key by its id');
+      assert.ok(!JSON.stringify(fake.got).includes(token.split('.')[1]) && !JSON.stringify(fake.got).includes(oldToken) && !JSON.stringify(fake.got).includes('secret plans'));
       assert.equal(new Set(fake.got.map(g => g.url)).size, fake.got.length, 'a new nonce every time');
     } finally { await t.stop(); await fake.close(); }
   }
@@ -249,6 +259,14 @@ test('claim: the tool refuses a fake Haus, and the secret is never sent to it', 
   const old = await fakeHaus(PORT + 30, async () => ({ status: 401, body: { error: 'not connected' } })), t = tool(PORT + 30, dir);
   try { await t.start(); assert.equal((await t.use('haus_read_room')).content[0].text, `Haus: ${OLD_HAUS}`); assert.ok(old.got.every(g => g.auth === undefined)); }
   finally { await t.stop(); await old.close(); }
+  // something that says it has no such key: the AI is told to ask for a new connection, and the key still isn't sent
+  const none = await fakeHaus(PORT + 30, async () => ({ status: 404, body: { error: 'no such key' } })), t2 = tool(PORT + 30, dir);
+  try { await t2.start(); assert.equal((await t2.use('haus_post', { text: 'x' })).content[0].text, `Haus: ${REVOKED}`); assert.ok(none.got.length && none.got.every(g => g.auth === undefined)); }
+  finally { await t2.stop(); await none.close(); }
+  // a tool started with no key of its own (a connection from before round 10) proves the old secret the same way
+  const fake = await fakeHaus(PORT + 30, async () => ({ status: 200, body: { proof: 'f'.repeat(64) } })), t3 = tool(PORT + 30, dir, '');
+  try { await t3.start(); assert.equal((await t3.use('haus_read_room')).content[0].text, `Haus: ${NOT_HAUS}`); assert.ok(fake.got.length && fake.got.every(g => g.auth === undefined && !g.url.includes('key='))); }
+  finally { await t3.stop(); await fake.close(); }
 });
 
 test('claim: with the real Haus, every request that carries the secret comes right after its own proof', async () => {

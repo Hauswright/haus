@@ -7,7 +7,8 @@ import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
-  maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50 } as const;
+  maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50,
+  markSaveMs: 2000 } as const;                // read marks are written at most this often (review round 10, L3)
 export type Who = 'you' | string;            // 'you' = the person at this computer; otherwise an AI's display name
 export interface Message { id: number; who: Who; ai: boolean; text: string; at: number; plan?: string }
 export type PlanState = 'waiting' | 'signed' | 'declined';
@@ -16,8 +17,17 @@ export interface Plan { id: string; by: string; title: string; steps: string[]; 
 // 'doing'; a task another AI is doing is not taken from it silently (updateTask).
 export const TASK_STATES = ['open', 'doing', 'done', 'blocked'] as const;
 export type TaskStatus = typeof TASK_STATES[number];
-export interface Task { id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string }
-export interface TaskPatch { title?: unknown; status?: unknown; owner?: unknown; notes?: unknown; takeover?: unknown }
+// `titleBy`, `notesBy`: who wrote the title and the notes as they stand, so the tool can tell an AI which text came
+// from another AI (review round 10, L6).
+// `suggest`: an AI thinks one of the person's tasks is done; only the person closes it (review round 10, M2).
+export interface Task { id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
+  titleBy?: string; notesBy?: string[]; suggest?: { by: string; at: number } }
+export interface TaskPatch { title?: unknown; status?: unknown; owner?: unknown; notes?: unknown; takeover?: unknown; suggestDone?: unknown }
+/** A task is the person's when they made it or it is theirs to do. An AI can't change its title, status or owner. */
+export const personsTask = (t: Task) => t.by === 'you' || t.owner === 'you';
+/** Everyone whose words are in the task's title or notes. A task from before v0.2.00's round 10 names who made it and who last changed it. */
+export const taskAuthors = (t: Task): string[] => [...new Set(t.titleBy !== undefined ? [t.titleBy, ...(t.notes ? t.notesBy ?? [] : [])] : [t.by, t.updatedBy])];
+export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, status or owner. Send notes (they are added under your name) or suggestDone: true (the person confirms it in Haus).';
 // An AI's handoff notes (v0.2): a scratchpad each AI keeps for its own next session. Only that AI writes it; the
 // person and the other AIs can read it.
 export interface Notes { ai: string; text: string; at: number }
@@ -44,6 +54,9 @@ const RESERVED = /^(you|me|i|haus|owner|the person|person|admin|system)$/i;
 const name = (s: unknown) => { const n = plain(s, 40).replace(/\s+/g, ' ').trim() || 'AI'; return RESERVED.test(n) ? `${n} (AI)` : n; };
 /** The name an AI goes by in the room, on the board and on its notes. */
 export const aiName = name;
+export const reservedName = (s: string) => RESERVED.test(s.trim());
+/** Two names that read alike compare equal: compatibility forms (NFKC) and letter case folded away, spaces collapsed. */
+export const fold = (s: string) => s.normalize('NFKC').toUpperCase().toLowerCase().normalize('NFKC').replace(/\s+/g, ' ').trim();
 /** Does this text call the AI by name ("Claude, ..." or "@claude")? The bare default name "AI" never counts. */
 export function mentions(ai: string, text: string): boolean {
   if (!ai || ai === 'AI') return false;
@@ -57,6 +70,7 @@ export class Room {
   #s: State;
   #file: string;
   #listeners = new Set<(e: RoomEvent) => void>();
+  #later: NodeJS.Timeout | null = null;       // a read mark waiting to be written
   constructor(dir = dataDir()) {
     this.#file = join(dir, 'room.json');
     this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [] };
@@ -78,9 +92,18 @@ export class Room {
   }
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
   #save() {
+    if (this.#later) { clearTimeout(this.#later); this.#later = null; }
     const tmp = this.#file + '.tmp';
     writeFileSync(tmp, JSON.stringify(this.#s), { mode: 0o600 });
     renameSync(tmp, this.#file);
+  }
+  /** Writes what is still waiting (read marks). Called when the service closes and when the program ends. */
+  flush() { if (this.#later) this.#save(); }
+  // Read marks change on every read: they are written together, a moment later, not once per request.
+  #saveSoon() {
+    if (this.#later) return;
+    this.#later = setTimeout(() => { this.#later = null; try { this.#save(); } catch { /* the next save carries it */ } }, STORE.markSaveMs);
+    this.#later.unref();
   }
   on(f: (e: RoomEvent) => void) { this.#listeners.add(f); return () => this.#listeners.delete(f); }
   #emit(e: RoomEvent) { for (const f of this.#listeners) { try { f(e); } catch { /* a closed listener */ } } }
@@ -146,35 +169,57 @@ export class Room {
     tasks: this.#s.tasks.length, notebooks: this.#s.notes.length }; }
 
   // ---- the shared task board ----
-  /** `ai` false = the person. A full board drops its oldest finished task; with none finished, the new task is refused. */
+  /** `ai` false = the person. A full board drops its oldest finished task that is not the person's; an AI's new task
+   *  never pushes out one the person made or holds (review round 10, M2). With nothing to drop, the task is refused. */
   addTask(by: string, ai: boolean, title: unknown, more: TaskPatch = {}): Task | string {
     const t = plain(title, STORE.maxTaskTitle).replace(/\s+/g, ' ');
     if (!t) return 'a task needs a title';
     const status = more.status === undefined ? 'open' : more.status;
     if (!TASK_STATES.includes(status as TaskStatus)) return `status is one of: ${TASK_STATES.join(', ')}`;
     if (this.#s.tasks.length >= STORE.maxTasks) {
-      const old = this.#s.tasks.findIndex(x => x.status === 'done');
-      if (old < 0) return `the board is full (${STORE.maxTasks} tasks, none done): finish or close some first`;
+      let old = this.#s.tasks.findIndex(x => x.status === 'done' && !personsTask(x));
+      if (old < 0 && !ai) old = this.#s.tasks.findIndex(x => x.status === 'done');     // the person makes room among their own
+      if (old < 0) return ai ? `the board is full (${STORE.maxTasks} tasks) and no finished AI task is left to drop: finish one of the AIs' tasks, or ask the person to make room. Haus never drops the person's tasks for an AI's.`
+        : `the board is full (${STORE.maxTasks} tasks, none done): finish or close some first`;
       this.#s.tasks.splice(old, 1);
     }
     const who = ai ? name(by) : 'you', now = Date.now();
     const owner = more.owner !== undefined ? taskOwner(more.owner) : status === 'doing' ? who : '';
-    const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who };
+    const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who, titleBy: who, notesBy: [who] };
     this.#s.tasks.push(task);
     this.#save(); this.#emit({ kind: 'task', data: task });
     return task;
   }
-  /** Changes only the fields given. An AI is refused on a task another AI is doing, unless it says takeover: true. */
+  /** Changes only the fields given. An AI is refused on a task another AI is doing, unless it says takeover: true.
+   *  On the person's task an AI only adds a note under its own name, or suggests it is done. */
   updateTask(id: unknown, by: string, ai: boolean, patch: TaskPatch): Task | string {
     const task = this.#s.tasks.find(x => x.id === Number(id));
     if (!task) return 'no such task';
     const who = ai ? name(by) : 'you';
     if (patch.status !== undefined && !TASK_STATES.includes(patch.status as TaskStatus)) return `status is one of: ${TASK_STATES.join(', ')}`;
+    // Text from before these fields existed is counted for whoever made the task and whoever last changed it.
+    if (task.titleBy === undefined) { task.titleBy = task.by; task.notesBy = [...new Set([task.by, task.updatedBy])]; }
+    if (ai && personsTask(task)) {
+      if (patch.title !== undefined || patch.status !== undefined || patch.owner !== undefined || patch.takeover === true) return `Task ${task.id} ${PERSONS_TASK}`;
+      const add = patch.notes === undefined ? '' : plain(patch.notes, STORE.maxTaskNotes);
+      if (!add && patch.suggestDone !== true) return `Task ${task.id} ${PERSONS_TASK}`;
+      if (add) {
+        const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add}`;
+        if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be ${next.length} characters; Haus keeps ${STORE.maxTaskNotes}. Write shorter, or post in the room.`;
+        task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24);
+      }
+      if (patch.suggestDone === true && task.status !== 'done') task.suggest = { by: who, at: Date.now() };
+      task.updatedAt = Date.now(); task.updatedBy = who;
+      this.#save(); this.#emit({ kind: 'task', data: task });
+      return task;
+    }
     if (ai && task.status === 'doing' && task.owner && task.owner !== who && patch.takeover !== true)
       return `${task.owner === 'you' ? 'The person' : task.owner} is doing task ${task.id}. Ask in the room first; if it was left behind, send takeover: true.`;
-    if (patch.title !== undefined) { const t = plain(patch.title, STORE.maxTaskTitle).replace(/\s+/g, ' '); if (!t) return 'a task needs a title'; task.title = t; }
-    if (patch.notes !== undefined) task.notes = plain(patch.notes, STORE.maxTaskNotes);
+    if (patch.title !== undefined) { const t = plain(patch.title, STORE.maxTaskTitle).replace(/\s+/g, ' '); if (!t) return 'a task needs a title'; task.title = t; task.titleBy = who; }
+    if (patch.notes !== undefined) { task.notes = plain(patch.notes, STORE.maxTaskNotes); task.notesBy = [who]; }
     if (patch.status !== undefined) task.status = patch.status as TaskStatus;
+    // The person answered an AI's "this looks done" (by closing it, or by saying not yet); any status change settles it.
+    if (patch.status !== undefined || patch.suggestDone === false) delete task.suggest;
     if (patch.owner !== undefined) task.owner = taskOwner(patch.owner);
     else if (patch.takeover === true || (patch.status === 'doing' && !task.owner)) task.owner = who;
     task.updatedAt = Date.now(); task.updatedBy = who;
@@ -196,7 +241,7 @@ export class Room {
   allNotes(): Notes[] { return this.#s.notes.map(n => ({ ...n })); }
   /** Replaces the AI's own notes, or adds to their end. Too long is refused whole, never cut: a handoff that lost
    *  its tail without saying so would mislead the next session. Empty text (not appending) clears them. */
-  writeNotes(ai: string, text: unknown, append = false): Notes | string {
+  writeNotes(ai: string, text: unknown, append = false, live?: readonly string[]): Notes | string {
     const n = name(ai), had = this.#s.notes.find(x => x.ai === n);
     if (typeof text !== 'string') return 'send text';
     const clean = plain(text, STORE.maxNotes * 2);
@@ -204,7 +249,13 @@ export class Room {
     const next = append && had?.text ? `${had.text}\n${clean}` : clean;
     if (next.length > STORE.maxNotes) return `your notes would be ${next.length} characters; Haus keeps ${STORE.maxNotes} per AI. ${append ? 'Rewrite them shorter (write without append).' : 'Shorten them.'}`;
     if (!had && !next) return { ai: n, text: '', at: 0 };
-    if (!had && this.#s.notes.length >= STORE.maxNotebooks) return `Haus keeps notes for ${STORE.maxNotebooks} AI names at most`;
+    if (!had && this.#s.notes.length >= STORE.maxNotebooks) {
+      // Notebooks follow the connections the person made: with `live` (their names), the oldest one left behind by a
+      // connection that is gone makes room. Without it, or with none left behind, the new one is refused.
+      const gone = live ? this.#s.notes.filter(x => !live.includes(x.ai)).sort((a, b) => a.at - b.at)[0] : undefined;
+      if (!gone) return `Haus keeps notes for ${STORE.maxNotebooks} AI names at most`;
+      this.#s.notes = this.#s.notes.filter(x => x !== gone);
+    }
     const note: Notes = { ai: n, text: next, at: Date.now() };
     this.#s.notes = this.#s.notes.filter(x => x.ai !== n);
     if (next) this.#s.notes.push(note);
@@ -219,7 +270,7 @@ export class Room {
     const n = name(ai), had = this.#s.seen.find(x => x.ai === n);
     if (had ? had.id >= id : id <= 0) return;
     if (had) had.id = id; else { this.#s.seen.push({ ai: n, id }); if (this.#s.seen.length > STORE.maxSeen) this.#s.seen.shift(); }
-    this.#save();
+    this.#saveSoon();
   }
   /** After a wait handed some messages over: the mark moves past them, as far as nothing unread lies in between. */
   sawThrough(ai: string, ids: number[]) {

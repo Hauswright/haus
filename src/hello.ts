@@ -5,23 +5,31 @@
 // The port is inside the proof so an answer fetched from a Haus on another port can't be passed along.
 // Limit: the proof and the request that follows are two connections; a program that could swap the listener between
 // them is not stopped by this.
+// Round 10: a connection with its own key (keys.ts) asks with `&key=<the key's id>` and is answered with the HMAC of
+// THAT key, so the proof is of the very secret the tool is about to send. Without `key` the old shared secret is
+// proved (connections made before per-connection keys, and Haus.exe checking a second start).
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const NONCE = /^[a-f0-9]{32,128}$/;
+export const NO_KEY = 'no such key';
 export function helloProof(token: string, port: number, nonce: string): string {
   return createHmac('sha256', token).update(`haus-hello:${port}:${nonce}`).digest('hex');
 }
 
 export const NOT_HAUS = 'Something else is answering on Haus\'s address on this computer, and it could not prove it is your Haus. Nothing was sent to it. Tell the person: quit Haus if it is open, restart the computer if that doesn\'t help, then start Haus again.';
 export const OLD_HAUS = 'An older Haus (before v0.2) is running. Tell the person: close it (the black Haus window), then start the new Haus.';
+export const REVOKED = 'Haus doesn\'t know this connection\'s key: the person revoked it, or it was made for another Haus. Nothing was sent. Ask the person to reconnect you: in Haus, the "Connect your AI" tab.';
 
-/** 'haus': the proof holds. 'old': something that knows no hello (Haus v0.1 answers 401 here). 'other': a wrong or
- *  missing proof. Throws what fetch throws when nothing is listening. No secret is sent. */
-export async function whoAnswers(base: string, port: number, token: string, timeoutMs = 4000): Promise<'haus' | 'old' | 'other'> {
+/** 'haus': the proof holds. 'old': something that knows no hello (Haus v0.1 answers 401 here). 'revoked': it says it
+ *  has no key by that id (only asked with `keyId`). 'other': a wrong or missing proof. Throws what fetch throws when
+ *  nothing is listening. No secret is sent. `secret` is the whole key when `keyId` is given, else the shared one. */
+export async function whoAnswers(base: string, port: number, secret: string, keyId = '', timeoutMs = 4000): Promise<'haus' | 'old' | 'revoked' | 'other'> {
   const nonce = randomBytes(16).toString('hex');
-  const r = await fetch(`${base}/ai/hello?nonce=${nonce}`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+  const r = await fetch(`${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : ''}`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
   const j = await r.json().catch(() => null) as { proof?: unknown; error?: unknown } | null;
   if (r.status === 401 && j?.error === 'not connected') return 'old';
+  if (keyId && r.status === 404 && j?.error === NO_KEY) return 'revoked';
+  const token = secret;
   const want = Buffer.from(helloProof(token, port, nonce)), got = Buffer.from(typeof j?.proof === 'string' ? j.proof : '');
   return r.status === 200 && got.length === want.length && timingSafeEqual(got, want) ? 'haus' : 'other';
 }

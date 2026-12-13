@@ -73,7 +73,7 @@ test('Low 8-9: play ignores steps without a real task and names that are not str
 });
 
 test('Low 11: pack names refuse invisible and direction-changing characters', () => {
-  for (const bad of ['Grim‮oire', 'Grim​oire', 'Line two']) {
+  for (const bad of ['Grim‮oire', 'Grim​oire', 'Line\u2028two']) {
     const p = JSON.parse(JSON.stringify(HAUS_PACKS[0])); p.name = bad; assert.throws(() => checkPack(p));
   }
 });

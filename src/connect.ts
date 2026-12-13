@@ -38,7 +38,7 @@ export function addToClaudeDesktop(file: string, entry: McpEntry, now = Date.now
     let config: Record<string, unknown> = {};
     const had = existsSync(file);
     if (had) {
-      const raw = readFileSync(file, 'utf8').replace(/^﻿/, '');
+      const raw = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
       if (raw.trim()) {
         let j: unknown;
         try { j = JSON.parse(raw); } catch { return { ok: false, file, error: 'Claude Desktop\'s settings file isn\'t valid JSON, so Haus left it untouched. Fix or remove it, then press the button again.' }; }
