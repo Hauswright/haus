@@ -27,8 +27,22 @@ export class TokenStore {
   #byHash = new Map<string, TokenRecord>();
   #frozen = new Map<string, { by: string; at: number }[]>(); // the kill switch: subjects that may hold no live token
   #owners = new Map<string, string>(); // an AI subject belongs to the first user who issued it a token, for good
+  #readOnly = new Set<string>(); // isolated by the watchers: reads only, on old passes and new ones, until an admin clears it
+  #gate: ((subject: string) => 'full' | 'read-only' | 'none') | undefined;
   #history: { subject: string; what: 'freeze' | 'lift' | 'read-only'; by: string; at: number }[] = [];
 
+  // The room wires the watchers' lease in here once, so every request asks it: silent watchers mean reads only.
+  setGate(gate: (subject: string) => 'full' | 'read-only' | 'none') {
+    if (this.#gate) throw new Error('the gate is set once');
+    this.#gate = gate;
+  }
+  isReadOnly(subject: string) { return this.#readOnly.has(subject); }
+  clearReadOnly(by: Issuer, subject: string, now = Date.now()): boolean {
+    if (by?.kind !== 'human' || by.role !== 'admin' || typeof by.id !== 'string') throw new Error('only an admin may clear read-only');
+    if (!this.#readOnly.delete(subject)) return false;
+    this.#history.push({ subject, what: 'lift', by: by.id, at: now });
+    return true;
+  }
   ownerOf(subject: string): string | undefined { return this.#owners.get(subject); }
   history() { return this.#history.map(h => ({ ...h })); }
   #note(subject: string, what: 'freeze' | 'lift' | 'read-only', by: string, at: number) {
@@ -41,7 +55,7 @@ export class TokenStore {
   // Kill switch: one tap cuts every token of one AI or add-on at once, and no new one can be issued until an admin
   // lifts it. The AI's own user or any admin may pull it; nobody else, and never an AI.
   freeze(by: Issuer, subject: string, now = Date.now()): number {
-    if (by?.kind !== 'human') throw new Error('only a human may pull the kill switch');
+    if (by?.kind !== 'human' || typeof by.id !== 'string' || by.id.length === 0) throw new Error('only a named human may pull the kill switch');
     if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
     const recs = [...this.#byHash.values()].filter(r => r.subject === subject);
     const owns = this.#owners.get(subject) === by.id;
@@ -64,24 +78,20 @@ export class TokenStore {
     };
   }
 
-  // The watchers' second line: isolation takes effect now, not at the next renewal. Live passes of the subject
-  // lose every scope but reading. It can't add, issue, lift or read anything.
+  // The watchers' second line: isolation takes effect now, not at the next renewal. While the mark stands, every
+  // pass of the subject, old or newly issued, works for reading only (verify checks it). It can't add, issue or lift.
   readOnlyLine(): (subject: string, reason: string, now?: number) => number {
     return (subject, reason, now = Date.now()) => {
       if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
       this.#history.push({ subject, what: 'read-only', by: `watchers:${String(reason).slice(0, 80)}`, at: now });
-      let n = 0;
-      for (const r of this.#byHash.values()) if (r.subject === subject && !r.revoked) {
-        const keep = r.scopes.filter(x => x.startsWith('read:'));
-        if (keep.length !== r.scopes.length) { r.scopes = keep; n++; }
-      }
-      return n;
+      this.#readOnly.add(subject);
+      return [...this.#byHash.values()].filter(r => r.subject === subject && !r.revoked).length;
     };
   }
 
   // Lifting is slower than pulling on purpose: admin only. Old tokens stay dead; new ones must be issued.
   unfreeze(by: Issuer, subject: string, now = Date.now()): boolean {
-    if (by?.kind !== 'human' || by.role !== 'admin') throw new Error('only an admin may lift a kill switch');
+    if (by?.kind !== 'human' || by.role !== 'admin' || typeof by.id !== 'string') throw new Error('only an admin may lift a kill switch');
     if (!this.#frozen.delete(subject)) return false;
     this.#history.push({ subject, what: 'lift', by: by.id, at: now });
     return true;
@@ -110,6 +120,7 @@ export class TokenStore {
     } else throw new Error('unknown subject kind');
     if (this.#frozen.has(req.subject)) throw new Error('this subject is frozen; an admin must lift it first');
     if (req.subjectKind !== 'addon') {
+      if (typeof req.subject !== 'string' || req.subject.length === 0 || req.subject.toLowerCase().startsWith('addon:')) throw new Error('an AI subject cannot pass for an add-on');
       const owner = this.#owners.get(req.subject);
       if (owner !== undefined && owner !== req.forUser) throw new Error('this AI belongs to another user');
     }
@@ -131,6 +142,9 @@ export class TokenStore {
     if (!rec || rec.revoked || this.#frozen.has(rec.subject) || now >= rec.expiresAt || !rec.scopes.includes(need)) return null;
     // A channel scope always needs the channel named; a route that forgets it gets nothing.
     if (need.endsWith(':channel') && (typeof channel !== 'string' || !rec.channels.includes(channel))) return null;
+    const lease = this.#gate ? this.#gate(rec.subject) : 'full';
+    if (lease === 'none') return null;
+    if (!need.startsWith('read:') && (lease !== 'full' || this.#readOnly.has(rec.subject))) return null;
     return rec;
   }
 

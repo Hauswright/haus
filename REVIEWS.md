@@ -7,7 +7,16 @@ and every finding was fixed with a test that fails without the fix.
 | 1 | Whole core | 15 (13 reproduced) | 5 | 9 | 1 | All fixed (commit f481907), 25 -> 40 tests |
 | 2 | Round-1 fixes | 10 (7 reproduced) | 2 | 4 | 4 | All fixed (commit c9942a9), 47 tests |
 | 3 | Round-2 fixes | 8 (6 reproduced) | 0 | 2 | 6 | All fixed, 49 tests |
+| 4 | Watchers + kill switch (new) | 12 | 5 | 5 | 2 | All fixed, 65 tests |
+| 5 | Round-4 fixes | 10 (7 reproduced) | 2 | 5 | 3 | All fixed, 67 tests |
 
 The trend (5, then 2, then 0 High findings) says the core is converging. It doesn't say it's finished: each round still
 found real bugs. Next checks: a cross-model review by Gemini once the duo is running, and a full review again whenever
 the server, agent harness or client is added on top.
+
+Rounds 4-5 (watchers, 2026-12-13). Round 4 Highs: re-filing a plan reset its counters; any user could sign a plan
+for another's AI; '..' and doubled slashes dodged bait; B's baseline could be ramped 4.9x a window; the feed's own
+timestamps drove the heartbeat. Round 5 Highs: isolation ended at the next pass renewal (now a read-only mark checked
+on every request, cleared only by an admin); a misspelt bait name only isolated (now a forgiving spelling is checked
+against bait). Design limit kept on purpose: in deployment each watcher must get its own feed; one shared feed would
+let a single forgery reach both.

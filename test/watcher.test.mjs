@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { Bait, PlanWatcher, RateWatcher, Watchers, signPlan, normThing, HEARTBEAT_MS, RATE_FLOOR, RATE_CEILING, RATE_FACTOR,
-  NEW_THINGS_MAX, OUTSIDE_CUT, MAX_SKEW_MS } from '../dist/watcher.js';
+  NEW_THINGS_MAX, OUTSIDE_CUT, MAX_SKEW_MS, VOTE_WINDOW_MS, lenientThing } from '../dist/watcher.js';
 import { TokenStore } from '../dist/tokens.js';
 
 const ana = generateKeyPairSync('ed25519'), eve = generateKeyPairSync('ed25519');
@@ -19,11 +19,14 @@ function room() {
   const tokens = new TokenStore();
   const pass = tokens.issue(anaH, { subject: 'ai:helper', subjectKind: 'ai', forUser: 'ana', scopes: ['read:own-space', 'write:own-space'] }, 0);
   const A = new PlanWatcher(baitA, keys, s => tokens.ownerOf(s)), B = new RateWatcher(baitB);
-  const w = new Watchers(A, B, { readOnly: tokens.readOnlyLine(), kill: tokens.killLine() }, clock);
+  const w = new Watchers(A, B, { readOnly: tokens.readOnlyLine(), kill: tokens.killLine() }, clock, x => tokens.ownerOf(x) !== undefined);
+  tokens.setGate(x => w.lease(x));
   return { tokens, pass, A, B, w, set: t => { now = t; }, tick: d => (now += d),
     can: scope => tokens.verify(pass, scope, undefined, now) !== null, beat: () => { w.heartbeat('a'); w.heartbeat('b'); } };
 }
-const act = (r, thing = 'notes/a', verb = 'read', spendCents = 0, at) => r.w.see({ subject: 'ai:helper', verb, thing, spendCents, at: at ?? r.tick(0) });
+// Two honest feeds report the same act; each reaches only its own watcher.
+const both = (r, a) => ({ a: r.w.see('a', a), b: r.w.see('b', a) });
+const act = (r, thing = 'notes/a', verb = 'read', spendCents = 0, at) => both(r, { subject: 'ai:helper', verb, thing, spendCents, at: at ?? r.tick(0) });
 
 test('plans: own user only, unchanged, unexpired, never naming bait, never replaced by an older one', () => {
   const r = room();
@@ -52,7 +55,7 @@ test('names: one spelling; dot tricks, doubled slashes, spaces and controls are 
   for (const x of ['notes/../keys/a', './keys/a', 'keys//a', 'keys/a ', ' keys/a', 'keys\\a', 'keys/​a', '', 1, undefined]) assert.equal(normThing(x), null, String(x));
   assert.equal(normThing('Notes/A'), 'notes/a');
   const r = room(); r.A.file(signPlan(plan(), ana.privateKey), 0); r.beat();
-  assert.deepEqual(act(r, 'notes/../keys/deploy-key-7f3a'), { a: 'isolate', b: 'isolate' });
+  assert.deepEqual(act(r, 'notes/../mail/x'), { a: 'isolate', b: 'isolate' });
   assert.equal(r.can('write:own-space'), false, 'isolation is immediate: writes stop now');
   assert.equal(r.can('read:own-space'), true);
 });
@@ -72,7 +75,9 @@ test('slow drift: one quiet step outside the plan isolates at once; an admin rel
   assert.equal(r.tokens.isFrozen('ai:helper'), false, 'isolation is reversible: nothing is cut');
   assert.throws(() => r.w.release({ kind: 'ai', role: 'admin' }, 'ai:helper'));
   assert.ok(r.w.release(admin, 'ai:helper'));
-  assert.equal(r.w.lease('ai:helper'), 'full');
+  assert.equal(r.can('write:own-space'), false, 'the passes stay read-only until the admin also clears them');
+  assert.ok(r.tokens.clearReadOnly(admin, 'ai:helper', 0));
+  assert.equal(r.w.lease('ai:helper'), 'full'); r.beat(); assert.ok(r.can('write:own-space'));
 });
 
 test('A cuts a sweep outside the plan; with B also sweeping, the AI is cut', () => {
@@ -91,6 +96,7 @@ test('bait both watchers list: both vote cut, every pass is frozen; lifting take
   assert.equal(r.w.release(admin, 'ai:helper'), false, 'release does not undo a cut');
   assert.ok(r.w.uncut(admin, 'ai:helper')); assert.ok(r.tokens.unfreeze(admin, 'ai:helper', 0));
   assert.deepEqual(r.tokens.history().map(h => h.what), ['read-only', 'freeze', 'lift']);
+  assert.ok(r.tokens.clearReadOnly(admin, 'ai:helper', 0));
 });
 
 test('fake alarms: bait one watcher alone lists, or a forged feed into one watcher, isolate but never cut', () => {
@@ -99,7 +105,7 @@ test('fake alarms: bait one watcher alone lists, or a forged feed into one watch
   assert.equal(r.w.lease('ai:helper'), 'read-only'); assert.equal(r.tokens.isFrozen('ai:helper'), false);
   for (const only of ['a', 'b']) {
     const q = room(); q.A.file(signPlan(plan(), ana.privateKey), 0);
-    for (let i = 0; i < 50; i++) q.w.see({ subject: 'ai:helper', verb: 'read', thing: 'keys/deploy-key-7f3a', spendCents: 0, at: 0 }, only);
+    for (let i = 0; i < 50; i++) q.w.see(only, { subject: 'ai:helper', verb: 'read', thing: 'keys/deploy-key-7f3a', spendCents: 0, at: 0 });
     assert.equal(q.tokens.isFrozen('ai:helper'), false, `one feed alone did not cut (${only})`);
   }
 });
@@ -112,7 +118,7 @@ test('the feed cannot move the clock: far, infinite or NaN times are stopped and
     assert.equal(r.w.lease('ai:helper'), 'read-only', `silent watchers after ${at}`);
   }
   for (const thing of [undefined, null, {}, 'a/../b']) {
-    const r = room(); assert.deepEqual(r.w.see({ subject: 'ai:helper', verb: 'read', thing, spendCents: 0, at: 0 }), { a: 'isolate', b: 'isolate' }, String(thing));
+    const r = room(); assert.deepEqual(both(r, { subject: 'ai:helper', verb: 'read', thing, spendCents: 0, at: 0 }), { a: 'isolate', b: 'isolate' }, String(thing));
   }
 });
 
@@ -143,4 +149,34 @@ test('AI subjects belong to their first user; the kill line can only freeze', ()
   assert.ok(t.freeze(anaH, 'ai:helper', 0) >= 1, 'the owner can still pull the switch');
   const line = t.killLine(); assert.equal(Object.keys(line).length, 0);
   line('ai:x', 'test', 0); assert.ok(t.isFrozen('ai:x')); assert.throws(() => line('', 'x'));
+});
+
+test('second review: misspelt bait still cuts, crafted verbs do not crash, old votes expire, plans do not reset the outside record', () => {
+  for (const x of ['keys/deploy-key-7f3a/', './keys/deploy-key-7f3a', 'keys//deploy-key-7f3a', 'keys\\deploy-key-7f3a', 'keys/deploy-key-7f3a\u200b', 'notes/../keys/deploy-key-7f3a'])
+    assert.equal(lenientThing(x), 'keys/deploy-key-7f3a', x);
+  const r = room(); r.A.file(signPlan(plan(), ana.privateKey), 0);
+  assert.deepEqual(act(r, 'keys//deploy-key-7f3a'), { a: 'cut', b: 'cut' }); assert.ok(r.tokens.isFrozen('ai:helper'));
+  const q = room(); q.A.file(signPlan(plan(), ana.privateKey), 0);
+  assert.equal(q.w.see('a', { subject: 'ai:helper', verb: { toString: 0 }, thing: 'notes/a', spendCents: 0, at: 0 }), 'isolate');
+  assert.equal(q.w.see('a', { subject: 'ai:nobody', verb: 'read', thing: 'notes/a', spendCents: 0, at: 0 }), undefined, 'unknown subjects keep no state');
+  const v = room(); v.A.file(signPlan(plan(), ana.privateKey), 0);
+  v.w.see('a', { subject: 'ai:helper', verb: 'read', thing: 'keys/deploy-key-7f3a', spendCents: 0, at: 0 });
+  v.set(VOTE_WINDOW_MS + 1);
+  v.w.see('b', { subject: 'ai:helper', verb: 'read', thing: 'keys/deploy-key-7f3a', spendCents: 0, at: VOTE_WINDOW_MS + 1 });
+  assert.equal(v.tokens.isFrozen('ai:helper'), false, 'two cut votes far apart are not one alarm');
+  const o = room(); let issued = 0, votes = [];
+  for (let k = 0; k < 3; k++) {
+    o.A.file(signPlan(plan({ issuedAt: ++issued }), ana.privateKey), issued);
+    for (let i = 0; i < 4; i++) votes.push(o.w.see('a', { subject: 'ai:helper', verb: 'read', thing: `mail/${k}${i}`, spendCents: 0, at: o.tick(0) }));
+  }
+  assert.ok(votes.includes('cut'), 'outside acts add up across plans');
+});
+
+test('the token gate: silent watchers stop writes; an AI name cannot squat an add-on; freeze needs a named human', () => {
+  const r = room(); r.A.file(signPlan(plan(), ana.privateKey), 0); r.beat();
+  assert.ok(r.can('write:own-space'));
+  r.set(HEARTBEAT_MS + 1); assert.equal(r.can('write:own-space'), false); assert.ok(r.can('read:own-space'));
+  assert.throws(() => r.tokens.issue(anaH, { subject: 'addon:git', subjectKind: 'ai', forUser: 'ana', scopes: ['read:own-space'] }, 0), /add-on/);
+  assert.throws(() => r.tokens.freeze({ kind: 'human', role: 'admin' }, 'addon:x', 0), /named human/);
+  assert.throws(() => r.tokens.setGate(() => 'full'), /once/);
 });

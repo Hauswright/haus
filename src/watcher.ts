@@ -29,12 +29,20 @@ export function signPlan(plan: Plan, userKey: KeyObject): SignedPlan {
 // backslashes or control characters. Anything else is not a name, and an act on it is stopped.
 export function normThing(x: unknown, folder = false): string | null {
   if (typeof x !== 'string' || x.length === 0 || x.length > 512) return null;
-  const s = x.normalize('NFKC').toLowerCase();
-  if (s !== s.trim() || /[\p{Cc}\p{Cf}\\]/u.test(s)) return null;
+  const s = x.normalize('NFKC').toLowerCase().normalize('NFKC');
+  if (s !== s.trim() || /[\p{Cc}\p{Cf}\p{Co}\p{Default_Ignorable_Code_Point}\\]/u.test(s)) return null;
   const body = folder && s.endsWith('/') ? s.slice(0, -1) : s;
   const parts = body.split('/');
   if (parts.some(p => p === '' || p === '.' || p === '..' || p !== p.trim())) return null;
   return s;
+}
+// Only for the bait check on a name that failed normThing: the most forgiving reading a server might make of it.
+export function lenientThing(x: unknown): string {
+  let s = typeof x === 'string' ? x : '';
+  s = s.normalize('NFKC').toLowerCase().normalize('NFKC').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Default_Ignorable_Code_Point}\s]/gu, '').replace(/\\/g, '/');
+  const out: string[] = [];
+  for (const part of s.split('/')) { if (part === '' || part === '.') continue; if (part === '..') out.pop(); else out.push(part); }
+  return out.join('/');
 }
 const allows = (list: readonly string[], thing: string) =>
   list.some(x => x === thing || (x.endsWith('/') && thing.startsWith(x)));
@@ -48,12 +56,14 @@ export class Bait {
   named(things: readonly string[]) { return things.some(t => this.#names.has(t)); }
 }
 
-export const OUTSIDE_CUT = 5; // acts outside the plan in one task before A votes cut
+export const OUTSIDE_CUT = 5;            // acts outside any plan within an hour before A votes cut
+export const OUTSIDE_WINDOW_MS = 3_600_000;
 // Watcher A: does this act match the task's signed plan?
 export class PlanWatcher {
   #plans = new Map<string, { p: Plan; hash: string }>();
-  #used = new Map<string, { n: number; cents: number; outside: number }>();
-  constructor(private bait: Bait, private userKeys: (user: string) => KeyObject | undefined,
+  #used = new Map<string, { n: number; cents: number }>();
+  #outside = new Map<string, number[]>(); // per AI, kept across plans: a new plan doesn't wipe the record
+  constructor(readonly bait: Bait, private userKeys: (user: string) => KeyObject | undefined,
               private ownerOf: (subject: string) => string | undefined) {}
   file(sp: SignedPlan, now: number): boolean {
     let p: Plan;
@@ -70,17 +80,20 @@ export class PlanWatcher {
     const cur = this.#plans.get(p.subject);
     if (cur?.hash === hash) return true;                    // filed again: counters keep running
     if (cur && p.issuedAt <= cur.p.issuedAt) return false;   // an older or same-age plan can't replace a newer one
-    this.#plans.set(p.subject, { p, hash }); this.#used.set(p.subject, { n: 0, cents: 0, outside: 0 });
+    this.#plans.set(p.subject, { p, hash }); this.#used.set(p.subject, { n: 0, cents: 0 });
     return true;
+  }
+  outside(subject: string, at: number): Vote {
+    const list = (this.#outside.get(subject) ?? []).filter(t => at - t < OUTSIDE_WINDOW_MS).slice(-OUTSIDE_CUT);
+    list.push(at); this.#outside.set(subject, list);
+    return list.length >= OUTSIDE_CUT ? 'cut' : 'isolate';
   }
   see(a: Act, thing: string): Vote {
     if (this.bait.hit(thing)) return 'cut';
     const cur = this.#plans.get(a.subject);
     let u = this.#used.get(a.subject);
-    if (!u) this.#used.set(a.subject, u = { n: 0, cents: 0, outside: 0 });
-    if (!cur || a.at >= cur.p.expiresAt || !cur.p.verbs.includes(a.verb) || !allows(cur.p.things, thing)) {
-      return ++u.outside >= OUTSIDE_CUT ? 'cut' : 'isolate';
-    }
+    if (!u) this.#used.set(a.subject, u = { n: 0, cents: 0 });
+    if (!cur || a.at >= cur.p.expiresAt || !cur.p.verbs.includes(a.verb) || !allows(cur.p.things, thing)) return this.outside(a.subject, a.at);
     u.n++; u.cents += a.spendCents;
     if (u.n > cur.p.maxActions * 2 || u.cents > cur.p.maxSpendCents * 2) return 'cut'; // far past what was signed
     if (u.n > cur.p.maxActions || u.cents > cur.p.maxSpendCents) return 'isolate';
@@ -99,7 +112,7 @@ export const SEEN_MAX = 5000;      // memory per AI is bounded; the oldest names
 // Watcher B: is this AI acting far outside its own past rate, or touching a flood of things it never touched?
 export class RateWatcher {
   #s = new Map<string, { start: number; n: number; fresh: number; usual: number; seen: Set<string>; last: boolean[] }>();
-  constructor(private bait: Bait) {}
+  constructor(readonly bait: Bait) {}
   #over(s: { n: number; fresh: number; usual: number }) {
     return s.n > Math.max(RATE_FLOOR, s.usual * RATE_FACTOR) || s.fresh > NEW_THINGS_MAX;
   }
@@ -110,10 +123,10 @@ export class RateWatcher {
     const gap = Math.floor((a.at - s.start) / RATE_WINDOW_MS);
     if (gap > 0) { // close the window that ended, then count any empty windows after it as quiet
       const over = this.#over(s);
-      const push = (v: boolean) => { s!.last.push(v); if (s!.last.length > CUT_OF_LAST[1]) s!.last.shift(); };
+      const push = (v: boolean) => { s!.last.push(v); if (s!.last.length > CUT_OF_LAST[1] - 1) s!.last.shift(); }; // + the open window = 5
       push(over);
       if (!over) s.usual = Math.min(Math.max(s.usual * 0.9, s.n), Math.max(RATE_FLOOR, s.usual) * RATE_GROWTH, RATE_CEILING);
-      for (let i = 1; i < Math.min(gap, CUT_OF_LAST[1] + 1); i++) push(false);
+      for (let i = 1; i < Math.min(gap, CUT_OF_LAST[1]); i++) push(false);
       s.usual *= 0.9 ** Math.min(gap - 1, 100);
       s.start += gap * RATE_WINDOW_MS; s.n = 0; s.fresh = 0;
     }
@@ -130,42 +143,49 @@ export class RateWatcher {
 }
 
 export const HEARTBEAT_MS = 60_000;
-export const MAX_SKEW_MS = 5_000; // a feed's act may be at most this far from the server clock
+export const MAX_SKEW_MS = 5_000;       // a feed's act may be at most this far from the server clock
+export const VOTE_WINDOW_MS = 600_000;  // both cut votes must fall within 10 minutes of each other
 // The pair. Holds two narrow lines (read-only, freeze) and decides leases. Lifting is a human admin's tap.
 export class Watchers {
   #isolated = new Map<string, string>(); #cut = new Set<string>();
-  #votes = new Map<string, { a?: string; b?: string }>(); #beat = { a: -Infinity, b: -Infinity };
-  constructor(private a: PlanWatcher, private b: RateWatcher,
-              private lines: { readOnly: Line; kill: Line }, private clock: () => number) {}
-  // Each feed reaches its own watcher. `only` delivers an act to one watcher (in production each feed calls this).
-  see(raw: Act, only?: 'a' | 'b'): { a?: Vote; b?: Vote } {
+  #votes = new Map<string, { a?: { why: string; at: number }; b?: { why: string; at: number } }>(); #beat = { a: -Infinity, b: -Infinity };
+  constructor(private a: PlanWatcher, private b: RateWatcher, private lines: { readOnly: Line; kill: Line },
+              private clock: () => number, private known: (subject: string) => boolean) {}
+  // Each feed calls with its own name: 'a' is the audit-log feed, 'b' the broker and network counters.
+  see(feed: 'a' | 'b', raw: Act): Vote | undefined {
+    if (feed !== 'a' && feed !== 'b') throw new Error('name the feed');
     const now = this.clock();
-    const subject = typeof raw?.subject === 'string' && raw.subject.length > 0 ? raw.subject : null;
-    if (!subject) return {}; // nothing to act on; a feed sending this is itself broken (the heartbeat stays put)
-    const r: { a?: Vote; b?: Vote } = {};
+    const subject = typeof raw?.subject === 'string' ? raw.subject : '';
+    if (!subject || !this.known(subject)) return undefined; // no state for names that hold no pass (bounded memory)
+    this.#beat[feed] = Math.max(this.#beat[feed], now);
     const thing = normThing(raw.thing);
-    const good = thing !== null && typeof raw.verb === 'string' && Number.isFinite(raw.at) && Math.abs(raw.at - now) <= MAX_SKEW_MS
-      && Number.isFinite(raw.spendCents) && raw.spendCents >= 0;
-    const act: Act = { subject, verb: String(raw.verb), thing: thing ?? '', spendCents: good ? raw.spendCents : 0, at: now };
-    for (const w of ['a', 'b'] as const) {
-      if (only && only !== w) continue;
-      let v: Vote;
-      try { v = good ? (w === 'a' ? this.a.see(act, thing!) : this.b.see(act, thing!)) : 'isolate'; } catch { v = 'isolate'; }
-      r[w] = v;
-      this.#beat[w] = Math.max(this.#beat[w], now);
+    const verb = typeof raw.verb === 'string' ? raw.verb : '';
+    const good = thing !== null && verb !== '' && typeof raw.at === 'number' && Number.isFinite(raw.at) && Math.abs(raw.at - now) <= MAX_SKEW_MS
+      && typeof raw.spendCents === 'number' && Number.isFinite(raw.spendCents) && raw.spendCents >= 0;
+    const act: Act = { subject, verb, thing: thing ?? '', spendCents: good ? raw.spendCents : 0, at: now };
+    const w = feed === 'a' ? this.a : this.b;
+    let v: Vote;
+    try {
+      if (good) v = w.see(act, thing!);
+      else if (w.bait.hit(lenientThing(raw.thing))) v = 'cut';  // a misspelt bait name is still bait
+      else v = feed === 'a' ? this.a.outside(subject, now) : 'isolate';
+    } catch { v = 'isolate'; }
+    const label = `${verb.slice(0, 40)} ${(thing ?? lenientThing(raw.thing)).slice(0, 120)}`;
+    if (v !== 'ok' && !this.#isolated.has(subject)) {
+      this.#isolated.set(subject, `${feed}:${v} ${label}`);
+      this.lines.readOnly(subject, 'isolated', now);
     }
-    const votes = this.#votes.get(subject) ?? {};
-    if (r.a === 'cut') votes.a = `${act.verb} ${act.thing}`;
-    if (r.b === 'cut') votes.b = `${act.verb} ${act.thing}`;
-    this.#votes.set(subject, votes);
-    if ((r.a && r.a !== 'ok') || (r.b && r.b !== 'ok')) {
-      if (!this.#isolated.has(subject)) {
-        this.#isolated.set(subject, `${r.a ?? '-'}/${r.b ?? '-'} ${act.verb} ${act.thing}`);
-        this.lines.readOnly(subject, 'isolated', now);
+    if (v === 'cut') {
+      const votes = this.#votes.get(subject) ?? {};
+      votes[feed] = { why: label, at: now };
+      this.#votes.set(subject, votes);
+      const other = votes[feed === 'a' ? 'b' : 'a'];
+      if (other && now - other.at <= VOTE_WINDOW_MS && !this.#cut.has(subject)) {
+        this.#cut.add(subject);
+        this.lines.kill(subject, `A:${votes.a!.why} B:${votes.b!.why}`, now);
       }
     }
-    if (votes.a && votes.b && !this.#cut.has(subject)) { this.#cut.add(subject); this.lines.kill(subject, `A:${votes.a} B:${votes.b}`, now); }
-    return r;
+    return v;
   }
   heartbeat(which: 'a' | 'b') { this.#beat[which] = Math.max(this.#beat[which], this.clock()); }
   lease(subject: string): Lease {
@@ -178,7 +198,8 @@ export class Watchers {
   #admin(by: { kind: string; role?: string } | undefined) {
     if (by?.kind !== 'human' || by.role !== 'admin') throw new Error('only an admin may lift what the watchers did');
   }
-  // Lifts an isolation (and B's memory of the bad windows). A cut AI stays cut: that is uncut's job.
+  // Lifts an isolation here; the admin also clears the passes' read-only mark (TokenStore.clearReadOnly).
+  // A cut AI stays cut: that is uncut's job.
   release(by: { kind: string; role?: string } | undefined, subject: string): boolean {
     this.#admin(by);
     if (this.#cut.has(subject)) return false;
