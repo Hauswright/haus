@@ -52,7 +52,9 @@ export const CONFIRM_LIFE = 180 * 24 * 3600 * 1000;
 
 export class Ledger {
   #members = new Map<string, Member>(); #tasks: TaskFact[] = []; #conf = new Map<string, Confirmation>(); #optIn = new Set<string>();
-  #reuse: Reuse[] = []; #fixes = new Map<string, Fix>();
+  #reuse: Reuse[] = []; #fixes = new Map<string, Fix>(); #held: (id: string) => boolean = () => false;
+  // Members held by the invite chain or the burst watch count for nothing, for every viewer, until cleared.
+  setHeld(isHeld: (id: string) => boolean) { this.#held = isHeld; }
   addMember(m: Member) { if (!this.#members.has(m.id)) this.#members.set(m.id, { ...m }); }
   // Task facts come from the room's signed log: the server builds them, never a client.
   addTask(t: TaskFact) { this.#tasks.push({ ...t, partners: [...new Set(t.partners.filter(p => p !== t.owner))] }); }
@@ -144,7 +146,7 @@ export class Ledger {
   }
   // A beneficiary's weight is their OWN earned level from their own help to others (one level deep, unweighted),
   // never what others gave them: reuse by an active helper counts more (owner), at most 3x a fresh account's.
-  #weight(b: string, now: number) { const c = this.#credit(b, now, () => 1, () => true); return level(c.lifetime, c.recent); }
+  #weight(b: string, now: number) { const c = this.#credit(b, now, () => 1, x => !this.#held(x)); return level(c.lifetime, c.recent); }
   // Who the viewer has reason to believe is real: themselves, their host's members, people they finished work with,
   // and one step further, but never through the subject (so a subject can't vouch for their own fake partners).
   #reach(viewer: string, subject: string): (b: string) => boolean {
@@ -152,6 +154,7 @@ export class Ledger {
     const direct = new Set<string>(); for (const t of this.#tasks) if (t.finished) { const all = [t.owner, ...t.partners]; if (all.includes(viewer)) for (const p of all) direct.add(p); }
     direct.delete(subject);
     return (b: string) => {
+      if (this.#held(b)) return false;
       if (b === viewer || direct.has(b)) return true;
       const m = this.#members.get(b); if (m && vHost !== undefined && m.host === vHost) return true;
       for (const d of direct) if (d !== viewer && this.#worked(d, b)) return true;
