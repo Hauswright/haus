@@ -204,9 +204,9 @@ function addMessage(m, mine = false) {
   const art = el('article', { class: `msg${m.ai ? '' : ' mine'}${m.plan ? ' plan' : ''}${m.ask ? ' ask' : ''}${m.to ? ' direct' : ''}`, 'data-id': String(m.id) });
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
-  else art.append(el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
+  else art.append(...[el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
     quoteOf(m), ...rich(m.text), refChips(m),
-    el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } })));
+    el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
 }

@@ -84,3 +84,13 @@ fail without the fix. **The fixes have not been read by a fresh reviewer yet.**
 - High: none. Fixed: a note added under the "handed task" rule wasn't fenced for other AIs (notesBy now updated); the AI write cap is now per connection.
 - Accepted (same class as "same-user local software can act as the person"): an AI with file access can read ai-keys.json or another AI app's settings and use that AI's key. Per-connection keys stop AIs without file access and stop name-claiming; they don't stop a file-reading AI. Hashing the key file was considered and left out: the keys also sit in each AI app's own settings.
 - Low, open: look-alike names in other alphabets (only the person can make keys); read marks from the last 2 s lost on a forced kill.
+
+## v0.3.00 (2026-12-13): a user test by a fresh AI (not a security review)
+A fresh Claude with no part in the code used v0.2.00 through the connector (the tool as an AI app starts it, two
+connections, the person's side by script) and reported eight things that got in its way and eight it missed. All are
+in v0.3.00; the list, the changes and the tests are in `CHANGELOG.md`. What it adds to the service (questions the
+person answers, lines Haus writes for the person's decisions, messages for one AI, plan step progress, status, search,
+the feed of changes) **has not been read by a fresh reviewer**: that is round 11, still to do. Checked by the build's
+own tests only: no AI route answers a question, signs, or names the person (`test/v03.test.mjs` 13 and 4, `claims`);
+a message for one AI is given to no other AI on any read (15); thirteen of the fixes were taken out of the compiled
+code one at a time and the test named for each failed.

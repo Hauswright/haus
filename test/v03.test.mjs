@@ -172,7 +172,7 @@ test('4: the room starts with who is here; the person names themselves (no AI ca
   for (const [path, body] of [['/ai/person', { name: 'Boss' }], ['/ai/room', { person: 'Boss' }], ['/ai/messages', { text: 'x', person: 'Boss' }]]) await ai('Claude', path, body);
   assert.equal(home.room.person(), 'the person');
   assert.equal((await req('/api/person', { body: { name: 'Boss' }, headers: { authorization: `Bearer ${keys.Claude}`, origin: B } })).status, 401);
-  for (const bad of ['Gemini', 'claude  code', 'Haus', 'x'.repeat(41)]) assert.equal((await me('/api/person', { name: bad })).status, 400, bad);
+  for (const bad of ['Gemini', 'claude  code', 'Haus', 'system', 'Bot (unverified)', 'x'.repeat(41)]) assert.equal((await me('/api/person', { name: bad })).status, 400, bad);
   assert.deepEqual((await me('/api/person', { name: '  Avery ' })).json, { person: 'Avery' });
   assert.equal((await me('/api/room')).json.person, 'Avery'); assert.equal(new Room(dir).person(), 'Avery', 'kept in the room file');
   assert.equal((await me('/api/connect/show', { kind: 'other', name: 'avery' })).status, 400, 'no AI can then be connected under the person\'s name');

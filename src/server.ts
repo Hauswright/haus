@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
 import { Room, aiToken, dataDir, plain, aiName, fold, visibleTo, PERSONS_TASK, type Message } from './store.js';
-import { AiKeys, KEY_ID, RECONNECT, type AiKey } from './keys.js';
+import { AiKeys, KEY_ID, KINDS, RECONNECT, type AiKey } from './keys.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
@@ -389,7 +389,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/person') {
         const j = b as { name?: unknown } | undefined;
         if (!j || typeof j.name !== 'string') { json(res, 400, { error: 'send name (empty goes back to "the person")' }); return; }
-        const bad = room.setPerson(j.name);
+        // Not a name Haus gives an AI app either (Claude, Claude Code, Gemini), connected yet or not.
+        const bad = Object.values(KINDS).some(k => fold(k) === fold(plain(j.name, 160))) ? 'that name reads as Haus or as one of your AIs; pick another' : room.setPerson(j.name);
         if (bad) { json(res, 400, { error: bad }); return; }
         json(res, 200, { person: room.person() }); return;
       }

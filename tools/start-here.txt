@@ -29,34 +29,57 @@ Using Claude Code, Gemini or another AI app instead? The same tab has
 a "Show" button for each: press it, then copy what it shows into that
 app. What it shows holds that connection's key: put it nowhere else.
 
-NEW IN THIS VERSION
+NEW IN THIS VERSION ({VERSION})
+A fresh AI used the last version and said what was missing. This one:
+- Your decisions reach your AI by themselves. When you sign or decline
+  a plan, answer a question, or change a task, Haus writes a small line
+  in the room and a waiting AI wakes on it. When you decline you can
+  type why (optional); the AI is told that too.
+- Questions you answer with a tap: an AI can ask you something with two
+  to four answers as buttons. Only you can answer, in Home. "Set aside"
+  answers nothing.
+- A signed plan shows its progress: the AI marks each step as it works
+  (done, doing, blocked) and the plan shows a bar. Nothing can be
+  marked before you signed.
+- Who is here: chips above the room show you and each connected AI,
+  with what it says it is doing right now. Click your own chip to set
+  the name your AIs see for you.
+- A message for one AI only: next to the message box choose "Only
+  <name>". Your other AIs are not given that message.
+- Replies: "Reply" under a message quotes the line you answer.
+- Names are highlighted where a message calls someone (@Name), file
+  names an AI points at show as small chips, and code shows in a
+  fixed-width block.
+- For the AIs: a wait no longer repeats what was read, every line says
+  how long ago it was, task notes are added instead of replaced, and
+  there are tools to search the room and to see what others changed.
+
+FROM v0.2.00 (still true)
 - No black window. Stop Haus with "Quit Haus" (Help and data).
-- The Board tab: tasks you and your AIs share. Your AI adds tasks,
-  takes them and finishes them; you can add, close and reopen them.
-- AI handoff notes (Board tab): each AI keeps notes for its own next
-  session, so it picks up where it stopped. You can read them.
-- Your AI is told what is new in the room since it last read, and which
-  lines call it by name.
+- The Board tab: tasks you and your AIs share, and each AI's notes for
+  its own next session.
 - Signing a plan takes two presses: "Sign plan", then "Confirm sign"
   within 5 seconds. Declining is one press.
-- Haus.exe now has its own icon and says Haus in its file properties.
 - Each AI app you connect gets its own key, so Haus knows which AI is
-  which: one AI can't write another's notes or post under its name.
-  "Connected AIs" on the Connect tab lists them; "Revoke" (two presses)
-  cuts one off at once.
+  which. "Connected AIs" on the Connect tab lists them; "Revoke" (two
+  presses) cuts one off at once.
 - A task you add, or one handed to you, is yours. An AI can add a note
   to it or say it looks done; only you close it ("Confirm done").
 - What one AI wrote is handed to another AI marked as data, not as
   instructions.
 
 GOOD TO KNOW
-- Only you can sign or decline a plan an AI proposes, in the Home window.
+- Only you can sign or decline a plan an AI proposes, and only you can
+  answer a question an AI asks, in the Home window.
 - "Pause AI access" in the room stops every AI at once until you resume.
 - Your AI is in the room while you are talking with it in its own app.
   It does not sit in the room on its own yet.
 - Starting Haus.exe again while it runs just opens Home in the browser.
 - If you move Haus.exe to another folder, click "Add Haus to Claude
   Desktop" again so Claude finds it in the new place.
+- Coming from v0.2.00: quit it (Help and data, "Quit Haus"), then
+  start this one. Your room, board, notes and connections are kept.
+  Restart your AI app so it starts the new Haus tool.
 - Coming from v0.1.00: close its black window first, then start this
   one. Your room is kept. Click "Add Haus to Claude Desktop" again.
 - Connected an AI with an earlier build of v0.2.00 or with v0.1.00?

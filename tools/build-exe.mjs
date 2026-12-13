@@ -51,7 +51,7 @@ const NODE_RELEASE_KEYS = {
 const NODE_KEYRINGS = ['https://raw.githubusercontent.com/nodejs/release-keys/main/gpg-only-active-keys/pubring.kbx',
   'https://github.com/nodejs/release-keys/raw/refs/heads/main/gpg-only-active-keys/pubring.kbx'];
 const SUBSYSTEM_GUI = 2, SUBSYSTEM_CONSOLE = 3;
-const TOOL_COUNT = 12;                                              // what tools/list must offer (mcp.ts TOOLS)
+const TOOL_COUNT = 18;                                              // what tools/list must offer (mcp.ts TOOLS)
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'build', 'exe');
 const flags = new Set(process.argv.slice(2));
@@ -368,6 +368,27 @@ async function selfTest(exe) {
     const added = await ask('tools/call', { name: 'haus_task_add', arguments: { title: 'Check the built Haus', owner: 'me', status: 'doing' } });
     const wrote = await ask('tools/call', { name: 'haus_notes_write', arguments: { text: 'Built and run.' } });
     const notes = await ask('tools/call', { name: 'haus_notes_read', arguments: {} });
+    // v0.3: no step of a plan moves before the person signs; their signature and their answer to a question reach
+    // the tool by themselves, once; search finds the first post; a status is taken
+    const use = (name, args) => ask('tools/call', { name, arguments: args });
+    const person = (path, body) => fetch(B + path, { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const planned = await use('haus_propose_plan', { title: 'Check the build', steps: ['run it', 'read it'] });
+    const pid = /plan ([a-f0-9]{12})/.exec(planned.content[0].text)?.[1];
+    const early = await use('haus_plan_step', { id: pid, step: 1, state: 'done' });
+    await person(`/api/plans/${pid}`, { sign: true });
+    const heard = await use('haus_wait_for_message', { seconds: 5 });
+    const stepped = await use('haus_plan_step', { id: pid, step: 1, state: 'done' });
+    const asked = await use('haus_ask', { question: 'Ship it?', options: ['Yes', 'No'], recommended: 1 });
+    const qid = /question ([a-f0-9]{12})/.exec(asked.content[0].text)?.[1];
+    await person(`/api/asks/${qid}`, { option: 1 });
+    const answer = await use('haus_wait_for_message', { seconds: 5, from: 'mentions' });
+    const quiet = await use('haus_wait_for_message', { seconds: 1 });
+    const found = await use('haus_search', { q: 'BUILT haus' });
+    const status = await use('haus_status', { text: 'checking the build', minutes: 1 });
+    const v3 = { early: early.content[0].text, heard: heard.content[0].text, stepped: stepped.content[0].text, answer: answer.content[0].text, quiet: quiet.content[0].text, found: found.content[0].text, status: status.content[0].text };
+    if (early.isError !== true || !/not signed yet/.test(v3.early) || !v3.heard.includes(`Haus: The person signed plan ${pid} by Claude.`) || !/step 1 of 2 is done\. 1 of 2 done\./.test(v3.stepped)
+      || !v3.answer.includes(`Haus: The person answered question ${qid} from Claude: option 1.`) || !/Answer: Yes/.test(v3.answer) || !/^\(they stayed quiet\)/.test(v3.quiet)
+      || !/Hello from the built Haus\./.test(v3.found) || !/^status set, 1m left: checking the build/.test(v3.status)) throw new Error(`v0.3 check failed: ${JSON.stringify(v3)}`);
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
     if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== TOOL_COUNT || posted.content[0].text !== 'posted #1'
@@ -389,14 +410,14 @@ async function selfTest(exe) {
     const oldNotes = await askOld('tools/call', { name: 'haus_notes_write', arguments: { text: 'Overwritten?' } });
     old.stdin.end();
     const after = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
-    if (!/^posted #2 as Claude \(unverified\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/reconnect you/.test(oldNotes.content[0].text)
-      || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.' || after.messages[1]?.who !== 'Claude (unverified)') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
+    if (!/^posted #\d+ as Claude \(unverified\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/reconnect you/.test(oldNotes.content[0].text)
+      || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.' || after.messages.at(-1)?.who !== 'Claude (unverified)') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
     // Quit Haus, as the page does it: the program itself must end.
     const gone = new Promise(resolve => server.once('exit', code => resolve(code)));
     const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{}' });
     const code = await Promise.race([gone, new Promise(r => setTimeout(() => r('still running'), 8000))]);
     if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
-    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
+    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
   } finally {
     server.kill();
     rmSync(home, { recursive: true, force: true });
