@@ -144,6 +144,24 @@ button:disabled { opacity: .45; cursor: default; }
 .card-msg { border-color: var(--accent); }
 .card-msg .row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
 .card-msg .row button, .suggestions .row button { white-space: nowrap; }
+.play { border: var(--border) dashed var(--line); border-radius: var(--radius); padding: .5rem .7rem; display: flex; flex-direction: column; gap: .35rem; min-height: 4.2rem; font-size: .75rem; color: var(--muted); }
+.play .lane { display: grid; grid-template-columns: 4.6rem 1fr auto; align-items: center; gap: .5rem; min-height: 1.1rem; }
+.play .lname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.play .track { position: relative; height: 2px; background: var(--line); border-radius: 2px; margin-right: .6rem; }
+.pmark { display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--mc, var(--accent)); color: var(--surface); font-size: .6rem; font-weight: 700; line-height: 1; }
+.track .pmark { position: absolute; top: 50%; left: calc(var(--p, 0) * 100%); transform: translate(-50%, -50%); transition: left .6s cubic-bezier(.3, 1.4, .5, 1); }
+.track .pmark.home { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc) 35%, transparent); }
+.play .tower { display: flex; align-items: flex-end; gap: 2px; height: 1.1rem; }
+.play .tower i { width: .55rem; height: .55rem; border-radius: 2px; background: var(--mc, var(--accent)); animation: drop .35s ease-out; }
+.play .banked { font-variant-numeric: tabular-nums; }
+.play .spar { grid-template-columns: auto auto auto; justify-content: start; }
+.play .spars { display: contents; }
+.play .spar .pmark:first-child { animation: tapR .5s ease-in-out 2; }
+.play .spar .pmark:last-child { animation: tapL .5s ease-in-out 2 .25s; }
+.play .quiet { align-self: center; margin: auto 0; }
+@keyframes drop { from { transform: translateY(-.6rem); opacity: 0; } }
+@keyframes tapR { 50% { transform: translateX(.35rem); } }
+@keyframes tapL { 50% { transform: translateX(-.35rem); } }
 .composer { margin-top: auto; border: var(--border) solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; color: var(--muted); font-size: .9rem; }
 
 .suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }

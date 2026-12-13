@@ -1,6 +1,7 @@
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
 import { MoodMeter, FACE_WORDS, FACE_STEP_MS } from '/mood.js';
 import { HAUS_PACKS, allRefs, findSign, drawSign, signRef } from '/packs.js';
+import { emptyScene, advance, progress } from '/play.js';
 import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
@@ -316,3 +317,61 @@ $('#undo').addEventListener('click', () => { if (keeper.undo()) paint(); });
 paint();
 $('#undo').disabled = true;
 void validate;
+
+// the thinking area: little scenes driven by room events (a scripted sample here; in the app, the room's real log)
+{
+  const box = $('#play');
+  const T = 900, script = [
+    { kind: 'start', ai: 'claude', task: 'measure', steps: 5 }, { kind: 'start', ai: 'gemini', task: 'listen', steps: 4 },
+    { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' },
+    { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
+    { kind: 'review', from: 'gemini', to: 'claude' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
+    { kind: 'done', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'done', ai: 'claude', task: 'measure' },
+    { kind: 'start', ai: 'claude', task: 'report', steps: 12, shared: true },
+    ...Array.from({ length: 9 }, (_, i) => ({ kind: 'step', ai: ['claude', 'gemini', 'local'][i % 3], task: 'report' })),
+    { kind: 'review', from: 'claude', to: 'local' }, { kind: 'done', ai: 'claude', task: 'report' }, { kind: 'wait' }, { kind: 'wait' },
+  ];
+  let scene = emptyScene(), i = 0;
+  const who = id => AIS.find(a => a.id === id);
+  const dot = (id, cls = '') => { const a = who(id), m = marks.get(id); const d = el('span', { class: `pmark ${cls}`, text: m?.glyph ?? '' });
+    d.style.setProperty('--mc', markColor(a, keeper.look)); return d; };
+  // Elements are kept and moved, not rebuilt, so marks glide along their lanes and blocks drop once.
+  const lanes = new Map(), towerRow = el('div', { class: 'lane' }, el('span', { class: 'lname', text: 'Together' }), el('span', { class: 'tower' }), el('span', { class: 'banked' }));
+  const sparBox = el('div', { class: 'spars' }), quiet = el('span', { class: 'quiet', text: 'Quiet. Marks play here while work is moving.' });
+  let sparKey = '';
+  function draw() {
+    const kids = [];
+    for (const l of scene.lanes) {
+      let row = lanes.get(l.ai);
+      if (!row || row.dataset.task !== l.task) {
+        row = el('div', { class: 'lane', 'data-task': l.task }, el('span', { class: 'lname', text: who(l.ai)?.name ?? l.ai }), el('span', { class: 'track' }, dot(l.ai)));
+        lanes.set(l.ai, row);
+      }
+      const runner = row.querySelector('.pmark');
+      runner.style.setProperty('--p', String(progress(l))); runner.style.setProperty('--mc', markColor(who(l.ai), keeper.look));
+      runner.classList.toggle('home', l.finishedAt !== undefined);
+      kids.push(row);
+    }
+    for (const [ai] of lanes) if (!scene.lanes.some(l => l.ai === ai)) lanes.delete(ai);
+    if (scene.sharedTask || scene.towersBanked) {
+      const tower = towerRow.querySelector('.tower');
+      while (tower.children.length > scene.tower.length) tower.lastChild.remove();
+      for (let k = tower.children.length; k < scene.tower.length; k++) { const blk = el('i'); blk.style.setProperty('--mc', markColor(who(scene.tower[k].ai), keeper.look)); tower.append(blk); }
+      towerRow.querySelector('.banked').textContent = scene.towersBanked ? `${scene.towersBanked} built` : '';
+      kids.push(towerRow);
+    }
+    const key = scene.spars.map(x => `${x.from}>${x.to}@${x.at}`).join();
+    if (key !== sparKey) { sparKey = key; sparBox.replaceChildren(...scene.spars.map(sp => el('div', { class: 'lane spar' }, dot(sp.from), el('span', { class: 'tap', text: `${who(sp.from)?.name} checks ${who(sp.to)?.name}` }), dot(sp.to)))); }
+    if (scene.spars.length) kids.push(sparBox);
+    if (!kids.length) kids.push(quiet);
+    if (kids.length !== box.children.length || kids.some((k, j) => box.children[j] !== k)) box.replaceChildren(...kids);
+  }
+  function tick() {
+    const now = Date.now(), e = script[i++ % script.length];
+    if (i % script.length === 0) scene = emptyScene();
+    scene = advance(scene, { ...e, at: now }, now); draw();
+  }
+  draw(); tick();
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  setInterval(tick, reduce ? T * 3 : T);
+}

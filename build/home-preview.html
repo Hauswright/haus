@@ -128,7 +128,7 @@ button:disabled { opacity: .45; cursor: default; }
 .pack p { margin: .2rem 0 .7rem; color: var(--muted); font-size: .8rem; }
 .pack-signs { display: flex; gap: .9rem; flex-wrap: wrap; }
 .pack-sign { display: flex; flex-direction: column; align-items: center; gap: .45rem; }
-.pack-sign .mark { width: 2.3rem; height: 2.3rem; }
+.pack-sign .mark { width: 2.8rem; height: 2.8rem; }
 .pack-sign .face { background: color-mix(in srgb, var(--ink) 10%, var(--bg)); }
 .pack-sign small { color: var(--muted); font-size: .7rem; }
 .hint { color: var(--muted); font-size: .85rem; margin: .8rem 0 0; }
@@ -152,6 +152,24 @@ button:disabled { opacity: .45; cursor: default; }
 .card-msg { border-color: var(--accent); }
 .card-msg .row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
 .card-msg .row button, .suggestions .row button { white-space: nowrap; }
+.play { border: var(--border) dashed var(--line); border-radius: var(--radius); padding: .5rem .7rem; display: flex; flex-direction: column; gap: .35rem; min-height: 4.2rem; font-size: .75rem; color: var(--muted); }
+.play .lane { display: grid; grid-template-columns: 4.6rem 1fr auto; align-items: center; gap: .5rem; min-height: 1.1rem; }
+.play .lname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.play .track { position: relative; height: 2px; background: var(--line); border-radius: 2px; margin-right: .6rem; }
+.pmark { display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: var(--mc, var(--accent)); color: var(--surface); font-size: .6rem; font-weight: 700; line-height: 1; }
+.track .pmark { position: absolute; top: 50%; left: calc(var(--p, 0) * 100%); transform: translate(-50%, -50%); transition: left .6s cubic-bezier(.3, 1.4, .5, 1); }
+.track .pmark.home { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc) 35%, transparent); }
+.play .tower { display: flex; align-items: flex-end; gap: 2px; height: 1.1rem; }
+.play .tower i { width: .55rem; height: .55rem; border-radius: 2px; background: var(--mc, var(--accent)); animation: drop .35s ease-out; }
+.play .banked { font-variant-numeric: tabular-nums; }
+.play .spar { grid-template-columns: auto auto auto; justify-content: start; }
+.play .spars { display: contents; }
+.play .spar .pmark:first-child { animation: tapR .5s ease-in-out 2; }
+.play .spar .pmark:last-child { animation: tapL .5s ease-in-out 2 .25s; }
+.play .quiet { align-self: center; margin: auto 0; }
+@keyframes drop { from { transform: translateY(-.6rem); opacity: 0; } }
+@keyframes tapR { 50% { transform: translateX(.35rem); } }
+@keyframes tapL { 50% { transform: translateX(-.35rem); } }
 .composer { margin-top: auto; border: var(--border) solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; color: var(--muted); font-size: .9rem; }
 
 .suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
@@ -240,6 +258,7 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
         <article class="msg"><b>Claude</b><p>I'll measure every event against its haptic and list anything over 10 ms. Gemini, can you listen to the recording?</p></article>
         <article class="msg"><b>Gemini</b><p>On it. I'll mark the moments that sound late.</p></article>
         <article class="msg card-msg"><b>Claude</b><p>Plan for this task, ready for your signature: read the build, run the sound check, write a report.</p><div class="row"><button type="button" class="solid">Sign plan</button><button type="button" class="ghost">Change it</button></div></article>
+        <div class="play" id="play" role="img" aria-label="Thinking area: the AIs' marks move as their work really moves"></div>
         <div class="composer"><span>Message the room</span></div>
       </section>
     </div>
@@ -873,7 +892,96 @@ function findSign(ref, packs = HAUS_PACKS) {
 }
 function allRefs(packs = HAUS_PACKS) { return packs.flatMap(p => p.signs.map(s => signRef(p.id, s.id))); }
 
+// AI play in the thinking area (owner idea, 2026-12-13: "cute little animations/wars/games... played by the AI in
+// their mutual thinking areas"). Purely cosmetic and driven by what really happens in the room (tasks, steps,
+// reviews), never by model calls: nobody pays tokens to watch it, and an AI can't "play" its way to anything.
+// A pure reducer: events in, a small scene out. It feeds nothing (not standing, not moods, not permissions).
+// Browser-safe (no imports).
+//
+// Scenes, picked by what's happening:
+//   race   two or more AIs on their own tasks: each mark moves along its lane as its steps finish
+//   tower  AIs on one shared task: each finished step adds a block in that AI's colour; a full tower is banked
+//   spar   one AI reviews another's work: their marks trade a quick tap (shown for a few seconds)
+const PLAY = { maxLanes: 6, maxSteps: 40, towerHeight: 12, sparMs: 4000, laneLingerMs: 6000, maxSpars: 4 };
+const OK = /^[A-Za-z0-9._-]{1,40}$/;
+function emptyScene() { return { mode: 'quiet', lanes: [], tower: [], towersBanked: 0, spars: [] }; }
+// Returns a new scene; the old one is never changed. Unknown or malformed events change nothing.
+function advance(prev, e, now) {
+    const s = { ...prev, lanes: prev.lanes.map(l => ({ ...l })), tower: prev.tower.map(b => ({ ...b })), spars: prev.spars.slice() };
+    if (e && typeof e === 'object' && Number.isFinite(e.at))
+        apply(s, e);
+    return tidy(s, now);
+}
+function apply(s, e) {
+    switch (e.kind) {
+        case 'start': {
+            if (!OK.test(e.ai) || !OK.test(e.task))
+                return;
+            const steps = Math.max(1, Math.min(PLAY.maxSteps, Math.floor(Number(e.steps) || 1)));
+            if (e.shared) {
+                if (s.sharedTask !== e.task) {
+                    s.sharedTask = e.task;
+                    s.tower = [];
+                }
+                return;
+            }
+            s.lanes = s.lanes.filter(l => l.ai !== e.ai); // one lane per AI
+            if (s.lanes.length >= PLAY.maxLanes)
+                s.lanes.shift();
+            s.lanes.push({ ai: e.ai, task: e.task, done: 0, steps });
+            return;
+        }
+        case 'step': {
+            if (!OK.test(e.ai))
+                return;
+            if (e.task === s.sharedTask) {
+                s.tower.push({ ai: e.ai });
+                if (s.tower.length >= PLAY.towerHeight) {
+                    s.towersBanked++;
+                    s.tower = [];
+                }
+                return;
+            }
+            const l = s.lanes.find(x => x.ai === e.ai && x.task === e.task);
+            if (l && l.finishedAt === undefined)
+                l.done = Math.min(l.steps, l.done + 1);
+            return;
+        }
+        case 'done': {
+            const l = s.lanes.find(x => x.ai === e.ai && x.task === e.task);
+            if (l && l.finishedAt === undefined) {
+                l.done = l.steps;
+                l.finishedAt = e.at;
+            }
+            if (e.task === s.sharedTask) {
+                if (s.tower.length)
+                    s.towersBanked++;
+                s.tower = [];
+                s.sharedTask = undefined;
+            }
+            return;
+        }
+        case 'review': {
+            if (!OK.test(e.from) || !OK.test(e.to) || e.from === e.to)
+                return;
+            s.spars.push({ from: e.from, to: e.to, at: e.at });
+            if (s.spars.length > PLAY.maxSpars)
+                s.spars.shift();
+            return;
+        }
+    }
+}
+function tidy(s, now) {
+    s.spars = s.spars.filter(x => now - x.at < PLAY.sparMs && x.at <= now);
+    s.lanes = s.lanes.filter(l => l.finishedAt === undefined || now - l.finishedAt < PLAY.laneLingerMs);
+    s.mode = s.spars.length ? 'spar' : s.sharedTask ? 'tower' : s.lanes.length ? 'race' : 'quiet';
+    return s;
+}
+// How far along a lane is, 0..1 (for drawing).
+function progress(l) { return l.steps ? l.done / l.steps : 0; }
+
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
+
 
 
 
@@ -1191,6 +1299,64 @@ $('#undo').addEventListener('click', () => { if (keeper.undo()) paint(); });
 paint();
 $('#undo').disabled = true;
 void validate;
+
+// the thinking area: little scenes driven by room events (a scripted sample here; in the app, the room's real log)
+{
+  const box = $('#play');
+  const T = 900, script = [
+    { kind: 'start', ai: 'claude', task: 'measure', steps: 5 }, { kind: 'start', ai: 'gemini', task: 'listen', steps: 4 },
+    { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' },
+    { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
+    { kind: 'review', from: 'gemini', to: 'claude' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
+    { kind: 'done', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'done', ai: 'claude', task: 'measure' },
+    { kind: 'start', ai: 'claude', task: 'report', steps: 12, shared: true },
+    ...Array.from({ length: 9 }, (_, i) => ({ kind: 'step', ai: ['claude', 'gemini', 'local'][i % 3], task: 'report' })),
+    { kind: 'review', from: 'claude', to: 'local' }, { kind: 'done', ai: 'claude', task: 'report' }, { kind: 'wait' }, { kind: 'wait' },
+  ];
+  let scene = emptyScene(), i = 0;
+  const who = id => AIS.find(a => a.id === id);
+  const dot = (id, cls = '') => { const a = who(id), m = marks.get(id); const d = el('span', { class: `pmark ${cls}`, text: m?.glyph ?? '' });
+    d.style.setProperty('--mc', markColor(a, keeper.look)); return d; };
+  // Elements are kept and moved, not rebuilt, so marks glide along their lanes and blocks drop once.
+  const lanes = new Map(), towerRow = el('div', { class: 'lane' }, el('span', { class: 'lname', text: 'Together' }), el('span', { class: 'tower' }), el('span', { class: 'banked' }));
+  const sparBox = el('div', { class: 'spars' }), quiet = el('span', { class: 'quiet', text: 'Quiet. Marks play here while work is moving.' });
+  let sparKey = '';
+  function draw() {
+    const kids = [];
+    for (const l of scene.lanes) {
+      let row = lanes.get(l.ai);
+      if (!row || row.dataset.task !== l.task) {
+        row = el('div', { class: 'lane', 'data-task': l.task }, el('span', { class: 'lname', text: who(l.ai)?.name ?? l.ai }), el('span', { class: 'track' }, dot(l.ai)));
+        lanes.set(l.ai, row);
+      }
+      const runner = row.querySelector('.pmark');
+      runner.style.setProperty('--p', String(progress(l))); runner.style.setProperty('--mc', markColor(who(l.ai), keeper.look));
+      runner.classList.toggle('home', l.finishedAt !== undefined);
+      kids.push(row);
+    }
+    for (const [ai] of lanes) if (!scene.lanes.some(l => l.ai === ai)) lanes.delete(ai);
+    if (scene.sharedTask || scene.towersBanked) {
+      const tower = towerRow.querySelector('.tower');
+      while (tower.children.length > scene.tower.length) tower.lastChild.remove();
+      for (let k = tower.children.length; k < scene.tower.length; k++) { const blk = el('i'); blk.style.setProperty('--mc', markColor(who(scene.tower[k].ai), keeper.look)); tower.append(blk); }
+      towerRow.querySelector('.banked').textContent = scene.towersBanked ? `${scene.towersBanked} built` : '';
+      kids.push(towerRow);
+    }
+    const key = scene.spars.map(x => `${x.from}>${x.to}@${x.at}`).join();
+    if (key !== sparKey) { sparKey = key; sparBox.replaceChildren(...scene.spars.map(sp => el('div', { class: 'lane spar' }, dot(sp.from), el('span', { class: 'tap', text: `${who(sp.from)?.name} checks ${who(sp.to)?.name}` }), dot(sp.to)))); }
+    if (scene.spars.length) kids.push(sparBox);
+    if (!kids.length) kids.push(quiet);
+    if (kids.length !== box.children.length || kids.some((k, j) => box.children[j] !== k)) box.replaceChildren(...kids);
+  }
+  function tick() {
+    const now = Date.now(), e = script[i++ % script.length];
+    if (i % script.length === 0) scene = emptyScene();
+    scene = advance(scene, { ...e, at: now }, now); draw();
+  }
+  draw(); tick();
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  setInterval(tick, reduce ? T * 3 : T);
+}
 
 </script>
 </body>
