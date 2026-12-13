@@ -65,7 +65,7 @@ async function open() {
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
-const level = async (n) => assert.equal((await me('/api/control', { level: n })).json.control, n);
+const level = async (n) => assert.equal((await me('/api/control', { level: n, ...(n >= 1 ? { confirm: true } : {}), ...(n >= 3 ? { doubleConfirm: true } : {}) })).json.control, n);
 // The part of a read that says what the AI can do: from its heading to the end.
 const canPart = (text) => { const i = text.indexOf(CAN_HEAD); return i < 0 ? '' : text.slice(i); };
 const idOf = (name) => home.keys.list().find(k => k.name === name).id;
@@ -148,7 +148,7 @@ test('when the level changes, the next read says so, once; and so does a new nam
   // the person lets AIs name themselves: said; the AI picks a name: said, with where the name came from
   await level(0); await claude.use('haus_read_room');
   assert.ok(!canPart((await claude.use('haus_read_room', { brief: true })).text).includes('choose_name'), 'not offered while the person has not allowed it');
-  await me('/api/selfname', { allow: true });
+  await me('/api/selfname', { allow: true, confirm: true });
   assert.match(canPart((await claude.use('haus_read_room')).text), /You are Claude: the name Haus gives Claude Desktop, which the person connected\. You may pick your own name, once \(choose_name\)\./);
   await claude.use('haus_choose_name', { name: 'Sol' });
   const named = canPart((await claude.use('haus_read_room')).text);
@@ -170,7 +170,8 @@ test('it names every tool the program offers; an unverified connection is told o
   for (const name of TOOL_NAMES) assert.ok(new RegExp(`[ (]${name.slice(5)}[,.;) ]`).test(text), `${name} is named`);
   assert.ok(!canText({ ...base }).includes('choose_name'));
   assert.match(text, /^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\nTools \(haus_ \+ word\)\. Read: read_room, wait_for_message, changes, search, route\. Speak: post\. /m);
-  // unverified: the tool run with no key
+  // unverified: the tool run with no key (after the person explicitly allows the old shared key)
+  await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const old = await tool('', 'claude-ai');
   const can = canPart((await old.use('haus_read_room')).text);
   assert.match(can, /\nYou are Claude \(unverified\): the name your app gave, marked by Haus, because this connection has no key of its own\.\n/);
@@ -267,6 +268,7 @@ test('the MCP instructions say it live when Home is already open, and in general
   // (the first read of a session always carries it: the app may not show instructions to the model)
   assert.equal(canPart((await claude.use('haus_read_room')).text), canText({ ...base, level: 2, room: 2 }));
   // an unverified connection: the live text names it as such, and the reconnect note still ends the instructions
+  await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const old = await tool('', 'claude-ai');
   assert.match(old.instructions, /You are Claude \(unverified\): the name your app gave/); assert.ok(old.instructions.endsWith(RECONNECT));
   // no Home open: the general words, quickly, and no Home is started by saying hello

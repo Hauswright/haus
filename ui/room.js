@@ -27,7 +27,7 @@ const askCards = new Map();   // question id -> its card in the thread
 const drafts = new Map();     // draft id -> the tasks (and plan) an AI drew out of a stretch of talk
 const draftCards = new Map(); // draft id -> its card in the thread
 let taints = [];              // AIs that have read tainted text: Haus's fact, shown on their cards
-let control = 0, selfName = false, tips = [], autoLog = [], friction = [], frictionMax = 200, loaded = false;
+let control = 0, selfName = false, tips = [], autoLog = [], friction = [], frictionMax = 200, loaded = false, permsNow = null;
 let personName = 'the person', replyTo = null;
 const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300, FORMERLY_MS = 30 * 86400000, FLASH_MS = 1600;
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
@@ -441,6 +441,7 @@ function fill(j) {
   for (const a of j.asks ?? []) asks.set(a.id, a);
   for (const d of j.drafts ?? []) drafts.set(d.id, d);
   control = j.control ?? 0; selfName = j.selfName === true; taints = j.taints ?? []; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
+  permsNow = j.permissions ?? permsNow;
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
@@ -456,7 +457,7 @@ function fill(j) {
   $('#quit').hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); calm(); loaded = true;
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -483,7 +484,7 @@ function listen() {
   const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
-  on('pause', (d) => setPaused(d.paused));
+  on('pause', (d) => { setPaused(d.paused); refreshPermissions(); });
   on('presence', setPresence);
   on('look', (l) => { currentLook = l; setLook(l); });
   on('setup', setSetup);
@@ -491,15 +492,16 @@ function listen() {
   on('gone', (g) => { for (const id of g.tasks ?? []) tasks.delete(id); drawBoard(); calm(); });
   on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); calm(); });
   on('drafts', setDrafts);
-  on('control', (c) => { control = c.control; drawLevels(); calm(); for (const [id, card] of cards) if (plans.get(id)?.state === 'waiting') fillPlan(card, card._m); });
+  on('control', (c) => { control = c.control; drawLevels(); refreshPermissions(); calm(); for (const [id, card] of cards) if (plans.get(id)?.state === 'waiting') fillPlan(card, card._m); });
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
   on('routing', () => { fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
   on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
-  on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; });
+  on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
+  on('permissions', () => { refreshPermissions(); });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
-  on('ais', drawAis);
+  on('ais', (a) => { drawAis(a); refreshPermissions(); });
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
   on('quit', hasQuit);
@@ -546,7 +548,7 @@ function calm() {
   appear($('#here'), list.length > 0, 'Above the room: who is here.');
   appear($('#to'), list.length > 1, 'Next to the message box you can now choose one AI to write to alone.');
   $('#connect-nudge').hidden = anyAi;
-  appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || aisNow?.legacy?.allowed === false);
+  appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || aisNow?.legacy?.allowed === true);
   appear($('#levels'), list.length > 0 || control > 0);
   appear($('#notes-part'), notes.size > 0);
   const chip = $('#level-chip');
@@ -581,28 +583,46 @@ async function retire(k) {
 }
 $('#tip-ok').addEventListener('click', () => { if (tipNow) retire(tipNow); });
 
-// ---- how freely your AIs may act: five levels. Going up to full freedom takes two presses; coming down, one. ----
-let arming = false;
-async function setLevel(level) {
+// ---- how freely your AIs may act: five levels. Raising asks confirmation; level 3+ asks double confirmation; lowering takes one tap. ----
+let armLevel = null, armStep = 0;
+async function setLevel(level, opts = {}) {
   const said = $('#level-said');
-  try { control = (await api('/api/control', { level })).control; said.className = 'said'; said.textContent = `Set: ${CONTROL[control]}.`; }
-  catch (e) { said.className = 'said bad'; said.textContent = e.message; }
-  arming = false; drawLevels(); calm();
+  try {
+    const r = await api('/api/control', { level, ...opts });
+    control = r.control;
+    if (r.permissions) { permsNow = r.permissions; drawFirstRun(); drawPermissions(); }
+    said.className = 'said'; said.textContent = `Set: ${CONTROL[control]}.`;
+  } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
+  armLevel = null; armStep = 0; drawLevels(); calm();
 }
 function drawLevels() {
   const box = $('#level-set'), had = document.activeElement?.name === 'level' ? document.activeElement.value : null;
   box.replaceChildren(el('legend', { class: 'sr', text: 'How freely your AIs may act' }), ...CONTROL.map((w, n) => {
     const pick = el('input', { type: 'radio', name: 'level', value: String(n), id: `level-${n}` });
-    pick.checked = arming ? n === FULL : n === control;
-    pick.addEventListener('change', () => { if (n === FULL && control !== FULL) { arming = true; drawLevels(); } else setLevel(n); });
-    return el('p', { class: `level${n === control ? ' now' : ''}` }, pick, el('label', { for: `level-${n}` }, el('strong', { text: w }), el('span', { class: 'hint', text: ` ${LEVEL_MEANS[n]}` })),
-      n === FULL && arming ? el('span', { class: 'row' },
-        el('button', { type: 'button', class: 'solid confirm', id: 'level-confirm', text: 'Turn on full freedom', on: { click: () => setLevel(FULL) } }),
-        el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { arming = false; drawLevels(); } } })) : null);
+    pick.checked = armLevel !== null ? n === armLevel : n === control;
+    pick.addEventListener('change', () => {
+      if (n <= control) { setLevel(n, { source: 'connect' }); return; }
+      armLevel = n; armStep = n >= 3 ? 1 : 2; drawLevels();
+    });
+    let confirmUi = null;
+    if (armLevel === n && n > control) {
+      if (n >= 3 && armStep === 1) {
+        confirmUi = el('div', { class: 'confirm-box high' },
+          el('span', { text: `High risk (level ${n} — "${w}"): step 1 of 2. ${LEVEL_MEANS[n]}` }),
+          el('button', { type: 'button', class: 'solid small', id: 'level-step1', text: 'I understand — continue', on: { click: () => { armStep = 2; drawLevels(); } } }),
+          el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { armLevel = null; armStep = 0; drawLevels(); } } }));
+      } else {
+        confirmUi = el('div', { class: `confirm-box${n >= 3 ? ' high' : ''}` },
+          el('span', { text: n >= 3 ? `Step 2 of 2: confirm turning on "${w}" (level ${n}).` : `Confirm raising AI freedom to "${w}" (level ${n}).` }),
+          el('button', { type: 'button', class: 'solid confirm small', id: 'level-confirm', text: `Confirm ${w}`, on: { click: () => setLevel(n, { confirm: true, ...(n >= 3 ? { doubleConfirm: true } : {}), source: 'connect' }) } }),
+          el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { armLevel = null; armStep = 0; drawLevels(); } } }));
+      }
+    }
+    return el('p', { class: `level${n === control ? ' now' : ''}` }, pick, el('label', { for: `level-${n}` }, el('strong', { text: w }), el('span', { class: 'hint', text: ` ${LEVEL_MEANS[n]}` })), confirmUi);
   }));
-  if (had !== null) box.querySelector(`input[value="${arming ? FULL : had}"]`)?.focus();
+  if (had !== null) box.querySelector(`input[value="${armLevel !== null ? armLevel : had}"]`)?.focus();
 }
-$('#freedom-off').addEventListener('click', () => setLevel(0));
+$('#freedom-off').addEventListener('click', () => setLevel(0, { source: 'room' }));
 $('#level-chip').addEventListener('click', () => { show('connect'); $('#levels').scrollIntoView({ block: 'center' }); });
 $('#freedom-log').addEventListener('click', () => { show('help'); $('#auto-part').scrollIntoView({ block: 'center' }); });
 // Everything Haus signed or added for you without your tap, newest first. Its words are Haus's own. A plan Haus
@@ -698,12 +718,13 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
-const TABS = ['room', 'board', 'connect', 'help'];
+const TABS = ['room', 'board', 'connect', 'permissions', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
   for (const b of document.querySelectorAll('.tab[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === name));
   if (name === 'board' && loaded) retire('board');
+  if (name === 'permissions') refreshPermissions();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
 }
@@ -724,12 +745,13 @@ for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('cl
   if (!(await copy(src.textContent, b))) { const r = document.createRange(); r.selectNodeContents(src); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
 });
 
-// ---- Claude Desktop, in one press ----
-$('#add-desktop').addEventListener('click', async () => {
-  const b = $('#add-desktop'), said = $('#desktop-said');
-  b.disabled = true; said.className = 'said'; said.textContent = 'Adding...';
+// ---- Claude Desktop: external file write outside Haus's data folder requires double confirmation ----
+async function runAddDesktop() {
+  const b = $('#add-desktop'), said = $('#desktop-said'), box = $('#desktop-confirm');
+  b.disabled = true; box.hidden = true; box.replaceChildren(); said.className = 'said'; said.textContent = 'Adding...';
   try {
-    const j = await api('/api/connect/claude-desktop', { model: b.closest('[data-needs]')?.dataset.needs });
+    const j = await api('/api/connect/claude-desktop', { model: b.closest('[data-needs]')?.dataset.needs, confirm: true, doubleConfirm: true, source: 'connect' });
+    if (j.permissions) { permsNow = j.permissions; drawPermissions(); }
     const r = j.results ?? [];
     const first = r[0] ?? {};
     const what = r.every(x => x.unchanged) ? 'Haus was already there; nothing changed.'
@@ -741,6 +763,18 @@ $('#add-desktop').addEventListener('click', async () => {
     said.textContent = `${e.message}${e.data?.file ? ` (${e.data.file})` : ''}`;
   }
   b.disabled = false;
+}
+$('#add-desktop').addEventListener('click', () => {
+  const box = $('#desktop-confirm'), targets = permsNow?.current?.claudeDesktopTargets ?? ['Claude Desktop settings file'];
+  const check = el('input', { type: 'checkbox', id: 'desktop-step1' });
+  const go = el('button', { type: 'button', class: 'solid confirm small', id: 'desktop-step2', disabled: true, text: 'Confirm write to Claude Desktop', on: { click: () => runAddDesktop() } });
+  check.addEventListener('change', () => { go.disabled = !check.checked; });
+  box.replaceChildren(el('div', { class: 'confirm-box high' },
+    el('span', { text: `High risk (writes outside Haus's folder): this edits ${targets.join(' and ')} (a backup is saved first, and you can undo it in one tap under Permissions).` }),
+    el('label', {}, check, el('span', { text: ' Step 1 of 2: I want Haus to write this external settings file' })),
+    go,
+    el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { box.hidden = true; box.replaceChildren(); } } })));
+  box.hidden = false;
 });
 
 // ---- one key per connection: shown only when you ask, for the AI app you name ----
@@ -778,9 +812,23 @@ const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code',
 // button, because the list is drawn again whenever an AI checks in.
 let aisNow = null, revoking = { id: '', at: 0, back: 0 }, renaming = { id: '', value: '' };
 $('#self-name').addEventListener('change', async () => {
-  const box = $('#self-name');
-  try { selfName = (await api('/api/selfname', { allow: box.checked })).selfName; $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; }
-  box.checked = selfName;
+  const box = $('#self-name'), cbox = $('#self-name-confirm');
+  if (!box.checked) {
+    cbox.hidden = true; cbox.replaceChildren();
+    try { const r = await api('/api/selfname', { allow: false, source: 'connect' }); selfName = r.selfName; if (r.permissions) { permsNow = r.permissions; drawPermissions(); } $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; }
+    box.checked = selfName;
+    return;
+  }
+  box.checked = false;
+  cbox.replaceChildren(el('div', { class: 'confirm-box' },
+    el('span', { text: 'Confirm: let each connected AI pick its own display name once (plain words only; you can rename it afterwards).' }),
+    el('button', { type: 'button', class: 'solid small', id: 'self-name-go', text: 'Confirm', on: { click: async () => {
+      cbox.hidden = true; cbox.replaceChildren();
+      try { const r = await api('/api/selfname', { allow: true, confirm: true, source: 'connect' }); selfName = r.selfName; if (r.permissions) { permsNow = r.permissions; drawPermissions(); } $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; }
+      box.checked = selfName;
+    } } }),
+    el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { cbox.hidden = true; cbox.replaceChildren(); box.checked = selfName; } } })));
+  cbox.hidden = false;
 });
 function drawAis(a) {
   if (!a) return;
@@ -841,16 +889,31 @@ function drawAis(a) {
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;
-  const old = a.legacy ?? { allowed: true, last: null };
-  const flip = el('button', { type: 'button', class: 'ghost small', text: old.allowed ? 'Turn the old key off' : 'Allow the old key again' });
+  const old = a.legacy ?? { allowed: false, last: null };
+  const legacyConfirm = el('div', { hidden: true });
+  const flip = el('button', { type: 'button', class: 'ghost small', text: old.allowed ? 'Turn the old key off' : 'Allow the old key (high risk)' });
   flip.addEventListener('click', async () => {
-    flip.disabled = true;
-    try { drawAis((await api('/api/legacy', { allow: !old.allowed })).ais); $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; flip.disabled = false; }
+    if (old.allowed) {
+      flip.disabled = true;
+      try { const r = await api('/api/legacy', { allow: false, source: 'connect' }); drawAis(r.ais); if (r.permissions) { permsNow = r.permissions; drawPermissions(); } $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; flip.disabled = false; }
+      return;
+    }
+    const ck = el('input', { type: 'checkbox' });
+    const go = el('button', { type: 'button', class: 'solid confirm small', disabled: true, text: 'Confirm allow old key', on: { click: async () => {
+      go.disabled = true;
+      try { const r = await api('/api/legacy', { allow: true, confirm: true, doubleConfirm: true, source: 'connect' }); drawAis(r.ais); if (r.permissions) { permsNow = r.permissions; drawPermissions(); } $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; go.disabled = false; }
+    } } });
+    ck.addEventListener('change', () => { go.disabled = !ck.checked; });
+    legacyConfirm.replaceChildren(el('div', { class: 'confirm-box high' },
+      el('span', { text: 'High risk: the old shared key lets any local process that reads ai-token connect as an unverified AI.' }),
+      el('label', {}, ck, el('span', { text: ' Step 1 of 2: I understand this lowers identity isolation' })), go,
+      el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { legacyConfirm.hidden = true; legacyConfirm.replaceChildren(); } } })));
+    legacyConfirm.hidden = false;
   });
   $('#old-key').replaceChildren(el('p', { class: 'hint' },
     el('span', { text: old.allowed
-      ? `AI apps you connected before this version share one old key. Haus can't tell them apart, so it shows such an AI as "(unverified)" and lets it read and post only.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} Once every AI is connected again above, turn it off. `
-      : 'The old shared key is off: only the connections listed here reach Haus. ' }), flip));
+      ? `The old shared key is ON. Haus can't tell apps on it apart, so it shows them as "(unverified)" and lets them read and post only.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} `
+      : 'The old shared key is OFF by default: only the keyed connections listed here reach Haus. ' }), flip), legacyConfirm);
 }
 
 // ---- diagnostics: version, system, counts and events. Never what anyone wrote. ----
@@ -962,22 +1025,22 @@ function setSetup(p) {
     setLook(previewing ? p.look : currentLook);
   } } });
   const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you say no)', 'aria-label': 'Why you say no (optional)' });
-  const decide = (approve) => async () => {
+  const decide = (approve, extra = {}) => async () => {
     for (const b of card.querySelectorAll('button')) b.disabled = true;
-    try { const r = await api('/api/setup', approve ? { approve, id: p.id } : { approve, id: p.id, reason: why.value }); if (!approve) setLook(currentLook); setSetup(r); }
+    try { const r = await api('/api/setup', approve ? { approve, id: p.id, ...extra } : { approve, id: p.id, reason: why.value }); if (!approve) setLook(currentLook); setSetup(r); refreshPermissions(); }
     catch (e) { note.textContent = e.message; for (const b of card.querySelectorAll('button')) b.disabled = false; }
   };
   let armedAt = 0, back = 0;
   const use = el('button', { type: 'button', class: 'solid', text: 'Use this setup' });
   use.addEventListener('click', () => {
-    if (p.control < FULL) { decide(true)(); return; }
+    if (p.control < 3) { decide(true, p.control >= 1 ? { confirm: true } : {})(); return; }
     if (!armedAt) {
-      armedAt = Date.now(); use.textContent = 'Confirm full freedom'; use.classList.add('confirm');
-      note.textContent = `This turns on full freedom. Press Confirm full freedom within ${CONFIRM_MS / 1000} seconds.`;
+      armedAt = Date.now(); use.textContent = `Confirm level ${p.control} (${CONTROL[p.control]})`; use.classList.add('confirm');
+      note.textContent = `High risk: this sets level ${p.control} ("${CONTROL[p.control]}"). Press Confirm within ${CONFIRM_MS / 1000} seconds.`;
       back = setTimeout(() => { armedAt = 0; use.textContent = 'Use this setup'; use.classList.remove('confirm'); note.textContent = ''; }, CONFIRM_MS); return;
     }
     if (Date.now() - armedAt < ARM_MS) return;
-    clearTimeout(back); decide(true)();
+    clearTimeout(back); decide(true, { confirm: true, doubleConfirm: true })();
   });
   // The same five parts as every approval. What the look holds is the AI's choice of values; the words about what
   // approving does are Haus's. The AI's reason is its own, and stands apart.
@@ -1030,3 +1093,120 @@ $('#routing-save').addEventListener('click', () => {
   void saveRouting(table);
 });
 fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+
+// ---- v0.2.12: safe-by-default first-launch setup & unified Permissions view ----
+async function refreshPermissions() {
+  try { permsNow = await api('/api/permissions'); drawFirstRun(); drawPermissions(); } catch { /* offline */ }
+}
+async function finishFirstRun(action) {
+  try { const r = await api('/api/first-run', { action }); permsNow = r.permissions; drawFirstRun(); drawPermissions(); } catch { /* ignore */ }
+}
+function drawFirstRun() {
+  const box = $('#first-run');
+  if (!box) return;
+  if (!permsNow || permsNow.firstRun?.state !== 'pending') { box.hidden = true; box.replaceChildren(); return; }
+  const cur = permsNow.current;
+  const note = el('span', { class: 'said', role: 'status' });
+  const levelSel = el('select', { id: 'fr-level', 'aria-label': 'Starting AI freedom level' }, ...CONTROL.map((w, n) => el('option', { value: String(n), text: `Level ${n}: ${w}${n >= 3 ? ' (high risk)' : ''}` })));
+  levelSel.value = String(cur.control);
+  const levelArea = el('div', { id: 'fr-level-confirm' });
+  levelSel.addEventListener('change', () => {
+    const n = Number(levelSel.value);
+    levelArea.replaceChildren();
+    if (n === cur.control) return;
+    if (n < cur.control) { setLevel(n, { source: 'first_run' }); return; }
+    if (n >= 3) {
+      const ck = el('input', { type: 'checkbox', id: 'fr-level-step1' });
+      const go = el('button', { type: 'button', class: 'solid confirm small', id: 'fr-level-step2', disabled: true, text: `Confirm level ${n}`, on: { click: () => setLevel(n, { confirm: true, doubleConfirm: true, source: 'first_run' }) } });
+      ck.addEventListener('change', () => { go.disabled = !ck.checked; });
+      levelArea.append(el('div', { class: 'confirm-box high' },
+        el('span', { text: `High risk: ${LEVEL_MEANS[n]}` }),
+        el('label', {}, ck, el('span', { text: ' Step 1 of 2: I understand this grants broader AI freedom' })), go,
+        el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { levelSel.value = String(cur.control); levelArea.replaceChildren(); } } })));
+    } else {
+      levelArea.append(el('div', { class: 'confirm-box' },
+        el('span', { text: LEVEL_MEANS[n] }),
+        el('button', { type: 'button', class: 'solid small', id: 'fr-level-go', text: `Confirm level ${n}`, on: { click: () => setLevel(n, { confirm: true, source: 'first_run' }) } }),
+        el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { levelSel.value = String(cur.control); levelArea.replaceChildren(); } } })));
+    }
+  });
+  box.replaceChildren(
+    el('h2', { text: 'First-launch permissions: everything starts OFF' }),
+    el('p', { class: 'hint', text: 'Haus starts with every permission turned off: AIs ask before acting (level 0), no AI is connected, auto-sign is off, no files outside Haus\'s own folder are shared, and nothing leaves this computer. You can skip this and keep everything off, or turn on only what you want below.' }),
+    el('div', { class: 'perm-row' },
+      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'AI freedom level: ' }), el('span', { class: 'hint', text: `currently level ${cur.control} (${cur.controlWord})` })),
+      levelSel),
+    levelArea,
+    el('div', { class: 'perm-row' },
+      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Files outside Haus\'s data folder: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Haus only reads and writes its own folder unless you explicitly approve an external config write.' }))),
+    el('div', { class: 'perm-row' },
+      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside / network access & old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
+    el('div', { class: 'row' },
+      el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
+      el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),
+      el('button', { type: 'button', class: 'ghost', text: 'Open Permissions', on: { click: () => show('permissions') } }),
+      note));
+  box.hidden = false;
+}
+async function undoPerm(target, keyId) {
+  const said = $('#perm-said');
+  said.className = 'said'; said.textContent = '';
+  try {
+    const r = await api('/api/permissions/undo', keyId ? { target, keyId } : { target });
+    if (r.permissions) permsNow = r.permissions;
+    if (r.control !== undefined) control = r.control;
+    if (r.selfName !== undefined) selfName = r.selfName;
+    if (r.paused !== undefined) setPaused(r.paused);
+    if (r.ais) drawAis(r.ais);
+    drawLevels(); drawFirstRun(); drawPermissions(); calm();
+    said.textContent = 'Undone.';
+  } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
+}
+const PERM_LABELS = { first_run: 'First-launch setup', control: 'AI freedom level', self_name: 'AI self-naming', legacy_key: 'Old shared key',
+  ai_connect: 'AI connection', ai_revoke: 'AI revocation', ai_limit: 'Per-AI limit', claude_desktop_config: 'Claude Desktop settings file',
+  ai_pause: 'AI access pause', setup_proposal: 'AI setup proposal', file_scope: 'External file scope', outside_access: 'Outside access' };
+function drawPermissions() {
+  const sum = $('#perm-summary'), logBox = $('#perm-log');
+  if (!sum || !logBox || !permsNow) return;
+  const c = permsNow.current;
+  const row = (name, stateText, isOn, desc, actionBtn = null) => el('div', { class: 'perm-row' },
+    el('div', { class: 'perm-meta' },
+      el('span', { class: 'perm-name', text: name }),
+      el('span', { class: `tag ${isOn ? 'state-on' : 'state-off'}`, text: stateText }),
+      el('p', { class: 'hint', text: desc })),
+    actionBtn);
+  const rows = [
+    row('AI freedom level', `level ${c.control}: ${c.controlWord}`, c.control > 0,
+      `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Auto-sign Haus-only plans: ${c.autoSign ? 'ON' : 'OFF'}.`,
+      c.control > 0 ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (back to level 0)', on: { click: () => undoPerm('control') } }) : null),
+    row('AI access (kill switch)', c.paused ? 'PAUSED' : 'OPEN', !c.paused,
+      c.paused ? 'All AI requests are blocked until you resume.' : 'Connected AIs may talk in this Home.',
+      !c.paused ? el('button', { type: 'button', class: 'ghost small', text: 'Pause AI access', on: { click: () => undoPerm('ai_pause') } }) : null),
+    row('AI self-naming', c.selfName ? 'ON' : 'OFF', c.selfName,
+      'Whether each connected AI may pick its own display name once.',
+      c.selfName ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (turn off)', on: { click: () => undoPerm('self_name') } }) : null),
+    row('Old shared key (unverified)', c.legacyKey ? 'ON (high risk)' : 'OFF', c.legacyKey,
+      'Legacy unverified shared token (ai-token). Off by default.',
+      c.legacyKey ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (turn off)', on: { click: () => undoPerm('legacy_key') } }) : null),
+    row('External config file (Claude Desktop)', c.claudeDesktopWritten.length ? 'WRITTEN' : 'OFF', c.claudeDesktopWritten.length > 0,
+      c.claudeDesktopWritten.length ? `Written: ${c.claudeDesktopWritten.map(w => w.file).join(', ')}` : `Not written. Target if enabled: ${c.claudeDesktopTargets.join(', ')}`,
+      c.claudeDesktopWritten.length ? el('button', { type: 'button', class: 'ghost small', text: 'Undo external write', on: { click: () => undoPerm('claude_desktop_config') } }) : null),
+    row('Files outside Haus\'s data folder', 'OFF', false, 'AIs have no file read/write scope outside Haus\'s own data folder.'),
+    row('Outside / network access', 'OFF', false, 'Local computer only (127.0.0.1). Vault guardrails always require your tap.'),
+  ];
+  for (const k of c.connectedAis ?? []) {
+    rows.push(row(`Connected AI: ${k.name}`, k.cap !== undefined ? `capped at level ${k.cap}` : 'connected', true,
+      `${KIND[k.kind] ?? k.kind}, connected ${when(k.at)}.`,
+      el('button', { type: 'button', class: 'ghost small', text: `Revoke ${k.name}`, on: { click: () => undoPerm('ai_revoke', k.id) } })));
+  }
+  sum.replaceChildren(...rows);
+  const logs = permsNow.log ?? [];
+  if (!logs.length) { logBox.replaceChildren(el('p', { class: 'hint', text: 'No permission changes logged yet. Everything is at its safe OFF default.' })); return; }
+  logBox.replaceChildren(...logs.map(e => el('div', { class: 'perm-log-item' },
+    el('strong', { text: PERM_LABELS[e.perm] ?? e.perm }),
+    el('span', { class: 'tag', text: e.action }),
+    e.risk === 'high' ? el('span', { class: 'tag risk-high', text: 'high risk' }) : null,
+    e.confirmed !== 'none' ? el('span', { class: 'tag', text: `${e.confirmed} confirm` }) : null,
+    el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} -> ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
+}
+$('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));

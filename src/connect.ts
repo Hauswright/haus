@@ -1,13 +1,16 @@
 // Adding Haus to Claude Desktop's own settings file, when the person presses the button in Home.
 // Only the one entry mcpServers.haus is written. Every other key stays as it was, the old file is copied aside first,
 // and a file that isn't valid JSON is left untouched (the person is told instead).
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, copyFileSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, copyFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 
 export interface McpEntry { command: string; args: string[]; env?: Record<string, string> }
 export type AddResult =
   | { ok: true; file: string; created: boolean; unchanged: boolean; backup?: string }
+  | { ok: false; file: string; error: string };
+export type UndoResult =
+  | { ok: true; file: string; restored: 'backup' | 'removed-entry' | 'deleted' | 'unchanged' }
   | { ok: false; file: string; error: string };
 
 const NAME = 'claude_desktop_config.json';
@@ -59,5 +62,34 @@ export function addToClaudeDesktop(file: string, entry: McpEntry, now = Date.now
     return { ok: true, file, created: !had, unchanged: false, ...(backup ? { backup } : {}) };
   } catch (e) {
     return { ok: false, file, error: `Haus couldn't write Claude Desktop's settings (${String((e as NodeJS.ErrnoException).code ?? 'error')}). Use "Do it by hand instead".` };
+  }
+}
+
+/** One-tap undo for an external Claude Desktop settings write: removes mcpServers.haus (or restores the backup / deletes a file Haus created). */
+export function undoClaudeDesktop(file: string, backup?: string, created = false): UndoResult {
+  try {
+    if (!existsSync(file)) return { ok: true, file, restored: 'unchanged' };
+    if (backup && existsSync(backup)) {
+      const tmp = `${file}.haus-undo-tmp`;
+      copyFileSync(backup, tmp);
+      renameSync(tmp, file);
+      return { ok: true, file, restored: 'backup' };
+    }
+    const raw = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    const j: unknown = raw.trim() ? JSON.parse(raw) : {};
+    if (!isObject(j) || !isObject(j.mcpServers) || !('haus' in j.mcpServers)) return { ok: true, file, restored: 'unchanged' };
+    const rest = { ...j.mcpServers };
+    delete rest.haus;
+    if (created && Object.keys(rest).length === 0 && Object.keys(j).length === 1) {
+      unlinkSync(file);
+      return { ok: true, file, restored: 'deleted' };
+    }
+    const next = { ...j, mcpServers: rest };
+    const tmp = `${file}.haus-undo-tmp`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+    renameSync(tmp, file);
+    return { ok: true, file, restored: 'removed-entry' };
+  } catch (e) {
+    return { ok: false, file, error: `Haus couldn't undo Claude Desktop's settings (${String((e as NodeJS.ErrnoException).code ?? 'error')}).` };
   }
 }

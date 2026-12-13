@@ -63,7 +63,7 @@ async function open() {
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
-const level = async (n) => assert.equal((await me('/api/control', { level: n })).json.control, n);
+const level = async (n) => assert.equal((await me('/api/control', { level: n, ...(n >= 1 ? { confirm: true } : {}), ...(n >= 3 ? { doubleConfirm: true } : {}) })).json.control, n);
 // The catch-up itself: the first read of a session also ends with what the AI can do here (test/can.test.mjs), which
 // has its own budget and is not part of what these tests measure.
 const catchUp = (text) => text.split('\n\nWhat you can do here')[0].split('\n\nYour level, tools and caps are as Haus last told you')[0];
@@ -135,6 +135,7 @@ test('E: under full freedom Haus signs a normal plan for the person and writes i
   }
   assert.equal(home.room.autoLog().length, 1, 'nothing but the one normal plan was signed for the person');
   // a connection on the old shared key (Haus can't tell which AI it is) gets nothing signed for it
+  await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const oldKey = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   const un = (await req('/ai/plans', { body: { title: 'Tidy the board', steps: ['Group the open tasks'] }, headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } })).json;
   assert.deepEqual([un.by, un.state, un.auto], ['Claude (unverified)', 'waiting', undefined]);
@@ -167,7 +168,7 @@ test('E: no AI can raise the level; a setup suggestion that names level 4 change
   assert.deepEqual([s.control, s.state, home.room.control()], [4, 'waiting', 0]);
   assert.equal((await ai('Claude', '/ai/plans', { title: 'Tidy the board again', steps: ['Group'] })).json.state, 'waiting', 'a waiting suggestion signs nothing');
   assert.equal((await ai('Claude', '/ai/setup', { look: {}, control: 5, why: 'more' })).status, 400, 'there is no level above 4');
-  assert.equal((await me('/api/setup', { approve: true, id: s.id })).json.state, 'approved');
+  assert.equal((await me('/api/setup', { approve: true, id: s.id, confirm: true, doubleConfirm: true })).json.state, 'approved');
   assert.equal(home.room.control(), 4, 'the person approved it: now it holds');
   const kept = (await ai('Claude', '/ai/plans', { title: 'Sort the notes', steps: ['Sort my notes'] })).json;
   assert.equal(kept.state, 'signed');
@@ -232,7 +233,8 @@ test('D: at ask me first a draft is one card that waits; each draft names messag
   let took = 0, slowed = 0;
   for (let i = 0; i < 4; i++) { const r = await ai('Gemini', '/ai/drafts', { from: a, to: c, tasks: twelve }); if (r.status === 200) took++; else if (r.status === 429) slowed++; }
   assert.deepEqual([took, slowed], [2, 2], 'two cards of twelve fit in the minute\'s 30 writes; the third is told to slow down');
-  // an unverified connection drafts nothing
+  // an unverified connection drafts nothing (even when the person explicitly turns the old shared key on)
+  await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   assert.equal((await req('/ai/drafts', { body: body, headers: { authorization: `Bearer ${readFileSync(join(dir, 'ai-token'), 'utf8').trim()}` } })).status, 403);
 });
 
@@ -325,6 +327,7 @@ test('B: the first read of a session is a catch-up with what changed, what waits
   assert.match((await claude.use('haus_read_room', { brief: false })).text, /Nothing new since you last read\. The last few, for context:/);
   assert.equal(SESSION_GAP_MS, 30 * 60_000, 'one tool process serves many chats: a read after half an hour without one is a catch-up again');
   // an unverified connection has no mark to catch up from: it is refused the route and reads the room as before
+  await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   assert.equal((await req('/ai/catchup', { headers: { authorization: `Bearer ${readFileSync(join(dir, 'ai-token'), 'utf8').trim()}` } })).status, 403);
 });
 
@@ -424,7 +427,7 @@ test('F: an AI names itself only when the person allows it, once; the name is ke
   // no AI flips the switch
   for (const path of ['/ai/selfname', '/api/selfname', '/ai/../api/selfname']) assert.ok((await ai('Claude', path, { allow: true })).status >= 400);
   assert.equal(home.room.selfName(), false);
-  assert.equal((await me('/api/selfname', { allow: true })).json.selfName, true);
+  assert.equal((await me('/api/selfname', { allow: true, confirm: true })).json.selfName, true);
   assert.match((await claude.use('haus_read_room', { brief: false })).text, /The person lets you choose your own name, once: haus_choose_name\./);
   await me('/api/person', { name: 'Robin' });
   // refused: the person, Haus, labels, another AI's name however it is written, a sentence

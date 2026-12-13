@@ -17,6 +17,7 @@
       <button type="button" class="tab" data-tab="room" aria-pressed="true">Room</button>
       <button type="button" class="tab" data-tab="board" aria-pressed="false" id="board-tab" hidden>Board</button>
       <button type="button" class="tab" data-tab="connect" aria-pressed="false" id="connect-tab">Connect your AI<span class="nudge" id="connect-nudge" hidden> <span aria-hidden="true">&bull;</span><span class="sr"> (start here)</span></span></button>
+      <button type="button" class="tab" data-tab="permissions" aria-pressed="false" id="permissions-tab">Permissions</button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
       <a class="tab link" href="/setup">Change the look</a>
     </nav>
@@ -26,6 +27,7 @@
   <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus; every other plan, and the vault always, still waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.</span>
     <button type="button" class="solid small" id="freedom-off">Back to ask me first</button> <button type="button" class="ghost small" id="freedom-log" hidden></button></p>
   <main id="room" class="pane">
+    <section class="way first-run" id="first-run" aria-label="First-launch permissions setup" hidden></section>
     <div class="bar" id="bar" hidden>
       <p id="presence" class="presence" role="status">No AI has checked in since Haus started.</p>
       <button type="button" class="tab board-line" id="board-line" hidden></button>
@@ -87,7 +89,7 @@
     <section class="way" data-needs="claude" hidden>
       <h2>Claude Desktop</h2>
       <ol>
-        <li><button type="button" class="solid" id="add-desktop">Add Haus to Claude Desktop</button> <span id="desktop-said" class="said"></span></li>
+        <li><button type="button" class="solid" id="add-desktop">Add Haus to Claude Desktop</button> <span id="desktop-said" class="said"></span><div id="desktop-confirm" hidden></div></li>
         <li>Quit Claude Desktop fully (also from the tray) and open it again.</li>
         <li>In a chat, say: <q>Join my Haus room and say hello.</q></li>
       </ol>
@@ -139,6 +141,7 @@
       <div id="ais" aria-live="polite"></div>
       <p class="said bad" id="ais-said" role="alert"></p>
       <p class="check"><label><input type="checkbox" id="self-name"> Let my AIs name themselves</label> <span class="hint">Each AI may then pick the name it goes by here, once. You can rename it afterwards; it can't change the name again.</span></p>
+      <div id="self-name-confirm" hidden></div>
       <div id="old-key"></div>
     </section>
     <section class="way" id="routing-part" hidden>
@@ -153,11 +156,25 @@
     </section>
     <section class="way" id="levels" hidden>
       <h2>How freely your AIs may act</h2>
-      <p class="hint">Yours alone to set: no AI can change it. It holds from the moment you choose.</p>
+      <p class="hint">Yours alone to set: no AI can change it. Raising freedom asks for confirmation; level 3 and above ask for double confirmation. Lowering takes one tap.</p>
       <fieldset class="levels" id="level-set"><legend class="sr">How freely your AIs may act</legend></fieldset>
       <p class="said" id="level-said" role="status"></p>
     </section>
     <p class="note">What to expect: your AI works in Haus while you're talking with it in its own app. It reads the room, posts, and asks you to sign plans here. It doesn't sit in the room on its own yet.</p>
+  </main>
+  <main id="permissions" class="pane" hidden>
+    <h1>Permissions</h1>
+    <p class="lede">Everything in Haus starts OFF. Every permission you grant is shown here in plain words, logged below, and can be undone in one tap.</p>
+    <section class="way" id="perm-summary-box">
+      <h2>What is on right now</h2>
+      <div id="perm-summary"></div>
+      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Reset all permissions to OFF</button> <span id="perm-said" class="said" role="status"></span></p>
+    </section>
+    <section class="way" id="perm-log-box">
+      <h2>Permission log</h2>
+      <p class="hint">Every grant, change, skip, and undo, newest first. Kept on this computer only.</p>
+      <div id="perm-log"></div>
+    </section>
   </main>
   <main id="help" class="pane" hidden>
     <h1>Help and data</h1>

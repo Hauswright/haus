@@ -211,7 +211,7 @@ test('a card must be read before its connect steps: one tap, the person\'s alone
   assert.ok(ack.json.acks.claude && !ack.json.acks.gemini, 'that card, and no other, is marked as read');
   // now that card's steps answer, and only that card's
   assert.equal((await me('/api/connect/show', { kind: 'claude-code', model: 'claude' })).status, 200);
-  assert.equal((await me('/api/connect/claude-desktop', { model: 'claude' })).status, 200);
+  assert.equal((await me('/api/connect/claude-desktop', { model: 'claude', confirm: true, doubleConfirm: true })).status, 200);
   assert.equal((await me('/api/connect/show', { kind: 'gemini', model: 'gemini' })).status, 409);
   assert.deepEqual(home.keys.list().map(k => [k.name, k.model, k.cap]), [['Claude Code', 'claude', undefined], ['Claude', 'claude', undefined]], 'each connection remembers its card; none has a limit');
   // an AI can't tap for the person: no AI route, and the person's route does not take an AI's key
@@ -246,7 +246,7 @@ test('the limit on a model\'s freedom level: there for every model alike, set fo
   assert.match(js, /on\.checked = ack\?\.limit !== undefined;/, 'the switch is off unless the person turned it on');
   assert.ok(!/o\.group[^;\n]*limit|limit[^;\n]*o\.group|o\.runs[^;\n]*limit/.test(js), 'the page draws the limit the same way whatever kind of model it is');
   // a limit chosen on the card goes to the connection made from that card, and the service holds that AI to it
-  await me('/api/control', { level: 4 });
+  await me('/api/control', { level: 4, confirm: true, doubleConfirm: true });
   await me('/api/models/llama32-3b', { read: true, limit: 0 });
   const shown = (await me('/api/connect/show', { kind: 'other', name: 'Llama', model: 'llama32-3b' })).json;
   assert.deepEqual([shown.ai.name, shown.ai.cap], ['Llama', 0]);

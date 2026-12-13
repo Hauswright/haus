@@ -86,13 +86,13 @@ export class AiKeys {
   #file: string;
   #keys: AiKey[] = [];
   #retired: Retired[] = [];     // connections the person revoked: their names are never given out again
-  #legacy = true;               // may the old shared secret (ai-token) still read and post, as "<name> (unverified)"?
+  #legacy = false;              // safe by default: old shared secret (ai-token) is OFF until explicitly enabled
   #stamp = '';
   constructor(dir = dataDir()) { this.#file = join(dir, 'ai-keys.json'); this.#load(); }
 
   #stat(): string { try { const s = statSync(this.#file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
   #load() {
-    this.#keys = []; this.#retired = []; this.#legacy = true; this.#stamp = this.#stat();
+    this.#keys = []; this.#retired = []; this.#legacy = false; this.#stamp = this.#stat();
     if (!this.#stamp) return;
     try {
       const j = JSON.parse(readFileSync(this.#file, 'utf8'));
@@ -105,7 +105,7 @@ export class AiKeys {
         this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0, ...(Number.isFinite(k.chose) ? { chose: k.chose } : {}), ...(was.length ? { was } : {}),
           ...(validCap(k.cap) ? { cap: k.cap } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
       }
-      this.#legacy = j.legacy !== false;
+      this.#legacy = j.legacy === true;
       if (Array.isArray(j.retired)) for (const r of j.retired as Retired[]) {
         if (!r || !KEY_ID.test(String(r.id)) || !Array.isArray(r.names)) continue;
         const names = r.names.filter(n => typeof n === 'string' && !!n && n.length <= KEYS.maxName).slice(0, KEYS.maxWas + 1);
