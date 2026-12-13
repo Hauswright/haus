@@ -94,7 +94,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const keys = new AiKeys(opts.dir);
   const session = randomBytes(24).toString('hex');
   const waiters = new Set<{ me: string; slot: string; message(m: Message): void; stop(): void; drop(): void }>();
-  const aiWrites: number[] = [];
+  const aiWrites = new Map<string, number[]>();     // per connection (round 10 recheck: one AI can't spend everyone's)
   const aiReads = new Map<string, number[]>();                   // key id (or 'legacy') -> times of its reads this minute
   const used = new Map<string, number>();                        // key id -> when it was last used (this run only)
   const toldAis = new Map<string, number>();                     // key id (or 'legacy') -> when the pages last heard of it
@@ -216,9 +216,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { ai: of, own: verified && of === me, text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
       }
       if (req.method === 'POST') {
-        const now = Date.now(); while (aiWrites.length && now - aiWrites[0] > 60_000) aiWrites.shift();
-        if (aiWrites.length >= LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 AI writes a minute' }); return; }
-        aiWrites.push(now);
+        const now = Date.now(), w = aiWrites.get(slot) ?? []; while (w.length && now - w[0] > 60_000) w.shift();
+        if (w.length >= LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI' }); return; }
+        w.push(now); aiWrites.set(slot, w);
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown } | undefined;

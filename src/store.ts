@@ -205,7 +205,7 @@ export class Room {
       const st = String(patch.status);
       if (!['open', 'doing', 'blocked', 'done'].includes(st)) return 'status is open, doing, blocked or done';
       const add = patch.notes === undefined ? '' : plain(patch.notes, STORE.maxTaskNotes);
-      if (add) { const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add}`; if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be too long; write shorter`; task.notes = next; }
+      if (add) { const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add}`; if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be too long; write shorter`; task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24); }
       task.status = st as Task['status']; delete task.suggest;
       task.updatedAt = Date.now(); task.updatedBy = who;
       this.#save(); this.#emit({ kind: 'task', data: task });

@@ -79,3 +79,8 @@ fail without the fix. **The fixes have not been read by a fresh reviewer yet.**
 - Still open, by design or for the owner: keys sit in plain text in the AI apps' settings; same-user local software can
   read them; the exe is unsigned. **For the owner:** with M2 as specified, an AI can't take a task the person added,
   even one the person assigned to it. Options: keep it; or let an AI work a task the person explicitly handed to it.
+
+### Round 10 recheck (2026-12-13, fresh reviewer on the fix commits)
+- High: none. Fixed: a note added under the "handed task" rule wasn't fenced for other AIs (notesBy now updated); the AI write cap is now per connection.
+- Accepted (same class as "same-user local software can act as the person"): an AI with file access can read ai-keys.json or another AI app's settings and use that AI's key. Per-connection keys stop AIs without file access and stop name-claiming; they don't stop a file-reading AI. Hashing the key file was considered and left out: the keys also sit in each AI app's own settings.
+- Low, open: look-alike names in other alphabets (only the person can make keys); read marks from the last 2 s lost on a forced kill.

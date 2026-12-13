@@ -522,5 +522,5 @@ test('a task the person handed to an AI: that AI may move its status (not title 
   assert.match(r.updateTask(given.id, 'Gemini', true, { status: 'done', title: 'x' }), /is the person's/);
   assert.match(r.updateTask(given.id, 'Gemini', true, { status: 'done', owner: 'Claude' }), /is the person's/);
   const t = r.updateTask(given.id, 'Gemini', true, { status: 'done', notes: 'all 340 sorted by year' });
-  assert.equal(t.status, 'done'); assert.equal(t.title, 'Sort the photos'); assert.equal(t.owner, 'Gemini'); assert.match(t.notes, /Gemini \(AI\): all 340/);
+  assert.equal(t.status, 'done'); assert.equal(t.title, 'Sort the photos'); assert.equal(t.owner, 'Gemini'); assert.match(t.notes, /Gemini \(AI\): all 340/); assert.ok(t.notesBy.includes('Gemini'), 'its note is fenced for other AIs');
 });

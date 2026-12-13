@@ -183,7 +183,7 @@ test('claim: the caps hold. The 31st AI write in a minute is refused and writes 
     assert.equal(LIMITS.aiWritesPerMinute, 30);
     for (const [path, body] of [...kinds, ['/ai/plans', { title: 'p', steps: ['s'] }], ['/ai/setup', { look: {}, control: 1, why: 'w' }], ['/ai/tasks/1', { status: 'done' }]]) {
       const r = await post(path, body);
-      assert.equal(r.status, 429, `the 31st write (${path})`); assert.match(r.json.error, /30 AI writes a minute/);
+      assert.equal(r.status, 429, `the 31st write (${path})`); assert.match(r.json.error, /30 writes a minute from each AI/);
     }
     assert.deepEqual([h.room.counts().messages, h.room.counts().tasks, h.room.notes('Claude').text, h.room.plans().length, h.room.setup()], [10, 10, Array(10).fill('n').join('\n'), 0, undefined], 'nothing past the cap was written');
     assert.equal(h.room.tasks()[0].status, 'open');
