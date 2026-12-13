@@ -71,30 +71,34 @@ button:disabled { opacity: .45; cursor: default; }
 .preview { container-type: inline-size; position: sticky; top: 0; height: 100vh; padding: calc(var(--pad) * 2); display: flex; flex-direction: column; gap: .8rem;
   border-left: var(--border) solid var(--line); background: color-mix(in srgb, var(--bg) 70%, var(--surface)); }
 .preview-label { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: .9rem; }
-.room { flex: 1; min-height: 0; display: grid; grid-template-columns: 9.5rem 1fr; background: var(--surface);
+.room { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 11rem 1fr; background: var(--surface);
   border: var(--border) solid var(--line); border-radius: calc(var(--radius) * 1.3); overflow: hidden; box-shadow: var(--glow); }
-.members { border-right: 1px solid var(--line); padding: var(--pad) .6rem; display: flex; flex-direction: column; gap: .5rem; font-size: .9rem; }
-.member { display: grid; grid-template-columns: 1.9rem 1fr; align-items: center; column-gap: .5rem; }
-.member small { grid-column: 2; color: var(--muted); font-size: .72rem; margin-top: -.3rem; }
-.mark { position: relative; width: 1.9rem; height: 1.9rem; display: grid; place-items: center; font-size: .8rem; font-weight: 700; }
-.mark.you { border-radius: calc(var(--radius) * .8 + 2px); background: var(--bg); border: 1px solid var(--line); }
-.face { width: 100%; height: 100%; display: grid; place-items: center; background: var(--mc, var(--accent)); color: var(--surface); border-radius: 50%; overflow: hidden; position: relative; }
+.members { border-right: 1px solid var(--line); padding: var(--pad) .6rem; display: flex; flex-direction: column; gap: .6rem; font-size: .9rem; }
+/* every member is the same shape: a mark in a fixed square (its sign stays inside it), then name over status */
+.member { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; column-gap: .55rem; min-height: 2.4rem; }
+.who-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.who-t .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member small { color: var(--muted); font-size: .72rem; }
+.mark { position: relative; width: 2.4rem; height: 2.4rem; display: grid; place-items: center; font-size: .78rem; font-weight: 700; }
+.mark > .face { width: 66%; height: 66%; }
+.mark.you > .face { border-radius: calc(var(--radius) * .6 + 2px); background: var(--bg); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.face { display: grid; place-items: center; background: var(--mc, var(--accent)); color: var(--surface); border-radius: 50%; overflow: hidden; position: relative; }
 [data-shape="square"] .face { border-radius: 4px; }
 [data-shape="hex"] .face { border-radius: 0; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
 [data-shape="diamond"] .face { border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 [data-shape="ring"] .face { background: transparent; color: var(--mc, var(--accent)); box-shadow: inset 0 0 0 2px var(--mc, var(--accent)); }
-.mark i { position: absolute; inset: -4px; pointer-events: none; }
+.mark i { position: absolute; inset: 0; pointer-events: none; }
 
 /* working signs: each AI has its own (data-ind on its row) */
 .busy .face { box-shadow: var(--glow); }
 .busy[data-ind="hover"] .mark { animation: hover var(--speed) ease-in-out infinite; }
-.busy[data-ind="pulse"] .mark i { border-radius: 50%; border: 2px solid var(--mc, var(--accent)); animation: pulse var(--speed) ease-out infinite; }
+.busy[data-ind="pulse"] .mark i { inset: 10%; border-radius: 50%; border: 2px solid var(--mc, var(--accent)); animation: pulse var(--speed) ease-out infinite; }
 .busy[data-ind="orbit"] .mark i { animation: spin var(--speed) linear infinite; }
-.busy[data-ind="orbit"] .mark i::before { content: ''; position: absolute; top: -2px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--mc, var(--accent2)); }
+.busy[data-ind="orbit"] .mark i::before { content: ''; position: absolute; top: 0; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--mc, var(--accent2)); }
 .busy[data-ind="scan"] .face::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.6), transparent); animation: scan var(--speed) linear infinite; }
 .busy[data-ind="dots"] small::after { content: '...'; display: inline-block; width: 1.2em; overflow: hidden; vertical-align: bottom; animation: dots var(--speed) steps(4) infinite; }
 @keyframes hover { 50% { transform: translateY(-4px); } }
-@keyframes pulse { from { opacity: .9; transform: scale(.9); } to { opacity: 0; transform: scale(1.35); } }
+@keyframes pulse { from { opacity: .9; transform: scale(.85); } to { opacity: 0; transform: scale(1.2); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes dots { from { width: 0; } to { width: 1.2em; } }
@@ -170,7 +174,9 @@ button:disabled { opacity: .45; cursor: default; }
 @keyframes drop { from { transform: translateY(-.6rem); opacity: 0; } }
 @keyframes tapR { 50% { transform: translateX(.35rem); } }
 @keyframes tapL { 50% { transform: translateX(-.35rem); } }
-.composer { margin-top: auto; border: var(--border) solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; color: var(--muted); font-size: .9rem; }
+.dock { position: sticky; bottom: calc(-1 * var(--pad)); margin: auto calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: .6rem var(--pad) var(--pad);
+  display: flex; flex-direction: column; gap: .5rem; background: linear-gradient(to bottom, transparent, var(--surface) .6rem); }
+.composer { border: var(--border) solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; color: var(--muted); font-size: .9rem; }
 
 .suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
 .suggestions li { background: var(--surface); border: var(--border) solid var(--accent); border-radius: var(--radius); padding: .7rem .85rem; font-size: .9rem; }
@@ -210,10 +216,7 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 /* a narrow preview: who-is-here becomes a strip across the top, the thread gets the full width */
 @container (max-width: 560px) {
   .room { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-  .members { flex-direction: row; flex-wrap: wrap; gap: .4rem .9rem; border-right: 0; border-bottom: 1px solid var(--line); padding: .6rem var(--pad); }
-  .member { grid-template-columns: 1.7rem auto; }
-  .member small { display: none; }
-  .member.busy small { display: block; }
+  .members { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.2rem, 1fr)); gap: .5rem .8rem; border-right: 0; border-bottom: 1px solid var(--line); padding: .6rem var(--pad); }
   .msg { max-width: 100%; }
 }
 
@@ -242,6 +245,27 @@ button.keyface:focus-visible { outline: 2px solid var(--accent); outline-offset:
 
 .brand { margin: 0 0 .4rem; font-weight: 700; letter-spacing: .02em; color: var(--accent); }
 
+/* premium play: drawn over the room, between the AIs' own marks */
+.fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
+.fx .spark { position: absolute; left: 0; top: 0; width: 9px; height: 9px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fff 0 18%, var(--c) 45%, var(--c2) 100%); box-shadow: 0 0 10px 2px var(--c), 0 0 18px 4px color-mix(in srgb, var(--c2) 55%, transparent); }
+.fx .spark.trail { width: 5px; height: 5px; opacity: .55; box-shadow: 0 0 6px var(--c); }
+.fx .ripple { position: absolute; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 2px solid var(--c); }
+.fx .beam { position: absolute; height: 2px; transform-origin: 0 50%; border-radius: 2px; margin-top: -1px;
+  background: linear-gradient(90deg, var(--c), color-mix(in srgb, var(--c) 30%, transparent) 50%, var(--c2)); box-shadow: 0 0 8px var(--c); }
+.fx .glint { position: absolute; font-size: .8rem; font-weight: 800; color: var(--c); text-shadow: 0 0 6px var(--c); }
+.fx .confetti { position: absolute; left: 0; top: 0; width: 6px; height: 3px; border-radius: 1px; background: var(--c); }
+.fx .confetti.round { width: 4px; height: 4px; border-radius: 50%; }
+.duel { border: var(--border) solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: var(--radius); padding: .45rem .7rem; display: flex; flex-direction: column; gap: .3rem; font-size: .72rem; color: var(--muted); position: relative; }
+.duel-t { position: absolute; top: -.55rem; right: .6rem; padding: 0 .35rem; background: var(--surface); color: var(--accent); font-weight: 700; letter-spacing: .02em; }
+.duel-t::after { content: ' \00b7  premium'; color: var(--muted); font-weight: 500; }
+.duel .hand { display: grid; grid-template-columns: auto 1fr 1.6rem 1rem; align-items: center; gap: .5rem; }
+.duel .cards { display: flex; gap: 3px; perspective: 200px; min-height: 1.35rem; }
+.duel .cards i { display: grid; place-items: center; width: .95rem; height: 1.35rem; border-radius: 3px; font-style: normal; font-size: .62rem; font-weight: 700;
+  background: var(--bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mc) 70%, transparent), 0 1px 0 color-mix(in srgb, var(--mc) 40%, transparent); }
+.duel .total { text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.duel .crown { color: var(--accent); font-size: .9rem; text-align: center; }
+
 </style>
 
 </head>
@@ -259,18 +283,20 @@ button.keyface:focus-visible { outline: 2px solid var(--accent); outline-offset:
     <div class="preview-label"><span>Your starting thread</span><button class="ghost" id="undo" type="button" disabled>Undo</button></div>
     <div class="room" id="room">
       <nav class="members" aria-label="Who is here">
-        <div class="member" data-who="you"><span class="mark you">Y</span><span>You</span></div>
-        <div class="member busy" data-who="claude"><span class="mark ai"><span class="face">C</span><i></i></span><span>Claude</span><small>working</small></div>
-        <div class="member busy" data-who="gemini"><span class="mark ai"><span class="face">G</span><i></i></span><span>Gemini</span><small>listening</small></div>
-        <div class="member busy" data-who="local"><span class="mark ai"><span class="face">L</span><i></i></span><span>Local model</span><small>drafting</small></div>
+        <div class="member" data-who="you"><span class="mark you"><span class="face">Y</span></span><span class="who-t"><span class="nm">You</span><small>here</small></span></div>
+        <div class="member busy" data-who="claude"><span class="mark ai"><span class="face">C</span><i></i></span><span class="who-t"><span class="nm">Claude</span><small>working</small></span></div>
+        <div class="member busy" data-who="gemini"><span class="mark ai"><span class="face">G</span><i></i></span><span class="who-t"><span class="nm">Gemini</span><small>listening</small></span></div>
+        <div class="member busy" data-who="local"><span class="mark ai"><span class="face">L</span><i></i></span><span class="who-t"><span class="nm">Local model</span><small>drafting</small></span></div>
       </nav>
       <section class="thread">
         <article class="msg mine"><b>You</b><p>Can you two sort out the sound timing in the latest build?</p></article>
         <article class="msg"><b>Claude</b><p>I'll measure every event against its haptic and list anything over 10 ms. Gemini, can you listen to the recording?</p></article>
         <article class="msg"><b>Gemini</b><p>On it. I'll mark the moments that sound late.</p></article>
         <article class="msg card-msg"><b>Claude</b><p>Plan for this task, ready for your signature: read the build, run the sound check, write a report.</p><div class="row"><button type="button" class="solid">Sign plan</button><button type="button" class="ghost">Change it</button></div></article>
-        <div class="play" id="play" role="img" aria-label="Thinking area: the AIs' marks move as their work really moves"></div>
-        <div class="composer"><span>Message the room</span></div>
+        <div class="dock">
+          <div class="play" id="play" role="img" aria-label="Thinking area: the AIs' marks move as their work really moves"></div>
+          <div class="composer"><span>Message the room</span></div>
+        </div>
       </section>
     </div>
     <ul class="suggestions" id="suggestions" aria-live="polite"></ul>
@@ -1085,7 +1111,107 @@ function chimeDistance(a, b) {
     return d;
 }
 
+// Premium play between AIs (owner, 2026-12-13: "make animations/interactions between icons or games they play
+// together more premium material"). Pure and cosmetic like play.ts: driven only by real room events, no model calls,
+// feeds nothing. Premium is a label here; nothing is sold yet (payments are the owner's to decide).
+//   handoff   one AI passes work to another: a spark travels from its mark to the other's and lands
+//   check     one AI reviews another: a beam draws across, the reviewed mark nods, a small check glints
+//   together  a shared task finishes: every mark that built it bounces in a wave, confetti in their colours
+//   duel      two AIs on their own tasks: each finished step draws a card for that AI; when both finish, the higher
+//             hand takes the round (cards come from the task and step number, so nobody can steer the draw)
+// Browser-safe (no imports).
+const PREMIUM = ['handoff', 'check', 'together', 'duel'];
+const DUET_RE = /^[A-Za-z0-9._-]{1,40}$/;
+const duetOk = (v) => typeof v === 'string' && DUET_RE.test(v);
+// One-shot effect for an event, or null.
+function effectFor(e) {
+    if (!e || typeof e !== 'object')
+        return null;
+    if (e.kind === 'handoff' && duetOk(e.from) && duetOk(e.to) && e.from !== e.to)
+        return { kind: 'handoff', from: e.from, to: e.to };
+    if (e.kind === 'review' && duetOk(e.from) && duetOk(e.to) && e.from !== e.to)
+        return { kind: 'check', from: e.from, to: e.to };
+    if (e.kind === 'done' && e.shared && Array.isArray(e.builders)) {
+        const who = [...new Set(e.builders.filter(duetOk))].slice(0, 8);
+        return who.length >= 2 ? { kind: 'together', who } : null;
+    }
+    return null;
+}
+const DUEL = { showCards: 7 };
+function emptyDuel() { return { hands: [], rounds: {} }; }
+function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+} return h; }
+function card(task, n) { return 1 + (fnv(`${task}#${n}`) % 13); }
+function duelStep(prev, e) {
+    const d = { hands: prev.hands.map(h => ({ ...h, cards: h.cards.slice() })), winner: prev.winner, rounds: { ...prev.rounds } };
+    if (!e || typeof e !== 'object')
+        return d;
+    if (e.kind === 'start' && !e.shared && duetOk(e.ai) && duetOk(e.task)) {
+        if (d.winner !== undefined || (d.hands.length > 0 && d.hands.every(h => h.done))) {
+            d.hands = [];
+            d.winner = undefined;
+        } // a new round
+        if (d.hands.length < 2 && !d.hands.some(h => h.ai === e.ai))
+            d.hands.push({ ai: e.ai, task: e.task, cards: [], drawn: 0, total: 0, done: false });
+        return d;
+    }
+    const h = 'ai' in e ? d.hands.find(x => x.ai === e.ai && x.task === e.task) : undefined;
+    if (!h || h.done)
+        return d;
+    if (e.kind === 'step') {
+        const c = card(h.task, h.drawn++);
+        h.total += c;
+        h.cards.push(c);
+        if (h.cards.length > DUEL.showCards)
+            h.cards.shift();
+    }
+    if (e.kind === 'done') {
+        h.done = true;
+        if (d.hands.length === 2 && d.hands.every(x => x.done)) {
+            const [a, b] = d.hands;
+            d.winner = a.total === b.total ? 'draw' : a.total > b.total ? a.ai : b.ai;
+            if (d.winner !== 'draw')
+                d.rounds[d.winner] = (d.rounds[d.winner] ?? 0) + 1;
+        }
+    }
+    return d;
+}
+const GAMES = [
+    { id: 'duel', name: 'Duel', min: 2, max: 2, tier: 'premium', blurb: 'Two AIs on their own tasks draw a card for every finished step.' },
+    { id: 'relay', name: 'Lantern relay', min: 3, max: 6, tier: 'premium', blurb: 'A lantern passes along every handoff; it glows brighter each time it reaches someone new.' },
+    { id: 'council', name: 'Round table', min: 4, max: 8, tier: 'premium', blurb: 'Reviews light seats around a table; a full circle of checks rings the bell.' },
+];
+function gamesFor(aiCount) { return GAMES.filter(g => aiCount >= g.min); }
+function emptyRelay(players) { return { players: [...new Set(players.filter(duetOk))].slice(0, 6), held: [], glow: 0, rounds: 0 }; }
+function relayStep(prev, e) {
+    const r = { ...prev, held: prev.held.slice() };
+    if (!e || e.kind !== 'handoff' || r.players.length < 3 || !r.players.includes(e.from) || !r.players.includes(e.to) || e.from === e.to)
+        return r;
+    if (r.held.length === 0)
+        r.held.push(e.from);
+    r.holder = e.to;
+    if (!r.held.includes(e.to)) {
+        r.held.push(e.to);
+        r.glow++;
+    }
+    if (r.held.length === r.players.length) {
+        r.rounds++;
+        r.held = [e.to];
+        r.glow = 0;
+    }
+    return r;
+}
+function acceptMove(req, answer) {
+    const fallback = req.legal[req.turn % Math.max(1, req.legal.length)];
+    if (typeof answer === 'string' && req.legal.includes(answer))
+        return { move: answer, byAi: true };
+    return { move: fallback, byAi: false };
+}
+
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
+
 
 
 
@@ -1439,13 +1565,14 @@ void validate;
     { kind: 'start', ai: 'claude', task: 'measure', steps: 5 }, { kind: 'start', ai: 'gemini', task: 'listen', steps: 4 },
     { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' },
     { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
-    { kind: 'review', from: 'gemini', to: 'claude' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
+    { kind: 'review', from: 'gemini', to: 'claude' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'handoff', from: 'claude', to: 'local', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
     { kind: 'done', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'done', ai: 'claude', task: 'measure' },
     { kind: 'start', ai: 'claude', task: 'report', steps: 12, shared: true },
     ...Array.from({ length: 9 }, (_, i) => ({ kind: 'step', ai: ['claude', 'gemini', 'local'][i % 3], task: 'report' })),
-    { kind: 'review', from: 'claude', to: 'local' }, { kind: 'done', ai: 'claude', task: 'report' }, { kind: 'wait' }, { kind: 'wait' },
+    { kind: 'review', from: 'claude', to: 'local' }, { kind: 'handoff', from: 'local', to: 'gemini', task: 'report' }, { kind: 'done', ai: 'claude', task: 'report', shared: true }, { kind: 'wait' }, { kind: 'wait' }, { kind: 'wait' },
   ];
   let scene = emptyScene(), i = 0;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const who = id => AIS.find(a => a.id === id);
   const dot = (id, cls = '') => { const a = who(id), m = marks.get(id); const d = el('span', { class: `pmark ${cls}`, text: m?.glyph ?? '' });
     d.style.setProperty('--mc', markColor(a, keeper.look)); return d; };
@@ -1480,13 +1607,97 @@ void validate;
     if (!kids.length) kids.push(quiet);
     if (kids.length !== box.children.length || kids.some((k, j) => box.children[j] !== k)) box.replaceChildren(...kids);
   }
+  let duel = emptyDuel();
   function tick() {
-    const now = Date.now(), e = script[i++ % script.length];
-    if (i % script.length === 0) scene = emptyScene();
-    scene = advance(scene, { ...e, at: now }, now); draw();
+    const now = Date.now(), e = { ...script[i++ % script.length], at: now };
+    if (i % script.length === 0) { scene = emptyScene(); }
+    if (e.kind === 'done' && e.shared) e.builders = scene.tower.map(b => b.ai).concat(scene.towersBanked ? ['claude', 'gemini', 'local'] : []);
+    const fx = effectFor(e); if (fx) playEffect(fx);
+    duel = duelStep(duel, e);
+    scene = advance(scene, e, now); draw(); drawDuel();
+  }
+  // ---- premium: the duel, drawn as two small hands of cards ----
+  const duelRow = el('div', { class: 'duel' });
+  const FACE = n => ({ 1: 'A', 11: 'J', 12: 'Q', 13: 'K' })[n] ?? String(n);
+  const shown = new Map();
+  function drawDuel() {
+    if (!duel.hands.length) { duelRow.remove(); return; }
+    if (!duelRow.isConnected) box.after(duelRow);
+    const rows = duel.hands.map(h => {
+      let row = shown.get(h.ai);
+      if (!row || row.dataset.task !== h.task) {
+        row = el('div', { class: 'hand', 'data-task': h.task }, dot(h.ai), el('span', { class: 'cards' }), el('b', { class: 'total' }), el('span', { class: 'crown', 'aria-hidden': 'true' }));
+        shown.set(h.ai, row);
+      }
+      row.querySelector('.pmark').style.setProperty('--mc', markColor(who(h.ai), keeper.look));
+      const cards = row.querySelector('.cards');
+      while (cards.children.length > h.cards.length) cards.firstChild.remove();
+      const have = cards.children.length;
+      if (have < h.cards.length) {
+        const firstNew = h.cards.length - (h.cards.length - have);
+        for (let k = firstNew; k < h.cards.length; k++) {
+          const c = el('i', { text: FACE(h.cards[k]) }); c.style.setProperty('--mc', markColor(who(h.ai), keeper.look));
+          cards.append(c);
+          if (!reduce) c.animate([{ transform: 'rotateY(90deg) translateY(-4px)', opacity: 0 }, { transform: 'rotateY(0) translateY(0)', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1.2)' });
+        }
+      }
+      if (cards.children.length > 7) cards.firstChild.remove();
+      row.querySelector('.total').textContent = String(h.total);
+      const crown = row.querySelector('.crown'), won = duel.winner === h.ai;
+      if (won && !crown.textContent) { crown.textContent = '\u265B'; if (!reduce) crown.animate([{ transform: 'scale(0) rotate(-30deg)' }, { transform: 'scale(1.3) rotate(8deg)' }, { transform: 'scale(1) rotate(0)' }], { duration: 520, easing: 'ease-out' }); }
+      if (!won) crown.textContent = duel.winner === 'draw' ? '=' : '';
+      return row;
+    });
+    for (const [ai] of shown) if (!duel.hands.some(h => h.ai === ai)) shown.delete(ai);
+    const title = el('span', { class: 'duel-t', text: 'Duel' });
+    duelRow.replaceChildren(title, ...rows);
+  }
+  // ---- premium: interactions drawn over the room, between the AIs' own marks ----
+  const room = $('#room'); const layer = el('div', { class: 'fx', 'aria-hidden': 'true' }); room.append(layer);
+  const centre = id => { const m = room.querySelector(`.members [data-who="${id}"] .mark`); if (!m) return null;
+    const r = m.getBoundingClientRect(), o = room.getBoundingClientRect(); return { x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2, el: m }; };
+  const nod = m => m.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)' }, { transform: 'scale(1)' }], { duration: 340, easing: 'cubic-bezier(.3,1.6,.5,1)' });
+  const ripple = (p, color) => { const r = el('span', { class: 'ripple' }); r.style.setProperty('--c', color); r.style.left = `${p.x}px`; r.style.top = `${p.y}px`; layer.append(r);
+    r.animate([{ transform: 'translate(-50%,-50%) scale(.4)', opacity: .9 }, { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }], { duration: 560, easing: 'ease-out' }).onfinish = () => r.remove(); };
+  function playEffect(fx) {
+    if (reduce) return;                                   // reduced motion: the thread's own words carry it
+    const col = id => markColor(who(id), keeper.look);
+    if (fx.kind === 'handoff' || fx.kind === 'check') {
+      const a = centre(fx.from), b = centre(fx.to); if (!a || !b) return;
+      if (fx.kind === 'handoff') {
+        // a spark with a short trail flies along an arc from one mark to the other
+        const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, cx = (a.x + b.x) / 2 - dy / len * len * .35, cy = (a.y + b.y) / 2 + dx / len * len * .35;
+        const frames = Array.from({ length: 25 }, (_, k) => { const t = k / 24, u = 1 - t;
+          return { transform: `translate(${u * u * a.x + 2 * u * t * cx + t * t * b.x}px, ${u * u * a.y + 2 * u * t * cy + t * t * b.y}px) translate(-50%,-50%) scale(${1 - .35 * Math.sin(Math.PI * t)})` }; });
+        for (let k = 0; k < 4; k++) {
+          const sp = el('span', { class: k ? 'spark trail' : 'spark' }); sp.style.setProperty('--c', col(fx.from)); sp.style.setProperty('--c2', col(fx.to)); layer.append(sp);
+          const an = sp.animate(frames, { duration: 820, delay: k * 45, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'both' });
+          an.onfinish = () => { sp.remove(); if (!k) { ripple(b, col(fx.to)); nod(b.el); } };
+        }
+      } else {
+        // a beam draws from reviewer to reviewed, the reviewed mark nods, a check glints above it
+        const beam = el('span', { class: 'beam' }), ang = Math.atan2(b.y - a.y, b.x - a.x), len = Math.hypot(b.x - a.x, b.y - a.y);
+        beam.style.setProperty('--c', col(fx.from)); beam.style.setProperty('--c2', col(fx.to));
+        Object.assign(beam.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${len}px`, transform: `rotate(${ang}rad)` }); layer.append(beam);
+        beam.animate([{ clipPath: 'inset(0 100% 0 0)', opacity: 1 }, { clipPath: 'inset(0 0 0 0)', opacity: 1, offset: .45 }, { clipPath: 'inset(0 0 0 100%)', opacity: .2 }], { duration: 760, easing: 'ease-in-out' }).onfinish = () => beam.remove();
+        setTimeout(() => { nod(b.el); const ck = el('span', { class: 'glint', text: '\u2713' }); ck.style.setProperty('--c', col(fx.from)); ck.style.left = `${b.x}px`; ck.style.top = `${b.y - 18}px`; layer.append(ck);
+          ck.animate([{ transform: 'translate(-50%,0) scale(.6)', opacity: 0 }, { transform: 'translate(-50%,-6px) scale(1)', opacity: 1, offset: .3 }, { transform: 'translate(-50%,-12px) scale(1)', opacity: 0 }], { duration: 900, easing: 'ease-out' }).onfinish = () => ck.remove(); }, 340);
+      }
+      return;
+    }
+    if (fx.kind === 'together') {
+      // the builders bounce in a wave, then confetti in their colours bursts from the thinking area
+      fx.who.forEach((id, k) => { const c = centre(id); if (c) c.el.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-7px)', offset: .4 }, { transform: 'translateY(0)' }], { duration: 420, delay: k * 90, easing: 'cubic-bezier(.3,1.5,.5,1)' }); });
+      const pr = box.getBoundingClientRect(), o = room.getBoundingClientRect(), ox = pr.left - o.left + pr.width / 2, oy = pr.top - o.top + 8;
+      for (let k = 0; k < 22; k++) {
+        const bit = el('span', { class: k % 3 ? 'confetti' : 'confetti round' }); bit.style.setProperty('--c', col(fx.who[k % fx.who.length])); layer.append(bit);
+        const ang = -Math.PI / 2 + (k / 21 - .5) * 2.4, sp = 70 + (k * 37 % 50), vx = Math.cos(ang) * sp, vy = Math.sin(ang) * sp, rot = (k * 47 % 360);
+        const frames = [0, .25, .5, .75, 1].map(t => ({ transform: `translate(${ox + vx * t}px, ${oy + vy * t + 140 * t * t}px) rotate(${rot + 540 * t}deg)`, opacity: t < .7 ? 1 : 1 - (t - .7) / .3 }));
+        bit.animate(frames, { duration: 1300 + (k % 5) * 80, delay: 260 + (k % 4) * 30, easing: 'cubic-bezier(.2,.6,.4,1)', fill: 'both' }).onfinish = () => bit.remove();
+      }
+    }
   }
   draw(); tick();
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   setInterval(tick, reduce ? T * 3 : T);
 }
 

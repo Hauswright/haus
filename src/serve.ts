@@ -16,6 +16,7 @@ const FILES: Record<string, { path: string; type: string }> = {
   '/packs.js': { path: './packs.js', type: 'text/javascript; charset=utf-8' },
   '/play.js': { path: './play.js', type: 'text/javascript; charset=utf-8' },
   '/chime.js': { path: './chime.js', type: 'text/javascript; charset=utf-8' },
+  '/duet.js': { path: './duet.js', type: 'text/javascript; charset=utf-8' },
 };
 export const HOME_PORT = 4317;
 

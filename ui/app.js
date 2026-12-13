@@ -3,6 +3,7 @@ import { MoodMeter, FACE_WORDS, FACE_STEP_MS } from '/mood.js';
 import { HAUS_PACKS, allRefs, findSign, drawSign, signRef } from '/packs.js';
 import { emptyScene, advance, progress } from '/play.js';
 import { keyChime } from '/chime.js';
+import { effectFor, emptyDuel, duelStep } from '/duet.js';
 import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
@@ -352,13 +353,14 @@ void validate;
     { kind: 'start', ai: 'claude', task: 'measure', steps: 5 }, { kind: 'start', ai: 'gemini', task: 'listen', steps: 4 },
     { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' },
     { kind: 'step', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
-    { kind: 'review', from: 'gemini', to: 'claude' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
+    { kind: 'review', from: 'gemini', to: 'claude' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'handoff', from: 'claude', to: 'local', task: 'measure' }, { kind: 'step', ai: 'gemini', task: 'listen' },
     { kind: 'done', ai: 'gemini', task: 'listen' }, { kind: 'step', ai: 'claude', task: 'measure' }, { kind: 'done', ai: 'claude', task: 'measure' },
     { kind: 'start', ai: 'claude', task: 'report', steps: 12, shared: true },
     ...Array.from({ length: 9 }, (_, i) => ({ kind: 'step', ai: ['claude', 'gemini', 'local'][i % 3], task: 'report' })),
-    { kind: 'review', from: 'claude', to: 'local' }, { kind: 'done', ai: 'claude', task: 'report' }, { kind: 'wait' }, { kind: 'wait' },
+    { kind: 'review', from: 'claude', to: 'local' }, { kind: 'handoff', from: 'local', to: 'gemini', task: 'report' }, { kind: 'done', ai: 'claude', task: 'report', shared: true }, { kind: 'wait' }, { kind: 'wait' }, { kind: 'wait' },
   ];
   let scene = emptyScene(), i = 0;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const who = id => AIS.find(a => a.id === id);
   const dot = (id, cls = '') => { const a = who(id), m = marks.get(id); const d = el('span', { class: `pmark ${cls}`, text: m?.glyph ?? '' });
     d.style.setProperty('--mc', markColor(a, keeper.look)); return d; };
@@ -393,12 +395,96 @@ void validate;
     if (!kids.length) kids.push(quiet);
     if (kids.length !== box.children.length || kids.some((k, j) => box.children[j] !== k)) box.replaceChildren(...kids);
   }
+  let duel = emptyDuel();
   function tick() {
-    const now = Date.now(), e = script[i++ % script.length];
-    if (i % script.length === 0) scene = emptyScene();
-    scene = advance(scene, { ...e, at: now }, now); draw();
+    const now = Date.now(), e = { ...script[i++ % script.length], at: now };
+    if (i % script.length === 0) { scene = emptyScene(); }
+    if (e.kind === 'done' && e.shared) e.builders = scene.tower.map(b => b.ai).concat(scene.towersBanked ? ['claude', 'gemini', 'local'] : []);
+    const fx = effectFor(e); if (fx) playEffect(fx);
+    duel = duelStep(duel, e);
+    scene = advance(scene, e, now); draw(); drawDuel();
+  }
+  // ---- premium: the duel, drawn as two small hands of cards ----
+  const duelRow = el('div', { class: 'duel' });
+  const FACE = n => ({ 1: 'A', 11: 'J', 12: 'Q', 13: 'K' })[n] ?? String(n);
+  const shown = new Map();
+  function drawDuel() {
+    if (!duel.hands.length) { duelRow.remove(); return; }
+    if (!duelRow.isConnected) box.after(duelRow);
+    const rows = duel.hands.map(h => {
+      let row = shown.get(h.ai);
+      if (!row || row.dataset.task !== h.task) {
+        row = el('div', { class: 'hand', 'data-task': h.task }, dot(h.ai), el('span', { class: 'cards' }), el('b', { class: 'total' }), el('span', { class: 'crown', 'aria-hidden': 'true' }));
+        shown.set(h.ai, row);
+      }
+      row.querySelector('.pmark').style.setProperty('--mc', markColor(who(h.ai), keeper.look));
+      const cards = row.querySelector('.cards');
+      while (cards.children.length > h.cards.length) cards.firstChild.remove();
+      const have = cards.children.length;
+      if (have < h.cards.length) {
+        const firstNew = h.cards.length - (h.cards.length - have);
+        for (let k = firstNew; k < h.cards.length; k++) {
+          const c = el('i', { text: FACE(h.cards[k]) }); c.style.setProperty('--mc', markColor(who(h.ai), keeper.look));
+          cards.append(c);
+          if (!reduce) c.animate([{ transform: 'rotateY(90deg) translateY(-4px)', opacity: 0 }, { transform: 'rotateY(0) translateY(0)', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1.2)' });
+        }
+      }
+      if (cards.children.length > 7) cards.firstChild.remove();
+      row.querySelector('.total').textContent = String(h.total);
+      const crown = row.querySelector('.crown'), won = duel.winner === h.ai;
+      if (won && !crown.textContent) { crown.textContent = '\u265B'; if (!reduce) crown.animate([{ transform: 'scale(0) rotate(-30deg)' }, { transform: 'scale(1.3) rotate(8deg)' }, { transform: 'scale(1) rotate(0)' }], { duration: 520, easing: 'ease-out' }); }
+      if (!won) crown.textContent = duel.winner === 'draw' ? '=' : '';
+      return row;
+    });
+    for (const [ai] of shown) if (!duel.hands.some(h => h.ai === ai)) shown.delete(ai);
+    const title = el('span', { class: 'duel-t', text: 'Duel' });
+    duelRow.replaceChildren(title, ...rows);
+  }
+  // ---- premium: interactions drawn over the room, between the AIs' own marks ----
+  const room = $('#room'); const layer = el('div', { class: 'fx', 'aria-hidden': 'true' }); room.append(layer);
+  const centre = id => { const m = room.querySelector(`.members [data-who="${id}"] .mark`); if (!m) return null;
+    const r = m.getBoundingClientRect(), o = room.getBoundingClientRect(); return { x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2, el: m }; };
+  const nod = m => m.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.14)' }, { transform: 'scale(1)' }], { duration: 340, easing: 'cubic-bezier(.3,1.6,.5,1)' });
+  const ripple = (p, color) => { const r = el('span', { class: 'ripple' }); r.style.setProperty('--c', color); r.style.left = `${p.x}px`; r.style.top = `${p.y}px`; layer.append(r);
+    r.animate([{ transform: 'translate(-50%,-50%) scale(.4)', opacity: .9 }, { transform: 'translate(-50%,-50%) scale(1.7)', opacity: 0 }], { duration: 560, easing: 'ease-out' }).onfinish = () => r.remove(); };
+  function playEffect(fx) {
+    if (reduce) return;                                   // reduced motion: the thread's own words carry it
+    const col = id => markColor(who(id), keeper.look);
+    if (fx.kind === 'handoff' || fx.kind === 'check') {
+      const a = centre(fx.from), b = centre(fx.to); if (!a || !b) return;
+      if (fx.kind === 'handoff') {
+        // a spark with a short trail flies along an arc from one mark to the other
+        const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, cx = (a.x + b.x) / 2 - dy / len * len * .35, cy = (a.y + b.y) / 2 + dx / len * len * .35;
+        const frames = Array.from({ length: 25 }, (_, k) => { const t = k / 24, u = 1 - t;
+          return { transform: `translate(${u * u * a.x + 2 * u * t * cx + t * t * b.x}px, ${u * u * a.y + 2 * u * t * cy + t * t * b.y}px) translate(-50%,-50%) scale(${1 - .35 * Math.sin(Math.PI * t)})` }; });
+        for (let k = 0; k < 4; k++) {
+          const sp = el('span', { class: k ? 'spark trail' : 'spark' }); sp.style.setProperty('--c', col(fx.from)); sp.style.setProperty('--c2', col(fx.to)); layer.append(sp);
+          const an = sp.animate(frames, { duration: 820, delay: k * 45, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'both' });
+          an.onfinish = () => { sp.remove(); if (!k) { ripple(b, col(fx.to)); nod(b.el); } };
+        }
+      } else {
+        // a beam draws from reviewer to reviewed, the reviewed mark nods, a check glints above it
+        const beam = el('span', { class: 'beam' }), ang = Math.atan2(b.y - a.y, b.x - a.x), len = Math.hypot(b.x - a.x, b.y - a.y);
+        beam.style.setProperty('--c', col(fx.from)); beam.style.setProperty('--c2', col(fx.to));
+        Object.assign(beam.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${len}px`, transform: `rotate(${ang}rad)` }); layer.append(beam);
+        beam.animate([{ clipPath: 'inset(0 100% 0 0)', opacity: 1 }, { clipPath: 'inset(0 0 0 0)', opacity: 1, offset: .45 }, { clipPath: 'inset(0 0 0 100%)', opacity: .2 }], { duration: 760, easing: 'ease-in-out' }).onfinish = () => beam.remove();
+        setTimeout(() => { nod(b.el); const ck = el('span', { class: 'glint', text: '\u2713' }); ck.style.setProperty('--c', col(fx.from)); ck.style.left = `${b.x}px`; ck.style.top = `${b.y - 18}px`; layer.append(ck);
+          ck.animate([{ transform: 'translate(-50%,0) scale(.6)', opacity: 0 }, { transform: 'translate(-50%,-6px) scale(1)', opacity: 1, offset: .3 }, { transform: 'translate(-50%,-12px) scale(1)', opacity: 0 }], { duration: 900, easing: 'ease-out' }).onfinish = () => ck.remove(); }, 340);
+      }
+      return;
+    }
+    if (fx.kind === 'together') {
+      // the builders bounce in a wave, then confetti in their colours bursts from the thinking area
+      fx.who.forEach((id, k) => { const c = centre(id); if (c) c.el.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-7px)', offset: .4 }, { transform: 'translateY(0)' }], { duration: 420, delay: k * 90, easing: 'cubic-bezier(.3,1.5,.5,1)' }); });
+      const pr = box.getBoundingClientRect(), o = room.getBoundingClientRect(), ox = pr.left - o.left + pr.width / 2, oy = pr.top - o.top + 8;
+      for (let k = 0; k < 22; k++) {
+        const bit = el('span', { class: k % 3 ? 'confetti' : 'confetti round' }); bit.style.setProperty('--c', col(fx.who[k % fx.who.length])); layer.append(bit);
+        const ang = -Math.PI / 2 + (k / 21 - .5) * 2.4, sp = 70 + (k * 37 % 50), vx = Math.cos(ang) * sp, vy = Math.sin(ang) * sp, rot = (k * 47 % 360);
+        const frames = [0, .25, .5, .75, 1].map(t => ({ transform: `translate(${ox + vx * t}px, ${oy + vy * t + 140 * t * t}px) rotate(${rot + 540 * t}deg)`, opacity: t < .7 ? 1 : 1 - (t - .7) / .3 }));
+        bit.animate(frames, { duration: 1300 + (k % 5) * 80, delay: 260 + (k % 4) * 30, easing: 'cubic-bezier(.2,.6,.4,1)', fill: 'both' }).onfinish = () => bit.remove();
+      }
+    }
   }
   draw(); tick();
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   setInterval(tick, reduce ? T * 3 : T);
 }
