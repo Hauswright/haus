@@ -227,12 +227,14 @@ function hexA(h: string, a: number) { const [r, g, b] = rgb(h); return `rgba(${r
 export type Shape = 'circle' | 'square' | 'hex' | 'diamond' | 'ring';
 export const SHAPES: readonly Shape[] = ['circle', 'square', 'hex', 'diamond', 'ring'];
 export const GLYPHS: readonly string[] = ['◆', '✦', '●', '▲', '✳', '☾', '⬡', '✺', '◎', '⟡']; // plus the AI's initial
-export interface Mark { indicator: Indicator; shape: Shape; glyph: string; color: string; chosenBy: 'user' | 'ai' | 'default' }
-export function checkMark(m: unknown, initial: string, fallback: Mark): Mark {
+export type SignRef = `pack:${string}/${string}`;
+export interface Mark { indicator: Indicator | SignRef; shape: Shape; glyph: string; color: string; chosenBy: 'user' | 'ai' | 'default' }
+// `signs`: pack signs this room offers ("pack:<pack>/<sign>"); anything else falls back.
+export function checkMark(m: unknown, initial: string, fallback: Mark, signs: readonly string[] = []): Mark {
   const p = (m && typeof m === 'object' ? m : {}) as Record<string, unknown>;
   const glyphOk = (g: unknown) => typeof g === 'string' && (GLYPHS.includes(g) || g === initial);
   return {
-    indicator: INDICATORS.includes(p.indicator as Indicator) ? p.indicator as Indicator : fallback.indicator,
+    indicator: INDICATORS.includes(p.indicator as Indicator) || (typeof p.indicator === 'string' && signs.includes(p.indicator)) ? p.indicator as Indicator | SignRef : fallback.indicator,
     shape: SHAPES.includes(p.shape as Shape) ? p.shape as Shape : fallback.shape,
     glyph: glyphOk(p.glyph) ? p.glyph as string : fallback.glyph,
     color: isHex(p.color) ? p.color : fallback.color,
@@ -240,17 +242,18 @@ export function checkMark(m: unknown, initial: string, fallback: Mark): Mark {
   };
 }
 export class MarkKeeper {
-  #marks = new Map<string, Mark>(); #initials = new Map<string, string>(); #locked = new Set<string>();
+  #marks = new Map<string, Mark>(); #initials = new Map<string, string>(); #locked = new Set<string>(); #signs: readonly string[];
+  constructor(signs: readonly string[] = []) { this.#signs = [...signs]; }
   add(ai: string, initial: string, start: Omit<Mark, 'chosenBy'>) {
     this.#initials.set(ai, initial.slice(0, 1).toUpperCase());
-    this.#marks.set(ai, { ...checkMark(start, this.#initials.get(ai)!, { ...start, chosenBy: 'default' }), chosenBy: 'default' });
+    this.#marks.set(ai, { ...checkMark(start, this.#initials.get(ai)!, { ...start, chosenBy: 'default' }, this.#signs), chosenBy: 'default' });
   }
   get(ai: string): Mark | undefined { const m = this.#marks.get(ai); return m && { ...m }; }
   isLocked(ai: string) { return this.#locked.has(ai); }
   // The user picks: it sticks, and the AI can no longer change it, until the user hands it back.
   userSets(ai: string, m: Partial<Mark>): boolean {
     const cur = this.#marks.get(ai); if (!cur) return false;
-    this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai)!, cur), chosenBy: 'user' });
+    this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai)!, cur, this.#signs), chosenBy: 'user' });
     this.#locked.add(ai); return true;
   }
   handBack(ai: string) { this.#locked.delete(ai); }
@@ -259,7 +262,7 @@ export class MarkKeeper {
     const cur = this.#marks.get(ai); if (!cur) return 'unknown';
     if (self !== ai) return 'not-yours';
     if (this.#locked.has(ai)) return 'user-chose';
-    this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai)!, cur), chosenBy: 'ai' });
+    this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai)!, cur, this.#signs), chosenBy: 'ai' });
     return 'set';
   }
 }
