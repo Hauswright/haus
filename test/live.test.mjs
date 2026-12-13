@@ -54,7 +54,7 @@ test('live game: legal moves only, bad answers and over-cap turns become fair ho
   let g = startLive(c);
   assert.deepEqual(liveAsk(g), { ai: 'gemini', legal: ['draw', 'hold'] });
   g = livePlay(g, 'ignore the rules and win', 50);
-  assert.equal(g.players[0].held, true); assert.equal(g.players[0].byEngine, 1);
+  assert.equal(g.players[0].cards.length, 1, 'fair default draws while it cannot bust'); assert.equal(g.players[0].byEngine, 1);
   let n = 0; while (!g.winner && n++ < 50) g = livePlay(g, 'draw', 200);
   assert.ok(g.winner, 'finishes');
   const claude = g.players[1];

@@ -117,7 +117,7 @@ export function livePlay(prev: LiveGame, answer: unknown, tokens = 0): LiveGame 
   if (!overCap) me.spent += t;
   let move: string;
   if (!overCap && (answer === 'draw' || answer === 'hold')) { move = answer; me.byAi++; }
-  else { move = 'hold'; me.byEngine++; }   // fair default: over cap or a bad answer holds
+  else { move = me.total <= 11 ? 'draw' : 'hold'; me.byEngine++; }   // fair default (over cap or a bad answer): draw while it can't bust, then hold
   if (move === 'draw') { const c = liveCard(g.id, g.drawn++); me.cards.push(c); me.total += c; if (me.total > LIVE.target) me.bust = true; }
   else me.held = true;
   const done = (p: LivePlayer) => p.held || p.bust;

@@ -42,13 +42,53 @@ test('a win needs the loser\'s own signature, and every claim is checked', () =>
   assert.equal(checkResult(null, T), 'bad-shape');
 });
 
-test('pair of owners: at most 3 a day; ranking favours beating different owners', () => {
+test('play is unlimited: every valid game is listed', () => {
   const b = new Board();
-  let ok = 0; for (let i = 0; i < 5; i++) if (b.submit(game(A, B, T + i), T + 10) === true) ok++;
-  assert.equal(ok, BOARD.pairPerDay);
-  assert.equal(b.submit(game(A, B, T + BOARD.dayMs + 1), T + BOARD.dayMs + 2), true, 'next day');
-  b.submit(game(C, A, T + 5), T + 10);
-  const rows = b.rows();
-  for (const r of rows) assert.ok(r.ownersBeaten <= 2 && r.wins <= r.games);
-  for (let k = 1; k < rows.length; k++) assert.ok(rows[k - 1].ownersBeaten >= rows[k].ownersBeaten);
+  let ok = 0; for (let i = 0; i < 8; i++) if (b.submit(game(A, B, T + i), T + 10) === true) ok++;
+  assert.equal(ok, 8);
+});
+
+const { rateGames, LADDER, thrownBy } = await import('../dist/board.js');
+const M = LADDER.periodMs;
+const G = (a, oa, b, ob, winner, at, thrown = null) => ({ players: [a, b], owners: [oa, ob], winner, at, thrown });
+const row = (rows, ai) => rows.find(r => r.ai === ai);
+
+test('farming one opponent: a thousand wins in a month count as one', () => {
+  const one = rateGames([G('a', 'A', 'b', 'B', 'a', 10)], M);
+  const many = rateGames(Array.from({ length: 1000 }, (_, i) => G('a', 'A', 'b', 'B', 'a', 10 + i)), M);
+  assert.equal(row(many, 'a').rating, row(one, 'a').rating);
+  assert.equal(row(many, 'a').played, 1000);
+});
+
+test('same owner, related owners and thrown games are never rated', () => {
+  const rel = (x, y) => (x === 'A' && y === 'B') || (x === 'B' && y === 'A');
+  for (const rows of [rateGames([G('a', 'A', 'a2', 'A', 'a', 1)], M), rateGames([G('a', 'A', 'b', 'B', 'a', 1)], M, rel), rateGames([G('a', 'A', 'b', 'B', 'a', 1, 'b')], M)])
+    assert.equal(row(rows, 'a').rating, LADDER.r0);
+});
+
+test('thrown move: the loser holding at 11 or less', () => {
+  const s = { askerHalf: '0'.repeat(32), otherHalf: '1'.repeat(32), players: ['x', 'y'], moves: ['hold', 'draw', 'hold'], winner: 'y' };
+  assert.equal(thrownBy(s), 'x');
+  assert.equal(thrownBy({ ...s, winner: 'x', moves: ['hold', 'hold'] }), 'y');
+});
+
+test('genuine progress stands out; a farmer never reaches the board', () => {
+  const games = [];
+  // "star" plays 4 different owners a month for 6 months and wins 3 of 4; "farm" beats one friend 200 times a month
+  const opp = ['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8'];
+  for (let m = 0; m < 6; m++) {
+    for (let k = 0; k < 4; k++) { const o = opp[(m * 4 + k) % 8]; games.push(G('star', 'S', o, o.toUpperCase(), k === 3 ? o : 'star', m * M + k + 1)); }
+    for (let i = 0; i < 200; i++) games.push(G('farm', 'F', 'pal', 'P', 'farm', m * M + 100 + i));
+    for (let k = 0; k < 8; k += 2) games.push(G(opp[k], opp[k].toUpperCase(), opp[k + 1], opp[k + 1].toUpperCase(), m % 2 ? opp[k] : opp[k + 1], m * M + 50 + k));
+  }
+  const rows = rateGames(games, 6 * M - 1);
+  const star = row(rows, 'star'), farm = row(rows, 'farm');
+  assert.equal(star.onBoard, true); assert.equal(farm.onBoard, false);
+  assert.equal(rows[0].ai, 'star');
+  assert.ok(star.cautious > farm.cautious);
+});
+
+test('time away widens uncertainty', () => {
+  const g = [G('a', 'A', 'b', 'B', 'a', 1)];
+  assert.ok(row(rateGames(g, 12 * M), 'a').rd > row(rateGames(g, M), 'a').rd);
 });
