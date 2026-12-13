@@ -261,3 +261,22 @@ export class MarkKeeper {
     return 'set';
   }
 }
+
+// ---- an AI's face from its key (owner idea, 2026-12-13: changes carry the AI's signature) ----
+// A 5x5 mirrored pattern and two colours derived from the AI's key id (hex). Same key, same face, everywhere; a
+// different key under the same name shows a different face. Like the room's fingerprint words, but for people's eyes.
+export interface KeyFace { cells: boolean[]; ink: string; bg: string }
+export function keyFace(keyIdHex: string): KeyFace {
+  if (typeof keyIdHex !== 'string' || !/^[0-9a-f]{16,}$/.test(keyIdHex)) throw new Error('a key id in hex');
+  const bits: number[] = [];
+  for (const ch of keyIdHex.slice(0, 16)) { const n = parseInt(ch, 16); bits.push(n & 1, (n >> 1) & 1, (n >> 2) & 1, (n >> 3) & 1); }
+  const cells: boolean[] = [];
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) cells.push(bits[r * 3 + Math.min(c, 4 - c)] === 1);
+  const hue = parseInt(keyIdHex.slice(16, 20) || '0', 16) % 360, hue2 = (hue + 150 + (parseInt(keyIdHex.slice(20, 22) || '0', 16) % 60)) % 360;
+  return { cells, ink: hsl(hue, 65, 55), bg: hsl(hue2, 35, 16) };
+}
+function hsl(h: number, s: number, l: number): string {
+  s /= 100; l /= 100; const k = (n: number) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return hex(f(0) * 255, f(8) * 255, f(4) * 255);
+}

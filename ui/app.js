@@ -1,5 +1,5 @@
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
-import { STARTERS, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
+import { STARTERS, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
   radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
@@ -8,11 +8,19 @@ const keeper = new LookKeeper(BLANK);
 // the prototype (in the app the AI sends its own choice, checked against the same short list).
 const marks = new MarkKeeper();
 const AIS = [
-  { id: 'claude', name: 'Claude', initial: 'C', own: { indicator: 'orbit', shape: 'hex', glyph: '✦' } },
-  { id: 'gemini', name: 'Gemini', initial: 'G', own: { indicator: 'scan', shape: 'diamond', glyph: '◆' } },
-  { id: 'local', name: 'Local model', initial: 'L', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
+  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c', own: { indicator: 'orbit', shape: 'hex', glyph: '✦' } },
+  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a', own: { indicator: 'scan', shape: 'diamond', glyph: '◆' } },
+  { id: 'local', name: 'Local model', initial: 'L', key: '2b8d6f10ce5a7e93d0b4', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
 ];
 for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'circle', glyph: a.initial, color: '#000000' });
+// The face drawn from an AI's key (sample keys in the prototype): same key, same face; an impostor looks different.
+function face(a, label = true) {
+  const f = keyFace(a.key);
+  const g = el('span', { class: 'keyface', role: 'img', 'aria-label': `${a.name}'s key pattern` });
+  g.style.setProperty('--kf-ink', f.ink); g.style.setProperty('--kf-bg', f.bg);
+  for (const on of f.cells) g.append(el('i', on ? { class: 'on' } : {}));
+  return label ? el('span', { class: 'signed' }, g, el('span', { text: `Signed by ${a.name}` })) : g;
+}
 const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a.id];
 function paintMarks() {
   const l = keeper.look;
@@ -177,7 +185,7 @@ const signUi = {};
     } } });
     const mark = el('span', { class: 'mark ai' }, el('span', { class: 'face', text: a.initial }), el('i'));
     const row = el('div', { class: 'sign member busy', 'data-who': a.id }, mark,
-      el('div', { class: 'who' }, el('b', { text: a.name }), state), el('div', { class: 'pick' }, ind, shape, glyph, leave));
+      el('div', { class: 'who' }, el('span', { class: 'name-face' }, el('b', { text: a.name }), face(a, false)), state), el('div', { class: 'pick' }, ind, shape, glyph, leave));
     signUi[a.id] = { ind, shape, glyph, state };
     wrap.append(row);
   }
@@ -229,7 +237,7 @@ function renderSignState() {
     const idea = ideas[n++ % ideas.length];
     const r = keeper.propose('Claude', aiLevel, idea.patch, idea.why);
     if (r === 'suggested') { out.textContent = 'Claude left a suggestion next to the preview.'; renderSuggestions(); }
-    else { paint(); out.textContent = r === 'applied-and-told' ? `Claude changed your look: ${idea.why}` : 'Claude adjusted your look.'; }
+    else { paint(); out.replaceChildren(el('span', { text: r === 'applied-and-told' ? `Claude changed your look: ${idea.why} ` : 'Claude adjusted your look. ' }), face(AIS[0])); }
   };
   li.append(grp, el('div', { class: 'upload' }, el('button', { type: 'button', class: 'ghost', text: 'Try a suggestion from Claude', on: { click: tryIt } })), out);
 }
@@ -248,7 +256,7 @@ function renderSuggestions() {
   const ul = $('#suggestions'); ul.replaceChildren();
   keeper.suggestions.forEach((s, i) => {
     const what = Object.keys(s.patch).join(', ') || 'nothing (already like this)';
-    ul.append(el('li', {}, el('b', { text: `${s.from} suggests: ` }), el('span', { text: s.why }),
+    ul.append(el('li', {}, el('b', { text: `${s.from} suggests: ` }), el('span', { text: s.why }), face(AIS[0]),
       el('div', { class: 'told', text: 'Would change ' + what }),
       el('div', { class: 'row' },
         el('button', { type: 'button', class: 'solid', text: 'Apply', on: { click: () => { keeper.accept(i); paint(); renderSuggestions(); } } }),

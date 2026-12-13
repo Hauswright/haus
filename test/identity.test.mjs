@@ -86,3 +86,23 @@ test('review fixes: re-check agrees with accept, rooms and names are bound, one 
   assert.equal(room.accept(signMessage(ai.privateKey, sc, 'dev', 3, now(), '�'), '\uD800'), null, 'a lone surrogate');
   assert.throws(() => vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', Array.from({ length: 65 }, (_, i) => `r${i}`), now()));
 });
+
+import { canonical } from '../dist/ids.js';
+import { keyFace } from '../dist/theme.js';
+test('an AI\'s change to your space is signed: the record proves which AI made it and that it was not altered', () => {
+  const { room, sc, now } = setup(); room.present(sc);
+  const change = canonical({ kind: 'look', patch: { scale: 1.1, density: 0 }, why: 'bigger text' });
+  const rec = room.accept(signMessage(ai.privateKey, sc, 'dev', 0, now(), change), change);
+  assert.ok(rec); assert.equal(rec.aiName, 'helper');
+  assert.ok(recheck(rec, undefined, change));
+  assert.equal(recheck(rec, undefined, canonical({ kind: 'look', patch: { scale: 1.3, density: 0 }, why: 'bigger text' })), false, 'an edited change fails');
+});
+test('each AI\'s face comes from its key: same key same face, another key another face', () => {
+  const a = keyFace(keyId(vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', ['dev'], 0).cert.aiKey));
+  const a2 = keyFace(keyId(vouch(owner.privateKey, owner.publicKey, ai.publicKey, 'helper', ['ops'], 5).cert.aiKey));
+  assert.deepEqual(a, a2);
+  let differ = 0; for (let i = 0; i < 50; i++) { const f = keyFace(keyId(vouch(owner.privateKey, owner.publicKey, kp().publicKey, 'helper', ['dev'], 0).cert.aiKey)); if (JSON.stringify(f) !== JSON.stringify(a)) differ++; }
+  assert.equal(differ, 50, 'an impostor key under the same name looks different');
+  assert.equal(a.cells.length, 25); for (let r = 0; r < 5; r++) assert.equal(a.cells[r * 5], a.cells[r * 5 + 4], 'mirrored');
+  assert.throws(() => keyFace('not hex'));
+});

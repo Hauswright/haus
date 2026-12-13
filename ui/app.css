@@ -156,3 +156,11 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
   .member.busy small { display: block; }
   .msg { max-width: 100%; }
 }
+
+/* an AI's face from its key: a 5x5 mirrored pattern */
+.keyface { display: inline-grid; grid-template-columns: repeat(5, 4px); grid-auto-rows: 4px; gap: 1px; padding: 3px; background: var(--kf-bg); border-radius: 3px; vertical-align: middle; }
+.keyface i { display: block; }
+.keyface i.on { background: var(--kf-ink); }
+.signed { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--muted); margin-left: .3rem; }
+.name-face { display: inline-flex; align-items: center; gap: .5rem; }
+.suggestions li .signed { display: flex; margin: .4rem 0 0; }
