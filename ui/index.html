@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home: make it yours</title>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<div class="frame">
+  <main class="setup" id="setup" aria-label="Set up your Home">
+    <header class="intro">
+      <h1 id="title">Let's make this place yours.</h1>
+      <p class="lede">A few questions about how you work. Pick a card or answer in your own words. Everything here can change later, and your AIs can keep tuning it with you.</p>
+    </header>
+    <ol class="steps" id="steps"></ol>
+  </main>
+  <aside class="preview" aria-label="Preview of your starting thread">
+    <div class="preview-label"><span>Your starting thread</span><button class="ghost" id="undo" type="button" disabled>Undo</button></div>
+    <div class="room" id="room">
+      <nav class="members" aria-label="Who is here">
+        <div class="member" data-who="you"><span class="mark you">Y</span><span>You</span></div>
+        <div class="member busy" data-who="claude"><span class="mark ai"><i></i>C</span><span>Claude</span><small>working</small></div>
+        <div class="member" data-who="gemini"><span class="mark ai two"><i></i>G</span><span>Gemini</span><small>ready</small></div>
+        <div class="member" data-who="local"><span class="mark ai three"><i></i>L</span><span>Local model</span><small>ready</small></div>
+      </nav>
+      <section class="thread">
+        <article class="msg mine"><b>You</b><p>Can you two sort out the sound timing in the latest build?</p></article>
+        <article class="msg"><b>Claude</b><p>I'll measure every event against its haptic and list anything over 10 ms. Gemini, can you listen to the recording?</p></article>
+        <article class="msg"><b>Gemini</b><p>On it. I'll mark the moments that sound late.</p></article>
+        <article class="msg card-msg"><b>Claude</b><p>Plan for this task, ready for your signature: read the build, run the sound check, write a report.</p><div class="row"><button type="button" class="solid">Sign plan</button><button type="button" class="ghost">Change it</button></div></article>
+        <div class="composer"><span>Message the room</span></div>
+      </section>
+    </div>
+    <ul class="suggestions" id="suggestions" aria-live="polite"></ul>
+  </aside>
+</div>
+</body>
+</html>

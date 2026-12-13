@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home: make it yours</title>
+<meta name="claude:search" content="A setup flow for a shared human and AI workspace. Answer a few questions with cards or your own words, pick a starter look, tailor colours and type, and watch a preview of your starting thread restyle as you go. Like an onboarding wizard and theme picker.">
+<style>
+:root {
+  --bg: #dfe5ea; --surface: #f6f8f9; --ink: #17212b; --muted: #55626e; --accent: #3a6ea5; --accent2: #2d8a74;
+  --line: #c9d1d8; --radius: 6px; --border: 1px; --pad: 14px; --gap: 10px; --scale: 1; --speed: 2.6s;
+  --font: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; --glow: none;
+}
+* { box-sizing: border-box; }
+html { font-size: calc(16px * var(--scale)); }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); line-height: 1.5;
+  transition: background-color .5s ease, color .5s ease; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.frame { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 44%); min-height: 100vh; }
+.setup { padding: calc(var(--pad) * 3) calc(var(--pad) * 2.5); max-width: 46rem; }
+.intro h1 { font-size: 2.6rem; line-height: 1.05; letter-spacing: -0.02em; margin: 0 0 .6rem; font-weight: 700; }
+.lede { color: var(--muted); max-width: 34rem; margin: 0 0 2.2rem; }
+
+.steps { list-style: none; padding: 0; margin: 0; counter-reset: step; }
+.step { counter-increment: step; position: relative; padding: 0 0 2.2rem 3rem; }
+.step::before { content: counter(step); position: absolute; left: 0; top: .1rem; width: 2rem; height: 2rem; display: grid; place-items: center;
+  border: var(--border) solid var(--line); border-radius: var(--radius); color: var(--muted); font-size: .85rem; }
+.step.done::before { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.step::after { content: ''; position: absolute; left: 1rem; top: 2.4rem; bottom: .4rem; width: 1px; background: var(--line); }
+.step:last-child::after { display: none; }
+.step h2 { font-size: 1.25rem; margin: 0 0 .9rem; font-weight: 600; }
+.step .note { color: var(--muted); font-size: .9rem; margin: -.5rem 0 .9rem; max-width: 34rem; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--gap); }
+.card { text-align: left; background: var(--surface); border: var(--border) solid var(--line); border-radius: var(--radius);
+  padding: var(--pad); cursor: pointer; display: flex; flex-direction: column; gap: .2rem; min-height: 5.2rem; }
+.card:hover { border-color: var(--accent); }
+.card[aria-pressed="true"] { border-color: var(--accent); box-shadow: var(--glow), inset 0 0 0 1px var(--accent); }
+.card b { font-weight: 600; }
+.card span { color: var(--muted); font-size: .85rem; }
+
+.own { display: flex; gap: .5rem; margin-top: .8rem; max-width: 34rem; }
+.own input { flex: 1; min-width: 0; background: var(--surface); border: var(--border) solid var(--line); border-radius: var(--radius); padding: .55rem .7rem; }
+.own input::placeholder { color: var(--muted); }
+button.solid { background: var(--accent); color: var(--bg); border: 0; border-radius: var(--radius); padding: .55rem .95rem; cursor: pointer; font-weight: 600; }
+button.ghost { background: color-mix(in srgb, var(--ink) 8%, transparent); border: var(--border) solid var(--line); border-radius: var(--radius); padding: .45rem .8rem; cursor: pointer; color: var(--ink); }
+button:disabled { opacity: .45; cursor: default; }
+.heard { color: var(--muted); font-size: .85rem; margin: .5rem 0 0; min-height: 1.2em; }
+
+/* starter looks wear their own colours */
+.look { padding: 0; overflow: hidden; gap: 0; }
+.look .swatch { display: grid; grid-template-columns: 2fr 1fr 1fr; height: 3.2rem; }
+.look .swatch i { display: block; }
+.look .meta { padding: .55rem var(--pad) var(--pad); display: flex; flex-direction: column; }
+.upload { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: .9rem; }
+.upload label { cursor: pointer; }
+.files { list-style: none; padding: 0; margin: .6rem 0 0; font-size: .9rem; }
+.files li { padding: .35rem 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 1rem; }
+.files small { color: var(--muted); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.tailor { display: grid; grid-template-columns: max-content 1fr; gap: .7rem 1rem; align-items: center; max-width: 30rem; }
+.tailor label { color: var(--muted); font-size: .9rem; }
+.tailor input[type=range] { accent-color: var(--accent); width: 100%; }
+.tailor input[type=color] { width: 3rem; height: 2rem; border: var(--border) solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 2px; }
+.tailor select { background: var(--surface); border: var(--border) solid var(--line); border-radius: var(--radius); padding: .4rem; }
+
+/* the preview: a small version of the room */
+.preview { position: sticky; top: 0; height: 100vh; padding: calc(var(--pad) * 2); display: flex; flex-direction: column; gap: .8rem;
+  border-left: var(--border) solid var(--line); background: color-mix(in srgb, var(--bg) 70%, var(--surface)); }
+.preview-label { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: .9rem; }
+.room { flex: 1; min-height: 0; display: grid; grid-template-columns: 9.5rem 1fr; background: var(--surface);
+  border: var(--border) solid var(--line); border-radius: calc(var(--radius) * 1.3); overflow: hidden; box-shadow: var(--glow); }
+.members { border-right: 1px solid var(--line); padding: var(--pad) .6rem; display: flex; flex-direction: column; gap: .5rem; font-size: .9rem; }
+.member { display: grid; grid-template-columns: 1.9rem 1fr; align-items: center; column-gap: .5rem; }
+.member small { grid-column: 2; color: var(--muted); font-size: .72rem; margin-top: -.3rem; }
+.mark { position: relative; width: 1.9rem; height: 1.9rem; border-radius: calc(var(--radius) * .8 + 2px); display: grid; place-items: center;
+  font-size: .8rem; font-weight: 700; background: var(--bg); border: 1px solid var(--line); }
+.mark.ai { background: var(--accent); color: var(--surface); border: 0; }
+.mark.ai.two { background: var(--accent2); }
+.mark.ai.three { background: var(--muted); }
+.mark i { position: absolute; inset: -4px; pointer-events: none; }
+
+/* activity indicators, chosen per user; only the busy AI shows one */
+.busy .mark { box-shadow: var(--glow); }
+[data-ind="hover"] .busy .mark { animation: hover var(--speed) ease-in-out infinite; }
+[data-ind="pulse"] .busy .mark i { border-radius: inherit; border: 2px solid var(--accent); animation: pulse var(--speed) ease-out infinite; }
+[data-ind="orbit"] .busy .mark i { animation: spin var(--speed) linear infinite; }
+[data-ind="orbit"] .busy .mark i::before { content: ''; position: absolute; top: -2px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--accent2); }
+[data-ind="scan"] .busy .mark { overflow: hidden; }
+[data-ind="scan"] .busy .mark i { inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); animation: scan var(--speed) linear infinite; }
+[data-ind="dots"] .busy small::after { content: '...'; display: inline-block; width: 1.2em; overflow: hidden; vertical-align: bottom; animation: dots var(--speed) steps(4) infinite; }
+@keyframes hover { 50% { transform: translateY(-4px); } }
+@keyframes pulse { from { opacity: .9; transform: scale(.9); } to { opacity: 0; transform: scale(1.35); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes dots { from { width: 0; } to { width: 1.2em; } }
+
+.thread { padding: var(--pad); display: flex; flex-direction: column; gap: var(--gap); overflow: auto; }
+.msg { padding: calc(var(--pad) * .8); border-radius: var(--radius); border: var(--border) solid var(--line); background: var(--bg); max-width: 92%; }
+.msg b { font-size: .8rem; color: var(--accent); }
+.msg p { margin: .15rem 0 0; font-size: .92rem; }
+.msg.mine { align-self: flex-end; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.msg.mine b { color: var(--ink); }
+.card-msg { border-color: var(--accent); }
+.card-msg .row { display: flex; gap: .5rem; margin-top: .6rem; }
+.composer { margin-top: auto; border: var(--border) solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; color: var(--muted); font-size: .9rem; }
+
+.suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
+.suggestions li { background: var(--surface); border: var(--border) solid var(--accent); border-radius: var(--radius); padding: .7rem .85rem; font-size: .9rem; }
+.suggestions li .row { display: flex; gap: .5rem; margin-top: .5rem; }
+.told { color: var(--muted); }
+
+.finish { margin-top: .5rem; }
+.done-msg { color: var(--muted); }
+
+@media (max-width: 860px) {
+  .frame { grid-template-columns: 1fr; }
+  .preview { position: static; height: auto; order: -1; border-left: 0; border-bottom: var(--border) solid var(--line); padding: var(--pad); }
+  .room { height: 19rem; grid-template-columns: 7.5rem 1fr; }
+  .setup { padding: calc(var(--pad) * 1.6) var(--pad); }
+  .intro h1 { font-size: 2rem; }
+  .step { padding-left: 2.6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+.ghost-wrap { display: inline-block; }
+.ghostbtn { display: inline-block; background: color-mix(in srgb, var(--ink) 8%, transparent); border: var(--border) solid var(--line); border-radius: var(--radius); padding: .45rem .8rem; cursor: pointer; }
+.ghost-wrap:hover .ghostbtn { border-color: var(--accent); }
+input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline: 2px solid var(--accent); }
+.upload:has(input.sr:focus-visible) .ghostbtn { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+</style>
+
+</head>
+<body>
+<div class="frame">
+  <main class="setup" id="setup" aria-label="Set up your Home">
+    <header class="intro">
+      <h1 id="title">Let's make this place yours.</h1>
+      <p class="lede">A few questions about how you work. Pick a card or answer in your own words. Everything here can change later, and your AIs can keep tuning it with you.</p>
+    </header>
+    <ol class="steps" id="steps"></ol>
+  </main>
+  <aside class="preview" aria-label="Preview of your starting thread">
+    <div class="preview-label"><span>Your starting thread</span><button class="ghost" id="undo" type="button" disabled>Undo</button></div>
+    <div class="room" id="room">
+      <nav class="members" aria-label="Who is here">
+        <div class="member" data-who="you"><span class="mark you">Y</span><span>You</span></div>
+        <div class="member busy" data-who="claude"><span class="mark ai"><i></i>C</span><span>Claude</span><small>working</small></div>
+        <div class="member" data-who="gemini"><span class="mark ai two"><i></i>G</span><span>Gemini</span><small>ready</small></div>
+        <div class="member" data-who="local"><span class="mark ai three"><i></i>L</span><span>Local model</span><small>ready</small></div>
+      </nav>
+      <section class="thread">
+        <article class="msg mine"><b>You</b><p>Can you two sort out the sound timing in the latest build?</p></article>
+        <article class="msg"><b>Claude</b><p>I'll measure every event against its haptic and list anything over 10 ms. Gemini, can you listen to the recording?</p></article>
+        <article class="msg"><b>Gemini</b><p>On it. I'll mark the moments that sound late.</p></article>
+        <article class="msg card-msg"><b>Claude</b><p>Plan for this task, ready for your signature: read the build, run the sound check, write a report.</p><div class="row"><button type="button" class="solid">Sign plan</button><button type="button" class="ghost">Change it</button></div></article>
+        <div class="composer"><span>Message the room</span></div>
+      </section>
+    </div>
+    <ul class="suggestions" id="suggestions" aria-live="polite"></ul>
+  </aside>
+</div>
+<script type="module">
+// The look of a user's Home, as data. Runs in the browser and in tests; no Node imports.
+// Owner, 2026-12-13: help each user choose a design by asking about them (cards or their own words), start from a
+// generic look they tailor, let uploads inform it, and let their AI keep adapting it within its control level.
+// Safety: an AI (or a typed answer, or an uploaded picture) can only ever produce a Patch: known keys, values in range.
+// validate() clamps it; text always stays readable (contrast 4.5:1 or better), and every change can be undone.
+const FONTS = {
+    grotesk: "'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif",
+    humanist: "'Gill Sans', 'Optima', 'Candara', 'Noto Sans', sans-serif",
+    serif: "'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif",
+    geometric: "'Futura', 'Century Gothic', 'Avenir Next', 'Trebuchet MS', sans-serif",
+    rounded: "ui-rounded, 'SF Pro Rounded', 'Nunito', 'Varela Round', 'Arial Rounded MT Bold', sans-serif",
+    condensed: "'Bahnschrift', 'DIN Alternate', 'Roboto Condensed', 'Arial Narrow', sans-serif-condensed, sans-serif",
+};
+const FONT_LABELS = { grotesk: 'Plain', humanist: 'Friendly', serif: 'Bookish', geometric: 'Geometric', rounded: 'Rounded', condensed: 'Narrow' };
+const INDICATORS = ['pulse', 'orbit', 'hover', 'scan', 'dots', 'none'];
+// Starter looks: original, generic, meant to be tailored. Names describe a feeling, not anyone's product.
+const STARTERS = [
+    { name: 'Monolith', bg: '#0e1418', surface: '#18222a', ink: '#e4eef2', muted: '#8fa4ae', accent: '#5fd4d8', accent2: '#c9d6dc',
+        radius: 2, density: 1, border: 1, font: 'geometric', scale: 1, motion: 1, indicator: 'scan', glow: 0.7 },
+    { name: 'Hangar', bg: '#1a1b1d', surface: '#25272a', ink: '#ecebe6', muted: '#a09d94', accent: '#f2a531', accent2: '#d6493b',
+        radius: 0, density: 2, border: 2, font: 'condensed', scale: 0.95, motion: 1, indicator: 'dots', glow: 0.2 },
+    { name: 'Grimoire', bg: '#17130f', surface: '#221c16', ink: '#eadfca', muted: '#a8977b', accent: '#c9a45c', accent2: '#7a8f6a',
+        radius: 4, density: 0, border: 1, font: 'serif', scale: 1.08, motion: 0, indicator: 'pulse', glow: 0.35 },
+    { name: 'Duel table', bg: '#14122a', surface: '#211d40', ink: '#f1eefc', muted: '#a49fc6', accent: '#ffcf3d', accent2: '#ff5d8f',
+        radius: 10, density: 1, border: 3, font: 'grotesk', scale: 1, motion: 2, indicator: 'orbit', glow: 0.5 },
+    { name: 'Daylight studio', bg: '#eef1f3', surface: '#ffffff', ink: '#1b2530', muted: '#5b6a78', accent: '#2f6fd6', accent2: '#1f9e7a',
+        radius: 12, density: 1, border: 1, font: 'humanist', scale: 1, motion: 1, indicator: 'hover', glow: 0 },
+    { name: 'Night garden', bg: '#10181a', surface: '#17242a', ink: '#e1ece6', muted: '#8aa49a', accent: '#8fd19e', accent2: '#c7a3e6',
+        radius: 18, density: 0, border: 0, font: 'rounded', scale: 1.05, motion: 1, indicator: 'hover', glow: 0.3 },
+];
+// ---- colour arithmetic ----
+const HEX = /^#[0-9a-f]{6}$/;
+function isHex(v) { return typeof v === 'string' && HEX.test(v); }
+function rgb(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function hex(r, g, b) {
+    return '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+}
+function lum(h) {
+    const [r, g, b] = rgb(h).map(c => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function contrast(a, b) { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }
+function mix(a, b, t) { const p = rgb(a), q = rgb(b); return hex(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t); }
+// Push `fg` toward black or white until it reads on every background given.
+function readable(fg, bgs, min) {
+    const worst = (c) => Math.min(...bgs.map(b => contrast(c, b)));
+    const toward = worst('#000000') >= worst('#ffffff') ? '#000000' : '#ffffff'; // whichever end reads best on all of them
+    let c = fg;
+    for (let i = 0; i <= 20 && bgs.some(b => contrast(c, b) < min); i++)
+        c = mix(fg, toward, i / 20);
+    return c;
+}
+const MIN_TEXT = 4.5, MIN_MUTED = 3, MIN_ACCENT = 3;
+const clamp = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+// The one gate every change passes: user, typed words, picture or AI. Unknown keys are dropped, numbers clamped,
+// names checked, and colours re-balanced so text stays readable.
+function validate(base, patch) {
+    const p = (patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {});
+    const dropped = [];
+    const out = { ...base };
+    for (const [k, v] of Object.entries(p)) {
+        switch (k) {
+            case 'name':
+                if (typeof v === 'string' && v.length <= 40)
+                    out.name = v.replace(/[^\p{L}\p{N} '-]/gu, '');
+                else
+                    dropped.push(k);
+                break;
+            case 'bg':
+            case 'surface':
+            case 'ink':
+            case 'muted':
+            case 'accent':
+            case 'accent2':
+                if (isHex(v))
+                    out[k] = v;
+                else
+                    dropped.push(k);
+                break;
+            case 'radius':
+                out.radius = Math.round(clamp(v, 0, 22, base.radius));
+                break;
+            case 'density':
+                out.density = Math.round(clamp(v, 0, 2, base.density));
+                break;
+            case 'border':
+                out.border = Math.round(clamp(v, 0, 3, base.border));
+                break;
+            case 'scale':
+                out.scale = Math.round(clamp(v, 0.85, 1.35, base.scale) * 100) / 100;
+                break;
+            case 'motion':
+                out.motion = Math.round(clamp(v, 0, 2, base.motion));
+                break;
+            case 'glow':
+                out.glow = Math.round(clamp(v, 0, 1, base.glow) * 100) / 100;
+                break;
+            case 'font':
+                if (typeof v === 'string' && v in FONTS)
+                    out.font = v;
+                else
+                    dropped.push(k);
+                break;
+            case 'indicator':
+                if (INDICATORS.includes(v))
+                    out.indicator = v;
+                else
+                    dropped.push(k);
+                break;
+            default: dropped.push(k);
+        }
+    }
+    // Background and surface must be close enough that one text colour reads on both; pull the surface in if not.
+    const ok = () => Math.max(...['#000000', '#ffffff'].map(c => Math.min(contrast(c, out.bg), contrast(c, out.surface)))) >= MIN_TEXT + 0.5;
+    for (let i = 1; i <= 10 && !ok(); i++)
+        out.surface = mix(out.surface, out.bg, i / 10);
+    out.ink = readable(out.ink, [out.bg, out.surface], MIN_TEXT);
+    out.muted = readable(out.muted, [out.bg, out.surface], MIN_MUTED);
+    out.accent = readable(out.accent, [out.bg, out.surface], MIN_ACCENT);
+    out.accent2 = readable(out.accent2, [out.bg, out.surface], MIN_ACCENT);
+    return { look: out, dropped };
+}
+const QUESTIONS = [
+    { id: 'light', ask: 'When do you usually work?', choices: [
+            { id: 'day', label: 'In daylight', hint: 'Bright, clear surfaces', patch: { bg: '#eef1f3', surface: '#ffffff', ink: '#1b2530', muted: '#5b6a78' } },
+            { id: 'evening', label: 'Evenings', hint: 'Dim and warm', patch: { bg: '#1b1714', surface: '#26201b', ink: '#eee4d6', muted: '#a89a88' } },
+            { id: 'night', label: 'Late at night', hint: 'Dark and cool', patch: { bg: '#0e1418', surface: '#18222a', ink: '#e4eef2', muted: '#8fa4ae' } },
+            { id: 'any', label: 'Whenever', hint: 'Follows your system setting', patch: {} },
+        ] },
+    { id: 'density', ask: 'How much do you like on screen at once?', choices: [
+            { id: 'calm', label: 'Room to breathe', hint: 'Fewer things, more space', patch: { density: 0, scale: 1.08 } },
+            { id: 'balanced', label: 'Balanced', hint: 'A bit of both', patch: { density: 1, scale: 1 } },
+            { id: 'cockpit', label: 'Everything in reach', hint: 'Dense, like a cockpit', patch: { density: 2, scale: 0.92 } },
+        ] },
+    { id: 'shape', ask: 'Which shapes feel right to you?', choices: [
+            { id: 'sharp', label: 'Sharp and exact', hint: 'Straight edges, clean lines', patch: { radius: 0, border: 1, font: 'geometric' } },
+            { id: 'soft', label: 'Soft and friendly', hint: 'Round corners, no hard lines', patch: { radius: 18, border: 0, font: 'rounded' } },
+            { id: 'carved', label: 'Carved and old', hint: 'Book-like, with weight', patch: { radius: 4, border: 1, font: 'serif' } },
+            { id: 'bold', label: 'Bold frames', hint: 'Thick borders, strong type', patch: { radius: 8, border: 3, font: 'condensed' } },
+        ] },
+    { id: 'motion', ask: 'How should your AIs show they are working?', choices: [
+            { id: 'hover', label: 'A slow float', hint: 'Their mark lifts and settles', patch: { indicator: 'hover', motion: 1 } },
+            { id: 'scan', label: 'A light sweep', hint: 'A line passes over the mark', patch: { indicator: 'scan', motion: 1 } },
+            { id: 'orbit', label: 'An orbit', hint: 'A dot circles the mark', patch: { indicator: 'orbit', motion: 2 } },
+            { id: 'still', label: 'Keep it still', hint: 'Just the word "working"', patch: { indicator: 'none', motion: 0 } },
+        ] },
+];
+// Your own words, read on this device by a small word list. In the full app your own AI writes the patch instead;
+// either way the result goes through validate(), so words can only ever change the look.
+const WORDS = [
+    [/\b(dark|night|black|moody)\b/i, { bg: '#0f1316', surface: '#1a2026', ink: '#e6ecef', muted: '#93a1aa' }],
+    [/\b(light|bright|white|airy|sunny)\b/i, { bg: '#f1f3f4', surface: '#ffffff', ink: '#1c242c', muted: '#5d6974' }],
+    [/\b(warm|cozy|cosy|wood|coffee)\b/i, { bg: '#1d1713', surface: '#2a211b', accent: '#e0a15b' }],
+    [/\b(cool|ice|steel|silver|metal)\b/i, { accent: '#7fc8e0', accent2: '#c5d3da' }],
+    [/\b(neon|cyber|glow)\b/i, { accent: '#4ef0e0', accent2: '#ff4fa0', glow: 0.9 }],
+    [/\b(green|forest|plant|garden)\b/i, { accent: '#7cc98a' }],
+    [/\b(purple|violet)\b/i, { accent: '#b48cf0' }], [/\b(red|crimson)\b/i, { accent: '#e5534b' }],
+    [/\b(gold|amber|orange)\b/i, { accent: '#e8b04b' }], [/\b(blue|ocean|sea)\b/i, { accent: '#4a8fe0' }],
+    [/\b(minimal|clean|simple|quiet|calm)\b/i, { density: 0, border: 0, glow: 0, motion: 0 }],
+    [/\b(busy|dense|cockpit|lots)\b/i, { density: 2 }],
+    [/\b(round|soft|bubbly|cute)\b/i, { radius: 18, font: 'rounded' }],
+    [/\b(sharp|angular|tech|sci-?fi|futur\w*)\b/i, { radius: 0, font: 'geometric' }],
+    [/\b(old|book|fantasy|medieval|classic)\b/i, { font: 'serif', radius: 4 }],
+    [/\b(big|large|bigger)\b/i, { scale: 1.2 }], [/\b(small|tiny|compact)\b/i, { scale: 0.9 }],
+    [/\b(still|no motion|no animation)\b/i, { motion: 0, indicator: 'none' }],
+];
+function fromWords(text) {
+    const t = typeof text === 'string' ? text.slice(0, 500) : '';
+    const out = {};
+    for (const [re, p] of WORDS)
+        if (re.test(t))
+            Object.assign(out, p);
+    return out;
+}
+// A palette from a picture the user loves: the picture's pixels only (no text in it is read or obeyed).
+// rgba: the pixel bytes of a small copy of the picture (e.g. 64x64).
+function paletteFrom(rgba) {
+    const buckets = new Map();
+    for (let i = 0; i + 3 < rgba.length; i += 4) {
+        if (rgba[i + 3] < 128)
+            continue;
+        const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+        const key = (r >> 5) << 6 | (g >> 5) << 3 | (b >> 5);
+        const e = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+        e.n++;
+        e.r += r;
+        e.g += g;
+        e.b += b;
+        buckets.set(key, e);
+    }
+    const cols = [...buckets.values()].sort((a, b) => b.n - a.n).map(e => hex(e.r / e.n, e.g / e.n, e.b / e.n));
+    if (cols.length === 0)
+        return {};
+    const byLum = [...cols.slice(0, 8)].sort((a, b) => lum(a) - lum(b));
+    const sat = (h) => { const [r, g, b] = rgb(h); return Math.max(r, g, b) - Math.min(r, g, b); };
+    const vivid = [...cols.slice(0, 12)].sort((a, b) => sat(b) - sat(a));
+    const dark = lum(cols[0]) < 0.3;
+    const bg = dark ? mix(byLum[0], '#000000', 0.35) : mix(byLum[byLum.length - 1], '#ffffff', 0.5);
+    return { bg, surface: mix(bg, dark ? '#ffffff' : '#000000', 0.06), ink: dark ? '#eeeeee' : '#151515',
+        muted: dark ? '#a0a0a0' : '#5a5a5a', accent: vivid[0] ?? cols[0], accent2: vivid[1] ?? vivid[0] ?? cols[0] };
+}
+class LookKeeper {
+    #look;
+    #undo = [];
+    #suggestions = [];
+    constructor(start) { this.#look = validate(start, {}).look; }
+    get look() { return { ...this.#look }; }
+    get suggestions() { return this.#suggestions.map(s => ({ ...s, patch: { ...s.patch } })); }
+    // The user changes it directly.
+    set(patch) { this.#undo.push(this.#look); this.#look = validate(this.#look, patch).look; this.#trim(); return this.look; }
+    // An AI proposes a change; what happens depends on the level its user gave it for looks.
+    propose(from, level, patch, why) {
+        const { look } = validate(this.#look, patch);
+        const clean = {};
+        for (const k of Object.keys(look))
+            if (look[k] !== this.#look[k])
+                clean[k] = look[k];
+        if (level >= 2) {
+            this.#undo.push(this.#look);
+            this.#look = look;
+            this.#trim();
+            return level >= 3 ? 'applied' : 'applied-and-told';
+        }
+        this.#suggestions.push({ from: String(from).slice(0, 40), patch: clean, why: String(why).slice(0, 200) });
+        if (this.#suggestions.length > 20)
+            this.#suggestions.shift();
+        return 'suggested';
+    }
+    accept(i) { const s = this.#suggestions[i]; if (!s)
+        return false; this.#suggestions.splice(i, 1); this.set(s.patch); return true; }
+    dismiss(i) { return this.#suggestions.splice(i, 1).length === 1; }
+    undo() { const prev = this.#undo.pop(); if (!prev)
+        return false; this.#look = prev; return true; }
+    #trim() { if (this.#undo.length > 100)
+        this.#undo.shift(); }
+}
+// CSS custom properties for a look (the page reads only these).
+function cssVars(l) {
+    const pad = [20, 14, 9][l.density];
+    return {
+        '--bg': l.bg, '--surface': l.surface, '--ink': l.ink, '--muted': l.muted, '--accent': l.accent, '--accent2': l.accent2,
+        '--line': mix(l.surface, l.ink, 0.18), '--radius': `${l.radius}px`, '--border': `${l.border}px`, '--pad': `${pad}px`,
+        '--gap': `${Math.round(pad * 0.75)}px`, '--font': FONTS[l.font], '--scale': String(l.scale),
+        '--glow': `0 0 ${Math.round(18 * l.glow)}px ${hexA(l.accent, 0.55 * l.glow)}`, '--speed': ['0s', '2.6s', '1.4s'][l.motion],
+    };
+}
+function hexA(h, a) { const [r, g, b] = rgb(h); return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 100) / 100})`; }
+
+// Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
+
+
+const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
+  radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
+const keeper = new LookKeeper(BLANK);
+let aiLevel = 1;
+const $ = (s, el = document) => el.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'text') e.textContent = v; else if (k === 'on') for (const [ev, f] of Object.entries(v)) e.addEventListener(ev, f);
+    else if (v !== undefined && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids) if (c) e.append(c);
+  return e;
+};
+
+function paint() {
+  const l = keeper.look;
+  for (const [k, v] of Object.entries(cssVars(l))) document.documentElement.style.setProperty(k, v);
+  $('#room').dataset.ind = l.indicator;
+  $('#undo').disabled = false;
+  syncTailor(l);
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.content = l.bg;
+}
+
+function change(patch) { keeper.set(patch); paint(); }
+
+// ---- steps ----
+const steps = $('#steps');
+function step(title, note, ...body) {
+  const li = el('li', { class: 'step' }, el('h2', { text: title }), note ? el('p', { class: 'note', text: note }) : null, ...body);
+  steps.append(li);
+  return li;
+}
+function cardGroup(choices, onPick, label) {
+  const wrap = el('div', { class: 'cards', role: 'group', 'aria-label': label });
+  for (const c of choices) {
+    const b = el('button', { type: 'button', class: 'card', 'aria-pressed': 'false', on: { click: () => {
+      for (const x of wrap.children) x.setAttribute('aria-pressed', String(x === b));
+      onPick(c);
+    } } }, el('b', { text: c.label }), el('span', { text: c.hint }));
+    wrap.append(b);
+  }
+  return wrap;
+}
+function ownWords(li, placeholder) {
+  const id = 'w' + Math.random().toString(36).slice(2, 8);
+  const input = el('input', { id, type: 'text', maxlength: '300', placeholder, autocomplete: 'off' });
+  const heard = el('p', { class: 'heard', 'aria-live': 'polite' });
+  const go = () => {
+    const patch = fromWords(input.value);
+    const keys = Object.keys(patch);
+    if (keys.length === 0) { heard.textContent = 'Nothing I could turn into a look yet. Try words like dark, warm, minimal, round or neon.'; return; }
+    change(patch);
+    heard.textContent = 'Changed: ' + keys.join(', ') + '. Your own AI will read longer answers once it is connected.';
+    li.classList.add('done');
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  li.append(el('div', { class: 'own' }, el('label', { for: id, class: 'sr', text: 'Or say it in your own words' }), input,
+    el('button', { type: 'button', class: 'ghost', text: 'Use my words', on: { click: go } })), heard);
+}
+
+for (const q of QUESTIONS) {
+  const li = step(q.ask, null);
+  li.append(cardGroup(q.choices, c => {
+    let patch = c.patch;
+    if (q.id === 'light' && c.id === 'any') patch = matchMedia('(prefers-color-scheme: dark)').matches ? QUESTIONS[0].choices[2].patch : QUESTIONS[0].choices[0].patch;
+    change(patch); li.classList.add('done');
+  }, q.ask));
+  ownWords(li, 'Or say it your way, e.g. "dark and calm, a bit of gold"');
+}
+
+// starter looks, each card painted in its own colours
+{
+  const li = step('Start from a look', 'Each one is a starting point. Pick one and tailor it below, or use a picture you love.');
+  const wrap = el('div', { class: 'cards', role: 'group', 'aria-label': 'Starter looks' });
+  for (const s of STARTERS) {
+    const sw = el('div', { class: 'swatch', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
+    const [a, b, c] = sw.children; a.style.background = s.bg; b.style.background = s.accent; c.style.background = s.accent2;
+    const card = el('button', { type: 'button', class: 'card look', 'aria-pressed': 'false', on: { click: () => {
+      for (const x of wrap.children) x.setAttribute('aria-pressed', String(x === card));
+      const { name, ...rest } = s; change({ ...rest, name }); li.classList.add('done');
+    } } }, sw, el('div', { class: 'meta' }, el('b', { text: s.name }), el('span', { text: `${FONT_LABELS[s.font]} type, ${['calm', 'balanced', 'dense'][s.density]}` })));
+    card.style.background = s.surface; card.style.color = s.ink; card.style.fontFamily = FONTS[s.font];
+    for (const [k, v] of [['--muted', s.muted], ['--accent', s.accent], ['--line', s.surface === s.bg ? s.muted : s.bg]]) card.style.setProperty(k, v);
+    wrap.append(card);
+  }
+  const status = el('p', { class: 'heard', 'aria-live': 'polite' });
+  const pic = el('input', { id: 'pic', type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', class: 'sr' });
+  pic.addEventListener('change', async () => {
+    const f = pic.files?.[0]; pic.value = '';
+    if (!f) return;
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type) || f.size > 20e6) { status.textContent = 'Use a PNG, JPEG, WebP or GIF under 20 MB.'; return; }
+    try {
+      const bmp = await createImageBitmap(f, { resizeWidth: 64, resizeHeight: 64 });
+      const cv = new OffscreenCanvas(64, 64); const cx = cv.getContext('2d'); cx.drawImage(bmp, 0, 0);
+      change(paletteFrom(cx.getImageData(0, 0, 64, 64).data)); li.classList.add('done');
+      status.textContent = `Colours taken from ${f.name}. The picture stays on this computer; only its colours were used.`;
+    } catch { status.textContent = 'That picture could not be read. Try another file.'; }
+  });
+  li.append(wrap, el('div', { class: 'upload' }, el('label', { for: 'pic', class: 'ghost-label' },
+    el('span', { class: 'ghostbtn', text: 'Use a picture you love' })), pic), status);
+  $('.ghost-label', li).classList.add('ghost-wrap');
+}
+
+// tailor
+const ctl = {};
+{
+  const li = step('Tailor it', 'Small changes, right away. Text colours adjust themselves so everything stays readable.');
+  const grid = el('div', { class: 'tailor' });
+  const add = (key, label, input) => { input.id = 't-' + key; ctl[key] = input; grid.append(el('label', { for: input.id, text: label }), input); };
+  add('accent', 'Main colour', el('input', { type: 'color' }));
+  add('accent2', 'Second colour', el('input', { type: 'color' }));
+  add('scale', 'Text size', el('input', { type: 'range', min: '0.85', max: '1.35', step: '0.05' }));
+  add('radius', 'Roundness', el('input', { type: 'range', min: '0', max: '22', step: '1' }));
+  add('density', 'How much fits', el('input', { type: 'range', min: '0', max: '2', step: '1' }));
+  add('glow', 'Glow', el('input', { type: 'range', min: '0', max: '1', step: '0.1' }));
+  const font = el('select'); for (const k of Object.keys(FONTS)) font.append(el('option', { value: k, text: FONT_LABELS[k] }));
+  add('font', 'Type', font);
+  const ind = el('select'); for (const [v, t] of [['hover', 'Slow float'], ['scan', 'Light sweep'], ['orbit', 'Orbit'], ['pulse', 'Pulse'], ['dots', 'Dots'], ['none', 'Still']]) ind.append(el('option', { value: v, text: t }));
+  add('indicator', 'Working sign', ind);
+  for (const [k, input] of Object.entries(ctl)) input.addEventListener('input', () => {
+    const v = input.type === 'range' ? Number(input.value) : input.value; change({ [k]: v }); li.classList.add('done');
+  });
+  li.append(grid);
+}
+function syncTailor(l) { for (const [k, input] of Object.entries(ctl)) if (document.activeElement !== input) input.value = String(l[k]); }
+
+// work files
+{
+  const li = step('Bring files to work on', 'Optional. They stay on this computer in your uploads. An AI that reads them can still read everything, but for the rest of that task it can only suggest changes for you to tap.');
+  const list = el('ul', { class: 'files', 'aria-live': 'polite' });
+  const inp = el('input', { id: 'work', type: 'file', multiple: true, class: 'sr' });
+  inp.addEventListener('change', () => {
+    for (const f of inp.files ?? []) {
+      const name = f.name.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 80);
+      list.append(el('li', {}, el('span', { text: 'uploads/' + name }), el('small', { text: `${Math.max(1, Math.round(f.size / 1024))} KB, untrusted until you say so` })));
+    }
+    inp.value = ''; li.classList.add('done');
+  });
+  li.append(el('div', { class: 'upload' }, el('label', { for: 'work', class: 'ghost-wrap' }, el('span', { class: 'ghostbtn', text: 'Add files' })), inp), list);
+}
+
+// AI and your look
+{
+  const li = step('How much may your AIs change your look?', 'This only covers how Home looks, never what it can do.');
+  const levels = [
+    { id: 0, label: 'Ask me first', hint: 'They ask before changing anything', patch: {} },
+    { id: 1, label: 'Suggest', hint: 'Ideas wait for your tap', patch: {} },
+    { id: 2, label: 'Change and tell me', hint: 'They change it and say what changed', patch: {} },
+    { id: 3, label: 'Free in my space', hint: 'They adjust as they learn you', patch: {} },
+  ];
+  const grp = cardGroup(levels, c => { aiLevel = c.id; li.classList.add('done'); }, 'Control level for looks');
+  grp.children[1].setAttribute('aria-pressed', 'true');
+  const out = el('p', { class: 'heard', 'aria-live': 'polite' });
+  const ideas = [
+    { patch: { scale: 1.1, density: 0 }, why: 'You zoomed in three times today; bigger text and more space?' },
+    { patch: { glow: 0.1, motion: 0 }, why: 'You work late; calmer, with less glow and no motion?' },
+    { patch: { accent: '#ff00ff', ink: '#ff00ff', bogus: 'x' }, why: 'A wild one: checked and made readable before it is shown.' },
+  ];
+  let n = 0;
+  const tryIt = () => {
+    const idea = ideas[n++ % ideas.length];
+    const r = keeper.propose('Claude', aiLevel, idea.patch, idea.why);
+    if (r === 'suggested') { out.textContent = 'Claude left a suggestion next to the preview.'; renderSuggestions(); }
+    else { paint(); out.textContent = r === 'applied-and-told' ? `Claude changed your look: ${idea.why}` : 'Claude adjusted your look.'; }
+  };
+  li.append(grp, el('div', { class: 'upload' }, el('button', { type: 'button', class: 'ghost', text: 'Try a suggestion from Claude', on: { click: tryIt } })), out);
+}
+
+{
+  const li = step('Open your starting thread', null);
+  li.append(el('button', { type: 'button', class: 'solid finish', text: 'Open my starting thread', on: { click: () => {
+    li.classList.add('done');
+    const l = keeper.look;
+    const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. Change it any time from the settings, or ask any of your AIs.` });
+    li.append(p);
+  } } }));
+}
+
+function renderSuggestions() {
+  const ul = $('#suggestions'); ul.replaceChildren();
+  keeper.suggestions.forEach((s, i) => {
+    const what = Object.keys(s.patch).join(', ') || 'nothing (already like this)';
+    ul.append(el('li', {}, el('b', { text: `${s.from} suggests: ` }), el('span', { text: s.why }),
+      el('div', { class: 'told', text: 'Would change ' + what }),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'solid', text: 'Apply', on: { click: () => { keeper.accept(i); paint(); renderSuggestions(); } } }),
+        el('button', { type: 'button', class: 'ghost', text: 'Not now', on: { click: () => { keeper.dismiss(i); renderSuggestions(); } } }))));
+  });
+}
+
+$('#undo').addEventListener('click', () => { if (keeper.undo()) paint(); });
+paint();
+$('#undo').disabled = true;
+void validate;
+
+</script>
+</body>
+</html>

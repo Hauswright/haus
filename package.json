@@ -6,7 +6,8 @@
   "description": "Home v0: the security core of the Haus room (step 1). No dependencies.",
   "scripts": {
     "build": "npx tsc -p .",
-    "test": "npx tsc -p . && node --no-warnings --test test/*.test.mjs"
+    "test": "npx tsc -p . && node --no-warnings --test test/*.test.mjs",
+    "home": "npx tsc -p . && node dist/serve.js"
   },
   "engines": {
     "node": ">=22.5"
