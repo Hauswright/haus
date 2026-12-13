@@ -21,7 +21,12 @@ export type Kind = keyof typeof KINDS | 'other';
 // kept for as long as the connection is. `chose`: when the AI picked its own name (once; the person had allowed it).
 // The key itself never changes with the name: the connection is the same one, under a new name.
 export interface Former { name: string; at: number; by: 'ai' | 'person' }
-export interface AiKey { id: string; name: string; kind: Kind; key: string; at: number; chose?: number; was?: Former[] }
+// `cap` (owner, 2026-12-13): the freedom level the person limits this one connection to (0 to 3), whatever level
+// they set for all. Optional for any AI, never set by Haus on its own, and only the person changes it.
+// `model`: the model card (models.ts) the person connected it from, if they did.
+export interface AiKey { id: string; name: string; kind: Kind; key: string; at: number; chose?: number; was?: Former[]; cap?: number; model?: string }
+export const CAP_MAX = 3;
+const validCap = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) <= CAP_MAX;
 /** A name an AI gives itself: a few plain words, so a name can't carry a sentence to the AIs that read it. */
 export const OWN_NAME = /^\p{L}[\p{L}\p{N}'.-]*( [\p{L}\p{N}][\p{L}\p{N}'.-]*){0,2}$/u;
 /** The name a connection went by until lately (30 days): shown next to its new one. */
@@ -54,7 +59,8 @@ export class AiKeys {
         if (!valid(k) || seen.has(k.id) || seen.has(fold(k.name)) || this.#keys.length >= KEYS.max) continue;
         seen.add(k.id); seen.add(fold(k.name));
         const was = Array.isArray(k.was) ? k.was.filter(w => w && typeof w.name === 'string' && !!w.name && w.name.length <= KEYS.maxName && Number.isFinite(w.at) && (w.by === 'ai' || w.by === 'person')).slice(-KEYS.maxWas).map(w => ({ name: w.name, at: w.at, by: w.by })) : [];
-        this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0, ...(Number.isFinite(k.chose) ? { chose: k.chose } : {}), ...(was.length ? { was } : {}) });
+        this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0, ...(Number.isFinite(k.chose) ? { chose: k.chose } : {}), ...(was.length ? { was } : {}),
+          ...(validCap(k.cap) ? { cap: k.cap } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
       }
       this.#legacy = j.legacy !== false;
     } catch {
@@ -74,7 +80,9 @@ export class AiKeys {
   }
 
   /** The connections, without their secrets. */
-  list(): AiKeyInfo[] { this.#fresh(); return this.#keys.map(({ id, name, kind, at, chose, was }) => ({ id, name, kind, at, ...(chose ? { chose } : {}), ...(was?.length ? { was: was.map(w => ({ ...w })) } : {}) })); }
+  list(): AiKeyInfo[] { this.#fresh(); return this.#keys.map(({ id, name, kind, at, chose, was, cap, model }) => ({ id, name, kind, at, ...(chose ? { chose } : {}), ...(was?.length ? { was: was.map(w => ({ ...w })) } : {}), ...(cap !== undefined ? { cap } : {}), ...(model ? { model } : {}) })); }
+  /** The level the person limits the connection of this name to, if they set one. */
+  capOf(name: string): number | undefined { return this.#keys.find(k => k.name === name)?.cap; }
   names(): string[] { return this.#keys.map(k => k.name); }
   byId(id: string): AiKey | undefined { let k = this.#keys.find(x => x.id === id); if (!k) { this.#fresh(); k = this.#keys.find(x => x.id === id); } return k; }
   /** The connection whose name reads like this one. */
@@ -138,6 +146,18 @@ export class AiKeys {
   chooseName(id: string, wanted: unknown, taken: (folded: string) => boolean = () => false) { return this.#rename(id, wanted, 'ai', taken); }
   /** The person renames a connection (the browser route only). */
   renameByPerson(id: string, wanted: unknown, taken: (folded: string) => boolean = () => false) { return this.#rename(id, wanted, 'person', taken); }
+  /** The person limits one connection's freedom level (0 to 3), or lifts the limit (null). The browser route only.
+   *  `model`: the card it was connected from, remembered with it. */
+  setCap(id: string, cap: unknown, model?: string): AiKey | string {
+    this.#fresh();
+    const k = this.#keys.find(x => x.id === id);
+    if (!k) return 'no such connection';
+    if (cap !== null && !validCap(cap)) return `limit is a level from 0 to ${CAP_MAX}, or null for no limit of its own`;
+    if (cap === null) delete k.cap; else k.cap = cap;
+    if (model && /^[a-z0-9-]{1,40}$/.test(model)) k.model = model;
+    this.#save();
+    return { ...k };
+  }
   revoke(id: string): AiKeyInfo | undefined {
     this.#fresh();
     const k = this.#keys.find(x => x.id === id);

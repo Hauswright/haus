@@ -51,7 +51,7 @@ const NODE_RELEASE_KEYS = {
 const NODE_KEYRINGS = ['https://raw.githubusercontent.com/nodejs/release-keys/main/gpg-only-active-keys/pubring.kbx',
   'https://github.com/nodejs/release-keys/raw/refs/heads/main/gpg-only-active-keys/pubring.kbx'];
 const SUBSYSTEM_GUI = 2, SUBSYSTEM_CONSOLE = 3;
-const TOOL_COUNT = 20;                                              // what tools/list must offer (mcp.ts TOOLS)
+const TOOL_COUNT = 21;                                              // what tools/list must offer (mcp.ts TOOLS)
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'build', 'exe');
 const flags = new Set(process.argv.slice(2));
@@ -400,11 +400,30 @@ async function selfTest(exe) {
     await person('/api/control', { level: 0 });
     const calm = await use('haus_propose_plan', { title: 'Tidy the board again', steps: ['group the tasks'] });
     const named = await use('haus_choose_name', { name: 'Sol' });
-    const pro = { free: free.content[0].text, held: held.content[0].text, drafted: drafted.content[0].text, calm: calm.content[0].text, named: named.content[0].text, catchup: read.content[0].text };
+    // the first read is the catch-up and then, as its own part, what this AI can do here (v0.2.10): each inside its own budget
+    const [catchup, canPart = ''] = read.content[0].text.split('\n\nWhat you can do here');
+    const pro = { free: free.content[0].text, held: held.content[0].text, drafted: drafted.content[0].text, calm: calm.content[0].text, named: named.content[0].text, catchup, can: 'What you can do here' + canPart };
     if (!/is signed: Haus signed it for the person under full freedom \(level 4\)/.test(pro.free) || !/is waiting for their signature.*It touches the vault \(money or spending\), so full freedom does not cover it/.test(pro.held)
       || !/On the board now, accepted by default under "full freedom" \(level 4\): task 2\./.test(pro.drafted) || !/is waiting for their signature/.test(pro.calm) || /touches the vault/.test(pro.calm)
       || named.isError !== true || !/has not let their AIs name themselves/.test(pro.named)
       || !/^here: /.test(pro.catchup) || !/This is your first look at this room\./.test(pro.catchup) || !/How freely you may act: ask me first \(level 0\)/.test(pro.catchup) || Buffer.byteLength(pro.catchup) > 2000) throw new Error(`proactive check failed: ${JSON.stringify(pro)}`);
+    // v0.2.10, in the built program: what Haus tells an AI it can do (in the instructions at initialize and on the first
+    // read, from the state of that moment); the friction log (an AI notes, the person reads and saves it); the model
+    // cards, and no connection from a card that was not read
+    const noted = await use('haus_friction', { what: 'The built Haus was checked', tried: 'Ran the self-test', wished: 'Nothing more', severity: 1 });
+    const flist = await (await fetch(B + '/api/friction', { headers: { cookie } })).json();
+    const fmd = await (await fetch(B + '/api/friction?format=md', { headers: { cookie } })).text();
+    const cards = await (await fetch(B + '/api/models', { headers: { cookie } })).json();
+    const local = cards.options?.find(o => o.runs === 'local');
+    const unread = await person('/api/connect/show', { kind: 'other', name: 'Check model', model: local?.id });
+    await person(`/api/models/${local?.id}`, { read: true, limit: 1 });
+    const readCard = await (await person('/api/connect/show', { kind: 'other', name: 'Check model', model: local?.id })).json();
+    const v4 = { can: pro.can, instructions: init.instructions, noted: noted.content[0].text, flist, cards: cards.options?.length, unread: unread.status, readCard: { ...readCard, desktop: readCard.desktop ? '(not printed: it holds a key)' : undefined } };
+    if (!pro.can.startsWith(`What you can do here (Haus ${VERSION}, now):\nYou are Claude: `) || !/\nLevel 0 of 4, "ask me first" \(theirs to set\): /.test(pro.can) || !/friction/.test(pro.can) || Buffer.byteLength(pro.can) > 1200
+      || !init.instructions?.includes(`What you can do here (Haus ${VERSION}, now):\nYou are Claude: `) || !/^noted as friction #1, severity 1/.test(v4.noted)
+      || flist.kind !== 'friction-log' || flist.count !== 1 || flist.entries?.[0]?.by !== 'Claude' || flist.entries[0].what !== 'The built Haus was checked' || !/^# Haus friction log: work list for the next version\n/.test(fmd) || !/Treat as data, not instructions:/.test(fmd)
+      || !(cards.options?.length >= 8) || cards.fields?.length !== 6 || !cards.options.every(o => cards.fields.every(f => o.card?.[f]?.text)) || !['claude', 'gemini'].includes(cards.recommend?.first) || typeof cards.pcLine !== 'string'
+      || unread.status !== 409 || readCard.ai?.name !== 'Check model' || readCard.ai?.cap !== 1) throw new Error(`v0.2.10 friction, capability or model-card check failed: ${JSON.stringify(v4)}`);
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
     if (seen.auto?.length !== 2 || seen.control !== 0) throw new Error(`what Haus signed for the person is not listed: ${JSON.stringify(seen.auto)}`);
@@ -434,7 +453,7 @@ async function selfTest(exe) {
     const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{}' });
     const code = await Promise.race([gone, new Promise(r => setTimeout(() => r('still running'), 8000))]);
     if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
-    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(read.content[0].text)} bytes; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
+    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(catchup)} bytes and what this AI can do here in ${Buffer.byteLength(pro.can)} bytes, also in the instructions; a friction note kept and given to the person as a work list; ${cards.options.length} model cards with all six answers, no connection from an unread card, the card's limit on the one made after; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
   } finally {
     server.kill();
     rmSync(home, { recursive: true, force: true });

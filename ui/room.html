@@ -7,6 +7,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
 <script type="module" src="/room.js"></script>
+<script type="module" src="/models.js"></script>
 </head>
 <body>
 <div class="shell">
@@ -70,7 +71,20 @@
   <main id="connect" class="pane" hidden>
     <h1>Bring your AI into Home</h1>
     <p class="lede">Haus doesn't sign in to any AI for you. Your own AI app connects to Haus as a tool, on your own plan. Each connection gets its own key, so Haus knows which AI is which and one AI can't write as another. Pick the one you use.</p>
-    <section class="way">
+    <section class="way" id="models">
+      <h2>Pick an AI, and read its card</h2>
+      <p class="hint">Every AI gets the same card with the same six answers, whether it runs at its maker's or on your own computer, so you can compare them fairly: where your words go, how easily it can be tricked, its licence, what it needs, how big it is, how to check a download. A card is not a warning against a choice. It says what is known, with its source and the day it was read, and says plainly what is not known. Press <q>I've read this</q> on a card and Haus shows how to connect that AI. Haus downloads and installs nothing itself.</p>
+      <p class="hint" id="pc-line"></p>
+      <p class="pick" id="model-pick"></p>
+      <div id="model-list"></div>
+      <details id="models-advanced"><summary>Advanced: open models you run yourself, or use on a free hosted tier</summary>
+        <p class="hint">Open-weight models are a full choice here, with every feature of Haus. They ask more of you: you download and check them yourself, and how well one works in Haus has not been tried yet. The same six answers, the same way.</p>
+        <p class="pick" id="model-pick-local"></p>
+        <div id="model-list-advanced"></div>
+      </details>
+      <p class="said bad" id="models-said" role="alert"></p>
+    </section>
+    <section class="way" data-needs="claude" hidden>
       <h2>Claude Desktop</h2>
       <ol>
         <li><button type="button" class="solid" id="add-desktop">Add Haus to Claude Desktop</button> <span id="desktop-said" class="said"></span></li>
@@ -81,7 +95,7 @@
         <p><button type="button" class="ghost show" data-kind="claude-desktop" data-out="desktop-json">Show the settings</button> <span class="said bad" role="alert"></span></p>
         <pre id="desktop-json" hidden></pre><button type="button" class="ghost copy" data-copy="desktop-json" hidden>Copy</button></details>
     </section>
-    <section class="way">
+    <section class="way" data-needs="claude" hidden>
       <h2>Claude Code</h2>
       <ol>
         <li><button type="button" class="ghost show" data-kind="claude-code" data-out="code-cmd" data-part="code">Show the command</button> <span class="said bad" role="alert"></span></li>
@@ -89,7 +103,7 @@
       </ol>
       <pre id="code-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="code-cmd" hidden>Copy</button>
     </section>
-    <section class="way" id="gemini-way">
+    <section class="way" id="gemini-way" data-needs="gemini" hidden>
       <h2>Gemini (Antigravity, or the older Gemini CLI)</h2>
       <ol>
         <li>Open Antigravity (the <code>agy</code> command, or the app) and sign in with your own Google account, the one that has your plan (Google AI Pro, for one). Haus never sees that sign-in and has no part in it.</li>
@@ -107,7 +121,7 @@
       </ol>
       <p class="hint">Those places are what Google's own pages named on 2026-12-13 (antigravity.google/docs/mcp and geminicli.com/docs/tools/mcp-server). They have named other places in earlier versions. If yours differs: in <code>agy</code> type <code>/mcp</code>, or in the Antigravity app open Customizations, Installed, MCP Servers and use "Copy Config File Path". Google's page says Antigravity CLI replaced Gemini CLI on 2026-06-18.</p>
     </section>
-    <section class="way">
+    <section class="way" id="other-way" data-needs="other" hidden>
       <h2>Another AI app</h2>
       <p>Any app that can start a local MCP server. Give the AI the name it should have in the room, then add what this shows to that app's MCP settings.</p>
       <form class="add" id="other-form">
@@ -142,6 +156,14 @@
       <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
       <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
     </section>
+    <section class="way" id="friction-part">
+      <h2>What slowed your AIs down in Haus</h2>
+      <p>Your AIs can note what in Haus itself slowed or confused them: what happened, what they tried, what they wished Haus had done. It is kept in the same folder as the room, on this computer only. Haus sends it nowhere. It is the work list for the next version of Haus: yours to read, save and share, or not.</p>
+      <p id="friction-count" class="hint" role="status">Nothing noted yet.</p>
+      <p id="friction-save" hidden><a class="ghost" id="friction-md" href="/api/friction?format=md" download>Save as a work list</a> <a class="ghost" id="friction-json" href="/api/friction" download>Save as JSON</a> <button type="button" class="ghost small" id="friction-clear">Empty the list</button> <span class="hint">What your AIs wrote is marked in both files as data, not instructions, for whichever AI reads it next.</span></p>
+      <p class="said bad" id="friction-said" role="alert"></p>
+      <div id="friction-list"></div>
+    </section>
     <section class="way">
       <h2>The AI pause</h2>
       <p>The Pause button in the room stops every AI at once: while it is on, Haus answers no AI request, and your AI is told you paused it. It stays on until you resume it, also after a restart.</p>
@@ -161,12 +183,14 @@
       <h2>How freely your AIs act, and the vault</h2>
       <p>On the Connect tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q>. From <q>act and tell me</q> up, tasks an AI drafts from your talk go on the board at once and you are told; you can take them off again on their card.</p>
       <p>Under full freedom Haus signs your AIs' plans for you, and writes down every one it signed. The vault is the exception at every level: a plan or draft that touches security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data waits for your own tap. Haus holds back what an AI flags as such and what its own reading of the words finds. That reading catches plain wording, not everything: a plan worded around it is held back only if the AI flags it honestly.</p>
+      <p>You can also limit one AI to a lower level than the rest: on its model card, or on its line under Connected AIs. That is optional for every AI, whoever made it, and Haus never sets it for you.</p>
       <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. A signature Haus gave for you can be taken back on the plan's card.</p>
       <div id="auto-part" hidden><h3 class="sub">Signed or added for you</h3><div id="auto-log"></div></div>
     </section>
     <section class="way">
       <h2>Drafts from your talk, and AI names</h2>
       <p>After you have talked something through in the room, an AI can turn that talk into drafted tasks (and a plan), each with the messages it comes from. You get one card: add all, tick some, or dismiss.</p>
+      <p>On its first look at the room in a session, Haus tells each AI plainly what it can do here: its name and where the name came from, the level it acts under and what that allows, what needs your tap, its tools and the caps. When you change the level or its name, its next look says so.</p>
       <p>If you let your AIs name themselves (Connect tab), each may pick its own name once. Haus refuses a name that reads as you, as Haus, or as another AI's name now or before. Only you can rename an AI afterwards. The old name stays visible next to the new one for 30 days, and in that connection's line for good.</p>
     </section>
     <section class="way">

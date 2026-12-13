@@ -19,13 +19,16 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, visibleTo, PERSONS_TASK, CONTROL_WORDS, type Message } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, visibleTo, PERSONS_TASK, CONTROL_WORDS, STORE, type Message } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, type AiKey } from './keys.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
 import { VERSION } from './version.js';
 import { log, logTail } from './log.js';
+import type { Can } from './can.js';
+import { modelsView, optionById } from './models.js';
+import { frictionJson, frictionMarkdown } from './friction.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -42,6 +45,9 @@ export const MAX_BODY = 65536;
 export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect your AI" tab. Until then your name is the one Haus gave your connection.';
 /** How long a message is in a catch-up before it is cut (the whole of it is one read away). */
 export const CATCHUP_LINE = 120;
+/** The AI app behind each kind of connection, as an AI is told it (can.ts). */
+export const KIND_APP: Record<string, string> = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code', gemini: 'Gemini (Antigravity)', other: '' };
+export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 export const PAUSED = 'AI access to this Home is paused by the person. Nothing was read or changed. Tell them, and wait until they resume it in Haus.';
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
 // Path served -> asset name (the repo-relative file; inside Haus.exe the same names are embedded assets)
@@ -49,7 +55,7 @@ export const ASSETS: Record<string, string> = {
   '/': 'ui/room.html', '/room.css': 'ui/room.css', '/room.js': 'ui/room.js', '/icon.svg': 'ui/icon.svg',
   '/setup': 'ui/index.html', '/app.css': 'ui/app.css', '/app.js': 'ui/app.js',
   '/theme.js': 'dist/theme.js', '/mood.js': 'dist/mood.js', '/packs.js': 'dist/packs.js', '/play.js': 'dist/play.js',
-  '/chime.js': 'dist/chime.js', '/duet.js': 'dist/duet.js',
+  '/chime.js': 'dist/chime.js', '/duet.js': 'dist/duet.js', '/models.js': 'ui/models.js',
 };
 
 let sea: { isSea(): boolean; getAsset(n: string, enc: string): string } | null = null;
@@ -101,6 +107,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const keys = new AiKeys(opts.dir);
   const session = randomBytes(24).toString('hex');
   room.setNames(() => keys.names());
+  room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
   const waiters = new Set<{ me: string; slot: string; from: WaitFrom; message(m: Message): void; stop(): void; drop(): void; quiet(): void }>();
   const statuses = new Map<string, { text: string; until: number }>();   // AI name -> what it says it is doing, until when (this run only)
   const statusOf = (ai: string) => { const s = statuses.get(ai); if (s && s.until <= Date.now()) { statuses.delete(ai); return undefined; } return s; };
@@ -221,6 +228,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const answer = (r: ServerResponse, v: object | string, bad = 400) => json(r, typeof v === 'string' ? bad : 200, typeof v === 'string' ? { error: v } : v);
       // May this connection still pick its own name? Once, while the person allows it, and not after they named it.
       const canName = () => !!key && room.selfName() && !key.chose && !key.was?.some(w => w.by === 'person');
+      // What this AI can do here right now, as data (can.ts makes the words): its name and where the name came from,
+      // the level it acts under (the person's level for all, or this connection's own lower limit), the caps.
+      const can = (): Can => { const last = key?.was?.[key.was.length - 1], was = key ? formerly(key) : undefined;
+        return { version: VERSION, name: me, verified, named: !key ? 'said' : last ? (last.by === 'person' ? 'person' : 'self') : key.chose ? 'self' : key.kind === 'other' ? 'typed' : 'haus', app: key ? KIND_APP[key.kind] ?? '' : '',
+          ...(was ? { formerly: was.name } : {}), canName: canName(), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute }; };
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       if (req.method === 'GET' && path === '/ai/room') {
@@ -235,7 +247,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           plans: room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
-          control: room.control(), canName: canName(),
+          control: room.levelFor(me), canName: canName(), can: can(),
           board: room.board(me), notes: notes ? { at: notes.at, size: notes.text.length } : null };
         if (verified) room.markSeen(me, room.lastId());           // written a moment later, together (store.ts)
         json(res, 200, out); return;
@@ -247,7 +259,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
         const c = room.catchUp(me);
         const short = (m: Message) => { const long = m.text.length > CATCHUP_LINE; return { ...flag(m), text: long ? `${m.text.slice(0, CATCHUP_LINE).trimEnd()}...` : m.text, ...(long ? { cut: true } : {}), about: undefined, refs: undefined }; };
-        const out = { you: me, verified, here: here(), ...c, calls: c.calls.map(short), tail: c.tail.map(short), board: room.board(me), canName: canName() };
+        const out = { you: me, verified, here: here(), ...c, calls: c.calls.map(short), tail: c.tail.map(short), board: room.board(me), canName: canName(), can: can() };
         room.looked(me);
         json(res, 200, out); return;
       }
@@ -270,6 +282,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         waiters.add(w); req.on('close', () => { done = true; waiters.delete(w); clearTimeout(timer); });
         return;
       }
+      // What this AI can do here, by itself: the tool asks when it starts, if Home is already open.
+      if (req.method === 'GET' && path === '/ai/can') { json(res, 200, { can: can() }); return; }
+      // The friction log, newest first: what any AI found hard in Haus itself. Others' words are handed on as data by the tool.
+      if (req.method === 'GET' && path === '/ai/friction') { json(res, 200, { you: me, verified, entries: room.friction(30), kept: room.counts().friction, max: STORE.maxFriction }); return; }
       if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true, you: me, verified, person: room.person() }); return; }    // the tool's first call: connected, not paused, and who Haus takes it for
       const m = /^\/ai\/plans\/([a-f0-9]{12})$/.exec(path);
       if (req.method === 'GET' && m) { const p = room.plan(m[1]); json(res, p ? 200 : 404, p ?? { error: 'no such plan' }); return; }
@@ -315,7 +331,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // no vault) is decided in the room, from the level as it stands now; nothing in the request can ask for it.
         const j = b as { title?: unknown; steps?: unknown; vault?: unknown } | undefined;
         const r = j ? room.propose(me, j.title, j.steps, { vault: j.vault, unverified: !verified }) : 'send JSON';
-        answer(res, typeof r === 'string' ? r : { ...r, control: room.control() }); return;
+        answer(res, typeof r === 'string' ? r : { ...r, control: room.levelFor(me) }); return;
+      }
+      // The friction log (v0.2.10): what slowed or confused this AI in Haus itself. Kept in the room file on this
+      // computer; the person sees it and saves it. Open to an unverified connection too: being unverified is friction.
+      if (req.method === 'POST' && path === '/ai/friction') {
+        const j = b as { what?: unknown; tried?: unknown; wished?: unknown; severity?: unknown } | undefined;
+        const r = j ? room.addFriction(me, j, VERSION) : 'send JSON';
+        if (typeof r !== 'string') log('friction', { id: r.id, severity: r.severity });
+        answer(res, typeof r === 'string' ? r : { ...r, kept: room.counts().friction, max: STORE.maxFriction }); return;
       }
       // The board and the notes go by name, so they are for connections whose name Haus can vouch for.
       if (req.method === 'POST' && !verified && (path === '/ai/notes' || path.startsWith('/ai/tasks') || path === '/ai/asks' || path === '/ai/status' || path === '/ai/drafts' || path === '/ai/name' || /^\/ai\/plans\/[a-f0-9]{12}\/steps$/.test(path))) { json(res, 403, { error: RECONNECT }); return; }
@@ -341,7 +365,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (many > 1 && spent.length + many - 1 > LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI, and each drafted task counts as one' }); return; }
         for (let i = 1; i < many; i++) spent.push(Date.now());
         const r = j ? room.draftFromTalk(me, j, ownerOf) : 'send JSON';
-        answer(res, typeof r === 'string' ? r : { ...r, control: room.control(), planState: r.plan?.plan ? room.plan(r.plan.plan)?.state : undefined }, typeof r === 'string' && /waiting for the person already/.test(r) ? 409 : 400); return;
+        answer(res, typeof r === 'string' ? r : { ...r, control: room.levelFor(me), planState: r.plan?.plan ? room.plan(r.plan.plan)?.state : undefined }, typeof r === 'string' && /waiting for the person already/.test(r) ? 409 : 400); return;
       }
       // The AI names itself (v0.2.10): only while the person allows it, once, a few plain words. The name is kept
       // with its key; who it is stays the key.
@@ -413,7 +437,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
-          drafts: room.drafts(), auto: room.autoLog(50), selfName: room.selfName(), tips: room.tips() }); return;
+          drafts: room.drafts(), auto: room.autoLog(50), selfName: room.selfName(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -429,6 +453,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { app: 'Haus', version: VERSION, exportedAt: new Date().toISOString(), ...room.export() },
           { 'Content-Disposition': `attachment; filename="haus-room-${new Date().toISOString().slice(0, 10)}.json"` }); return;
       }
+      // The friction log as a file of yours: the work list for the next version. JSON, or markdown with ?format=md.
+      // What the AIs wrote is framed as data in both (friction.ts). It is a download to this computer, nothing else.
+      if (req.method === 'GET' && path === '/api/friction') {
+        const md = url.searchParams.get('format') === 'md', day = new Date().toISOString().slice(0, 10), list = room.friction();
+        res.writeHead(200, { ...base, 'Content-Type': md ? 'text/markdown; charset=utf-8' : 'application/json', 'Content-Disposition': `attachment; filename="haus-friction-${day}.${md ? 'md' : 'json'}"` })
+          .end(md ? frictionMarkdown(list, VERSION) : JSON.stringify(frictionJson(list, VERSION), null, 1)); return;
+      }
+      // The models Haus tells you about: this computer as Node reads it, each model's card and whether it fits here,
+      // one suggestion, and which cards you have read. Nothing is looked up when you ask: the facts are in models.ts.
+      if (req.method === 'GET' && path === '/api/models') { json(res, 200, { ...modelsView(), acks: room.modelAcks() }); return; }
       // What helps when something is broken: version, system, counts and the event log. Never what anyone wrote.
       if (req.method === 'GET' && path === '/api/diagnostics') {
         json(res, 200, { version: VERSION, system: `${platform()} ${release()} ${arch()}`, node: process.versions.node, run: isExe() ? 'Haus.exe' : 'dev run',
@@ -482,6 +516,26 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         room.setSelfName(j.allow); log(j.allow ? 'self-names-allowed' : 'self-names-off');
         json(res, 200, { selfName: room.selfName() }); return;
       }
+      // "I've read this" on a model's card, and the level you limit that model to, if you choose to (null: no limit of
+      // its own). Yours alone: an AI has no route to it. A connection already made from that card follows the limit.
+      const mo = /^\/api\/models\/([a-z0-9-]{1,40})$/.exec(path);
+      if (req.method === 'POST' && mo) {
+        const j = b as { read?: unknown; limit?: unknown } | undefined;
+        if (!optionById(mo[1])) { json(res, 404, { error: 'no such model' }); return; }
+        if (!j || j.read !== true) { json(res, 400, { error: 'say read: true and, if you like, limit: a level from 0 to 3 (null for none)' }); return; }
+        const r = room.ackModel(mo[1], j.limit);
+        if (typeof r === 'string') { json(res, 400, { error: r }); return; }
+        if (j.limit !== undefined) { let any = false; for (const k of keys.list()) if (k.model === mo[1]) { keys.setCap(k.id, r.limit ?? null); any = true; } if (any) tell('ais', ais()); }
+        log('model-card-read', { model: mo[1], limit: r.limit ?? -1 });
+        json(res, 200, { model: mo[1], ...r, acks: room.modelAcks() }); return;
+      }
+      // You take entries out of the friction log: one ({ remove: its number }) or all ({ clear: true }).
+      if (req.method === 'POST' && path === '/api/friction') {
+        const j = b as { clear?: unknown; remove?: unknown } | undefined;
+        const r = !j ? 'send JSON' : j.clear === true ? room.clearFriction() : j.remove !== undefined ? room.clearFriction(j.remove) : 'say clear: true, or remove: the number of one entry';
+        if (typeof r !== 'string') log('friction-cleared', { entries: r });
+        answer(res, typeof r === 'string' ? r : { removed: r, friction: room.friction() }, r === 'no such entry' ? 404 : 400); return;
+      }
       // A tip retires once its feature was used.
       if (req.method === 'POST' && path === '/api/tips') {
         const j = b as { done?: unknown } | undefined;
@@ -514,11 +568,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       // Your Connect actions. Each makes (or reuses) the key of that one connection; only this door can.
       const made = (m: { key: AiKey; made: boolean }) => { if (m.made) { log('key-made', { kind: m.key.kind, id: m.key.id }); tell('ais', ais()); } return m.key; };
+      // A Connect action that names the model card it comes from (the page always does): refused until you have read
+      // that card. The connection then remembers its card and takes the limit you chose on it, if you chose one.
+      const cardOf = (model: unknown): string | undefined => {
+        if (model === undefined || model === null) return undefined;
+        return typeof model === 'string' && optionById(model) && room.modelAcks()[model] ? undefined : CARD_FIRST;
+      };
+      const fromCard = (k: AiKey, model: unknown): AiKey => {
+        if (typeof model !== 'string') return k;
+        const limit = room.modelAcks()[model]?.limit, r = keys.setCap(k.id, limit ?? k.cap ?? null, model);
+        if (typeof r !== 'string') tell('ais', ais());
+        return typeof r === 'string' ? k : r;
+      };
       // Writes the one entry mcpServers.haus into Claude Desktop's settings. Nothing in the request decides what is written.
       if (req.method === 'POST' && path === '/api/connect/claude-desktop') {
+        const unread = cardOf((b as { model?: unknown } | undefined)?.model);
+        if (unread) { json(res, 409, { error: unread }); return; }
         const m = keys.mint('claude-desktop');
         if (typeof m === 'string') { json(res, 409, { error: m }); return; }
-        const entry = connectInfo(opts.exePath, made(m).key).desktop.mcpServers.haus;
+        const entry = connectInfo(opts.exePath, fromCard(made(m), (b as { model?: unknown } | undefined)?.model).key).desktop.mcpServers.haus;
         const results = (opts.claudeConfigs ?? claudeDesktopConfigs()).map(f => addToClaudeDesktop(f, entry));
         const bad = results.find(r => !r.ok);
         log('connect-claude-desktop', { ok: !bad, files: results.length, created: results.some(r => r.ok && r.created) });
@@ -527,16 +595,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // What to paste or run for one connection: Claude Desktop by hand, Claude Code, Gemini, or another AI app you name.
       // The answer holds that connection's key, so it is given only here, to you, when you ask for it.
       if (req.method === 'POST' && path === '/api/connect/show') {
-        const j = b as { kind?: unknown; name?: unknown } | undefined;
+        const j = b as { kind?: unknown; name?: unknown; model?: unknown } | undefined;
+        const unread = cardOf(j?.model);
+        if (unread) { json(res, 409, { error: unread }); return; }
         const m = !j ? 'send JSON' : j.kind === 'other' && typeof j.name === 'string' && room.person() !== 'the person' && fold(j.name) === fold(room.person()) ? 'that is the name you go by in the room yourself; pick another for this AI' : keys.mint(j.kind, j.name);
         if (typeof m === 'string') { json(res, / at most\. Revoke/.test(m) ? 409 : 400, { error: m }); return; }
-        const k = made(m);
-        json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind }, ...connectInfo(opts.exePath, k.key) }); return;
+        const k = fromCard(made(m), j!.model);
+        json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, ...connectInfo(opts.exePath, k.key) }); return;
       }
       // Revoke a connection: its key is forgotten, a call of its that is waiting is let go, its next request gets 401.
       const kid = /^\/api\/keys\/([a-f0-9]{16})$/.exec(path);
       if (req.method === 'POST' && kid) {
-        const j = b as { revoke?: unknown; rename?: unknown } | undefined;
+        const j = b as { revoke?: unknown; rename?: unknown; limit?: unknown } | undefined;
+        // Limit this one AI's freedom level (0 to 3), or lift the limit (null). Optional for any AI; yours alone to set.
+        if (j && j.limit !== undefined) {
+          const r = keys.setCap(kid[1], j.limit);
+          if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
+          log('ai-limit-set', { id: r.id, limit: r.cap ?? -1 }); tell('ais', ais());
+          json(res, 200, { limited: r.id, limit: r.cap ?? null, ais: ais() }); return;
+        }
         // Rename a connection: yours alone to do once an AI has a name. Everything kept under the old name follows.
         if (j && typeof j.rename === 'string') {
           const r = keys.renameByPerson(kid[1], j.rename, f => room.person() !== 'the person' && f === fold(room.person()));
@@ -544,7 +621,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           renamed(r.key.id, r.old, r.key.name, 'person');
           json(res, 200, { renamed: r.key.id, name: r.key.name, formerly: r.old, ais: ais() }); return;
         }
-        if (!j || j.revoke !== true) { json(res, 400, { error: 'say revoke: true, or rename: the new name' }); return; }
+        if (!j || j.revoke !== true) { json(res, 400, { error: 'say revoke: true, rename: the new name, or limit: a level from 0 to 3 (null for none)' }); return; }
         const gone = keys.revoke(kid[1]);
         if (!gone) { json(res, 404, { error: 'no such connection' }); return; }
         statuses.delete(gone.name);

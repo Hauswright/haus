@@ -64,6 +64,9 @@ async function open() {
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
 const level = async (n) => assert.equal((await me('/api/control', { level: n })).json.control, n);
+// The catch-up itself: the first read of a session also ends with what the AI can do here (test/can.test.mjs), which
+// has its own budget and is not part of what these tests measure.
+const catchUp = (text) => text.split('\n\nWhat you can do here')[0];
 
 // ---- E: the vault, and full freedom ----
 test('E: the vault check reads plain wording in all five kinds, takes the AI\'s own flag, and lets ordinary work through', () => {
@@ -265,7 +268,7 @@ test('D: from act and tell me up, drafts that touch no vault go on the board at 
 test('B: the first read of a session is a catch-up with what changed, what waits and the last lines; it leaves the read mark, so the next read gives what is new in full', async () => {
   await open();
   let claude = await tool(keys.Claude);
-  const firstLook = (await claude.use('haus_read_room')).text;
+  const firstLook = catchUp((await claude.use('haus_read_room')).text);
   assert.match(firstLook, /^here: the person, Home page closed · 1 more connected\n\nThis is your first look at this room\./);
   assert.match(firstLook, /You are Claude here\. How freely you may act: ask me first \(level 0\)\. last id: 0\.$/);
   await claude.use('haus_read_room');                                   // the room, read
@@ -285,7 +288,7 @@ test('B: the first read of a session is a catch-up with what changed, what waits
   const waitingPlan = (await ai('Claude', '/ai/plans', { title: 'Renew the domain', steps: ['Pay the registrar'] })).json.id;
   const markBefore = home.room.seen('Claude');
   claude = await tool(keys.Claude);
-  const up = (await claude.use('haus_read_room')).text;
+  const up = catchUp((await claude.use('haus_read_room')).text);
   assert.match(up, /Since you last looked \(just now\): 6 new lines \(Haus 3, the person 2, Gemini 1\), 2 speaking to you \(1 to you alone\)\./);
   assert.match(up, /Speaks to you:\n\[just now\] \[new, calls you\] #\d+ the person: Claude, when you are back: the save file first\.\n\[just now\] \[new, to you only\] #\d+ the person: for Claude only: thank you/);
   assert.match(up, new RegExp(`Decided on yours:\\n\\[just now\\] question ${q} answered: Yes\\n\\[just now\\] plan ${plan} signed by the person: Tidy the notes`));
@@ -323,7 +326,7 @@ test('B, measured: the catch-up stays under 2 KB in a busy room, and says what i
   room.writeNotes('Claude', 'Notes. '.repeat(2000));
   for (const name of ['Sol', 'Ada', 'Bo', 'Cy', 'Di', 'Eve']) await ai(name, '/ai/status', { text: 'working on something with a long description of what it is', minutes: 5 });
   const claude = await tool(keys.Claude);
-  const up = (await claude.use('haus_read_room')).text, bytes = Buffer.byteLength(up);
+  const up = catchUp((await claude.use('haus_read_room')).text), bytes = Buffer.byteLength(up);
   const full = Buffer.byteLength((await claude.use('haus_read_room', { since: 263 })).text);
   if (process.env.SHOW) console.log(up);
   console.log(`      catch-up in a busy room (300 new lines, 40 tasks, 12 plans, 16 AIs, 14000 characters of notes): ${bytes} bytes; reading its last 100 lines in full: ${full} bytes`);
@@ -336,7 +339,7 @@ test('B, measured: the catch-up stays under 2 KB in a busy room, and says what i
   await open();
   const quiet = await tool(keys.Claude);
   await quiet.use('haus_read_room');
-  const small = Buffer.byteLength((await quiet.use('haus_read_room', { brief: true })).text);
+  const small = Buffer.byteLength(catchUp((await quiet.use('haus_read_room', { brief: true })).text));
   console.log(`      catch-up in an empty room: ${small} bytes`);
   assert.ok(small < 500);
   // the budget is a parameter of the text, checked directly: no room makes it longer

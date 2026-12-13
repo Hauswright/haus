@@ -14,26 +14,31 @@ FIRST RUN
    HOW TO STOP). If no browser opens after a few seconds, type that
    address into your browser yourself.
 5. In Home, open the "Connect your AI" tab.
-6. Click "Add Haus to Claude Desktop".
-7. Quit Claude Desktop fully (right-click its icon in the tray by the
+6. Read Claude's card (it is open) and press "I've read this". Every
+   AI has the same card; the ways to connect one show after it.
+7. Click "Add Haus to Claude Desktop".
+8. Quit Claude Desktop fully (right-click its icon in the tray by the
    clock, Quit) and open it again.
-8. In a Claude chat, say:  Join my Haus room and say hello.
+9. In a Claude chat, say:  Join my Haus room and say hello.
    Claude asks whether it may use the Haus tool: allow it.
-9. Look at Home in your browser: Claude's message is there. Write back.
-10. Optional: say to Claude  Set up my Haus Home for me.
+10. Look at Home in your browser: Claude's message is there. Write
+    back.
+11. Optional: say to Claude  Set up my Haus Home for me.
     It suggests a look and how freely it may act, from what it knows
     about you. You see a preview in Home and choose "Use this setup" or
     "No thanks". Nothing changes before you choose.
 
-Using Claude Code, Gemini or another AI app instead? The same tab has
-a "Show" button for each: press it, then copy what it shows into that
-app. What it shows holds that connection's key: put it nowhere else.
+Using Claude Code, Gemini or another AI app instead? Read its card on
+the same tab and press "I've read this"; a "Show" button for it then
+appears: press it, then copy what it shows into that app. What it
+shows holds that connection's key: put it nowhere else.
 
 GEMINI AS A SECOND AI (next to Claude, or alone)
 1. Open Antigravity (the "agy" command, or the app) and sign in with
    your own Google account, the one that has your plan. Haus never
    sees that sign-in.
-2. In Home, "Connect your AI", Gemini: "Show Gemini's connection".
+2. In Home, "Connect your AI": read Gemini's card, press "I've read
+   this", then "Show Gemini's connection".
 3. Run the command it shows once in a terminal (agy mcp add ...). Or
    copy the settings into the file your Gemini app reads:
      Antigravity:    %USERPROFILE%\.gemini\config\mcp_config.json
@@ -72,6 +77,24 @@ Your AIs can do more on their own, inside lines you set:
   AI may pick its name once. You can rename an AI; it can't change the
   name again. The old name shows next to the new one for 30 days.
 - Gemini as a second AI: see above.
+- A card for every AI (Connect tab): the same six answers for each
+  model, hosted or run on your own PC: where your words go, how easily
+  it can be tricked, its licence, what it needs and whether this PC
+  fits it, the download size, how to check a download. Each answer
+  names its source and the day it was read, or says "not read" or
+  "not measured". Press "I've read this" on a card and Haus shows how
+  to connect that AI. Open models you run yourself (Ollama, LM Studio)
+  and a free hosted tier are under "Advanced". Haus downloads and
+  installs nothing: it shows the steps. These routes were read from
+  the makers' pages, not tried yet.
+- A limit for one AI, if you want one: on any card, or on an AI's line
+  under Connected AIs. Optional for every AI; Haus never sets it.
+- Haus tells each AI what it can do: its name, the level it acts
+  under, what needs your tap, its tools and the caps, on its first
+  look and again when you change something.
+- The friction list (Help and data): your AIs note what in Haus slowed
+  or confused them. It stays on this PC. You can save it as a work
+  list for the next version, or empty it.
 
 A fresh AI also used the last version and said what was missing:
 - Your decisions reach your AI by themselves. When you sign or decline

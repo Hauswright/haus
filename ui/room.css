@@ -174,3 +174,26 @@ form.conn { display: flex; gap: .4rem; align-items: center; margin: .5rem 0; }
 form.conn input { flex: 1; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: .35rem .6rem; font: inherit; }
 h3.sub { font-size: .95rem; margin: .8rem 0 .2rem; }
 .auto-line { margin: .15rem 0; }
+
+/* v0.2.10: model cards (the same card for every model), a connection's own limit, the friction log */
+.pick { margin: .5rem 0; padding: .5rem .8rem; border-left: 3px solid var(--accent); background: var(--bg); border-radius: var(--radius); font-size: .92rem; }
+.pick:empty { display: none; }
+details.model { border: 1px solid var(--line); border-radius: var(--radius); margin: .5rem 0; background: var(--bg); }
+details.model > summary { cursor: pointer; padding: .5rem .8rem; }
+details.model > summary .mname { font-weight: 600; }
+details.model .inside { padding: 0 .9rem .8rem; }
+details.model dl { margin: .4rem 0; }
+details.model dt { font-weight: 600; margin-top: .6rem; font-size: .92rem; }
+details.model dd { margin: .15rem 0 0; font-size: .92rem; overflow-wrap: anywhere; }
+details.model .src { display: block; margin-top: .2rem; color: var(--muted); font-size: .8rem; }
+details.model .src a { color: var(--muted); }
+details.model .here { display: block; margin-top: .25rem; color: var(--accent2); }
+details.model .limit select, .conn select { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: .2rem .4rem; font: inherit; font-size: .85rem; }
+details.model .ackrow { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin: .7rem 0 .3rem; }
+details.model .steps { border-top: 1px solid var(--line); margin-top: .7rem; padding-top: .3rem; }
+#models-advanced { margin-top: .8rem; }
+#models-advanced > summary { cursor: pointer; font-weight: 600; }
+.tag.fit-yes { color: var(--accent2); }
+.fr { border-top: 1px solid var(--line); padding: .5rem 0; }
+.fr p { margin: .15rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; }
+.fr .lab { color: var(--muted); }

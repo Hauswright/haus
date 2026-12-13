@@ -26,7 +26,7 @@ const asks = new Map();       // question id -> question (v0.2.10: an AI asks, y
 const askCards = new Map();   // question id -> its card in the thread
 const drafts = new Map();     // draft id -> the tasks (and plan) an AI drew out of a stretch of talk
 const draftCards = new Map(); // draft id -> its card in the thread
-let control = 0, selfName = false, tips = [], autoLog = [], loaded = false;
+let control = 0, selfName = false, tips = [], autoLog = [], friction = [], frictionMax = 200, loaded = false;
 let personName = 'the person', replyTo = null;
 const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300, FORMERLY_MS = 30 * 86400000, FLASH_MS = 1600;
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
@@ -344,7 +344,7 @@ function fill(j) {
   for (const p of j.plans ?? []) plans.set(p.id, p);
   for (const a of j.asks ?? []) asks.set(a.id, a);
   for (const d of j.drafts ?? []) drafts.set(d.id, d);
-  control = j.control ?? 0; selfName = j.selfName === true; tips = j.tips ?? []; autoLog = j.auto ?? [];
+  control = j.control ?? 0; selfName = j.selfName === true; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
@@ -360,7 +360,7 @@ function fill(j) {
   $('#quit').hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); calm(); loaded = true;
+  drawLevels(); drawAuto(); drawFriction(); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -397,6 +397,7 @@ function listen() {
   on('drafts', setDrafts);
   on('control', (c) => { control = c.control; drawLevels(); calm(); });
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
+  on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', drawAis);
@@ -509,6 +510,30 @@ $('#freedom-log').addEventListener('click', () => { show('help'); $('#auto-part'
 function drawAuto() {
   $('#auto-log').replaceChildren(...autoLog.slice(0, 50).map(a => el('p', { class: 'hint auto-line', text: `${when(a.at)}: for ${a.by}, Haus ${a.what}, under ${CONTROL[a.level] ?? `level ${a.level}`}.` })));
 }
+// ---- the friction log: what slowed or confused an AI in Haus itself. Its words are the AI's: textContent only. ----
+const SEVERITY = ['', 'a small snag', 'cost real time', 'stopped the work'];
+function drawFriction() {
+  const n = friction.length;
+  $('#friction-count').textContent = n ? `${n} noted (Haus keeps the newest ${frictionMax}), most severe first.` : 'Nothing noted yet.';
+  $('#friction-save').hidden = !n;
+  const line = (label, text) => text ? el('p', {}, el('span', { class: 'lab', text: `${label}: ` }), el('span', { text })) : null;
+  $('#friction-list').replaceChildren(...[...friction].sort((a, b) => b.severity - a.severity || b.at - a.at).map(f => el('div', { class: 'fr', 'data-friction': String(f.id) },
+    el('p', {}, el('b', {}, el('span', { text: f.by }), el('span', { class: 'tag', text: 'AI' })), el('span', { class: `tag sev-${f.severity}`, text: `severity ${f.severity}: ${SEVERITY[f.severity] ?? ''}` }),
+      el('span', { class: 'hint', text: ` #${f.id}, ${when(f.at)}, Haus ${f.version}` })),
+    line('What happened', f.what), line('What it tried', f.tried), line('What it wished', f.wished))));
+}
+// Emptying the list takes two presses, like every other thing here that can't be undone.
+let clearing = { at: 0, back: 0 };
+$('#friction-clear').addEventListener('click', async () => {
+  const b = $('#friction-clear');
+  if (!clearing.at) {
+    clearing = { at: Date.now(), back: setTimeout(() => { clearing = { at: 0, back: 0 }; b.textContent = 'Empty the list'; b.classList.remove('confirm'); }, CONFIRM_MS) };
+    b.textContent = 'Confirm: empty the list'; b.classList.add('confirm'); return;
+  }
+  if (Date.now() - clearing.at < ARM_MS) return;
+  clearTimeout(clearing.back); clearing = { at: 0, back: 0 }; b.textContent = 'Empty the list'; b.classList.remove('confirm');
+  try { friction = (await api('/api/friction', { clear: true })).friction; $('#friction-said').textContent = ''; drawFriction(); } catch (e) { $('#friction-said').textContent = e.message; }
+});
 // A small pattern drawn from a connection's key id (the part that is no secret): the same connection always shows
 // the same one, so an AI that only took another's name looks different.
 function face(id) {
@@ -593,7 +618,7 @@ $('#add-desktop').addEventListener('click', async () => {
   const b = $('#add-desktop'), said = $('#desktop-said');
   b.disabled = true; said.className = 'said'; said.textContent = 'Adding...';
   try {
-    const j = await api('/api/connect/claude-desktop', {});
+    const j = await api('/api/connect/claude-desktop', { model: b.closest('[data-needs]')?.dataset.needs });
     const r = j.results ?? [];
     const first = r[0] ?? {};
     const what = r.every(x => x.unchanged) ? 'Haus was already there; nothing changed.'
@@ -617,7 +642,9 @@ function hideWay(out) {
 async function showWay(kind, out, part, name, said, button, also = null) {
   button.disabled = true; said.textContent = '';
   try {
-    const j = await api('/api/connect/show', name === undefined ? { kind } : { kind, name });
+    // The model card this part of the page belongs to goes along: Haus refuses until that card was read.
+    const model = button.closest('[data-needs]')?.dataset.needs;
+    const j = await api('/api/connect/show', name === undefined ? { kind, model } : { kind, name, model });
     const put = (o, text) => { o.textContent = text; o.hidden = false; const c = document.querySelector(`[data-copy="${o.id}"]`); if (c) c.hidden = false; };
     put(out, part === 'code' ? j.code : part === 'agy' ? j.agy : JSON.stringify(j.desktop, null, 2));
     if (also) put(also, JSON.stringify(j.desktop, null, 2));           // Gemini: the command, and the same settings to paste by hand
@@ -686,13 +713,20 @@ function drawAis(a) {
       });
       return form;
     }
+    // Its own limit: optional for any AI, and yours alone to set. "No limit of its own" follows the level for all.
+    const limit = el('select', { class: 'limit', 'aria-label': `The most ${k.name} may do` }, el('option', { value: '', text: 'no limit of its own' }), ...CONTROL.slice(0, FULL).map((w, n) => el('option', { value: String(n), text: `at most: ${w}` })));
+    limit.value = k.cap === undefined ? '' : String(k.cap);
+    limit.addEventListener('change', async () => {
+      try { drawAis((await api(`/api/keys/${k.id}`, { limit: limit.value === '' ? null : Number(limit.value) })).ais); $('#ais-said').textContent = ''; }
+      catch (e) { $('#ais-said').textContent = e.message; drawAis(aisNow); }
+    });
     const rename = el('button', { type: 'button', class: 'ghost small', text: 'Rename', 'aria-label': `Rename ${k.name}`, on: { click: () => { renaming = { id: k.id, value: k.name }; drawAis(aisNow); $('#rename-name')?.focus(); } } });
     // Every name it had, for good: who changed it and when.
     const names = (k.was ?? []).map(w => `${w.name} until ${when(w.at)} (${w.by === 'ai' ? 'it chose a new name itself' : 'you renamed it'})`).join('; ');
     return el('p', { class: 'conn', 'data-id': k.id },
       face(k.id), el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
       formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
-      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''} ` }), rename, b);
+      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''} ` }), limit, el('span', { text: ' ' }), rename, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;
@@ -722,7 +756,7 @@ $('#diag-show').addEventListener('click', async () => {
       `AI access: ${d.paused ? 'paused' : 'on'}`,
       `last AI: ${d.ai ? `${d.ai.who}, ${d.ai.secondsAgo} s ago` : 'none since Haus started'}`,
       `room: ${d.counts.messages} messages, ${d.counts.plans} plans (${d.counts.waiting} waiting)`,
-      `board: ${d.counts.tasks} tasks, ${d.counts.notebooks} AI notes`,
+      `board: ${d.counts.tasks} tasks, ${d.counts.notebooks} AI notes, ${d.counts.friction ?? 0} friction entries`,
       'recent events:', ...(d.log.length ? d.log : ['(none)']),
     ].join('\n');
   } catch (e) { out.textContent = `Diagnostics couldn't be read: ${e.message}`; }

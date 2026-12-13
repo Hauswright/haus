@@ -104,7 +104,7 @@ test('listeners hear messages, plans and the pause; the pause is kept across a r
   off(); r.post('you', false, 'unheard'); assert.equal(heard.length, 6);
   assert.equal(new Room(dir).paused(), true);
   r.setPaused(false); assert.equal(new Room(dir).paused(), false);
-  assert.deepEqual(r.counts(), { messages: 4, plans: 1, waiting: 0, tasks: 0, notebooks: 0, asks: 0, asksWaiting: 0, drafts: 0, draftsWaiting: 0, autoSigned: 0 });
+  assert.deepEqual(r.counts(), { messages: 4, plans: 1, waiting: 0, tasks: 0, notebooks: 0, asks: 0, asksWaiting: 0, drafts: 0, draftsWaiting: 0, autoSigned: 0, friction: 0 });
   const copy = r.export(); copy.messages[0].text = 'changed';
   assert.equal(r.messages()[0].text, 'hi', 'the export is a copy');
 });

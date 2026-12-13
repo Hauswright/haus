@@ -14,7 +14,9 @@ export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps
   maxReason: 300, maxRefs: 8, maxRefPath: 260, maxAsks: 200, maxAsksWaiting: 3, maxQuestion: 500, maxOption: 120,
   maxChanges: 1000, maxGot: 200, maxPersonName: 40, maxStepNote: 200, maxQuery: 100, maxFound: 20,
   // v0.2.10 (proactive AIs): drafts from talk, the record of what Haus signed for the person, tips
-  maxDrafts: 100, maxDraftsWaiting: 3, maxDraftItems: 12, maxDraftNotes: 500, maxSources: 8, maxSummary: 300, maxAuto: 500, maxTips: 24 } as const;
+  maxDrafts: 100, maxDraftsWaiting: 3, maxDraftItems: 12, maxDraftNotes: 500, maxSources: 8, maxSummary: 300, maxAuto: 500, maxTips: 24,
+  // v0.2.10 (the friction log, the model cards): what an AI found hard in Haus itself; which cards the person has read
+  maxFriction: 200, maxFrictionText: 400, maxModelAcks: 40 } as const;
 export type Who = 'you' | string;            // 'you' = the person at this computer; otherwise an AI's display name
 /** A file or a place in one that a post points at. Shown as a chip; never opened or read by Haus. */
 export interface Ref { path: string; lines?: string }
@@ -43,6 +45,15 @@ export interface DraftSet { id: string; by: string; from: number; to: number; su
   state: 'waiting' | 'decided' | 'undone'; decidedAt?: number; auto?: { level: number; at: number } }
 // Everything Haus did for the person without their tap, in order: kept in the room file and shown to them.
 export interface AutoRecord { at: number; level: number; kind: 'plan' | 'drafts'; ref: string; by: string; what: string }
+// The friction log (owner, 2026-12-13: "you'll know best how to use and improve it as we use it together"): what
+// slowed or confused an AI in Haus itself. `what` happened, what it `tried`, what it `wished` Haus did instead, and
+// how much it cost: 1 a small snag, 2 it cost real time, 3 it stopped the work. Kept in the room file on this
+// computer, shown to the person, and theirs to save as the work list for the next version. Nothing sends it anywhere.
+export const FRICTION_WORDS = ['', 'a small snag', 'cost real time', 'stopped the work'] as const;
+export interface Friction { id: number; by: string; at: number; version: string; severity: 1 | 2 | 3; what: string; tried: string; wished: string }
+// A model card the person has read (models.ts): when they tapped "I've read this", and the freedom level they chose
+// to limit that model to, if they chose one. Only the person writes these.
+export interface ModelAck { at: number; limit?: number }
 // A question an AI asks the person, with 2 to 4 answers to tap (v0.2.10). Only the person answers it, in the browser.
 export interface Ask { id: string; by: string; question: string; options: string[]; recommended?: number; at: number;
   state: 'waiting' | 'answered' | 'skipped' | 'withdrawn'; answer?: number; decidedAt?: number }
@@ -72,7 +83,8 @@ export interface Notes { ai: string; text: string; at: number }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
-  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[] }
+  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
+  friction: Friction[]; nextFriction: number; models: Record<string, ModelAck> }
 // What one AI has read: `id` the message it read up to; `got` messages past that which a wait or the changes feed
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number }
@@ -89,7 +101,8 @@ export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
   | { kind: 'task'; data: Task } | { kind: 'notes'; data: Notes } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord }
-  | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } };
+  | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } }
+  | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> };
 
 export function dataDir(): string {
   const base = process.env.HAUS_HOME || (process.platform === 'win32' && process.env.APPDATA ? join(process.env.APPDATA, 'Haus') : join(homedir(), '.haus'));
@@ -148,9 +161,14 @@ export class Room {
   #names: () => readonly string[] = () => [];   // every connected AI's name, for telling "Claude" from "Claude Code"
   /** The service hands the room the names of the connections, so a mention is matched against the longest name. */
   setNames(f: () => readonly string[]) { this.#names = f; }
+  #caps: (ai: string) => number | undefined = () => undefined;   // the level the person limits one connection to, if any
+  /** The service hands the room each connection's own limit (keys.ts `cap`), set by the person alone. */
+  setCaps(f: (ai: string) => number | undefined) { this.#caps = f; }
+  /** How freely this one AI may act right now: the level the person set for all, or its own lower limit. */
+  levelFor(ai: string): number { const cap = this.#caps(name(ai)); return Number.isInteger(cap) ? Math.max(0, Math.min(this.control(), cap as number)) : this.control(); }
   constructor(dir = dataDir()) {
     this.#file = join(dir, 'room.json');
-    this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [], asks: [], changes: [], nextChange: 1, drafts: [], auto: [] };
+    this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [], asks: [], changes: [], nextChange: 1, drafts: [], auto: [], friction: [], nextFriction: 1, models: {} };
     if (existsSync(this.#file)) {
       // A file Haus can't read (damaged, or not a room) is set aside under a new name, never overwritten.
       try {
@@ -170,7 +188,15 @@ export class Room {
             nextChange: 1,
             // A room from before v0.2.10 has no drafts and no record of auto-signed actions; its level is 0 to 3.
             drafts: Array.isArray(j.drafts) ? j.drafts.filter((d: DraftSet) => d && typeof d.id === 'string' && typeof d.by === 'string' && Array.isArray(d.items)).slice(-STORE.maxDrafts) : [],
-            auto: Array.isArray(j.auto) ? j.auto.filter((a: AutoRecord) => a && Number.isFinite(a.at) && typeof a.ref === 'string' && typeof a.what === 'string').slice(-STORE.maxAuto) : [] };
+            auto: Array.isArray(j.auto) ? j.auto.filter((a: AutoRecord) => a && Number.isFinite(a.at) && typeof a.ref === 'string' && typeof a.what === 'string').slice(-STORE.maxAuto) : [],
+            // A room from before the friction log and the model cards has neither: they start empty.
+            friction: Array.isArray(j.friction) ? j.friction.filter((f: Friction) => f && Number.isInteger(f.id) && typeof f.by === 'string' && typeof f.what === 'string' && [1, 2, 3].includes(f.severity))
+              .map((f: Friction) => ({ id: f.id, by: f.by, at: Number(f.at) || 0, version: plain(f.version, 20), severity: f.severity, what: plain(f.what, STORE.maxFrictionText), tried: plain(f.tried, STORE.maxFrictionText), wished: plain(f.wished, STORE.maxFrictionText) })).slice(-STORE.maxFriction) : [],
+            nextFriction: 1, models: {} };
+          this.#s.nextFriction = Math.max(Number(j.nextFriction) || 1, this.#s.friction.reduce((n, f) => Math.max(n, f.id), 0) + 1);
+          if (j.models && typeof j.models === 'object' && !Array.isArray(j.models)) for (const [id, a] of Object.entries(j.models as Record<string, ModelAck>).slice(0, STORE.maxModelAcks)) {
+            if (/^[a-z0-9-]{1,40}$/.test(id) && a && Number.isFinite(a.at)) this.#s.models[id] = { at: a.at, ...(Number.isInteger(a.limit) && a.limit! >= 0 && a.limit! < CONTROL.max ? { limit: a.limit } : {}) };
+          }
           const level = Number(j.control);
           if (Number.isInteger(level) && level >= 0 && level <= CONTROL.max) this.#s.control = level; else delete this.#s.control;
           if (j.selfName === true) this.#s.selfName = true; else delete this.#s.selfName;
@@ -262,7 +288,8 @@ export class Room {
     if (typeof v === 'string') return v;
     const p: Plan = { id: randomBytes(6).toString('hex'), by: name(by), title: t, steps: st, at: Date.now(), state: 'waiting', ...(v.cats.length ? { vault: v.cats } : {}) };
     // Nothing is signed for a connection Haus can't tell apart (the old shared key): its plans wait, at every level.
-    const free = this.control() >= CONTROL.fullFreedom && !v.cats.length && more.unverified !== true;
+    // The level is this AI's own: the one the person set for all, or the lower one they limited this connection to.
+    const level = this.levelFor(p.by), free = level >= CONTROL.fullFreedom && !v.cats.length && more.unverified !== true;
     this.#s.plans.push(p);
     if (this.#s.plans.length > STORE.maxPlans) this.#s.plans.splice(0, this.#s.plans.length - STORE.maxPlans);
     this.post(by, true, free ? `Plan, signed for you under full freedom: ${t}` : `Plan for your signature: ${t}`, { plan: p.id });
@@ -272,7 +299,7 @@ export class Room {
   }
   // Haus signs for the person. Only here, only at level 4 as it stands at this moment, never a plan with a vault mark.
   #autoSign(p: Plan) {
-    const level = this.control(), now = Date.now();
+    const level = this.levelFor(p.by), now = Date.now();
     if (level < CONTROL.fullFreedom || p.vault?.length || p.state !== 'waiting') return;
     p.state = 'signed'; p.decidedAt = now; p.auto = { level, at: now };
     p.progress = p.steps.map(() => 'todo' as StepState);
@@ -433,7 +460,7 @@ export class Room {
   setPaused(on: boolean) { if (this.paused() === on) return; this.#s.paused = on; this.#save(); this.#emit({ kind: 'pause', data: { paused: on } }); }
   counts() { return { messages: this.#s.messages.length, plans: this.#s.plans.length, waiting: this.#s.plans.filter(p => p.state === 'waiting').length,
     tasks: this.#s.tasks.length, notebooks: this.#s.notes.length, asks: this.#s.asks.length, asksWaiting: this.#s.asks.filter(a => a.state === 'waiting').length,
-    drafts: this.#s.drafts.length, draftsWaiting: this.#s.drafts.filter(d => d.state === 'waiting').length, autoSigned: this.#s.auto.length }; }
+    drafts: this.#s.drafts.length, draftsWaiting: this.#s.drafts.filter(d => d.state === 'waiting').length, autoSigned: this.#s.auto.length, friction: this.#s.friction.length }; }
 
   // ---- the shared task board ----
   /** `ai` false = the person. A full board drops its oldest finished task that is not the person's; an AI's new task
@@ -702,7 +729,7 @@ export class Room {
     if (this.#s.drafts.length > STORE.maxDrafts) { const old = this.#s.drafts.findIndex(x => x.state !== 'waiting'); this.#s.drafts.splice(old < 0 ? 0 : old, 1); }
     const n = items.length;
     this.post(who, true, `Drafted from the talk (#${from} to #${to}): ${n ? `${n} task${n === 1 ? '' : 's'}` : ''}${n && plan ? ' and ' : ''}${plan ? 'a plan' : ''}.`, { drafts: set.id });
-    const level = this.control();
+    const level = this.levelFor(who);
     if (level >= CONTROL.actAndTell) {
       // Act and tell: what does not touch the vault is accepted by default, now. The rest stays on the card.
       const made = this.#acceptDrafts(set, i => !i.vault?.length, !plan?.vault?.length);
@@ -801,6 +828,7 @@ export class Room {
     for (const x of s.seen) x.ai = sw(x.ai);
     for (const c of s.changes) c.by = sw(c.by);
     for (const a of s.auto) a.by = sw(a.by);
+    for (const f of s.friction) f.by = sw(f.by);
     if (s.setup) s.setup.by = sw(s.setup.by);
     const at = this.#hereSaved.get(o); this.#hereSaved.delete(o); if (at) this.#hereSaved.set(n, at);
     this.#sys('name', how === 'chose' ? `${n} chose its own name (formerly ${o}). It is the same AI on the same connection.` : `The person renamed an AI: ${n} (formerly ${o}). It is the same AI on the same connection.`, { for: n });
@@ -827,7 +855,7 @@ export class Room {
       .map(t => ({ id: t.id, status: t.status, changed: t.updatedAt > since && t.updatedBy !== n, by: t.updatedBy, ...(t.titleBy === 'you' || t.titleBy === n ? { title: t.title } : {}) }));
     const steps = mine.filter(p => p.state === 'signed').map(p => ({ id: p.id, title: p.title, left: p.steps.filter((_, i) => (p.progress?.[i] ?? 'todo') !== 'done').length, of: p.steps.length })).filter(p => p.left > 0).reverse();
     const notes = this.#s.notes.find(x => x.ai === n);
-    return { first: !mark, since, last: this.lastId(), control: this.control(),
+    return { first: !mark, since, last: this.lastId(), control: this.levelFor(n),
       fresh: { count: fresh.length, calls: calls.length, direct: fresh.filter(m => m.to === n).length, from, firstId: fresh[0]?.id ?? 0 },
       calls: calls.slice(-3), decided: decided.slice(0, 5), decidedMore: Math.max(0, decided.length - 5),
       yours: yours.slice(0, 6), yoursMore: Math.max(0, yours.length - 6), boardChanged: this.#s.tasks.filter(t => t.updatedAt > since && t.updatedBy !== n).length,
@@ -839,6 +867,56 @@ export class Room {
   }
   /** The AI looked (a catch-up): "last here" moves, the read mark does not. */
   looked(ai: string) { this.#here(this.#mark(ai), false); }
+
+  // ---- the friction log (v0.2.10): what slowed or confused an AI in Haus itself ----
+  /** An AI records one thing. `what` is needed; `tried` and `wished` may be empty; severity 1 to 3 (2 when left out).
+   *  A full log drops the oldest entry of whoever has the most, so one AI in a loop can't push the others' out. */
+  addFriction(by: string, j: { what?: unknown; tried?: unknown; wished?: unknown; severity?: unknown }, version: string): Friction | string {
+    for (const k of ['what', 'tried', 'wished'] as const) {
+      if (j[k] !== undefined && j[k] !== null && typeof j[k] !== 'string') return `${k} is plain text`;
+      if (typeof j[k] === 'string' && (j[k] as string).length > STORE.maxFrictionText) return `${k} is ${STORE.maxFrictionText} characters at most: say it shortly`;
+    }
+    const what = plain(j.what, STORE.maxFrictionText);
+    if (!what) return 'say what slowed or confused you (what), and if you can: what you tried (tried) and what you wished Haus did (wished)';
+    const sev = j.severity === undefined || j.severity === null ? 2 : j.severity;
+    if (sev !== 1 && sev !== 2 && sev !== 3) return 'severity is 1 (a small snag), 2 (it cost real time) or 3 (it stopped the work)';
+    const f: Friction = { id: this.#s.nextFriction++, by: name(by), at: Date.now(), version: plain(version, 20), severity: sev, what, tried: plain(j.tried, STORE.maxFrictionText), wished: plain(j.wished, STORE.maxFrictionText) };
+    const log = this.#s.friction;
+    if (log.length >= STORE.maxFriction) {
+      const n = new Map<string, number>(); for (const x of log) n.set(x.by, (n.get(x.by) ?? 0) + 1);
+      const most = [...n.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      log.splice(log.findIndex(x => x.by === most), 1);
+    }
+    log.push(f);
+    this.#save(); this.#emit({ kind: 'friction', data: f });
+    return f;
+  }
+  /** The log, newest first. */
+  friction(limit: number = STORE.maxFriction): Friction[] { return this.#s.friction.slice(-limit).reverse().map(f => ({ ...f })); }
+  /** The person takes entries out of the log (the browser route checks that): one by its number, or all of them. */
+  clearFriction(id?: unknown): number | string {
+    const had = this.#s.friction.length;
+    if (id === undefined || id === null) this.#s.friction = [];
+    else if (!Number.isInteger(id) || !this.#s.friction.some(f => f.id === id)) return 'no such entry';
+    else this.#s.friction = this.#s.friction.filter(f => f.id !== id);
+    this.#save();
+    return had - this.#s.friction.length;
+  }
+
+  // ---- model cards the person has read (v0.2.10) ----
+  modelAcks(): Record<string, ModelAck> { return JSON.parse(JSON.stringify(this.#s.models)); }
+  /** The person tapped "I've read this" on a model's card (the browser route checks that, and that the model is one
+   *  Haus lists). `limit`: the level they limit that model to (0 to 3), null for no limit of its own, undefined to keep. */
+  ackModel(id: string, limit?: unknown): ModelAck | string {
+    if (!/^[a-z0-9-]{1,40}$/.test(id)) return 'no such model';
+    if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || (limit as number) < 0 || (limit as number) >= CONTROL.max)) return `limit is a level from 0 to ${CONTROL.max - 1}, or null for no limit of its own`;
+    const had = this.#s.models[id];
+    if (!had && Object.keys(this.#s.models).length >= STORE.maxModelAcks) return 'too many cards read; this should not happen';
+    const now: ModelAck = { at: had?.at ?? Date.now(), ...(limit === undefined ? (had?.limit !== undefined ? { limit: had.limit } : {}) : limit === null ? {} : { limit: limit as number }) };
+    this.#s.models[id] = now;
+    this.#save(); this.#emit({ kind: 'models', data: this.modelAcks() });
+    return { ...now };
+  }
 
   // ---- search (v0.2.10) ----
   /** Plain search: every word of `q` must be in the text (letter case ignored). Newest first, 20 of each at most.
@@ -853,8 +931,8 @@ export class Room {
       plans: this.#s.plans.filter(p => has(p.title, ...p.steps)).slice(-STORE.maxFound).reverse() };
   }
   /** Everything in the room, for the person's own copy. */
-  export(): { person: string; control: number; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[] } {
-    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto })); }
+  export(): { person: string; control: number; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
+    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
 }
 
 /** The secret an AI connection uses to reach this computer's Home. Kept in the user's own folder. */

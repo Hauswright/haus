@@ -1,0 +1,116 @@
+// The model cards on the Connect tab (v0.2.10): the same card for every model, hosted or run on your own computer.
+// Six answers in the same order, each with its source and the day it was read; whether THIS computer fits it; an
+// optional limit on that model's freedom level (any model, never set for you); and one tap, "I've read this", before
+// Haus shows how to connect it. The facts come from Haus itself (GET /api/models, src/models.ts): nothing is looked
+// up from this page, and Haus downloads and installs nothing. Everything is placed with textContent, never as HTML.
+const $ = (s) => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'text') e.textContent = v; else if (k === 'on') for (const [ev, f] of Object.entries(v)) e.addEventListener(ev, f);
+    else if (v !== undefined && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids) if (c) e.append(c);
+  return e;
+};
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status });
+  return j;
+}
+const COPIED_MS = 1600, DEFAULT_LIMIT = 0;
+const FIT_WORDS = { yes: 'fits this computer', tight: 'a tight fit here', no: 'likely too big for this computer', unknown: 'fit here unknown' };
+const RUNS = { hosted: 'runs at its maker\'s', local: 'runs on this computer' };
+const day = (at) => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+let view = null, acks = {};
+const open = new Set();          // cards the person opened: they stay open when the list is drawn again
+
+// The parts of the Connect tab that belong to a model show once its card was read.
+function gates() {
+  for (const part of document.querySelectorAll('[data-needs]')) part.hidden = !acks[part.dataset.needs];
+}
+function sources(ids) {
+  if (!ids.length) return el('span', { class: 'src', text: 'Source: none. Haus has not read this.' });
+  return el('span', { class: 'src' }, el('span', { text: ids.length === 1 ? 'Source: ' : 'Sources: ' }), ...ids.flatMap((id, i) => {
+    const s = view.sources[id];
+    return [i ? el('span', { text: '; ' }) : null, el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.what }),
+      el('span', { text: ` (read ${s.read}${s.how === 'summary' ? ', through a summary' : ''})` })];
+  }));
+}
+function card(o) {
+  const ack = acks[o.id], suggested = view.recommend.first === o.id || view.recommend.local === o.id;
+  const box = el('details', { class: 'model', 'data-model': o.id, open: open.has(o.id) });
+  box.addEventListener('toggle', () => { if (box.open) open.add(o.id); else open.delete(o.id); });
+  box.append(el('summary', {}, el('span', { class: 'mname', text: o.name }), el('span', { class: 'hint', text: ` ${o.maker}; ${RUNS[o.runs]}` }),
+    el('span', { class: `tag fit-${o.fit.verdict}`, text: FIT_WORDS[o.fit.verdict] }), suggested ? el('span', { class: 'tag', text: 'suggested here' }) : null,
+    el('span', { class: 'tag read', text: ack ? `card read ${day(ack.at)}` : 'card not read yet' })));
+  const inside = el('div', { class: 'inside' });
+  inside.append(el('p', { class: 'hint', text: `Free: ${o.free}` }));
+  inside.append(el('dl', {}, ...view.fields.flatMap(f => [el('dt', { text: view.labels[f] }),
+    el('dd', { 'data-field': f }, el('span', { text: o.card[f].text }), f === 'hardware' ? el('span', { class: 'here', text: `On this computer: ${o.fit.why}` }) : null, sources(o.card[f].src))])));
+  // The limit: there for every model alike, off unless you switch it on.
+  const on = el('input', { type: 'checkbox', id: `limit-on-${o.id}` }), level = el('select', { id: `limit-${o.id}`, 'aria-label': `The most ${o.name} may do` },
+    ...view.levels.map((w, n) => el('option', { value: String(n), text: `at most: ${w}` })));
+  on.checked = ack?.limit !== undefined; level.value = String(ack?.limit ?? DEFAULT_LIMIT); level.disabled = !on.checked;
+  const said = el('span', { class: 'said', role: 'status' });
+  const save = async () => {
+    try { acks = (await api(`/api/models/${o.id}`, { read: true, limit: on.checked ? Number(level.value) : null })).acks; said.className = 'said'; said.textContent = on.checked ? `Saved: ${o.name} acts at "${view.levels[Number(level.value)]}" at most.` : `Saved: no limit of its own for ${o.name}.`; }
+    catch (e) { said.className = 'said bad'; said.textContent = e.message; }
+  };
+  on.addEventListener('change', () => { level.disabled = !on.checked; if (acks[o.id]) save(); });
+  level.addEventListener('change', () => { if (acks[o.id]) save(); });
+  inside.append(el('p', { class: 'check limit' }, el('label', {}, on, el('span', { text: ' Limit this model\'s freedom level ' })), level,
+    el('span', { class: 'hint', text: ' Optional, the same for every model. With it on, this AI acts at that level at most, whatever level you set for all your AIs. You can change it here or on its line under Connected AIs.' })));
+  const read = el('button', { type: 'button', class: 'solid', 'data-ack': o.id, text: 'I\'ve read this' });
+  read.addEventListener('click', async () => {
+    read.disabled = true;
+    try { acks = (await api(`/api/models/${o.id}`, { read: true, limit: on.checked ? Number(level.value) : null })).acks; open.add(o.id); draw(); document.querySelector(`details[data-model="${o.id}"] .steps`)?.scrollIntoView({ block: 'nearest' }); }
+    catch (e) { said.className = 'said bad'; said.textContent = e.message; read.disabled = false; }
+  });
+  inside.append(el('p', { class: 'ackrow' }, ack ? el('span', { class: 'hint', text: `You read this card on ${day(ack.at)}.` }) : read, said));
+  if (ack) inside.append(steps(o));
+  box.append(inside);
+  return box;
+}
+// How to connect it: shown only once its card was read. A model that connects as "another AI app" gets its own
+// button here; the key it shows is made on that press, for that one connection.
+function steps(o) {
+  const part = el('div', { class: 'steps' }, el('h3', { class: 'sub', text: `Connecting ${o.name}` }), el('ol', {}, ...o.connect.steps.map(s => el('li', { text: s }))), el('p', { class: 'hint', text: o.connect.note }), o.connect.src.length ? el('p', {}, sources(o.connect.src)) : null);
+  if (o.connect.kind === 'other' && o.connect.name) {
+    const out = el('pre', { hidden: true, id: `model-json-${o.id}` }), said = el('span', { class: 'said bad', role: 'alert' });
+    const copy = el('button', { type: 'button', class: 'ghost', hidden: true, text: 'Copy' });
+    copy.addEventListener('click', async () => {
+      let ok = false;
+      try { await navigator.clipboard.writeText(out.textContent); ok = true; } catch { const r = document.createRange(); r.selectNodeContents(out); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+      copy.textContent = ok ? 'Copied' : 'Selected: press Ctrl+C'; setTimeout(() => { copy.textContent = 'Copy'; }, COPIED_MS);
+    });
+    const show = el('button', { type: 'button', class: 'ghost', 'data-show': o.id, text: `Show ${o.connect.name}'s settings` });
+    show.addEventListener('click', async () => {
+      said.textContent = '';
+      try { const j = await api('/api/connect/show', { kind: 'other', name: o.connect.name, model: o.id }); out.textContent = JSON.stringify(j.desktop, null, 2); out.hidden = false; copy.hidden = false; }
+      catch (e) { said.textContent = e.message; }
+    });
+    part.append(el('p', {}, show, el('span', { text: ' ' }), said), out, copy,
+      el('p', { class: 'hint', text: 'What is shown holds this connection\'s key. Put it only into that app\'s settings.' }));
+  }
+  return part;
+}
+function draw() {
+  if (!view) return;
+  $('#pc-line').textContent = view.pcLine;
+  const first = view.options.find(o => o.id === view.recommend.first);
+  $('#model-pick').textContent = `Suggested for this computer: ${first?.name ?? view.recommend.first}. ${view.recommend.why}`;
+  $('#model-pick-local').textContent = view.recommend.localWhy;
+  const main = view.options.filter(o => o.group === 'frontier' || o.group === 'other'), more = view.options.filter(o => o.group !== 'frontier' && o.group !== 'other');
+  $('#model-list').replaceChildren(...main.map(card));
+  $('#model-list-advanced').replaceChildren(...more.map(card));
+  gates();
+}
+async function load() {
+  try { const j = await api('/api/models'); view = j; acks = j.acks ?? {}; if (!open.size && !Object.keys(acks).length) open.add(j.recommend.first); $('#models-said').textContent = ''; draw(); }
+  catch (e) { $('#models-said').textContent = `The model cards couldn't be read: ${e.message}`; }
+}
+load();
+// Haus was started again, or the page came back: read the cards again (a card read in another window shows here too).
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
