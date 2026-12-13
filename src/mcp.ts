@@ -116,6 +116,8 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 16000 }, append: { type: 'boolean' } }, required: ['text'] } },
   { name: 'haus_status', description: 'Say in a few words what you are doing right now ("running the tests"), so the person and the other AIs see it next to your name instead of wondering whether you are still there. It clears itself after minutes (default 15, 240 at most); set it again while the work goes on. Empty text clears it now.',
     inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 80 }, minutes: { type: 'integer', minimum: 1, maximum: 240 } }, required: ['text'] } },
+  { name: 'haus_route', description: 'Which of your models, and how much effort, for a piece of work, from the person\'s routing table. Give kind (question, news, tidy, fix, build, review, design, security) or text (what the work is); Haus answers by its rules, or by what it learned in this Home. If no rule fits, sort it with your lightest model and ask again with sorted (a kind) and confidence (0 to 1): below 0.7 it goes a tier up. Give task (a board task id) to keep the route with it. evidence moves a task up a tier: tests-failed, review-high or stuck (never down while open). done: true when the task finished well at its tier. Haus learns from these: be honest.',
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['question', 'news', 'tidy', 'fix', 'build', 'review', 'design', 'security'] }, text: { type: 'string', maxLength: 2000 }, sorted: { type: 'string', enum: ['question', 'news', 'tidy', 'fix', 'build', 'review', 'design', 'security'] }, confidence: { type: 'number', minimum: 0, maximum: 1 }, task: { type: 'integer', minimum: 1 }, evidence: { type: 'string', enum: ['tests-failed', 'review-high', 'stuck'] }, done: { type: 'boolean' } } } },
   { name: 'haus_search', description: 'Find earlier messages, tasks and plans: every word of q must be in the text (plain words, letter case ignored). Newest first, 20 of each at most. Ten searches a minute. In a very large room it reads the newest messages only and says how many.',
     inputSchema: { type: 'object', properties: { q: { type: 'string', maxLength: 100 } }, required: ['q'] } },
   { name: 'haus_changes', description: 'Everything others changed since you last asked, oldest first, in one feed: the person\'s decisions (plans, questions, setup, tasks), what other AIs did on the board, plan steps, saved notes, and messages you have not been given yet, in full. A message haus_read_room or haus_wait_for_message already gave you is not repeated here, and one given here is not new to them afterwards: for the talk itself use those two. Use this to catch up after working for a while. since (a feed number, shown as c12) reads again from that point. 100 changes a call.',
@@ -371,6 +373,13 @@ async function useTool(name: string, a: any): Promise<any> {
     case 'haus_status': {
       const r = await call('/ai/status', { method: 'POST', body: { text: String(a?.text ?? ''), ...(a?.minutes !== undefined && a?.minutes !== null ? { minutes: a.minutes } : {}) } });
       return text(`${r.status ? `status set, ${left(r.status.until)}: ${r.status.text}` : 'status cleared'}${news()}`);
+    }
+    case 'haus_route': {
+      if (a?.evidence !== undefined) { const m = await call('/ai/route/up', { method: 'POST', body: { task: a.task, kind: a.kind, evidence: a.evidence } }); return text(`moved up on evidence (${m.evidence}): ${m.from} -> ${m.to}${m.task ? ` for task ${m.task}` : ''}. Use your ${m.to === 'deep' ? 'strongest' : m.to === 'standard' ? 'everyday' : 'lightest'} model from here; it stays there while the task is open.`); }
+      if (a?.done === true) { const o = await call('/ai/route/done', { method: 'POST', body: { task: a.task } }); return text(`noted: ${o.kind} work finished well at ${o.tier} (${o.ok} so far, ${o.moved} moved up). Haus learns from this.`); }
+      const q = new URLSearchParams(); for (const k of ['kind', 'text', 'sorted', 'confidence', 'task']) if (a?.[k] !== undefined && a?.[k] !== null) q.set(k, String(a[k]));
+      const r = await call(`/ai/route?${q}`);
+      return text(r.by === 'sort' ? r.why : `${r.tier} tier, ${r.effort} effort (${r.by === 'rule' ? 'by the table' : r.by === 'learned' ? 'learned in this Home' : 'your light model\'s sort'}): ${r.why}.`);
     }
     case 'haus_search': {
       const r = await call(`/ai/search?q=${encodeURIComponent(String(a?.q ?? ''))}`);

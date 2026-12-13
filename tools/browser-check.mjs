@@ -719,6 +719,25 @@ try {
     assert.match(await card.locator('.haus-says .taint').textContent(), /It has been cleared since, but this was written before that\./);
     assert.ok(id);
   });
+  await step('routing: the table shows on the Connect tab; you change a row and save it; a suggestion from the record is a button, nothing changes by itself', async () => {
+    const t = home.room.addTask('Claude', true, 'Fix the loader');
+    for (let i = 0; i < 3; i++) home.room.escalate('Claude', { kind: 'fix', evidence: 'tests-failed', task: t.id });
+    await page.click('.tab[data-tab=connect]');
+    await page.waitForSelector('#routing-part:not([hidden])');
+    await page.waitForSelector('#routing-suggest li');
+    assert.match(await page.textContent('#routing-suggest li'), /^Fixing a bug: had to move up 3 times this week at the everyday model\./);
+    assert.equal(home.room.routing().table.fix.tier, 'standard', 'a suggestion changes nothing until you press it');
+    await page.locator('#routing-more summary').click();
+    await page.selectOption('#routing-table tr[data-kind=news] select >> nth=1', 'medium');
+    await page.click('#routing-save');
+    await page.waitForFunction(() => document.querySelector('#routing-said').textContent === 'Saved.');
+    assert.equal(home.room.routing().table.news.effort, 'medium');
+    await page.locator('#routing-suggest button').click();
+    await page.waitForFunction(() => !document.querySelector('#routing-suggest li'));
+    assert.equal(home.room.routing().table.fix.tier, 'deep');
+    await page.screenshot({ path: `${SHOTS}/routing.png`, fullPage: true });
+    await page.click('.tab[data-tab=room]');
+  });
   await step('Quit Haus: one button under Help and data; the page says Haus has quit', async () => {
     await page.click('.tab[data-tab=help]');
     assert.equal(await page.isVisible('#quit'), true);

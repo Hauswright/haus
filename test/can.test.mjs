@@ -169,7 +169,7 @@ test('it names every tool the program offers; an unverified connection is told o
   const text = canText({ ...base, canName: true });
   for (const name of TOOL_NAMES) assert.ok(new RegExp(`[ (]${name.slice(5)}[,.;) ]`).test(text), `${name} is named`);
   assert.ok(!canText({ ...base }).includes('choose_name'));
-  assert.match(text, /^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\nTools \(haus_ \+ word\)\. Read: read_room, wait_for_message, changes, search\. Speak: post\. /m);
+  assert.match(text, /^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\nTools \(haus_ \+ word\)\. Read: read_room, wait_for_message, changes, search, route\. Speak: post\. /m);
   // unverified: the tool run with no key
   const old = await tool('', 'claude-ai');
   const can = canPart((await old.use('haus_read_room')).text);

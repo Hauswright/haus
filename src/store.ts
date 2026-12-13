@@ -1,6 +1,7 @@
 // Home's room, kept on this computer (first runnable build). One JSON file in the user's own data folder:
 // Windows %APPDATA%\Haus, elsewhere ~/.haus. Written whole to a temp file and renamed, so a crash never leaves half a
 // file. Nothing leaves the machine.
+import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -102,7 +103,9 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
   drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
-  friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[] }
+  friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[];
+  /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
+  /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; words?: string[] }> }
 // Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
 // where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
 // a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
@@ -127,7 +130,7 @@ export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; dat
   | { kind: 'task'; data: Task } | { kind: 'notes'; data: Notes } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }
   | { kind: 'autoseen'; data: AutoRecord[] }
-  | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } } | { kind: 'taint'; data: Taint[] }
+  | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } } | { kind: 'taint'; data: Taint[] } | { kind: 'routing'; data: { table: Table; suggest: ReturnType<typeof suggestions> } }
   | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> };
 
 export function dataDir(): string {
@@ -271,6 +274,12 @@ export class Room {
             friction: Array.isArray(j.friction) ? j.friction.filter((f: Friction) => f && Number.isInteger(f.id) && typeof f.by === 'string' && typeof f.what === 'string' && [1, 2, 3].includes(f.severity))
               .map((f: Friction) => ({ id: f.id, by: f.by, at: Number(f.at) || 0, version: plain(f.version, 20), severity: f.severity, what: plain(f.what, STORE.maxFrictionText), tried: plain(f.tried, STORE.maxFrictionText), wished: plain(f.wished, STORE.maxFrictionText) })).slice(-STORE.maxFriction) : [],
             nextFriction: 1, models: {},
+            routing: j.routing ? (r => typeof r === 'string' ? undefined : r)(cleanTable(j.routing)) : undefined,
+            moves: Array.isArray(j.moves) ? j.moves.filter((m: Move) => m && Number.isFinite(m.at) && typeof m.to === 'string').slice(-500) : [],
+            tiers: j.tiers && typeof j.tiers === 'object' && !Array.isArray(j.tiers) ? Object.fromEntries(Object.entries(j.tiers).filter(([k, v]) => /^\d+$/.test(k) && ['light', 'standard', 'deep'].includes(v as string))) as Record<string, Tier> : {},
+            learned: Array.isArray(j.learned) ? j.learned.filter((l: Learned) => l && typeof l.word === 'string' && KINDS.includes(l.kind)).slice(0, 2000) : [],
+            outcomes: Array.isArray(j.outcomes) ? j.outcomes.filter((o: Outcome) => o && typeof o.tier === 'string').slice(0, 100) : [],
+            routed: j.routed && typeof j.routed === 'object' && !Array.isArray(j.routed) ? j.routed : {},
             taints: Array.isArray(j.taints) ? j.taints.filter((t: Taint) => t && typeof t.ai === 'string' && typeof t.why === 'string' && Number.isFinite(t.at)).slice(-STORE.maxSeen) : [] };
           this.#s.nextFriction = Math.max(Number(j.nextFriction) || 1, this.#s.friction.reduce((n, f) => Math.max(n, f.id), 0) + 1);
           if (j.models && typeof j.models === 'object' && !Array.isArray(j.models)) for (const [id, a] of Object.entries(j.models as Record<string, ModelAck>).slice(0, STORE.maxModelAcks)) {
@@ -501,6 +510,70 @@ export class Room {
     this.#s.taints = (this.#s.taints ?? []).filter(x => x !== had);
     this.#emit({ kind: 'taint', data: this.taints() }); this.#save();
     return true;
+  }
+  // ---- which model for which work (v0.2.11; route.ts) ----
+  routing(): { table: Table; suggest: ReturnType<typeof suggestions>; moves: Move[]; outcomes: Outcome[]; learned: number; learnedWords: { word: string; kind: Kind; n: number }[] } {
+    const table = this.#s.routing ?? DEFAULT_TABLE;
+    const learned = (this.#s.learned ?? []).filter(l => l.n >= 3 && l.bad === 0);
+    return { table: JSON.parse(JSON.stringify(table)), suggest: suggestions(table, this.#s.moves ?? []), moves: (this.#s.moves ?? []).slice(-50), outcomes: [...(this.#s.outcomes ?? [])], learned: learned.length, learnedWords: learned.slice(0, 40).map(l => ({ word: l.word, kind: l.kind, n: l.n })) };
+  }
+  /** The person changes the table (only the person: the route needs the browser's cookie). */
+  setRouting(j: unknown): Table | string {
+    const t = cleanTable(j, this.#s.routing ?? DEFAULT_TABLE);
+    if (typeof t === 'string') return t;
+    this.#s.routing = t; this.#save(); this.#emit({ kind: 'routing', data: { table: t, suggest: suggestions(t, this.#s.moves ?? []) } });
+    return t;
+  }
+  /** Advice for one piece of work. A task that already moved up keeps its tier: never down while it is open. */
+  route(j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown; task?: unknown }, keep = true): (Advice & { held?: Tier }) | string {
+    const table = this.#s.routing ?? DEFAULT_TABLE, text = typeof j.text === 'string' ? j.text : '';
+    const a = advise(table, j, this.#s.learned ?? []);
+    if (typeof a === 'string') return a;
+    // learning: a sure sort by the AI's light model teaches its words; the route of a task is kept for its outcome
+    // a connection Haus can't tell apart, or a tainted AI, teaches nothing and keeps no route
+    const sure = keep && a.by === 'light-model' && Number(j.confidence) >= CONFIDENT;
+    if (sure && text) this.#s.learned = learn(this.#s.learned ?? [], text, a.kind as Kind);
+    if (keep && j.task !== undefined && a.tier && Number.isInteger(Number(j.task))) {
+      const words = a.by === 'learned' ? a.words : sure && text ? wordsOf(text) : undefined;
+      this.#s.routed = { ...(this.#s.routed ?? {}), [String(j.task)]: { by: a.by, kind: a.kind, tier: a.tier, ...(words ? { words } : {}) } };
+      const keys = Object.keys(this.#s.routed); if (keys.length > 500) delete this.#s.routed[keys[0]];
+    }
+    if (sure || j.task !== undefined) this.#save();
+    const now = j.task !== undefined ? this.#s.tiers?.[String(j.task)] : undefined;
+    if (now && a.tier && higher(now, a.tier) !== a.tier) return { ...a, tier: now, held: now, why: `${a.why}; but task ${String(j.task)} already moved up to ${now} on evidence, and work never moves down while it is open` };
+    return a;
+  }
+  /** Evidence moves a task up one tier: tests failed, a reviewer's High, or the AI is stuck. */
+  escalate(by: string, j: { task?: unknown; kind?: unknown; evidence?: unknown }): Move | string {
+    const task = j.task === undefined ? undefined : Number(j.task);
+    if (task !== undefined && !this.#s.tasks.some(t => t.id === task)) return 'no such task';
+    const routedAs = task !== undefined ? this.#s.routed?.[String(task)] : undefined;
+    const kind = j.kind === undefined ? routedAs?.kind ?? 'unsorted' : j.kind as Kind;
+    if (kind !== 'unsorted' && !KINDS.includes(kind)) return `kind is one of: ${KINDS.join(', ')}`;
+    const table = this.#s.routing ?? DEFAULT_TABLE;
+    const from: Tier = (task !== undefined ? this.#s.tiers?.[String(task)] : undefined) ?? routedAs?.tier ?? (kind === 'unsorted' ? 'standard' : table[kind].tier);
+    const to = escalate(from, j.evidence);
+    if (!(TIERS as readonly string[]).includes(to)) return to;   // a reason, not a tier
+    const tier = to as Tier;
+    const m: Move = { ...(task !== undefined ? { task } : {}), kind, from, to: tier, evidence: j.evidence as Move['evidence'], by: name(by), at: Date.now() };
+    this.#s.moves = [...(this.#s.moves ?? []), m].slice(-500);
+    this.#s.outcomes = tally(this.#s.outcomes ?? [], kind, from, false);
+    // work routed by learned or sorted words had to move up: those words are not trusted for that kind again
+    const r = task !== undefined ? this.#s.routed?.[String(task)] : undefined;
+    if (r?.words?.length && r.kind !== 'unsorted') this.#s.learned = unlearn(this.#s.learned ?? [], r.words, r.kind);
+    if (task !== undefined) this.#s.tiers = { ...(this.#s.tiers ?? {}), [String(task)]: tier };
+    this.#save(); this.#emit({ kind: 'routing', data: { table, suggest: suggestions(table, this.#s.moves) } });
+    return m;
+  }
+  /** The work on a task finished well at the tier it ran at: counted, and the task's tier and route are let go. */
+  routeDone(by: string, j: { task?: unknown }): Outcome | string {
+    const task = String(Number(j.task));
+    const r = this.#s.routed?.[task], tier = this.#s.tiers?.[task] ?? r?.tier;
+    if (!r || !tier) return 'Haus has no route for that task: ask haus_route with task first';
+    this.#s.outcomes = tally(this.#s.outcomes ?? [], r.kind, tier, true);
+    delete this.#s.routed![task]; if (this.#s.tiers) delete this.#s.tiers[task];
+    this.#save();
+    return this.#s.outcomes.find(o => o.kind === r.kind && o.tier === tier)!;
   }
   decide(id: string, sign: boolean, reason?: unknown): Plan | string {
     const p = this.#s.plans.find(x => x.id === id);

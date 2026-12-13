@@ -224,3 +224,9 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 
 /* taint (round 11): a fact Haus states on an AI's card */
 .haus-says .taint { margin: .4rem 0 0; padding: .35rem .55rem; border: 1px dashed var(--accent); border-radius: var(--radius); font-size: .88rem; }
+
+/* which model for which work (v0.2.11) */
+#routing-table { border-collapse: collapse; margin: .5rem 0; }
+#routing-table th, #routing-table td { padding: .25rem .6rem .25rem 0; text-align: left; font-weight: normal; }
+#routing-table thead th { font-size: .82rem; opacity: .75; }
+#routing-suggest li { margin: .3rem 0; }

@@ -495,6 +495,7 @@ function listen() {
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
+  on('routing', () => { fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
   on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
@@ -997,3 +998,35 @@ function setSetup(p) {
   if (w) w.after(card); else thread.append(card);
   card.scrollIntoView({ block: 'nearest' });
 }
+
+// ---- which model for which work (v0.2.11): the person's table, what Haus learned, and its suggestions. All text. ----
+const ROUTE_KINDS = { question: 'A quick question', news: 'A news or status check', tidy: 'Tidying notes or the board', fix: 'Fixing a bug', build: 'Building a feature', review: 'Reviewing work', design: 'A design call', security: 'Security or data' };
+const ROUTE_TIERS = { light: 'lightest', standard: 'everyday', deep: 'strongest' };
+let routing = null;
+function drawRouting() {
+  const part = $('#routing-part'); if (!routing) return; part.hidden = false;
+  const body = $('#routing-table tbody'); body.replaceChildren();
+  const pick = (name, opts, value) => { const s = el('select', { 'aria-label': name }); for (const [v, t] of Object.entries(opts)) { const o = el('option', { value: v, text: t }); if (v === value) o.selected = true; s.append(o); } s.addEventListener('change', () => { $('#routing-save').disabled = false; }); return s; };
+  for (const [k, words] of Object.entries(ROUTE_KINDS)) {
+    const r = routing.table[k];
+    body.append(el('tr', { 'data-kind': k }, el('th', { scope: 'row', text: words }), el('td', {}, pick(`${words}: model`, ROUTE_TIERS, r.tier)), el('td', {}, pick(`${words}: effort`, { low: 'low', medium: 'medium', high: 'high' }, r.effort))));
+  }
+  const done = routing.outcomes ?? [], ok = done.reduce((n, o) => n + o.ok, 0), moved = done.reduce((n, o) => n + o.moved, 0);
+  $('#routing-sum').textContent = ok + moved ? `The table (${ok} finished well, ${moved} moved up; ${routing.learned} learned words)` : 'The table';
+  const learned = $('#routing-learned'); learned.replaceChildren(...(routing.learnedWords ?? []).slice(0, 12).map(l => el('li', { text: `"${l.word}" reads as ${ROUTE_KINDS[l.kind]?.toLowerCase() ?? l.kind} (${l.n} times, never moved up)` })));
+  const sug = $('#routing-suggest'); sug.replaceChildren();
+  for (const s of routing.suggest ?? []) {
+    const b = el('button', { type: 'button', class: 'ghost small', text: `Use the ${ROUTE_TIERS[s.to]} model` });
+    b.addEventListener('click', () => saveRouting({ [s.kind]: { tier: s.to, effort: routing.table[s.kind].effort } }));
+    sug.append(el('li', {}, el('span', { text: `${ROUTE_KINDS[s.kind]}: had to move up ${s.moves} times this week at the ${ROUTE_TIERS[s.from]} model. ` }), b));
+  }
+}
+async function saveRouting(table) {
+  const said = $('#routing-said');
+  try { routing = await api('/api/routing', { table }); said.textContent = 'Saved.'; $('#routing-save').disabled = true; drawRouting(); } catch (e) { said.textContent = e.message; }
+}
+$('#routing-save').addEventListener('click', () => {
+  const table = {}; for (const tr of document.querySelectorAll('#routing-table tbody tr')) { const [t, e] = tr.querySelectorAll('select'); table[tr.dataset.kind] = { tier: t.value, effort: e.value }; }
+  void saveRouting(table);
+});
+fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});

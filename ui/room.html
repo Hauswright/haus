@@ -141,6 +141,16 @@
       <p class="check"><label><input type="checkbox" id="self-name"> Let my AIs name themselves</label> <span class="hint">Each AI may then pick the name it goes by here, once. You can rename it afterwards; it can't change the name again.</span></p>
       <div id="old-key"></div>
     </section>
+    <section class="way" id="routing-part" hidden>
+      <h2>Which model for which work</h2>
+      <p class="hint">Your AIs ask Haus which of their models to use. Haus goes by this table first, then by what it has learned in this Home; it moves work up when tests fail, a review finds something serious, or the AI is stuck, and never down while the work is open. It suggests changes here; it never changes your table by itself.</p>
+      <details id="routing-more"><summary id="routing-sum">The table</summary>
+        <table id="routing-table"><thead><tr><th scope="col">Work</th><th scope="col">Model</th><th scope="col">Effort</th></tr></thead><tbody></tbody></table>
+        <p><button type="button" class="ghost" id="routing-save" disabled>Save the table</button> <span class="said" id="routing-said" role="status"></span></p>
+        <ul id="routing-learned" class="hint"></ul>
+      </details>
+      <ul id="routing-suggest"></ul>
+    </section>
     <section class="way" id="levels" hidden>
       <h2>How freely your AIs may act</h2>
       <p class="hint">Yours alone to set: no AI can change it. It holds from the moment you choose.</p>

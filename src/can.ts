@@ -27,11 +27,11 @@ const PERMITS = [
   'act without asking. Drafted tasks go on the board. Haus signs a plan for the person at once only if each step is plain work inside Haus (post, board, notes, drafts; subjects in "quotes"); dry_run shows its reading. All else waits.',
 ] as const;
 /** Every tool by its word after `haus_`, grouped by what it is for. `choose_name` is offered only while it may be used. */
-export const CAN_TOOLS = { read: ['read_room', 'wait_for_message', 'changes', 'search'], speak: ['post'], ask: ['ask'],
+export const CAN_TOOLS = { read: ['read_room', 'wait_for_message', 'changes', 'search', 'route'], speak: ['post'], ask: ['ask'],
   work: ['propose_plan', 'plan_step', 'plans', 'check_plan', 'draft_from_talk'], board: ['tasks', 'task_add', 'task_update'],
   handoff: ['notes_read', 'notes_write'], also: ['status', 'propose_setup', 'friction', 'diagnostics'], name: ['choose_name'] } as const;
 /** What a connection without its own key may use: it reads, posts, proposes and reports friction; nothing is kept by name. */
-export const CAN_UNVERIFIED = ['read_room', 'wait_for_message', 'changes', 'search', 'post', 'propose_plan', 'plans', 'check_plan', 'tasks', 'notes_read', 'propose_setup', 'friction', 'diagnostics'] as const;
+export const CAN_UNVERIFIED = ['read_room', 'wait_for_message', 'changes', 'search', 'route', 'post', 'propose_plan', 'plans', 'check_plan', 'tasks', 'notes_read', 'propose_setup', 'friction', 'diagnostics'] as const;
 
 export function canText(c: Can): string {
   const level = Math.max(0, Math.min(CONTROL.max, Math.trunc(Number(c.level)) || 0)), name = short(String(c.name), 40);

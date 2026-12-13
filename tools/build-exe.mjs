@@ -51,7 +51,7 @@ const NODE_RELEASE_KEYS = {
 const NODE_KEYRINGS = ['https://raw.githubusercontent.com/nodejs/release-keys/main/gpg-only-active-keys/pubring.kbx',
   'https://github.com/nodejs/release-keys/raw/refs/heads/main/gpg-only-active-keys/pubring.kbx'];
 const SUBSYSTEM_GUI = 2, SUBSYSTEM_CONSOLE = 3;
-const TOOL_COUNT = 21;                                              // what tools/list must offer (mcp.ts TOOLS)
+const TOOL_COUNT = 22;                                              // what tools/list must offer (mcp.ts TOOLS)
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'build', 'exe');
 const flags = new Set(process.argv.slice(2));

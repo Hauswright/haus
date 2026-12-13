@@ -346,6 +346,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (verified) { room.markFeed(me, r.last); room.sawThrough(me, r.list.flatMap(c => c.message ? [c.message.id] : [])); }
         json(res, 200, out); return;
       }
+      // Which model for which work (v0.2.11, route.ts): advice from the person's table, then what Haus learned here.
+      if (req.method === 'GET' && path === '/ai/route') {
+        const q = url.searchParams, task = q.get('task');
+        const r = room.route({ kind: q.get('kind') ?? undefined, text: q.get('text') ?? undefined, sorted: q.get('sorted') ?? undefined, confidence: q.get('confidence') ?? undefined, task: task === null ? undefined : Number(task) }, verified && !room.taintOf(me));
+        if (typeof r === 'string') { json(res, 400, { error: r }); return; }
+        json(res, 200, { you: me, ...r }); return;
+      }
       // Search: every word must be in a message, a task or a plan. Never a message meant for another AI alone.
       if (req.method === 'GET' && path === '/ai/search') {
         const r = room.search(me, url.searchParams.get('q'));
@@ -455,6 +462,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         answer(res, typeof r === 'string' ? r : withPlans(r), r === 'no such task' ? 404 : typeof r === 'string' && r.endsWith(PERSONS_TASK) ? 403 : typeof r === 'string' && / is doing task |waiting on them already/.test(r) ? 409 : 400); return;
       }
       // An AI writes only the notes under its own name: the name of its key.
+      if (req.method === 'POST' && (path === '/ai/route/up' || path === '/ai/route/done')) {
+        if (!verified) { json(res, 403, { error: RECONNECT }); return; }
+        const j = b as { task?: unknown; kind?: unknown; evidence?: unknown } | undefined;
+        const r = !j ? 'send JSON' : path.endsWith('/up') ? room.escalate(me, j) : room.routeDone(me, j);
+        answer(res, r, r === 'no such task' ? 404 : 400); return;
+      }
       if (req.method === 'POST' && path === '/ai/notes') {
         const j = b as { text?: unknown; append?: unknown } | undefined;
         answer(res, j ? room.writeNotes(me, j.text, j.append === true, keys.names()) : 'send JSON'); return;
@@ -562,6 +575,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { control: r, words: CONTROL_WORDS[r] }); return;
       }
       // May your AIs choose their own names (each once)?
+      // The routing table: the person reads it and changes it; Haus only suggests (route.ts).
+      if (req.method === 'GET' && path === '/api/routing') { json(res, 200, room.routing()); return; }
+      if (req.method === 'POST' && path === '/api/routing') {
+        const r = room.setRouting((b as { table?: unknown } | undefined)?.table);
+        if (typeof r === 'string') { json(res, 400, { error: r }); return; }
+        log('routing-changed', {}); json(res, 200, room.routing()); return;
+      }
       // The person clears an AI's taint (round 11): they have looked at what it read and trust it again.
       if (req.method === 'POST' && path === '/api/taint') {
         const j = b as { ai?: unknown; clear?: unknown } | undefined;
