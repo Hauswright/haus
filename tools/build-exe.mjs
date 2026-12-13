@@ -346,6 +346,8 @@ async function selfTest(exe) {
     const cookie = String(page.headers.get('set-cookie')).split(';')[0];
     const room = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
     // the person's Connect action for Claude Desktop ("Do it by hand"): it makes that connection's own key
+    // the person reads the Claude card first: Connect is refused from an unread card, named or not (round 11, Low e)
+    await fetch(B + '/api/models/claude', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{"read":true}' });
     const shown = await (await fetch(B + '/api/connect/show', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{"kind":"claude-desktop"}' })).json();
     const entry = shown.desktop?.mcpServers.haus;
     if (room.version !== VERSION || entry?.command !== exe || entry.args.join(' ') !== '--mcp' || !/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(entry.env?.HAUS_AI_KEY ?? '') || shown.ai?.name !== 'Claude') throw new Error(`/api/connect/show: ${JSON.stringify({ ...shown, desktop: '(not printed: it holds a key)' })}`);
@@ -403,8 +405,8 @@ async function selfTest(exe) {
     // the first read is the catch-up and then, as its own part, what this AI can do here (v0.2.10): each inside its own budget
     const [catchup, canPart = ''] = read.content[0].text.split('\n\nWhat you can do here');
     const pro = { free: free.content[0].text, held: held.content[0].text, drafted: drafted.content[0].text, calm: calm.content[0].text, named: named.content[0].text, catchup, can: 'What you can do here' + canPart };
-    if (!/is signed: Haus signed it for the person under full freedom \(level 4\)/.test(pro.free) || !/is waiting for their signature.*It touches the vault \(money or spending\), so full freedom does not cover it/.test(pro.held)
-      || !/On the board now, accepted by default under "full freedom" \(level 4\): task 2\./.test(pro.drafted) || !/is waiting for their signature/.test(pro.calm) || /touches the vault/.test(pro.calm)
+    if (!/is signed by Haus for the person under full freedom \(level 4\)/.test(pro.free) || !/is waiting for the person's signature[\s\S]*it touches the vault \(money or spending/.test(pro.held)
+      || !/On the board now, accepted by default under "full freedom" \(level 4\): task 2\./.test(pro.drafted) || !/is waiting for the person's signature/.test(pro.calm) || /touches the vault/.test(pro.calm)
       || named.isError !== true || !/has not let their AIs name themselves/.test(pro.named)
       || !/^here: /.test(pro.catchup) || !/This is your first look at this room\./.test(pro.catchup) || !/How freely you may act: ask me first \(level 0\)/.test(pro.catchup) || Buffer.byteLength(pro.catchup) > 2000) throw new Error(`proactive check failed: ${JSON.stringify(pro)}`);
     // v0.2.10, in the built program: what Haus tells an AI it can do (in the instructions at initialize and on the first
