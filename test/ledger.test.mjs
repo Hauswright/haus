@@ -17,7 +17,7 @@ function world() {
 test('counts come only from finished work with other people; nothing typed is read', () => {
   const L = world(); L.showMine('ana', true);
   const r = L.view('viewer', 'ana', 7 * WEEK);
-  assert.deepEqual({ ...r, confirmations: 0 }, { sharedTasks: 12, cleanTasks: 11, guardStepIns: 1, activeWeeks: 6, partners: 2, confirmations: 0 });
+  assert.deepEqual({ ...r, confirmations: 0, helpedFinish: 0, reusedBy: 0, fixesConfirmed: 0 }, { helpedFinish: 0, reusedBy: 0, fixesConfirmed: 0, sharedTasks: 12, cleanTasks: 11, guardStepIns: 1, activeWeeks: 6, partners: 2, confirmations: 0 });
   L.addTask({ id: 'alone', owner: 'solo', partners: [], finished: true, guardStepIns: 0, at: 1 });
   L.addTask({ id: 'self', owner: 'solo', partners: ['solo'], finished: true, guardStepIns: 0, at: 2 });
   assert.equal(L.view('solo', 'solo', WEEK).sharedTasks, 0, 'solo work and listing yourself do not count');
@@ -62,4 +62,35 @@ test('new accounts cannot vouch until they have weeks of real work', () => {
   L.addTask({ id: 'n1', owner: 'new', partners: ['ana'], finished: true, guardStepIns: 0, at: 6 * WEEK });
   L.confirm('new', 'ana', 6 * WEEK + 1);
   assert.equal(L.view('viewer', 'ana', 7 * WEEK).confirmations, 0);
+});
+
+test('rise all boats: credit only from someone else\'s gain, counted per person, fakes convince no stranger', () => {
+  const L = world(); L.showMine('ana', true);
+  // ana helped cy finish cy's own tasks (6 tasks, one person)
+  assert.equal(L.view('viewer', 'ana', 7 * WEEK).helpedFinish, 1, 'cy: different host, 6 weeks, so even a stranger to the viewer counts');
+  assert.equal(L.view('viewer', 'cy', 7 * WEEK) === null, true);
+  // reuse: bo builds on ana's finished task; reusing your own or unfinished work is refused
+  assert.ok(L.addReuse({ by: 'bo', of: 'ana', task: 'a1', at: 2 * WEEK }));
+  assert.ok(L.addReuse({ by: 'bo', of: 'ana', task: 'a2', at: 3 * WEEK }));
+  assert.equal(L.addReuse({ by: 'ana', of: 'ana', task: 'a1', at: 1 }), false);
+  L.addTask({ id: 'open', owner: 'ana', partners: ['bo'], finished: false, guardStepIns: 0, at: 1 });
+  assert.equal(L.addReuse({ by: 'bo', of: 'ana', task: 'open', at: 1 }), false);
+  assert.equal(L.view('viewer', 'ana', 7 * WEEK).reusedBy, 1, 'one person, however often');
+  // fixes: only the reporter confirms
+  assert.ok(L.addFix({ id: 'f1', reporter: 'bo', fixer: 'ana', at: WEEK }));
+  assert.equal(L.confirmFix('ana', 'f1'), false, 'the fixer cannot confirm their own fix');
+  assert.equal(L.view('viewer', 'ana', 7 * WEEK).fixesConfirmed, 0);
+  assert.ok(L.confirmFix('bo', 'f1'));
+  assert.equal(L.view('viewer', 'ana', 7 * WEEK).fixesConfirmed, 1);
+  assert.equal(L.addFix({ id: 'f2', reporter: 'ana', fixer: 'ana', at: 1 }), false);
+  // a farm of fresh accounts behind ana's own host: ana "helps" them all
+  for (let i = 0; i < 20; i++) {
+    L.addMember({ id: `fake${i}`, host: 'h1', joinedAt: 0 });
+    L.addTask({ id: `fk${i}`, owner: `fake${i}`, partners: ['ana'], finished: true, guardStepIns: 0, at: 5 });
+    L.addReuse({ by: `fake${i}`, of: 'ana', task: 'a1', at: 6 });
+    L.addFix({ id: `ff${i}`, reporter: `fake${i}`, fixer: 'ana', at: 7 }); L.confirmFix(`fake${i}`, `ff${i}`);
+  }
+  const v = L.view('viewer', 'ana', 7 * WEEK);
+  assert.deepEqual([v.helpedFinish, v.reusedBy, v.fixesConfirmed], [1, 1, 1], 'the farm adds nothing for an outside viewer');
+  assert.equal(L.view('fake0', 'ana', 7 * WEEK).helpedFinish, 21, 'inside the farm it convinces only itself');
 });
