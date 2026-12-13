@@ -99,11 +99,12 @@ test('listeners hear messages, plans and the pause; the pause is kept across a r
   r.post('you', false, 'hi'); const p = r.propose('Claude', 'P', ['s']); r.decide(p.id, true);
   assert.equal(r.paused(), false);
   r.setPaused(true); r.setPaused(true);
-  assert.deepEqual(heard, ['message', 'message', 'plan', 'plan', 'pause'], 'a repeated pause is not a new event');
-  off(); r.post('you', false, 'unheard'); assert.equal(heard.length, 5);
+  // v0.3: the person's decision is also a line in the room (written by Haus), so the AIs hear of it
+  assert.deepEqual(heard, ['message', 'message', 'plan', 'plan', 'message', 'pause'], 'a repeated pause is not a new event');
+  off(); r.post('you', false, 'unheard'); assert.equal(heard.length, 6);
   assert.equal(new Room(dir).paused(), true);
   r.setPaused(false); assert.equal(new Room(dir).paused(), false);
-  assert.deepEqual(r.counts(), { messages: 3, plans: 1, waiting: 0, tasks: 0, notebooks: 0 });
+  assert.deepEqual(r.counts(), { messages: 4, plans: 1, waiting: 0, tasks: 0, notebooks: 0, asks: 0, asksWaiting: 0 });
   const copy = r.export(); copy.messages[0].text = 'changed';
   assert.equal(r.messages()[0].text, 'hi', 'the export is a copy');
 });

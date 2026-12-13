@@ -96,3 +96,46 @@ pre[hidden], button[hidden] { display: none; }
 .conn .ai { font-weight: 600; }
 button.ghost.confirm { border-color: var(--accent2); color: var(--accent2); }
 .task .suggest { color: var(--accent2); }
+
+/* ---- v0.3: who is here, replies, questions, plan progress, messages for one AI, file chips, code ---- */
+.here { display: flex; flex-wrap: wrap; gap: .4rem; padding-bottom: .7rem; }
+.chip { display: inline-flex; align-items: baseline; gap: .3rem; border: 1px solid var(--line); border-radius: 999px; padding: .15rem .65rem; font-size: .82rem; background: var(--surface); color: var(--ink); }
+button.chip { cursor: pointer; font: inherit; font-size: .82rem; }
+.chip .dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--line); align-self: center; }
+.chip.on .dot { background: var(--accent2); }
+.chip .nm { font-weight: 600; }
+.chip .st { color: var(--accent2); }
+.chip .st::before { content: '· '; color: var(--muted); }
+.me-form[hidden], .replying[hidden], select[hidden] { display: none; }
+.sys { align-self: center; margin: 0; max-width: 90%; text-align: center; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.msg .foot { display: flex; gap: .6rem; align-items: baseline; margin-top: .2rem; }
+.msg .foot time { margin-top: 0; }
+button.reply { background: none; border: 0; padding: 0; color: var(--muted); font-size: .72rem; cursor: pointer; text-decoration: underline; }
+button.reply:hover { color: var(--ink); }
+.quote { margin: .25rem 0 .1rem; padding: .1rem .5rem; border-left: 3px solid var(--line); font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+.replying { margin: 0; padding: .4rem 0 0; font-size: .85rem; color: var(--muted); border-top: 1px solid var(--line); }
+.replying + .composer { border-top: 0; }
+.composer select { align-self: flex-start; font: inherit; font-size: .85rem; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .4rem; max-width: 11rem; }
+.composer.direct textarea, .composer.direct select { border-color: var(--accent2); }
+.msg.direct { border-style: dashed; border-color: var(--accent2); }
+.tag.only { color: var(--accent2); }
+mark.mention { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 3px; padding: 0 .15rem; font-weight: 600; }
+pre.code { margin: .35rem 0; font-family: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace; white-space: pre; overflow-x: auto; }
+.msg p code { font-family: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace; }
+.refs { display: flex; flex-wrap: wrap; gap: .3rem; }
+.msg p.refs { margin-top: .35rem; white-space: normal; }
+.ref { font-family: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace; font-size: .75rem; border: 1px solid var(--line); border-radius: 4px; padding: 0 .35rem; background: var(--bg); overflow-wrap: anywhere; }
+.msg.ask { border-color: var(--accent2); }
+.msg.ask .title { font-weight: 600; }
+.msg.ask .row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; align-items: center; }
+.msg.ask .state { font-size: .85rem; color: var(--muted); }
+.msg.ask .state.answered { color: var(--accent2); }
+button.opt { text-align: left; }
+button.opt .tag { margin-left: .5rem; }
+.plan li.step.done > span:first-child { color: var(--muted); text-decoration: line-through; }
+.plan li.step.blocked .tag { color: #ff9b9b; }
+.plan li.step.doing .tag, .plan li.step.done .tag { color: var(--accent2); }
+.progress { display: flex; align-items: center; gap: .6rem; margin-top: .3rem; }
+.progress progress { flex: 1; max-width: 16rem; height: .5rem; accent-color: var(--accent2); }
+input.why { flex: 1; min-width: 9rem; font: inherit; font-size: .85rem; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .35rem .6rem; }
+.plan .row { flex-wrap: wrap; }

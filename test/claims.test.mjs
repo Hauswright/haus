@@ -128,7 +128,7 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const a = src.indexOf('// ---- your AI (the Haus tool) ----'), b = src.indexOf('// ---- you, in the browser ----'), c = src.indexOf('// ---- pages and files ----');
   assert.ok(a > 0 && b > a && c > b, 'the three parts are where this check expects them');
   const aiPart = src.slice(a, b), browserPart = src.slice(b, c);
-  const personOnly = ['room.decide(', 'room.decideSetup(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo('];
+  const personOnly = ['room.decide(', 'room.decideSetup(', 'room.answerAsk(', 'room.setPerson(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo('];
   for (const name of personOnly) {
     assert.ok(!aiPart.includes(name), `the AI part calls ${name}`);
     assert.ok(browserPart.includes(name), `${name} is in the browser part (so this check looks for the right names)`);
@@ -139,7 +139,7 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const mcp = readFileSync(join(ROOT, 'src', 'mcp.ts'), 'utf8');
   assert.ok(!/['"`]\/api\//.test(mcp), 'mcp.ts names no /api/ route'); assert.ok(!/cookie/i.test(mcp));
   const names = [...mcp.matchAll(/\{ name: '(haus_[a-z_]+)'/g)].map(m => m[1]);
-  assert.equal(names.length, 12); assert.ok(!names.some(n => /sign|decide|approve|pause|resume|quit|connect|look/.test(n)), names.join());
+  assert.equal(names.length, 18); assert.ok(!names.some(n => /sign|decide|approve|answer|pause|resume|quit|connect|look/.test(n)), names.join());
 });
 
 test('claim: what an AI writes reaches the page as data, never as markup; the pages allow no inline script', async () => {

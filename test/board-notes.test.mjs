@@ -177,19 +177,23 @@ test('handoff notes through the service: an AI writes only under its own name; a
 test('reading the room: unread since the last read, mentions marked, own lines never counted; other answers carry the count', async () => {
   home.room.post('you', false, 'Claude, the board is yours'); home.room.post('Gemini', true, 'I took task 2');
   const post = await ai('/ai/messages', { text: 'on it' });
-  assert.deepEqual([post.unread, post.mentions], ['2', '1'], 'a post tells the AI two lines are waiting, one by name');
+  // v0.3: what the person did on the board earlier in this file is in the room too, as lines Haus wrote
+  const sys = home.room.messages().filter(m => m.sys).length;
+  assert.ok(sys > 0);
+  assert.deepEqual([post.unread, post.mentions], [String(2 + sys), '1'], 'a post tells the AI what is waiting (two lines and the person\'s board changes), one by name');
   const first = (await ai('/ai/room')).json;
-  assert.deepEqual([first.seen, first.unread, first.mentions], [0, 2, 1]);
-  assert.deepEqual(first.messages.map(m => [m.text, !!m.unread, !!m.mention]), [['Claude, the board is yours', true, true], ['I took task 2', true, false], ['on it', false, false]]);
+  assert.deepEqual([first.seen, first.unread, first.mentions], [0, 2 + sys, 1]);
+  assert.deepEqual(first.messages.filter(m => !m.sys).map(m => [m.text, !!m.unread, !!m.mention]), [['Claude, the board is yours', true, true], ['I took task 2', true, false], ['on it', false, false]]);
+  assert.ok(first.messages.filter(m => m.sys).every(m => m.unread && m.who === 'haus' && !m.ai));
   assert.deepEqual(first.board.yours, []); assert.equal(first.notes.size, 37);
   const again = await ai('/ai/room');
-  assert.deepEqual([again.json.unread, again.unread, again.json.messages.length], [0, '0', 3], 'nothing new: the last few, none marked new');
+  assert.deepEqual([again.json.unread, again.unread, again.json.messages.length], [0, '0', Math.min(5, 3 + sys)], 'nothing new: the last few, none marked new');
   assert.ok(again.json.messages.every(m => !m.unread));
   home.room.post('you', false, 'one more');
   const next = (await ai('/ai/room')).json;
   assert.deepEqual([next.unread, next.messages.map(m => m.text)], [1, ['one more']], 'only what is new');
-  assert.equal((await ai('/ai/room?since=0')).json.messages.length, 4, 'since=0 still reads from the start');
-  assert.equal((await ai('/ai/room', undefined, 'Gemini')).json.unread, 3, 'each AI has its own mark');
+  assert.equal((await ai('/ai/room?since=0')).json.messages.length, 4 + sys, 'since=0 still reads from the start');
+  assert.equal((await ai('/ai/room', undefined, 'Gemini')).json.unread, 3 + sys, 'each AI has its own mark');
 });
 
 test('a waiting AI also hears another AI that calls it by name; the read mark never skips a line it was not given', async () => {
@@ -200,7 +204,9 @@ test('a waiting AI also hears another AI that calls it by name; the read mark ne
   await ai('/ai/messages', { text: 'Claude: your turn' }, 'Gemini');
   const r = await waiting;
   assert.deepEqual(r.json.messages.map(m => m.text), ['Claude: your turn']);
-  assert.equal((await ai('/ai/ping')).unread, '2', 'Gemini\'s earlier line was not handed over, so the mark stays before it');
+  // v0.3: the line the wait handed over is remembered as given, so it is not counted (or handed over) again
+  assert.equal((await ai('/ai/ping')).unread, '1', 'Gemini\'s earlier line was not handed over: the mark stays before it and it is still unread');
+  assert.deepEqual([home.room.seen('Claude') < home.room.lastId() - 1, home.room.got('Claude')], [true, [home.room.lastId()]]);
   const quiet = ai(`/ai/wait?since=${home.room.lastId()}&timeout=15000`);
   await ai('/ai/room');                                                        // now everything is read
   await new Promise(r => setTimeout(r, 120));

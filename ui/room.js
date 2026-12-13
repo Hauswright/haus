@@ -21,6 +21,11 @@ const cards = new Map();      // plan id -> its card in the thread
 const shown = new Set();      // message ids already in the thread
 const tasks = new Map();      // task id -> task (the shared board)
 const notes = new Map();      // AI name -> its handoff notes
+const byId = new Map();       // message id -> message (for the line a reply quotes)
+const asks = new Map();       // question id -> question (v0.3: an AI asks, you tap an answer)
+const askCards = new Map();   // question id -> its card in the thread
+let personName = 'the person', replyTo = null;
+const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300;
 let currentLook = null, setupNow = null;
 let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false;
 
@@ -58,13 +63,24 @@ function fillPlan(card, m) {
   card.replaceChildren(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' })));
   if (!p) { card.append(el('p', { text: m.text })); }
   else {
-    card.append(el('p', { class: 'title', text: p.title }), el('ol', {}, ...p.steps.map(s => el('li', { text: s }))));
+    // Once signed, each step shows how far its AI got, and a bar sums it up. Step notes are the AI's text: textContent.
+    const prog = p.state === 'signed' ? p.steps.map((_, i) => p.progress?.[i] ?? 'todo') : null;
+    card.append(el('p', { class: 'title', text: p.title }), el('ol', {}, ...p.steps.map((s, i) => el('li', prog ? { class: `step ${prog[i]}` } : {},
+      el('span', { text: s }), prog && prog[i] !== 'todo' ? el('span', { class: 'tag', text: prog[i] }) : null,
+      prog && p.stepNotes?.[i] ? el('span', { class: 'hint stepnote', text: ` ${p.stepNotes[i]}` }) : null))));
+    if (prog) {
+      const done = prog.filter(s => s === 'done').length, blocked = prog.filter(s => s === 'blocked').length;
+      card.append(el('div', { class: 'progress' }, el('progress', { max: String(prog.length), value: String(done), 'aria-label': 'Steps done' }),
+        el('span', { class: 'hint', text: `${done} of ${prog.length} steps done${blocked ? `, ${blocked} blocked` : ''}` })));
+    }
     const row = el('div', { class: 'row' });
     if (p.state === 'waiting') {
       const note = el('span', { class: 'state', role: 'status' });
+      // Declining stays one press; a reason is yours to give or not. Your AI is told either way.
+      const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you decline)', 'aria-label': 'Why you decline (optional)' });
       const decide = (sign) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
-        try { setPlan(await api(`/api/plans/${p.id}`, { sign })); }
+        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign } : { sign, reason: why.value })); }
         catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
       // Sign plan, then Confirm sign: the first press only arms the button, and it goes back by itself.
@@ -80,23 +96,117 @@ function fillPlan(card, m) {
         if (Date.now() - armedAt < ARM_MS) return;
         clearTimeout(back); decide(true)();
       });
-      row.append(sign, el('button', { type: 'button', class: 'ghost', text: 'Decline', on: { click: () => { clearTimeout(back); decide(false)(); } } }), note);
+      row.append(sign, el('button', { type: 'button', class: 'ghost', text: 'Decline', on: { click: () => { clearTimeout(back); decide(false)(); } } }), why, note);
     } else {
-      row.append(el('span', { class: `state ${p.state}`, text: `${p.state === 'signed' ? 'You signed this plan' : 'You declined this plan'}${p.decidedAt ? `, ${when(p.decidedAt)}` : ''}.` }));
+      row.append(el('span', { class: `state ${p.state}`, text: `${p.state === 'signed' ? 'You signed this plan' : 'You declined this plan'}${p.decidedAt ? `, ${when(p.decidedAt)}` : ''}.${p.reason ? ` Why: ${p.reason}` : ''}` }));
     }
     card.append(row);
   }
   card.append(el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }));
 }
 
+// ---- what a message may hold besides plain words (v0.3). Everything is built from text nodes: no markup is read. ----
+// Names that are highlighted where a message calls them: every connected AI, and you.
+function mentionRe() {
+  const names = [...(aisNow?.list ?? []).map(k => k.name), personName === 'the person' ? '' : personName].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!names.length) return null;
+  return new RegExp(`(^|[^\\p{L}\\p{N}_@])(@?(?:${names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))(?=$|[^\\p{L}\\p{N}_])`, 'giu');
+}
+function withMentions(text, into) {
+  const re = mentionRe();
+  let at = 0;
+  if (re) for (const hit of text.matchAll(re)) {
+    const start = hit.index + hit[1].length;
+    if (start > at) into.append(text.slice(at, start));
+    into.append(el('mark', { class: 'mention', text: hit[2] }));
+    at = start + hit[2].length;
+  }
+  if (at < text.length) into.append(text.slice(at));
+}
+// Words between ``` lines become a fixed-width block, words between single ` marks inline code. Still only text.
+function rich(text) {
+  const out = [], parts = text.split('```');
+  const prose = (t) => {
+    t = t.replace(/^\n+|\n+$/g, '');
+    if (!t) return;
+    const p = el('p');
+    t.split(/(`[^`\n]+`)/).forEach((bit, i) => { if (i % 2) p.append(el('code', { text: bit.slice(1, -1) })); else if (bit) withMentions(bit, p); });
+    out.push(p);
+  };
+  if (parts.length < 3) { prose(text); return out.length ? out : [el('p', { text })]; }
+  parts.forEach((part, i) => {
+    if (i % 2 === 0) prose(part);
+    else if (i === parts.length - 1) prose('```' + part);                    // a fence never closed stays as written
+    else out.push(el('pre', { class: 'code', text: part.replace(/^[\w+#.-]{0,20}\n/, '').replace(/\n$/, '') }));
+  });
+  return out.length ? out : [el('p', { text })];
+}
+const refChips = (m) => m.refs?.length ? el('p', { class: 'refs', 'aria-label': 'Files this is about' }, ...m.refs.map(r => el('span', { class: 'ref', text: `${r.path}${r.lines ? `:${r.lines}` : ''}` }))) : null;
+// The line a reply answers, quoted above it. Looked up among the messages on this page; an older one shows its number.
+function quoteOf(m) {
+  if (!m.re) return null;
+  const q = byId.get(m.re);
+  const who = !q ? '' : q.sys ? 'Haus' : q.ai ? q.who : 'You';
+  const line = q ? q.text.replace(/\s+/g, ' ') : '';
+  return el('blockquote', { class: 'quote', 'data-re': String(m.re) }, el('span', { class: 'hint', text: q ? `${who}: ` : `In reply to #${m.re}` }), q ? el('span', { text: line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX)}...` : line }) : null);
+}
+function setReply(m) {
+  replyTo = m;
+  const box = $('#replying');
+  box.hidden = !m;
+  if (m) { const line = m.text.replace(/\s+/g, ' '); $('#replying-to').textContent = `Replying to ${m.ai ? m.who : m.sys ? 'Haus' : 'yourself'}: ${line.length > 80 ? `${line.slice(0, 80)}...` : line}`; say.focus(); }
+}
+
+// ---- a question from an AI: its options are yours to tap. Answered once; the AI is told in the room. ----
+function fillAsk(card, m) {
+  const a = asks.get(m.ask);
+  card.replaceChildren(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'tag', text: 'asks you' })));
+  if (!a) { card.append(el('p', { text: m.text })); }
+  else {
+    card.append(el('p', { class: 'title', text: a.question }));
+    const row = el('div', { class: 'row opts' });
+    if (a.state === 'waiting') {
+      const note = el('span', { class: 'state', role: 'status' });
+      const answer = (option) => async () => {
+        for (const b of row.querySelectorAll('button')) b.disabled = true;
+        try { setAsk(await api(`/api/asks/${a.id}`, { option })); }
+        catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
+      };
+      row.append(...a.options.map((o, i) => el('button', { type: 'button', class: `${a.recommended === i + 1 ? 'solid' : 'ghost'} opt`, 'data-option': String(i + 1), on: { click: answer(i + 1) } },
+        el('span', { text: o }), a.recommended === i + 1 ? el('span', { class: 'tag', text: `${a.by} would pick this` }) : null)),
+        el('button', { type: 'button', class: 'ghost small aside', text: 'Set aside', on: { click: answer(null) } }), note);
+    } else {
+      row.append(el('span', { class: `state ${a.state}`, text: a.state === 'answered' ? `You chose: ${a.options[a.answer - 1]}` : a.state === 'skipped' ? 'You set this question aside.' : `${a.by} took this question back.` }));
+    }
+    card.append(row);
+  }
+  card.append(el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }));
+}
+function setAsk(a) {
+  if (!a || !a.id) return;
+  asks.set(a.id, a);
+  const card = askCards.get(a.id);
+  if (card) fillAsk(card, card._m);
+  title();
+}
+
 function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
-  shown.add(m.id);
+  shown.add(m.id); byId.set(m.id, m);
   $('#welcome')?.remove();
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
-  const art = el('article', { class: `msg${m.ai ? '' : ' mine'}${m.plan ? ' plan' : ''}` });
+  // A line Haus wrote because you decided something: small, in the middle, so you see what your AIs were told.
+  if (m.sys) {
+    thread.append(el('p', { class: 'sys', 'data-id': String(m.id) }, el('span', { text: m.text.replace(/^The person /, 'You ') }), el('time', { class: 'hint', datetime: new Date(m.at).toISOString(), text: ` ${when(m.at)}` })));
+    if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
+    return;
+  }
+  const art = el('article', { class: `msg${m.ai ? '' : ' mine'}${m.plan ? ' plan' : ''}${m.ask ? ' ask' : ''}${m.to ? ' direct' : ''}`, 'data-id': String(m.id) });
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
-  else art.append(el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null), el('p', { text: m.text }), el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }));
+  else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
+  else art.append(el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
+    quoteOf(m), ...rich(m.text), refChips(m),
+    el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } })));
   thread.append(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
 }
@@ -111,6 +221,7 @@ function setPlan(p) {
 function title() {
   let n = 0;
   for (const p of plans.values()) if (p.state === 'waiting') n++;
+  for (const a of asks.values()) if (a.state === 'waiting' && askCards.has(a.id)) n++;
   document.title = n ? `(${n}) Haus` : 'Haus: Home';
 }
 
@@ -123,6 +234,7 @@ function setPresence(ai) {
 }
 function setPaused(on) {
   paused = !!on;
+  if (aisNow) drawHere();
   $('#paused').hidden = !paused;
   const b = $('#pause');
   b.textContent = paused ? 'Resume AI access' : 'Pause AI access';
@@ -148,16 +260,20 @@ function setLook(look) {
 function fill(j) {
   $('#ver').textContent = j.version ?? '';
   for (const p of j.plans ?? []) plans.set(p.id, p);
+  for (const a of j.asks ?? []) asks.set(a.id, a);
+  personName = j.person || 'the person';
+  drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
   for (const m of j.messages ?? []) addMessage(m);
   for (const [id, card] of cards) if (plans.has(id)) fillPlan(card, card._m);
+  for (const [id, card] of askCards) if (asks.has(id)) fillAsk(card, card._m);
   thread.removeAttribute('aria-busy');
   welcome(); title(); setPaused(j.paused); setPresence(j.ai); currentLook = j.look; setLook(j.look); setSetup(j.setup);
   tasks.clear(); for (const t of j.tasks ?? []) tasks.set(t.id, t);
   notes.clear(); for (const n of j.notes ?? []) notes.set(n.ai, n);
   drawBoard(); drawNotes();
   $('#quit').hidden = !j.canQuit;
-  drawAis(j.ais);
+  drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
@@ -192,6 +308,8 @@ function listen() {
   on('task', (t) => { tasks.set(t.id, t); drawBoard(); });
   on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); });
   on('ais', drawAis);
+  on('ask', setAsk);
+  on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
   on('quit', hasQuit);
   es.onerror = () => { es.close(); reconnect(); };
 }
@@ -208,12 +326,49 @@ $('#composer').addEventListener('submit', async (e) => {
   const text = say.value.trim();
   if (!text) return;
   const send = $('#send'); send.disabled = true; $('#say-note').textContent = '';
-  try { addMessage(await api('/api/messages', { text }), true); say.value = ''; }
+  const to = $('#to').value;
+  try { addMessage(await api('/api/messages', { text, ...(to ? { to } : {}), ...(replyTo ? { reply_to: replyTo.id } : {}) }), true); say.value = ''; setReply(null); }
   catch (err) { $('#say-note').textContent = err.status ? err.message : 'Haus isn\'t answering, so this wasn\'t sent. Your words are still in the box.'; }
   send.disabled = false; say.focus();
 });
 say.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
+  if (e.key === 'Escape' && replyTo) setReply(null);
+});
+$('#reply-cancel').addEventListener('click', () => setReply(null));
+$('#to').addEventListener('change', () => { say.placeholder = $('#to').value ? `Message ${$('#to').value} only. Your other AIs are not given it.` : 'Message the room. Your AI reads it when it checks Haus.'; $('#composer').classList.toggle('direct', !!$('#to').value); });
+
+// ---- who is here: you (and the name you go by), and each connected AI with what it says it is doing ----
+function drawHere() {
+  const box = $('#here'), now = Date.now(), list = aisNow?.list ?? [];
+  // Your own chip is made once and kept (so it keeps the keyboard's place); the AIs' chips are drawn again.
+  let me = $('#me-chip');
+  if (!me) {
+    me = el('button', { type: 'button', class: 'chip me', id: 'me-chip', 'aria-expanded': 'false' });
+    me.addEventListener('click', () => { const f = $('#me-form'); f.hidden = !f.hidden; me.setAttribute('aria-expanded', String(!f.hidden)); if (!f.hidden) { $('#me-name').value = personName === 'the person' ? '' : personName; $('#me-name').focus(); } });
+  }
+  me.textContent = personName === 'the person' ? 'You (set the name your AIs see)' : `You: ${personName}`;
+  me.setAttribute('aria-expanded', String(!$('#me-form').hidden));
+  let soonest = 0;
+  box.replaceChildren(me, ...list.map(k => {
+    const on = !paused && (k.waiting || (k.usedAt && now - k.usedAt < ONLINE_MS)), st = k.status && k.status.until > now ? k.status : null;
+    if (st && (!soonest || st.until < soonest)) soonest = st.until;
+    return el('span', { class: `chip ai${on ? ' on' : ''}`, 'data-ai': k.name },
+      el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'nm', text: k.name }),
+      el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
+      st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
+  }));
+  // A status is taken off the chip when its time is up, and "here" fades by itself.
+  clearTimeout(hereTimer);
+  hereTimer = setTimeout(drawHere, soonest ? Math.min(HERE_REDRAW_MS, Math.max(500, soonest - now + 200)) : HERE_REDRAW_MS);
+}
+let hereTimer = 0;
+$('#me-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#me-save').disabled = true;
+  try { personName = (await api('/api/person', { name: $('#me-name').value })).person; $('#me-form').hidden = true; $('#me-note').textContent = ''; drawHere(); }
+  catch (err) { $('#me-note').textContent = err.message; }
+  $('#me-save').disabled = false;
 });
 
 // ---- sections ----
@@ -297,6 +452,13 @@ function drawAis(a) {
   if (!a) return;
   aisNow = a;
   const box = $('#ais'), list = a.list ?? [];
+  // Who a message can be for: everyone, or one connected AI alone.
+  const to = $('#to'), was = to.value;
+  to.replaceChildren(el('option', { value: '', text: 'To everyone' }), ...list.map(k => el('option', { value: k.name, text: `Only ${k.name}` })));
+  to.value = list.some(k => k.name === was) ? was : '';
+  if (to.value !== was) to.dispatchEvent(new Event('change'));
+  to.hidden = !list.length;
+  drawHere();
   box.replaceChildren(...(list.length ? list.map(k => {
     const armed = revoking.id === k.id && Date.now() - revoking.at < CONFIRM_MS;
     const b = el('button', { type: 'button', class: `ghost small${armed ? ' confirm' : ''}`, text: armed ? 'Confirm revoke' : 'Revoke' });
@@ -433,9 +595,10 @@ function setSetup(p) {
     previewing = !previewing; prev.setAttribute('aria-pressed', String(previewing)); prev.textContent = previewing ? 'Back to now' : 'Preview';
     setLook(previewing ? p.look : currentLook);
   } } });
+  const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you say no)', 'aria-label': 'Why you say no (optional)' });
   const decide = (approve) => async () => {
     for (const b of card.querySelectorAll('button')) b.disabled = true;
-    try { const r = await api('/api/setup', { approve, id: p.id }); if (!approve) setLook(currentLook); setSetup(r); }
+    try { const r = await api('/api/setup', approve ? { approve, id: p.id } : { approve, id: p.id, reason: why.value }); if (!approve) setLook(currentLook); setSetup(r); }
     catch (e) { note.textContent = e.message; for (const b of card.querySelectorAll('button')) b.disabled = false; }
   };
   const card = el('section', { class: 'msg plan setup-card', id: 'setup-card', 'aria-label': 'Setup suggestion from your AI' },
@@ -444,7 +607,7 @@ function setSetup(p) {
     el('ul', {}, el('li', { text: `Look: ${p.look.name ?? 'custom'}` }), el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control}` })),
     el('div', { class: 'row' }, prev,
       el('button', { type: 'button', class: 'solid', text: 'Use this setup', on: { click: decide(true) } }),
-      el('button', { type: 'button', class: 'ghost', text: 'No thanks', on: { click: decide(false) } }),
+      el('button', { type: 'button', class: 'ghost', text: 'No thanks', on: { click: decide(false) } }), why,
       el('a', { href: '/setup', class: 'tab link', text: 'Pick it myself' }), note));
   const w = $('#welcome');
   if (w) w.after(card); else thread.append(card);
