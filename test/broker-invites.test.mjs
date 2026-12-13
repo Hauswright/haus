@@ -6,7 +6,7 @@ import { Invites, fingerprintWords } from '../dist/invites.js';
 const KEY = 'sk-test-SECRET-123456';
 const prices = { claude: { inPerMTokCents: 200, outPerMTokCents: 1000 }, gemini: { inPerMTokCents: 100, outPerMTokCents: 400 } };
 const caps = { perMemberDayCents: 10, perRoomDayCents: 15, maxConcurrent: 2 };
-const req = (maxTok = 1000) => ({ max_tokens: maxTok, messages: [{ role: 'user', content: 'hi' }] });
+const req = (maxTok = 1000) => ({ maxOutputTokens: maxTok, messages: [{ role: 'user', text: 'hi' }] });
 const meta = (member, room = 'r') => ({ member, room });
 
 test('the key goes out only in the header, never back in a reply, an error, or the broker itself', async () => {
@@ -29,7 +29,7 @@ test('caps use the broker’s own worst case, not the caller’s word', async ()
   b.setKey('claude', KEY);
   assert.equal(b.worstCaseCents('claude', req(1000)), 2); // 1000 out at $10/M is 1 cent, plus input, rounded up
   await assert.rejects(b.call('claude', req(20_000), meta('ana')), /member daily cap/); // 20 cents worst case > 10 cap
-  for (const t of [0, -1, NaN, '5', 1e9]) await assert.rejects(b.call('claude', { max_tokens: t }, meta('x')), /integer/);
+  for (const t of [0, -1, NaN, '5', 1e9]) await assert.rejects(b.call('claude', { maxOutputTokens: t, messages: [{ role: 'user', text: 'x' }] }, meta('x')), /integer/);
 });
 
 test('a missing or nonsense cost from the provider is charged at the reserve, never as NaN', async () => {
@@ -89,9 +89,30 @@ test('invites reject nonsense uses, lifetimes and roles', () => {
     assert.throws(() => inv.create({ ...base, ...bad }), JSON.stringify(bad));
 });
 
-test('fingerprint words carry 64 bits and need a real fingerprint', () => {
-  const w = fingerprintWords('00ff10a5c3e7deadbeef');
-  assert.equal(w.split('-').length, 8);
-  assert.notEqual(w, fingerprintWords('00ff10a5c3e7deadbeee'.replace(/e$/, 'f').replace(/^00/, '01')));
-  assert.throws(() => fingerprintWords('0f3a'));
+test('fingerprint words carry 128 bits and need a real fingerprint', () => {
+  const fp = '00ff10a5c3e7deadbeef00112233445566';
+  assert.equal(fingerprintWords(fp).split('-').length, 16);
+  assert.notEqual(fingerprintWords(fp), fingerprintWords('01' + fp.slice(2)));
+  assert.throws(() => fingerprintWords('00ff10a5c3e7deadbeef'), /128 bits/);
+});
+
+test('the broker builds the provider body itself: no tools, no extra fields, output capped in the provider’s own field', async () => {
+  const sent = [];
+  const b = new KeyBroker({ perMemberDayCents: 99, perRoomDayCents: 99, maxConcurrent: 5 }, prices, async (p, body) => { sent.push(body); return { status: 200, body: {} }; });
+  b.setKey('claude', KEY); b.setKey('gemini', KEY);
+  for (const bad of [
+    { ...req(), tools: [{ type: 'web_search', max_uses: 50 }] },
+    { ...req(), generationConfig: { maxOutputTokens: 65536, candidateCount: 8 } },
+    { maxOutputTokens: 10, messages: [{ role: 'user', text: 'x', content: [{ type: 'image' }] }] },
+    { maxOutputTokens: 10, messages: [{ role: 'system', text: 'x' }] },
+  ]) await assert.rejects(b.call('gemini', bad, meta('ana')), /not allowed|role, text/);
+  await b.call('gemini', req(500), meta('ana'));
+  assert.deepEqual(sent[0].generationConfig, { maxOutputTokens: 500, candidateCount: 1 });
+  await b.call('claude', req(500), meta('ana'));
+  assert.equal(sent[1].max_tokens, 500); assert.equal(sent[1].tools, undefined);
+});
+
+test('bad prices are refused up front, so caps can never turn into NaN', () => {
+  for (const bad of [{ inPerMTokCents: 200 }, { inPerMTokCents: NaN, outPerMTokCents: 1 }, { inPerMTokCents: -1, outPerMTokCents: 1 }, { inPerMTokCents: '2', outPerMTokCents: 1 }])
+    assert.throws(() => new KeyBroker(caps, { claude: bad }, async () => ({})), /price/);
 });

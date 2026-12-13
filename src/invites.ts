@@ -46,12 +46,13 @@ export class Invites {
 }
 
 // The fingerprint shown as words, for people to compare with the host out loud (look-alike room defence).
-// 256 short generated words (16 x 4 x 4), one per byte; 8 words = 64 bits, too many to grind a look-alike key.
+// 256 short generated words (16 x 4 x 4), one per byte; 16 words = 128 bits, so a near-match by sound still leaves
+// far too many bits to grind a look-alike key (the Signal safety-number idea).
 const C1 = 'bdfghjklmnprstvz', V = 'aeio', C2 = 'nrsl';
 const WORD = (b: number) => C1[b >> 4] + V[(b >> 2) & 3] + C2[b & 3];
-export const FINGERPRINT_WORDS = 8;
+export const FINGERPRINT_WORDS = 16;
 export function fingerprintWords(fingerprintHex: string): string {
-  if (!/^[0-9a-f]{16,}$/i.test(fingerprintHex)) throw new Error('fingerprint must be at least 64 bits of hex');
+  if (!/^[0-9a-f]{32,}$/i.test(fingerprintHex)) throw new Error('fingerprint must be at least 128 bits of hex');
   const out: string[] = [];
   for (let i = 0; i < FINGERPRINT_WORDS; i++) out.push(WORD(parseInt(fingerprintHex.slice(i * 2, i * 2 + 2), 16)));
   return out.join('-');

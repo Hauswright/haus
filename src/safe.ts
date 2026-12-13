@@ -3,10 +3,20 @@
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export function escapeHtml(s: string): string { return s.replace(/[&<>"']/g, c => ESC[c]); }
 
-// Direction overrides, isolates and invisible characters can reverse or hide text (a link that reads backwards).
-// They're replaced by a visible marker before anything else happens.
-const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u00AD]/g;
-export function visible(s: string): string { return s.replace(INVISIBLE, c => `[U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`); }
+// Direction controls, tag characters ("ASCII smuggling": invisible to people, read by AIs), private-use and filler
+// characters can reverse, hide or smuggle text. Outside links, they become a visible marker, except the joiner and
+// emoji selector inside an emoji sequence (so emoji still show). Inside links, every one becomes a marker.
+const HIDDEN = /[\p{Cf}\p{Co}\p{Zl}\p{Zp}\u034F\u115F\u1160\u180E\u3164\uFFA0\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
+const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}/u;
+const mark = (c: string) => `[U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
+export function visible(s: string, strict = false): string {
+  const cps = Array.from(s);
+  return cps.map((c, i) => {
+    if (!HIDDEN.test(c)) return c;
+    if (!strict && (c === '\u200D' || c === '\uFE0F') && EMOJI.test(cps[i - 1] ?? '') && (c === '\uFE0F' || EMOJI.test(cps[i + 1] ?? ''))) return c;
+    return mark(c);
+  }).join('');
+}
 
 export interface Piece { kind: 'text' | 'link'; text: string; host?: string }
 
@@ -18,10 +28,12 @@ export function pieces(input: string): Piece[] {
   let last = 0; let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
     if (m.index > last) out.push({ kind: 'text', text: s.slice(last, m.index) });
+    const linkText = visible(m[0], true); // a link is shown with every hidden character marked
     let host = '';
     // URL() turns look-alike unicode hosts into punycode (xn--...), so the label shows what the address really is.
     try { host = new URL(m[0]).host; } catch { host = ''; }
-    out.push(host ? { kind: 'link', text: m[0], host } : { kind: 'text', text: m[0] });
+    if (/\[U\+[0-9A-F]+\]/.test(linkText)) host = host ? `${host}, hidden characters` : '';
+    out.push(host ? { kind: 'link', text: linkText, host } : { kind: 'text', text: linkText });
     last = m.index + m[0].length;
   }
   if (last < s.length) out.push({ kind: 'text', text: s.slice(last) });

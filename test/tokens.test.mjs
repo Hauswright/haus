@@ -44,3 +44,10 @@ test('nonsense lifetimes and channel lists are refused', () => {
   assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: ['read:channel'], channels: 'devops' }));
   assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: 'read:channel' }));
 });
+
+test('an add-on acts for nobody and holds no own-space or general-thread scope', () => {
+  const t = new TokenStore();
+  assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', forUser: 'bob', scopes: ['read:channel'], channels: ['dev'] }), /no user/);
+  for (const sc of ['write:own-space', 'read:own-space', 'post:general', 'read:general'])
+    assert.throws(() => t.issue(admin, { subject: 'ui', subjectKind: 'addon', scopes: [sc] }), new RegExp(sc));
+});

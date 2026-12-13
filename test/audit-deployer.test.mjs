@@ -72,17 +72,26 @@ test('the deployer works out protected changes itself', () => {
   assert.equal(d.check(running, sneaky, mk(sneaky, { touchesProtected: true, nonce: 'nonce-y123456789abc' }), now).ok, true);
 });
 
-test('used approvals survive a restart', () => {
-  const path = join(mkdtempSync(join(tmpdir(), 'haus-')), 'nonces');
-  const a = setup(new FileNonceStore(path));
+test('used approvals survive a restart and a second deployer process', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-'));
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const mkD = () => new Deployer(new Map([['root', publicKey]]), 'install-A', new FileNonceStore(dir));
+  const d1 = mkD(), d2 = mkD(); // two processes started before either deploys
   const next = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't9' });
-  const ap = a.mk(next);
-  assert.equal(a.d.check(running, next, ap, a.now).ok, true);
-  // a fresh deployer process, same key and install, same nonce file
-  const { publicKey } = { publicKey: null };
-  const d2 = new (a.d.constructor)(new Map([['root', generateKeyPairSync('ed25519').publicKey]]), 'install-A', new FileNonceStore(path));
-  assert.equal(d2.check(running, next, ap, a.now).ok, false);
-  assert.ok(new FileNonceStore(path).has(ap.nonce));
+  const now = 10_000;
+  const a = { installId: 'install-A', buildHash: buildHash(next), nonce: 'nonce-0123456789ab', expiresAt: now + 60_000, admin: 'root', touchesProtected: false };
+  const ap = { ...a, sig: sign(null, approvalPayload(a), privateKey).toString('base64') };
+  assert.equal(d1.check(running, next, ap, now).ok, true);
+  const r2 = d2.check(running, next, ap, now);
+  assert.equal(r2.ok, false); assert.equal(r2.reason, 'approval already used');
+  const r3 = mkD().check(running, next, ap, now); // after a restart
+  assert.equal(r3.reason, 'approval already used');
+});
+
+test('a build with two paths for the same file is refused', () => {
+  const { d, mk, now } = setup();
+  const dup = files({ 'src/policy.ts': 'p1', 'src/ui/theme.ts': 't1', 'SRC/UI/THEME.ts': 'evil' });
+  assert.equal(d.check(running, dup, mk(dup, { touchesProtected: true }), now).reason, 'build has two paths for the same file');
 });
 
 test('protected paths: every variant of a security file is caught; only UI folders are free', () => {

@@ -50,12 +50,18 @@ export function normaliseThing(thing: unknown): string | null {
   const t = thing.normalize('NFKC').trim().toLowerCase();
   return /^[a-z0-9][a-z0-9._:/-]{0,63}$/.test(t) ? t : null;
 }
+// Every part of a name must be plain (letters, digits, hyphens), so "theme/../permissions" or "theme.__proto__" can't
+// slip past on an allowed first part.
+const FORBIDDEN_PARTS = ['constructor', 'prototype', '__proto__'];
+const partsOk = (t: string) => t.split(/[/:.]/).every(p => /^[a-z0-9-]+$/.test(p) && !FORBIDDEN_PARTS.includes(p));
 const head = (t: string) => t.split(/[/:.]/)[0];
 const isProtected = (t: string) => (PROTECTED as readonly string[]).includes(head(t));
 
 export function decide(actor: Actor, action: Action): Decision {
   const thing = normaliseThing(action?.thing);
   if (thing === null) return { verdict: 'deny', reason: 'unreadable thing name' };
+  if (isProtected(thing)) { /* protected wins even with odd parts: checked below */ }
+  else if (!partsOk(thing)) return { verdict: 'deny', reason: 'thing name has a part that is not plain' };
   if (!ORIGINS.includes(action.origin as string)) return { verdict: 'deny', reason: 'unknown origin' };
   // A protected thing is protected whatever area the caller claims (no relabelling around the gate).
   let area: Area;

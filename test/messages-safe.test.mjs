@@ -39,3 +39,18 @@ test('a negative or silly limit cannot dump a whole thread', () => {
   assert.equal(s.thread('home:ana', NaN).length, 100);
   assert.equal(s.thread('home:ana', 10_000).length, 500);
 });
+
+test('tag characters, the Arabic letter mark, fillers and private-use characters are shown, not hidden', () => {
+  const smuggled = 'ok' + String.fromCodePoint(0xE0049, 0xE0067) + ' \u061C x \u3164 y \uE000 z';
+  const out = render(smuggled);
+  assert.ok(!/[\u{E0000}-\u{E007F}\u061C\u3164\uE000]/u.test(out), out);
+  assert.ok(out.includes('[U+E0049]') && out.includes('[U+061C]') && out.includes('[U+3164]'));
+  const link = pieces('see https://shop.example/a' + String.fromCodePoint(0xE0041) + 'b');
+  assert.match(link[1].host, /hidden characters/);
+});
+
+test('emoji sequences still show in plain text', () => {
+  const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+  assert.ok(render('hi ' + family).includes(family));
+  assert.ok(render('\u2764\uFE0F').includes('\u2764\uFE0F'));
+});

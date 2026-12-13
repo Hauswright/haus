@@ -3,7 +3,8 @@
 // changed and whether any is protected, and deploys only with a human admin's signature over exactly that build, for
 // this install, used once (nonces kept on disk), before a short expiry. The room server can ask; it cannot grant.
 import { verify, type KeyObject } from 'node:crypto';
-import { appendFileSync, readFileSync, existsSync } from 'node:fs';
+import { openSync, writeSync, fsyncSync, closeSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { posix } from 'node:path';
 import { sha256, canonical } from './ids.js';
 
@@ -42,14 +43,25 @@ export function approvalPayload(a: Omit<Approval, 'sig'>): Buffer {
   return Buffer.from('haus-deploy:' + canonical({ installId: a.installId, buildHash: a.buildHash, nonce: a.nonce, expiresAt: a.expiresAt, admin: a.admin, touchesProtected: a.touchesProtected }));
 }
 
-export interface NonceStore { has(n: string): boolean; add(n: string): void }
+// Claiming a nonce is one atomic step: true the first time, false ever after, across restarts and parallel processes.
+export interface NonceStore { claim(n: string): boolean }
 export class FileNonceStore implements NonceStore {
-  #set: Set<string>;
-  constructor(private path: string) { this.#set = new Set(existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []); }
-  has(n: string) { return this.#set.has(n); }
-  add(n: string) { appendFileSync(this.path, n + '\n'); this.#set.add(n); } // written to disk before the deploy proceeds
+  constructor(private dir: string) { mkdirSync(dir, { recursive: true }); }
+  claim(n: string): boolean {
+    let fd: number;
+    try { fd = openSync(join(this.dir, sha256(n)), 'wx'); } catch { return false; } // exists: already used
+    try { writeSync(fd, n); fsyncSync(fd); } finally { closeSync(fd); }
+    return true;
+  }
 }
-export class MemoryNonceStore implements NonceStore { #s = new Set<string>(); has(n: string) { return this.#s.has(n); } add(n: string) { this.#s.add(n); } }
+export class MemoryNonceStore implements NonceStore { #s = new Set<string>(); claim(n: string) { if (this.#s.has(n)) return false; this.#s.add(n); return true; } }
+
+// A build may not hold two paths that mean the same file (case or form): which one lands would be undefined.
+export function duplicatePaths(b: Build): string[] {
+  const seen = new Map<string, string>(); const dup: string[] = [];
+  for (const p of b.keys()) { const n = normalisePath(p) ?? `!${p}`; if (seen.has(n)) dup.push(p); else seen.set(n, p); }
+  return dup;
+}
 
 export class Deployer {
   #admins: ReadonlyMap<string, KeyObject>;
@@ -62,7 +74,7 @@ export class Deployer {
     if (buildHash(next) !== a.buildHash) return { ok: false, reason: 'build does not match the approved hash' };
     if (typeof a.expiresAt !== 'number' || !(now < a.expiresAt) || a.expiresAt - now > MAX_APPROVAL_LIFE_MS) return { ok: false, reason: 'approval expired or too long-lived' };
     if (typeof a.nonce !== 'string' || a.nonce.length < 16 || /\s/.test(a.nonce)) return { ok: false, reason: 'bad nonce' };
-    if (this.nonces.has(a.nonce)) return { ok: false, reason: 'approval already used' };
+    if (duplicatePaths(next).length) return { ok: false, reason: 'build has two paths for the same file' };
     const changed = changedPaths(running, next);
     const prot = changed.some(isProtectedPath);
     if (prot && a.touchesProtected !== true) return { ok: false, reason: 'build touches the protected zone, approval did not say so' };
@@ -70,7 +82,7 @@ export class Deployer {
     let good = false;
     try { good = verify(null, approvalPayload(rest), key, Buffer.from(String(sig), 'base64')); } catch { good = false; }
     if (!good) return { ok: false, reason: 'bad signature' };
-    this.nonces.add(a.nonce);
+    if (!this.nonces.claim(a.nonce)) return { ok: false, reason: 'approval already used' };
     return { ok: true, reason: 'approved', changed };
   }
 }

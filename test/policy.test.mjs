@@ -76,3 +76,8 @@ test('default deny: unknown things, areas, origins and actor kinds', () => {
 test('only exactly level 2 or 3 lets an AI act', () => {
   for (const level of [undefined, NaN, 7, -1, '3', 2.5, Infinity]) assert.equal(decide({ ...ai(3), level }, own()).verdict, 'needs-user-tap', String(level));
 });
+
+test('every part of a name must be plain', () => {
+  for (const thing of ['theme/../permissions', 'theme.__proto__', 'theme:constructor', 'theme/prototype', 'theme//x', 'theme/', 'layout:a b'])
+    assert.notEqual(decide(ai(3), own('own-user', thing)).verdict, 'allow', thing);
+});

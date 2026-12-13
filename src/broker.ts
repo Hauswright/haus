@@ -8,8 +8,10 @@ export interface Caps { perMemberDayCents: number; perRoomDayCents: number; maxC
 // Prices in cents per million tokens, set by the host from the provider's price page.
 export interface Price { inPerMTokCents: number; outPerMTokCents: number }
 export interface CallMeta { member: string; room: string }
-export interface Request { max_tokens: number; [k: string]: unknown }
-export type Send = (provider: Provider, body: Request, authHeader: Record<string, string>) => Promise<{ status: number; body: unknown; costCents?: unknown }>;
+// What the room may ask for. The broker builds the provider's own body from these fields alone: no tools, no extra
+// fields, one answer, output capped in the provider's own field. Anything else is refused.
+export interface Request { system?: string; messages: { role: 'user' | 'assistant'; text: string }[]; maxOutputTokens: number }
+export type Send = (provider: Provider, body: Record<string, unknown>, authHeader: Record<string, string>) => Promise<{ status: number; body: unknown; costCents?: unknown }>;
 
 const DAY = 24 * 3600 * 1000;
 export const MAX_OUTPUT_TOKENS = 32_000;
@@ -22,6 +24,11 @@ export class KeyBroker {
   #caps: Caps; #prices: Record<Provider, Price>; #send: Send;
   constructor(caps: Caps, prices: Record<Provider, Price>, send: Send) {
     for (const v of [caps.perMemberDayCents, caps.perRoomDayCents, caps.maxConcurrent]) intIn(v, 0, 1e9);
+    for (const p of ['claude', 'gemini'] as Provider[]) {
+      const pr = prices?.[p];
+      if (!pr) continue;
+      for (const v of [pr.inPerMTokCents, pr.outPerMTokCents]) if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new Error(`bad ${p} price`);
+    }
     this.#caps = { ...caps }; this.#prices = structuredClone(prices); this.#send = send;
   }
 
@@ -31,20 +38,43 @@ export class KeyBroker {
 
   spentToday(kind: 'm' | 'r', id: string, now = Date.now()): number { return this.#spent.get(`${Math.floor(now / DAY)}|${kind}:${id}`) ?? 0; }
 
-  // Worst case: every character a token at the floor rate, plus the full output allowance.
-  worstCaseCents(p: Provider, body: Request): number {
-    const price = this.#prices[p];
-    if (!price) throw new Error(`no price set for ${p}`);
-    const maxOut = intIn(body?.max_tokens, 1, MAX_OUTPUT_TOKENS);
-    const inTok = Math.ceil(JSON.stringify(body).length / CHARS_PER_TOKEN_FLOOR);
-    return Math.ceil((inTok * price.inPerMTokCents + maxOut * price.outPerMTokCents) / 1e6);
+  // The provider's own body, built from the allowed fields only.
+  build(p: Provider, r: Request): Record<string, unknown> {
+    if (!r || typeof r !== 'object') throw new Error('request must be an object');
+    const extra = Object.keys(r).filter(k => !['system', 'messages', 'maxOutputTokens'].includes(k));
+    if (extra.length) throw new Error(`fields not allowed: ${extra.join(', ')}`);
+    const maxOut = intIn(r.maxOutputTokens, 1, MAX_OUTPUT_TOKENS);
+    if (r.system !== undefined && typeof r.system !== 'string') throw new Error('system must be text');
+    if (!Array.isArray(r.messages) || r.messages.length === 0) throw new Error('messages required');
+    const msgs = r.messages.map(m => {
+      if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.text !== 'string' || Object.keys(m).length !== 2) throw new Error('each message is {role, text}');
+      return { role: m.role, text: m.text };
+    });
+    if (p === 'claude') return { max_tokens: maxOut, ...(r.system ? { system: r.system } : {}), messages: msgs.map(m => ({ role: m.role, content: m.text })) };
+    return {
+      contents: msgs.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] })),
+      ...(r.system ? { systemInstruction: { parts: [{ text: r.system }] } } : {}),
+      generationConfig: { maxOutputTokens: maxOut, candidateCount: 1 },
+    };
   }
 
-  async call(p: Provider, body: Request, meta: CallMeta, now = Date.now()) {
+  // Worst case for the built body: every character a token at the floor rate, plus the full output allowance.
+  worstCaseCents(p: Provider, r: Request): number {
+    const price = this.#prices[p];
+    if (!price) throw new Error(`no price set for ${p}`);
+    const body = this.build(p, r);
+    const inTok = Math.ceil(JSON.stringify(body).length / CHARS_PER_TOKEN_FLOOR);
+    const c = Math.ceil((inTok * price.inPerMTokCents + intIn(r.maxOutputTokens, 1, MAX_OUTPUT_TOKENS) * price.outPerMTokCents) / 1e6);
+    if (!Number.isFinite(c) || c < 0) throw new Error('could not price the call');
+    return c;
+  }
+
+  async call(p: Provider, req: Request, meta: CallMeta, now = Date.now()) {
     const key = this.#keys.get(p);
     if (!key) throw new Error(`no ${p} key set`);
     if (typeof meta?.member !== 'string' || typeof meta?.room !== 'string') throw new Error('member and room required');
-    const reserve = this.worstCaseCents(p, body);
+    const reserve = this.worstCaseCents(p, req);
+    const body = this.build(p, req);
     if (this.#inFlight >= this.#caps.maxConcurrent) throw new Error('too many AI calls at once');
     if (this.spentToday('m', meta.member, now) + reserve > this.#caps.perMemberDayCents) throw new Error('member daily cap reached');
     if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) throw new Error('room daily cap reached');

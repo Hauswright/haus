@@ -18,6 +18,7 @@ export interface TokenRecord {
 export const MAX_TOKEN_TTL_MS = 30 * 24 * 3600 * 1000; // tokens expire within 30 days; rotation is routine
 const MEMBER_AI_SCOPES: readonly Scope[] = ['read:channel', 'post:channel', 'read:own-space', 'write:own-space', 'media:upload'];
 const VISITOR_SCOPES: readonly Scope[] = ['read:general', 'post:general'];
+const ADDON_SCOPES: readonly Scope[] = ['read:channel', 'post:channel', 'webhook:receive', 'media:upload'];
 
 export class TokenStore {
   #byHash = new Map<string, TokenRecord>();
@@ -31,6 +32,9 @@ export class TokenStore {
     const scopes = [...new Set(req.scopes)] as Scope[];
     if (req.subjectKind === 'addon') {
       if (issuer.role !== 'admin') throw new Error('only an admin installs add-ons');
+      // An add-on acts for nobody: no one's own space, no general thread.
+      if (req.forUser !== undefined) throw new Error('an add-on token acts for no user');
+      for (const s of scopes) if (!ADDON_SCOPES.includes(s)) throw new Error(`an add-on may not hold ${s}`);
     } else if (req.subjectKind === 'ai') {
       // Only the user issues their own AI's token, admins included: an AI acts only for its own user.
       if (!req.forUser || req.forUser !== issuer.id) throw new Error('a token for an AI is issued only by its own user');
