@@ -1,4 +1,5 @@
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
+import { MoodMeter, FACE_WORDS, FACE_STEP_MS } from '/mood.js';
 import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
@@ -199,6 +200,28 @@ function renderSignState() {
     ui.state.textContent = m.chosenBy === 'user' ? 'Your pick' : m.chosenBy === 'ai' ? `${a.name}'s own choice` : 'Follows your look';
     ui.state.className = m.chosenBy === 'user' ? 'mine' : '';
     ui.ind.value = m.chosenBy === 'default' ? keeper.look.indicator : m.indicator; ui.shape.value = m.shape; ui.glyph.value = m.glyph;
+  }
+}
+
+// moods, just for fun: each AI's face comes from what happened in the room, not from what anyone says
+const moods = {}; let moodsShown = false;
+{
+  const now = 4 * FACE_STEP_MS;
+  const seed = { claude: ['task-done', 'plan-signed', 'task-done', 'thanks'], gemini: ['task-done', 'goal-changed'], local: ['guard-stepped-in', 'goal-changed'] };
+  for (const a of AIS) { const m = new MoodMeter(); seed[a.id].forEach((e, i) => m.event(e, (i + 1) * FACE_STEP_MS)); moods[a.id] = m.face(now); }
+  const li = step('Moods, just for fun', 'Each AI shows a mood made from how the work actually went: finished tasks lift it, goals that keep changing wear it down. Saying "be happy" does nothing. It never counts toward anything.');
+  const toggle = el('button', { type: 'button', class: 'ghost', 'aria-pressed': 'false', text: 'Show moods in my room', on: { click: () => {
+    moodsShown = !moodsShown; toggle.setAttribute('aria-pressed', String(moodsShown));
+    toggle.textContent = moodsShown ? 'Hide moods' : 'Show moods in my room'; paintMoods(); li.classList.add('done');
+  } } });
+  li.append(el('div', { class: 'upload' }, toggle), el('p', { class: 'heard', text: 'Only you decide whether people in rooms you join can see them.' }));
+}
+function paintMoods() {
+  for (const a of AIS) for (const row of document.querySelectorAll(`.members [data-who="${a.id}"]`)) {
+    let chip = row.querySelector('.mood');
+    if (!moodsShown) { chip?.remove(); continue; }
+    if (!chip) { chip = el('span', { class: 'mood' }); row.append(chip); }
+    chip.dataset.face = moods[a.id]; chip.textContent = FACE_WORDS[moods[a.id]];
   }
 }
 

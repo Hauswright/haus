@@ -12,6 +12,7 @@ const FILES: Record<string, { path: string; type: string }> = {
   '/app.css': { path: '../ui/app.css', type: 'text/css; charset=utf-8' },
   '/app.js': { path: '../ui/app.js', type: 'text/javascript; charset=utf-8' },
   '/theme.js': { path: './theme.js', type: 'text/javascript; charset=utf-8' },
+  '/mood.js': { path: './mood.js', type: 'text/javascript; charset=utf-8' },
 };
 export const HOME_PORT = 4317;
 

@@ -175,6 +175,11 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 
 .more-label { color: var(--muted); font-size: .9rem; margin: 1rem 0 .5rem; }
 
+.mood { grid-column: 2; justify-self: start; font-size: .7rem; padding: 0 .4rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.mood[data-face="thriving"], .mood[data-face="content"] { color: var(--accent); border-color: var(--accent); }
+.mood[data-face="grumpy"], .mood[data-face="frazzled"] { color: var(--accent2); border-color: var(--accent2); }
+@container (max-width: 560px) { .member .mood { display: none; } .member.busy .mood { display: inline-block; } }
+
 </style>
 
 </head>
@@ -526,8 +531,67 @@ function hsl(h, s, l) {
     return hex(f(0) * 255, f(8) * 255, f(4) * 255);
 }
 
+const WEIGHT = {
+    'task-done': 3, 'plan-signed': 1, 'suggestion-taken': 1, 'thanks': 1,
+    'suggestion-dismissed': -0.5, 'goal-changed': -1, 'guard-stepped-in': -3, 'task-abandoned': -2,
+};
+const FACES = ['grumpy', 'frazzled', 'meh', 'content', 'thriving'];
+const FACE_WORDS = { grumpy: 'Grumpy', frazzled: 'Frazzled', meh: 'Meh', content: 'Content', thriving: 'Thriving' };
+const HOUR = 3_600_000, FACE_STEP_MS = 30 * 60_000, HALF_LIFE_MS = 6 * HOUR, ONCE_PER_HOUR = ['thanks', 'plan-signed'];
+class MoodMeter {
+    #points = 0;
+    #at = 0;
+    #face = 2;
+    #faceAt = -Infinity;
+    #lastOf = new Map();
+    #lastSay = -Infinity;
+    #public = false;
+    // Events come from the room's own record (server-stamped), never from the AI's or the user's words.
+    event(e, at) {
+        if (!(e in WEIGHT) || !Number.isFinite(at))
+            return;
+        if (ONCE_PER_HOUR.includes(e)) {
+            const l = this.#lastOf.get(e);
+            if (l !== undefined && at - l < HOUR)
+                return;
+            this.#lastOf.set(e, at);
+        }
+        this.#decay(at);
+        this.#points += WEIGHT[e];
+        this.#settle(at);
+    }
+    // The AI's own small say: one step, once an hour.
+    aiSays(step, at) {
+        if ((step !== 1 && step !== -1) || at - this.#lastSay < HOUR)
+            return false;
+        this.#lastSay = at;
+        this.#decay(at);
+        this.#points += step;
+        this.#settle(at);
+        return true;
+    }
+    face(at) { this.#decay(at); this.#settle(at); return FACES[this.#face]; }
+    setPublic(byUser, on) { if (byUser)
+        this.#public = !!on; }
+    // What others in a room see: nothing unless the user turned it on.
+    publicFace(at) { return this.#public ? this.face(at) : null; }
+    #decay(at) { if (at > this.#at) {
+        this.#points *= 0.5 ** ((at - this.#at) / HALF_LIFE_MS);
+        this.#at = at;
+    } }
+    #settle(at) {
+        const want = this.#points >= 8 ? 4 : this.#points >= 3 ? 3 : this.#points > -3 ? 2 : this.#points > -8 ? 1 : 0;
+        const steps = Math.min(Math.abs(want - this.#face), Math.floor((at - this.#faceAt) / FACE_STEP_MS)); // one face per 30 minutes
+        if (steps > 0) {
+            this.#face += Math.sign(want - this.#face) * steps;
+            this.#faceAt = at;
+        }
+    }
+}
+
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
 
+import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
   radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
@@ -727,6 +791,28 @@ function renderSignState() {
     ui.state.textContent = m.chosenBy === 'user' ? 'Your pick' : m.chosenBy === 'ai' ? `${a.name}'s own choice` : 'Follows your look';
     ui.state.className = m.chosenBy === 'user' ? 'mine' : '';
     ui.ind.value = m.chosenBy === 'default' ? keeper.look.indicator : m.indicator; ui.shape.value = m.shape; ui.glyph.value = m.glyph;
+  }
+}
+
+// moods, just for fun: each AI's face comes from what happened in the room, not from what anyone says
+const moods = {}; let moodsShown = false;
+{
+  const now = 4 * FACE_STEP_MS;
+  const seed = { claude: ['task-done', 'plan-signed', 'task-done', 'thanks'], gemini: ['task-done', 'goal-changed'], local: ['guard-stepped-in', 'goal-changed'] };
+  for (const a of AIS) { const m = new MoodMeter(); seed[a.id].forEach((e, i) => m.event(e, (i + 1) * FACE_STEP_MS)); moods[a.id] = m.face(now); }
+  const li = step('Moods, just for fun', 'Each AI shows a mood made from how the work actually went: finished tasks lift it, goals that keep changing wear it down. Saying "be happy" does nothing. It never counts toward anything.');
+  const toggle = el('button', { type: 'button', class: 'ghost', 'aria-pressed': 'false', text: 'Show moods in my room', on: { click: () => {
+    moodsShown = !moodsShown; toggle.setAttribute('aria-pressed', String(moodsShown));
+    toggle.textContent = moodsShown ? 'Hide moods' : 'Show moods in my room'; paintMoods(); li.classList.add('done');
+  } } });
+  li.append(el('div', { class: 'upload' }, toggle), el('p', { class: 'heard', text: 'Only you decide whether people in rooms you join can see them.' }));
+}
+function paintMoods() {
+  for (const a of AIS) for (const row of document.querySelectorAll(`.members [data-who="${a.id}"]`)) {
+    let chip = row.querySelector('.mood');
+    if (!moodsShown) { chip?.remove(); continue; }
+    if (!chip) { chip = el('span', { class: 'mood' }); row.append(chip); }
+    chip.dataset.face = moods[a.id]; chip.textContent = FACE_WORDS[moods[a.id]];
   }
 }
 

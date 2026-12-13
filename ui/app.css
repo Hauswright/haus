@@ -166,3 +166,8 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 .suggestions li .signed { display: flex; margin: .4rem 0 0; }
 
 .more-label { color: var(--muted); font-size: .9rem; margin: 1rem 0 .5rem; }
+
+.mood { grid-column: 2; justify-self: start; font-size: .7rem; padding: 0 .4rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.mood[data-face="thriving"], .mood[data-face="content"] { color: var(--accent); border-color: var(--accent); }
+.mood[data-face="grumpy"], .mood[data-face="frazzled"] { color: var(--accent2); border-color: var(--accent2); }
+@container (max-width: 560px) { .member .mood { display: none; } .member.busy .mood { display: inline-block; } }
