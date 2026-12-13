@@ -51,7 +51,7 @@ function welcome() {
 
 function fillPlan(card, m) {
   const p = plans.get(m.plan);
-  card.replaceChildren(el('b', { text: m.who }));
+  card.replaceChildren(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' })));
   if (!p) { card.append(el('p', { text: m.text })); }
   else {
     card.append(el('p', { class: 'title', text: p.title }), el('ol', {}, ...p.steps.map(s => el('li', { text: s }))));
@@ -80,7 +80,7 @@ function addMessage(m, mine = false) {
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
   const art = el('article', { class: `msg${m.ai ? '' : ' mine'}${m.plan ? ' plan' : ''}` });
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
-  else art.append(el('b', { text: m.ai ? m.who : 'You' }), el('p', { text: m.text }), el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }));
+  else art.append(el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null), el('p', { text: m.text }), el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }));
   thread.append(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
 }
@@ -276,7 +276,7 @@ function setSetup(p) {
   } } });
   const decide = (approve) => async () => {
     for (const b of card.querySelectorAll('button')) b.disabled = true;
-    try { const r = await api('/api/setup', { approve }); if (!approve) setLook(currentLook); setSetup(r); }
+    try { const r = await api('/api/setup', { approve, id: p.id }); if (!approve) setLook(currentLook); setSetup(r); }
     catch (e) { note.textContent = e.message; for (const b of card.querySelectorAll('button')) b.disabled = false; }
   };
   const card = el('section', { class: 'msg plan setup-card', id: 'setup-card', 'aria-label': 'Setup suggestion from your AI' },

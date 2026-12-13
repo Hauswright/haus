@@ -65,3 +65,4 @@ p.said { margin: 0 0 .6rem; }
 summary { cursor: pointer; color: var(--muted); margin-top: .4rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .empty a, .lede a, .note a { color: var(--accent); }
+.tag { margin-left: .4rem; padding: 0 .3rem; border: 1px solid currentColor; border-radius: 3px; font-size: .62rem; font-weight: 600; letter-spacing: .04em; opacity: .8; }

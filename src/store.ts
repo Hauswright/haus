@@ -14,7 +14,7 @@ export interface Plan { id: string; by: string; title: string; steps: string[]; 
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
-export interface SetupProposal { by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined' }
+export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined' }
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } };
 
 export function dataDir(): string {
@@ -27,7 +27,9 @@ export function dataDir(): string {
 export function plain(s: unknown, max: number): string {
   return String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, '').slice(0, max).trim();
 }
-const name = (s: unknown) => plain(s, 40).replace(/\s+/g, ' ') || 'AI';
+// An AI can't take a name that reads as the person or as Haus itself (review round 9: an AI posting as "you").
+const RESERVED = /^(you|me|i|haus|owner|the person|person|admin|system)$/i;
+const name = (s: unknown) => { const n = plain(s, 40).replace(/\s+/g, ' ').trim() || 'AI'; return RESERVED.test(n) ? `${n} (AI)` : n; };
 
 export class Room {
   #s: State;
@@ -50,7 +52,7 @@ export class Room {
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
   #save() {
     const tmp = this.#file + '.tmp';
-    writeFileSync(tmp, JSON.stringify(this.#s));
+    writeFileSync(tmp, JSON.stringify(this.#s), { mode: 0o600 });
     renameSync(tmp, this.#file);
   }
   on(f: (e: RoomEvent) => void) { this.#listeners.add(f); return () => this.#listeners.delete(f); }
@@ -96,12 +98,14 @@ export class Room {
   proposeSetup(by: string, look: Record<string, unknown>, control: unknown, why: unknown): SetupProposal | string {
     const c = Number(control);
     if (!Number.isInteger(c) || c < 0 || c > 3) return 'control is 0 (ask first), 1 (suggest), 2 (act and tell) or 3 (free in my space)';
-    this.#s.setup = { by: name(by), look, control: c, why: plain(why, 400), at: Date.now(), state: 'waiting' };
+    this.#s.setup = { id: randomBytes(6).toString('hex'), by: name(by), look, control: c, why: plain(why, 400), at: Date.now(), state: 'waiting' };
     this.#save(); return this.#s.setup;
   }
-  decideSetup(approve: boolean): SetupProposal | string {
+  /** `id` must name the suggestion the person saw: a newer one swapped in meanwhile is refused (review round 9). */
+  decideSetup(approve: boolean, id: unknown): SetupProposal | string {
     const p = this.#s.setup;
     if (!p || p.state !== 'waiting') return 'no suggestion is waiting';
+    if (id !== p.id) return 'the suggestion changed since you saw it; look again';
     p.state = approve ? 'approved' : 'declined';
     if (approve) { this.#s.look = p.look; this.#s.control = p.control; }
     this.#save(); return p;

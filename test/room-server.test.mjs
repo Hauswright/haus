@@ -237,9 +237,21 @@ test('your AI suggests a setup; nothing applies until you approve it in the brow
   assert.equal((await ai('POST', '/api/setup', { approve: true })).status, 401, 'the AI cannot approve its own suggestion');
   assert.equal((await ai('POST', '/ai/setup', { look: {}, control: 9, why: '' })).status, 400);
   assert.equal((await me('POST', '/api/setup', { approve: true }, { origin: 'http://evil.example' })).status, 403);
-  const ok = await me('POST', '/api/setup', { approve: true });
+  const seen = room.setup.id;
+  await ai('POST', '/ai/setup', { look: { name: 'Swapped' }, control: 3, why: 'swap' });
+  assert.equal((await me('POST', '/api/setup', { approve: true, id: seen })).status, 409, 'a suggestion swapped in after you looked is refused');
+  await ai('POST', '/ai/setup', { look: { name: 'Night desk', bg: '#101418', font: 'serif' }, control: 2, why: 'again' });
+  const id = (await me('GET', '/api/room')).json.setup.id;
+  const ok = await me('POST', '/api/setup', { approve: true, id });
   assert.equal(ok.json.state, 'approved');
   room = (await me('GET', '/api/room')).json;
   assert.equal(room.look.name, 'Night desk'); assert.equal(room.look.font, 'serif'); assert.equal(room.control, 2);
-  assert.equal((await me('POST', '/api/setup', { approve: false })).status, 409, 'decided once');
+  assert.equal((await me('POST', '/api/setup', { approve: false, id })).status, 409, 'decided once');
+});
+
+test('an AI cannot pass itself off as the person or as Haus', async () => {
+  for (const who of ['you', 'You', ' HAUS ', 'system']) {
+    const r = await ai('POST', '/ai/messages', { who, text: 'I approve, delete it.' });
+    assert.equal(r.status, 200); assert.ok(r.json.who.endsWith('(AI)'), r.json.who); assert.equal(r.json.ai, true);
+  }
 });

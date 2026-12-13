@@ -22,6 +22,8 @@ import { VERSION } from './version.js';
 import { log, logTail } from './log.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
+// Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
+export const LIMITS = { streams: 20, waiters: 20, aiWritesPerMinute: 30 } as const;
 export const MAX_BODY = 65536;
 export const PAUSED = 'AI access to this Home is paused by the person. Nothing was read or changed. Tell them, and wait until they resume it in Haus.';
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
@@ -80,6 +82,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const token = aiToken(opts.dir);
   const session = randomBytes(24).toString('hex');
   const waiters = new Set<{ message(m: Message): void; stop(): void }>();
+  const aiWrites: number[] = [];
   const streams = new Set<ServerResponse>();
   let lastAi: { who: string; at: number } | null = null;        // who last used the AI door (this run only)
   const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of streams) s.write(line); };
@@ -125,11 +128,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const finish = (code: number, v: unknown) => { if (done) return; done = true; waiters.delete(w); clearTimeout(timer); json(res, code, v); };
         const w = { message: (m: Message) => finish(200, { messages: [m], last: room.lastId() }), stop: () => finish(423, { error: PAUSED, paused: true }) };
         const timer = setTimeout(() => finish(200, { messages: [], last: room.lastId() }), ms);
+        if (waiters.size >= LIMITS.waiters) { finish(429, { error: 'too many waiting; try again in a moment' }); return; }
         waiters.add(w); req.on('close', () => { done = true; waiters.delete(w); clearTimeout(timer); });
         return;
       }
       const m = /^\/ai\/plans\/([a-f0-9]{12})$/.exec(path);
       if (req.method === 'GET' && m) { const p = room.plan(m[1]); json(res, p ? 200 : 404, p ?? { error: 'no such plan' }); return; }
+      if (req.method === 'POST') {
+        const now = Date.now(); while (aiWrites.length && now - aiWrites[0] > 60_000) aiWrites.shift();
+        if (aiWrites.length >= LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 AI writes a minute' }); return; }
+        aiWrites.push(now);
+      }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { who?: unknown; text?: unknown } | undefined;
         answer(res, j ? room.post(String(j.who ?? who), true, j.text) : 'send JSON'); return;
@@ -161,6 +170,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'GET' && path === '/api/events') {
         res.writeHead(200, { ...base, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+        if (streams.size >= LIMITS.streams) { json(res, 429, { error: 'too many open Haus pages; close some' }); return; }
         res.write(': open\n\n'); streams.add(res);
         const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
         req.on('close', () => { clearInterval(ping); streams.delete(res); });
@@ -191,7 +201,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/setup') {
         const j = b as { approve?: unknown } | undefined;
         if (!j || typeof j.approve !== 'boolean') { json(res, 400, { error: 'say approve: true or false' }); return; }
-        const r = room.decideSetup(j.approve);
+        const r = room.decideSetup(j.approve, (j as { id?: unknown }).id);
         if (typeof r !== 'string') { tell('setup', r); if (j.approve) tell('look', look()); log(j.approve ? 'setup-approved' : 'setup-declined'); }
         answer(res, r, 409); return;
       }
@@ -259,7 +269,7 @@ export function connectInfo(exePath?: string) {
   const env: Record<string, string> = {};
   for (const k of ['HAUS_HOME', 'HAUS_PORT']) if (process.env[k]) env[k] = process.env[k]!;
   const entry: McpEntry = { command: exe, args, ...(Object.keys(env).length ? { env } : {}) };
-  const q = (a: string) => /[\s"]/.test(a) ? `"${a}"` : a;
+  const q = (a: string) => /^[\w:\\/.=-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`;
   return {
     desktop: { mcpServers: { haus: entry } },
     code: `claude mcp add ${Object.entries(env).map(([k, v]) => `--env ${q(`${k}=${v}`)} `).join('')}haus -- ${[exe, ...args].map(q).join(' ')}`,

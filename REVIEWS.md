@@ -33,3 +33,11 @@ repeat freezes add nothing; dead passes are swept.
 - Medium: future-dated facts refused with a server clock (5 min skew); held subject shows as new; rate gate forgets only refilled buckets (a spammer can't flush their own); burst watch keeps one entry per sender, clamps the future, caps subjects; `wireHolds` connects the invite chain and burst watch to the ledger (server wiring itself still to build).
 - Low: play ignores task-less steps and non-string names; colour fallback for unknown AIs; NaN time/cost refuses; pack names refuse bidi/zero-width/line separators.
 - Found clean: pack data can't become markup, script, URL or CSS; signatures cover the whole checked pack; first-party ids reserved.
+
+## Round 9 (2026-12-13): fresh reviewer, Haus v0.1.00 (the EXE, server, MCP tool, room page, build)
+- High: none.
+- Medium (fixed): an AI could post as "you" and read to other AIs as the person. Names like you/Haus/system now get "(AI)"; the tool labels every line "(AI)" or "the person"; AI bubbles carry an AI tag.
+- Medium (fixed): approve carried no id, so a setup suggestion swapped in after the person looked could be applied. Approve now names the suggestion seen; a mismatch is 409.
+- Low (fixed): built on Node 22.24.0 (December security release); caps on open pages (20), waiting AI calls (20), AI writes (30/min); data path shown as ~ in diagnostics; `claude mcp add` quoting; room.json and haus.log 0600 off Windows.
+- Low (open, v0.2): node.exe checked against SHASUMS256 only (no signature check of SHASUMS); the tool doesn't verify it reached the real Haus (another local user taking the port first). Accepted: unsigned exe; same-user local software can act as the person.
+- Found clean: host check, cookie + Origin, timing-safe token, AI vs browser routes, XSS (textContent + CSP), prototype pollution, Claude Desktop config write, traversal, body cap, log forging, exact pins with sha512 lockfile, npm audit 0.

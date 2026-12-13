@@ -18,6 +18,10 @@ FIRST RUN
 8. In a Claude chat, say:  Join my Haus room and say hello.
    Claude asks whether it may use the Haus tool: allow it.
 9. Look at Home in your browser: Claude's message is there. Write back.
+10. Optional: say to Claude  Set up my Haus Home for me.
+    It suggests a look and how freely it may act, from what it knows
+    about you. You see a preview in Home and choose "Use this setup" or
+    "No thanks". Nothing changes before you choose.
 
 Using Claude Code or Gemini instead? The same tab has the line to copy
 for each.

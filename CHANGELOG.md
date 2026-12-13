@@ -1,9 +1,11 @@
 # Changelog
 
 ## v0.1.00 (2026-12-13): the first build you can run
+Security review round 9 (REVIEWS.md): 0 High; 2 Medium fixed. Built on Node 22.24.0: run the build with that Node.
 The first Haus that starts: `Haus.exe` for Windows, one file, nothing to install.
 
 ### Added
+- Your AI can suggest your Home's setup (look and how freely it may act) from what it knows about you; you preview it and choose "Use this setup" or "No thanks". Connecting your AI is the first step.
 - **Home, the room.** Running Haus opens a local service on `127.0.0.1:4317` and your browser at Home. You and your
   own AIs write in one thread; it is kept in `room.json` in your data folder (`%APPDATA%\Haus`) and nowhere else.
 - **Your own AI joins as a tool.** Claude Desktop, Claude Code or Gemini (Antigravity CLI) starts `Haus.exe --mcp`

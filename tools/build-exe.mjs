@@ -200,8 +200,8 @@ async function selfTest(exe) {
     const diag = await ask('tools/call', { name: 'haus_diagnostics', arguments: {} });
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
-    if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== 6 || posted.content[0].text !== 'posted #1'
-      || !/#1 Claude: Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text)
+    if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== 7 || posted.content[0].text !== 'posted #1'
+      || !/#1 Claude \(AI\): Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text)
       || seen.messages[0]?.text !== 'Hello from the built Haus.' || seen.ai?.who !== 'Claude') throw new Error(`MCP check failed: ${JSON.stringify({ init, tools, posted, read })}`);
     say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP initialize + tools/list (${tools.length}) + haus_post + haus_read_room`);
   } finally {

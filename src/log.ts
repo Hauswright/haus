@@ -10,7 +10,7 @@ export function log(event: string, detail: Record<string, string | number | bool
   try {
     if (!file) file = join(dataDir(), 'haus.log');
     const line = `${new Date().toISOString()} ${event} ${JSON.stringify(detail)}\n`;
-    appendFileSync(file, line);
+    appendFileSync(file, line, { mode: 0o600 });
     if (statSync(file).size > MAX) { const t = readFileSync(file, 'utf8'); writeFileSync(file, t.slice(t.length / 2)); }
   } catch { /* logging never breaks the app */ }
 }

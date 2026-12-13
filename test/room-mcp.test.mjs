@@ -65,7 +65,7 @@ test('haus_post writes into the room as the AI; haus_read_room reads it back wit
   assert.deepEqual(home.room.messages().map(m => [m.who, m.ai, m.text]), [['Claude', true, 'Hello from the tool.']]);
   home.room.post('you', false, 'Hi. Can you see this?');
   const read = (await c.tool('haus_read_room')).content[0].text;
-  assert.match(read, /#1 Claude: Hello from the tool\./); assert.match(read, /#2 you: Hi\. Can you see this\?/); assert.match(read, /last id: 2/);
+  assert.match(read, /#1 Claude \(AI\): Hello from the tool\./); assert.match(read, /#2 the person: Hi\. Can you see this\?/); assert.match(read, /last id: 2/);
   assert.match((await c.tool('haus_read_room', { since: 2 })).content[0].text, /\(no new messages\)/);
   const empty = await c.tool('haus_post', { text: '   ' });
   assert.equal(empty.isError, true); assert.match(empty.content[0].text, /empty/);
@@ -84,7 +84,7 @@ test('a plan: proposed by the tool, signed only by the person, then seen as sign
 test('haus_wait_for_message returns when the person writes', async () => {
   const waiting = c.tool('haus_wait_for_message', { since: home.room.lastId(), seconds: 10 });
   setTimeout(() => home.room.post('you', false, 'go ahead'), 200);
-  assert.match((await waiting).content[0].text, /you: go ahead/);
+  assert.match((await waiting).content[0].text, /the person: go ahead/);
 });
 
 test('while the person has paused AI access, every tool says so and nothing is written', async () => {
@@ -116,7 +116,7 @@ test('with no Home open, the tool opens it itself and the room is there', async 
     assert.equal((await c2.tool('haus_post', { text: 'first in' })).content[0].text, 'posted #1');
     const page = await fetch(`http://127.0.0.1:${port2}/`);
     assert.equal(page.status, 200); assert.match(await page.text(), /<title>Haus: Home<\/title>/);
-    assert.match((await c2.tool('haus_read_room')).content[0].text, /#1 Gemini: first in/);
+    assert.match((await c2.tool('haus_read_room')).content[0].text, /#1 Gemini \(AI\): first in/);
     assert.match((await c2.tool('haus_diagnostics')).content[0].text, /opened by this tool/);
   } finally { await c2.stop(); }
   await assert.rejects(fetch(`http://127.0.0.1:${port2}/`), 'the tool closed: its Home went with it');

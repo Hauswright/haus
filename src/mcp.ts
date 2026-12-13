@@ -3,7 +3,7 @@
 // Haus never launches or logs in to any AI; it is a tool your AI chooses to use.
 // If Home isn't open yet, this process opens the local service itself, so the room exists while your AI is connected.
 import { createInterface } from 'node:readline';
-import { platform, release } from 'node:os';
+import { platform, release, homedir } from 'node:os';
 import { aiToken, dataDir } from './store.js';
 import { startServer, PORT, isExe } from './server.js';
 import { VERSION } from './version.js';
@@ -55,7 +55,7 @@ const TOOLS = [
 ];
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
-const fmt = (ms: any[]) => ms.map(m => `#${m.id} ${m.who}${m.plan ? ` [plan ${m.plan}]` : ''}: ${m.text}`).join('\n') || '(no new messages)';
+const fmt = (ms: any[]) => ms.map(m => `#${m.id} ${m.ai ? `${m.who} (AI)` : 'the person'}${m.plan ? ` [plan ${m.plan}]` : ''}: ${m.text}`).join('\n') || '(no new messages)';
 
 async function useTool(name: string, a: any): Promise<any> {
   let trouble = '';
@@ -84,7 +84,7 @@ async function useTool(name: string, a: any): Promise<any> {
     case 'haus_check_plan': { const p = await call(`/ai/plans/${String(a?.id ?? '')}`); return text(`plan ${p.id}: ${p.state}`); }
     case 'haus_diagnostics':
       return text([`Haus ${VERSION}`, `system: ${platform()} ${release()}, node ${process.versions.node}, ${isExe() ? 'Haus.exe' : 'dev run'}`,
-        `data folder: ${dataDir()}`, `Home: ${BASE}/ (${trouble ? `not reachable: ${trouble}` : ownServer ? 'opened by this tool' : 'already open'})`, 'recent log:', ...logTail(30)].join('\n'));
+        `data folder: ${dataDir().replace(homedir(), '~')}`, `Home: ${BASE}/ (${trouble ? `not reachable: ${trouble}` : ownServer ? 'opened by this tool' : 'already open'})`, 'recent log:', ...logTail(30)].join('\n'));
     default: throw Object.assign(new Error(`unknown tool ${name}`), { code: -32602 });
   }
 }
