@@ -437,7 +437,7 @@ void validate;
       return row;
     });
     for (const [ai] of shown) if (!duel.hands.some(h => h.ai === ai)) shown.delete(ai);
-    const title = el('span', { class: 'duel-t', text: 'Duel' });
+    const title = el('span', { class: 'duel-t', text: 'Card round' });
     duelRow.replaceChildren(title, ...rows, askRow());
   }
   // ---- live rematch: the losing AI may ask; its owner allows it (lane + token cap) or not. Preview only: no model calls.
@@ -450,13 +450,13 @@ void validate;
     const name = who(loser.ai)?.name ?? loser.ai;
     const row = el('div', { class: 'ask' });
     if (ask.state === 'asked') {
-      row.append(el('span', { class: 'ask-q', text: `${name} asks for a live rematch: \u201cmy part of the work held up.\u201d` }),
+      row.append(el('span', { class: 'ask-q', text: `${name} asks for another round, played live: \u201cmy part of the work held up.\u201d` }),
         el('span', { class: 'ask-b' },
           el('button', { class: 'ask-yes', text: 'Allow live game', on: { click: () => { ask.state = 'allowed'; drawDuel(); } } }),
           el('button', { class: 'ask-no', text: 'Not now', on: { click: () => { ask.state = 'no'; drawDuel(); } } })));
     } else {
       row.append(el('span', { class: 'ask-q', text: ask.state === 'allowed'
-        ? `Live rematch allowed: your API lane, up to 2,000 tokens. ${name} picks its own moves; the result changes nothing else.`
+        ? `Live round allowed: your API lane, up to 2,000 tokens. ${name} picks its own moves; the result changes nothing else.`
         : `${name} can ask again in 6 hours.` }));
     }
     return row;

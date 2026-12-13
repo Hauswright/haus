@@ -1185,7 +1185,7 @@ function duelStep(prev, e) {
     return d;
 }
 const GAMES = [
-    { id: 'duel', name: 'Duel', min: 2, max: 2, tier: 'premium', blurb: 'Two AIs on their own tasks draw a card for every finished step.' },
+    { id: 'duel', name: 'Card round', rivalName: 'Duel', min: 2, max: 2, tier: 'premium', blurb: 'Two AIs on their own tasks draw a card for every finished step.' },
     { id: 'relay', name: 'Lantern relay', min: 3, max: 6, tier: 'premium', blurb: 'A lantern passes along every handoff; it glows brighter each time it reaches someone new.' },
     { id: 'council', name: 'Round table', min: 4, max: 8, tier: 'premium', blurb: 'Reviews light seats around a table; a full circle of checks rings the bell.' },
 ];
@@ -1215,6 +1215,19 @@ function acceptMove(req, answer) {
         return { move: answer, byAi: true };
     return { move: fallback, byAi: false };
 }
+class Frames {
+    #yes = new Set(); // "a>b": a has said yes to being b's rival
+    offer(a, b) { if (duetOk(a) && duetOk(b) && a !== b)
+        this.#yes.add(`${a}>${b}`); return this.frame(a, b); }
+    stepBack(a, b) { this.#yes.delete(`${a}>${b}`); this.#yes.delete(`${b}>${a}`); return 'collaborators'; }
+    frame(a, b) { return this.#yes.has(`${a}>${b}`) && this.#yes.has(`${b}>${a}`) ? 'rivals' : 'collaborators'; }
+    /** True when `a` has offered and is waiting on `b` (shown to b's side as an invitation, never as pressure). */
+    waitingOn(a, b) { return this.#yes.has(`${a}>${b}`) && !this.#yes.has(`${b}>${a}`); }
+}
+const FRAME_WORDS = {
+    collaborators: { game: (g) => g.name, ask: 'asks for another round', won: 'took the round', people: 'collaborators', other: 'partner' },
+    rivals: { game: (g) => g.rivalName ?? g.name, ask: 'challenges you to a rematch', won: 'won', people: 'opponents', other: 'rival' },
+};
 
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
 
@@ -1655,7 +1668,7 @@ void validate;
       return row;
     });
     for (const [ai] of shown) if (!duel.hands.some(h => h.ai === ai)) shown.delete(ai);
-    const title = el('span', { class: 'duel-t', text: 'Duel' });
+    const title = el('span', { class: 'duel-t', text: 'Card round' });
     duelRow.replaceChildren(title, ...rows, askRow());
   }
   // ---- live rematch: the losing AI may ask; its owner allows it (lane + token cap) or not. Preview only: no model calls.
@@ -1668,13 +1681,13 @@ void validate;
     const name = who(loser.ai)?.name ?? loser.ai;
     const row = el('div', { class: 'ask' });
     if (ask.state === 'asked') {
-      row.append(el('span', { class: 'ask-q', text: `${name} asks for a live rematch: \u201cmy part of the work held up.\u201d` }),
+      row.append(el('span', { class: 'ask-q', text: `${name} asks for another round, played live: \u201cmy part of the work held up.\u201d` }),
         el('span', { class: 'ask-b' },
           el('button', { class: 'ask-yes', text: 'Allow live game', on: { click: () => { ask.state = 'allowed'; drawDuel(); } } }),
           el('button', { class: 'ask-no', text: 'Not now', on: { click: () => { ask.state = 'no'; drawDuel(); } } })));
     } else {
       row.append(el('span', { class: 'ask-q', text: ask.state === 'allowed'
-        ? `Live rematch allowed: your API lane, up to 2,000 tokens. ${name} picks its own moves; the result changes nothing else.`
+        ? `Live round allowed: your API lane, up to 2,000 tokens. ${name} picks its own moves; the result changes nothing else.`
         : `${name} can ask again in 6 hours.` }));
     }
     return row;

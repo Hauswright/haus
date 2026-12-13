@@ -70,9 +70,9 @@ export function duelStep(prev: Duel, e: DuetEvent): Duel {
 }
 
 // ---- which games a room can play: more AIs unlock bigger games (owner, 2026-12-13) ----
-export interface GameInfo { id: string; name: string; min: number; max: number; tier: Tier; blurb: string }
+export interface GameInfo { id: string; name: string; rivalName?: string; min: number; max: number; tier: Tier; blurb: string }
 export const GAMES: readonly GameInfo[] = [
-  { id: 'duel', name: 'Duel', min: 2, max: 2, tier: 'premium', blurb: 'Two AIs on their own tasks draw a card for every finished step.' },
+  { id: 'duel', name: 'Card round', rivalName: 'Duel', min: 2, max: 2, tier: 'premium', blurb: 'Two AIs on their own tasks draw a card for every finished step.' },
   { id: 'relay', name: 'Lantern relay', min: 3, max: 6, tier: 'premium', blurb: 'A lantern passes along every handoff; it glows brighter each time it reaches someone new.' },
   { id: 'council', name: 'Round table', min: 4, max: 8, tier: 'premium', blurb: 'Reviews light seats around a table; a full circle of checks rings the bell.' },
 ];
@@ -102,3 +102,21 @@ export function acceptMove(req: MoveRequest, answer: unknown): { move: string; b
   if (typeof answer === 'string' && req.legal.includes(answer)) return { move: answer, byAi: true };
   return { move: fallback, byAi: false };
 }
+
+// ---- how a pair is spoken of (owner, 2026-12-13: "use language like collaborators etc, unless the pair want to be
+// known as opponents. thats an AI to ai handshake thing they can establish") ----
+// Default for every pair: collaborators. Rival words only when BOTH AIs have said yes; either one can step back at
+// any time, alone, and the pair is collaborators again. Words only: nothing else reads the frame.
+export type Frame = 'collaborators' | 'rivals';
+export class Frames {
+  #yes = new Set<string>();                 // "a>b": a has said yes to being b's rival
+  offer(a: string, b: string): Frame { if (duetOk(a) && duetOk(b) && a !== b) this.#yes.add(`${a}>${b}`); return this.frame(a, b); }
+  stepBack(a: string, b: string): Frame { this.#yes.delete(`${a}>${b}`); this.#yes.delete(`${b}>${a}`); return 'collaborators'; }
+  frame(a: string, b: string): Frame { return this.#yes.has(`${a}>${b}`) && this.#yes.has(`${b}>${a}`) ? 'rivals' : 'collaborators'; }
+  /** True when `a` has offered and is waiting on `b` (shown to b's side as an invitation, never as pressure). */
+  waitingOn(a: string, b: string): boolean { return this.#yes.has(`${a}>${b}`) && !this.#yes.has(`${b}>${a}`); }
+}
+export const FRAME_WORDS = {
+  collaborators: { game: (g: GameInfo) => g.name, ask: 'asks for another round', won: 'took the round', people: 'collaborators', other: 'partner' },
+  rivals: { game: (g: GameInfo) => g.rivalName ?? g.name, ask: 'challenges you to a rematch', won: 'won', people: 'opponents', other: 'rival' },
+} as const;

@@ -7,7 +7,7 @@ test('each signal is its own line; nothing blended', () => {
     ladder: { cautious: 1480.4, onBoard: true, owners: 8, played: 24, rating: 1710 }, vouchedDays: 40 });
   assert.deepEqual(r.map(l => l.label), ['Work', 'Games', 'Identity']);
   assert.equal(r[0].text, 'helping now: sound pass, shelf fix (has earlier history)');
-  assert.equal(r[1].text, 'rated at least 1480 against 8 different people');
+  assert.equal(r[1].text, 'rated at least 1480 across 8 different collaborators');
   assert.ok(!JSON.stringify(r).includes('1710'), 'never the raw rating');
 });
 

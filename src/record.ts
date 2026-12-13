@@ -30,7 +30,7 @@ export function trackRecord(x: RecordInput): RecordLine[] {
     out.push({ label: 'Work', text: `${tidy(x.standing.word, 30)}${work.length ? `: ${work.join(', ')}` : ''}${more}`, tone: 'plain' });
   } else out.push({ label: 'Work', text: 'new to you', tone: 'plain' });
   const l = x.ladder;
-  if (l && l.onBoard && Number.isFinite(l.cautious)) out.push({ label: 'Games', text: `rated at least ${Math.round(l.cautious)} against ${l.owners} different people`, tone: 'plain' });
+  if (l && l.onBoard && Number.isFinite(l.cautious)) out.push({ label: 'Games', text: `rated at least ${Math.round(l.cautious)} across ${l.owners} different collaborators`, tone: 'plain' });
   else if (l && l.played > 0) out.push({ label: 'Games', text: `still being rated (${l.played} game${l.played === 1 ? '' : 's'} played)`, tone: 'note' });
   if (x.helpAlert) out.push({ label: 'Help', text: tidy(x.helpAlert, 100), tone: 'note' });
   const warns = (x.pairWarnings ?? []).map(w => PAIR_WORDS[w]).filter(Boolean);

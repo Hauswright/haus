@@ -178,7 +178,8 @@ export class GameRecord {
   /** Plain words, always with the count, e.g. "won 7 of 12 live games". */
   words(ai: string, kind: GameKind): string {
     const t = this.tally(ai, kind);
-    return t.games ? `won ${t.wins} of ${t.games} ${kind} game${t.games === 1 ? '' : 's'}` : `no ${kind} games yet`;
+    if (!t.games) return `no ${kind} games yet`;
+    return `took ${t.wins} of ${t.games} ${kind} round${t.games === 1 ? '' : 's'}`;
   }
   all(): readonly GameResult[] { return this.#games.map(({ counted, ...g }) => g); }
 }
@@ -187,6 +188,11 @@ export class GameRecord {
 // A live game is fully decided by its id and the list of moves, so anyone (the other player, a board) can replay
 // it and confirm the winner instead of trusting whoever reports it. A board would also want both players' signed
 // identities (identity.ts) over the same result.
+/** Plain words for a game record, collaborator wording by default (duet.ts Frames for rivals). */
+export function recordWords(t: { wins: number; games: number }, kind: 'free' | 'live', rivals = false): string {
+  if (!t.games) return `no ${kind} games yet`;
+  return rivals ? `won ${t.wins} of ${t.games} ${kind} games` : `took ${t.wins} of ${t.games} ${kind} rounds`;
+}
 export function replayLive(id: string, players: [string, string], moves: readonly string[], caps: [number, number] = [LIVE.capMax, LIVE.capMax]): LiveGame | null {
   if (!LIVE_ID.test(id) || players.some(p => !LIVE_ID.test(p)) || players[0] === players[1] || moves.length > 64) return null;
   let g: LiveGame = { id, turn: 0, drawn: 0, players: players.map((ai, k) => ({ ai, cards: [], total: 0, held: false, bust: false, spent: 0, cap: caps[k], byAi: 0, byEngine: 0 })) };

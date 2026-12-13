@@ -78,8 +78,8 @@ test('game record: wins with counts, free and live apart, farming not counted', 
   assert.equal(g('claude', 5, ['claude', 'local']), false, 'same owner: listed, not counted');
   g('draw', 6, ['claude', 'gemini'], 'free');
   assert.deepEqual(rec.tally('claude', 'live'), { wins: 3, losses: 1, draws: 0, games: 4, uncounted: 2 });
-  assert.equal(rec.words('claude', 'live'), 'won 3 of 4 live games');
-  assert.equal(rec.words('claude', 'free'), 'won 0 of 1 free game');
+  assert.equal(rec.words('claude', 'live'), 'took 3 of 4 live rounds');
+  assert.equal(rec.words('claude', 'free'), 'took 0 of 1 free round');
   assert.deepEqual(rec.leaders().map(x => x.ai), ['claude', 'gemini']);
   for (const bad of [{ game: 'duel', kind: 'live', players: ['claude', 'claude'], winner: 'claude', at: 1 },
     { game: 'duel', kind: 'live', players: ['claude', 'gemini'], winner: 'other', at: 1 },
