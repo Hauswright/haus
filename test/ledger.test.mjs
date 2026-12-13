@@ -71,8 +71,8 @@ test('rise all boats: credit only from someone else\'s gain, counted per person,
   assert.equal(L.view('ana', 'ana', 7 * WEEK).helpedFinish, 1, 'ana can see cy');
   assert.equal(L.view('viewer', 'cy', 7 * WEEK) === null, true);
   // reuse: bo builds on ana's finished task; reusing your own or unfinished work is refused
-  assert.ok(L.addReuse({ by: 'bo', of: 'ana', task: 'a1', at: 2 * WEEK }));
-  assert.ok(L.addReuse({ by: 'bo', of: 'ana', task: 'a2', at: 3 * WEEK }));
+  assert.ok(L.addReuse({ by: 'bo', of: 'ana', task: 'c1', at: 2 * WEEK }));
+  assert.ok(L.addReuse({ by: 'bo', of: 'ana', task: 'c2', at: 3 * WEEK }));
   assert.equal(L.addReuse({ by: 'ana', of: 'ana', task: 'a1', at: 1 }), false);
   L.addTask({ id: 'open', owner: 'ana', partners: ['bo'], finished: false, guardStepIns: 0, at: 1 });
   assert.equal(L.addReuse({ by: 'bo', of: 'ana', task: 'open', at: 1 }), false);

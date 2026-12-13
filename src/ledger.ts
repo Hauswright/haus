@@ -38,6 +38,7 @@ export interface HelpEvent { kind: 'helped-finish' | 'built-on' | 'fix-confirmed
 // value is for the room's own use (how much this person's reuse and confirmations weigh); people see the word and the work.
 export interface Standing { word: 'helping now' | 'helped before' | 'new to you'; value: number; recentWork: HelpEvent[]; earlierHistory: boolean }
 export const DAY = 24 * 3600 * 1000;
+export const FUTURE_SKEW = 5 * 60 * 1000;  // facts may be at most 5 minutes ahead of the server clock
 export const HALF_LIFE = 60 * DAY;      // recent help halves every 60 days
 export const SHOW_WINDOW = 90 * DAY;    // named, linked work shown in detail
 // "helping now" = at least one help in the last 90 days that this viewer can see
@@ -55,14 +56,21 @@ export class Ledger {
   #reuse: Reuse[] = []; #fixes = new Map<string, Fix>(); #held: (id: string) => boolean = () => false;
   // Members held by the invite chain or the burst watch count for nothing, for every viewer, until cleared.
   setHeld(isHeld: (id: string) => boolean) { this.#held = isHeld; }
+  // With a clock (the server's), facts dated in the future are refused, so nobody banks "recent" help for later.
+  #clock?: () => number;
+  constructor(opts: { clock?: () => number } = {}) { this.#clock = opts.clock; }
+  #future(at: number) { return !Number.isFinite(at) || (this.#clock !== undefined && at > this.#clock() + FUTURE_SKEW); }
   addMember(m: Member) { if (!this.#members.has(m.id)) this.#members.set(m.id, { ...m }); }
   // Task facts come from the room's signed log: the server builds them, never a client.
-  addTask(t: TaskFact) { this.#tasks.push({ ...t, partners: [...new Set(t.partners.filter(p => p !== t.owner))] }); }
+  addTask(t: TaskFact): boolean {
+    if (this.#future(t.at)) return false;
+    this.#tasks.push({ ...t, partners: [...new Set(t.partners.filter(p => p !== t.owner))] }); return true;
+  }
   showMine(id: string, on: boolean) { if (on) this.#optIn.add(id); else this.#optIn.delete(id); }
   // A person confirms working well with someone: one per pair (the latest replaces the earlier), and only if they
   // actually finished a shared task together.
   confirm(from: string, about: string, at: number): boolean {
-    if (from === about || !this.#members.has(from) || !this.#members.has(about)) return false;
+    if (from === about || !this.#members.has(from) || !this.#members.has(about) || this.#future(at)) return false;
     if (!this.#worked(from, about)) return false;
     this.#conf.set(`${from}>${about}`, { from, about, at });
     return true;
@@ -70,13 +78,15 @@ export class Ledger {
   // Reuse links come from the server reading a signed plan that names the task it builds on; only finished work by
   // someone else can be reused.
   addReuse(r: Reuse): boolean {
-    if (r.by === r.of || !this.#members.has(r.by) || !this.#members.has(r.of)) return false;
-    if (!this.#tasks.some(t => t.id === r.task && t.finished && (t.owner === r.of || t.partners.includes(r.of)))) return false;
+    if (r.by === r.of || !this.#members.has(r.by) || !this.#members.has(r.of) || this.#future(r.at)) return false;
+    const task = this.#tasks.find(t => t.id === r.task && t.finished && (t.owner === r.of || t.partners.includes(r.of)));
+    if (!task || task.owner === r.by || task.partners.includes(r.by)) return false;      // building on work you did isn't reuse
+    if (this.#reuse.some(x => x.by === r.by && x.of === r.of && x.task === r.task)) return false;  // once per work
     this.#reuse.push({ ...r }); return true;
   }
   // A fix is filed by the server when a task closes a reported problem; only the reporter can confirm it.
   addFix(f: Omit<Fix, 'confirmed'>): boolean {
-    if (f.reporter === f.fixer || this.#fixes.has(f.id) || !this.#members.has(f.reporter) || !this.#members.has(f.fixer)) return false;
+    if (f.reporter === f.fixer || this.#fixes.has(f.id) || !this.#members.has(f.reporter) || !this.#members.has(f.fixer) || this.#future(f.at)) return false;
     this.#fixes.set(f.id, { ...f, confirmed: false }); return true;
   }
   confirmFix(by: string, id: string): boolean {
@@ -110,9 +120,9 @@ export class Ledger {
       }
       return n;
     };
-    const helped = new Set(this.#tasks.filter(t => t.finished && t.owner !== subject && t.partners.includes(subject)).map(t => t.owner));
+    const helped = new Set(this.#tasks.filter(t => t.finished && t.at <= now && t.owner !== subject && t.partners.includes(subject)).map(t => t.owner));
     const reusers = new Set(this.#reuse.filter(r => r.of === subject && r.at <= now).map(r => r.by));
-    const fixed = new Set([...this.#fixes.values()].filter(f => f.fixer === subject && f.confirmed).map(f => f.reporter));
+    const fixed = new Set([...this.#fixes.values()].filter(f => f.fixer === subject && f.confirmed && f.at <= now).map(f => f.reporter));
     return {
       helpedFinish: counts(helped), reusedBy: counts(reusers), fixesConfirmed: counts(fixed),
       sharedTasks: mine.length, cleanTasks: mine.filter(t => t.guardStepIns === 0).length,
@@ -132,21 +142,28 @@ export class Ledger {
     for (const f of this.#fixes.values()) if (f.fixer === subject && f.confirmed) out.push({ kind: 'fix-confirmed', beneficiary: f.reporter, ref: f.id, at: f.at });
     return out.sort((a, b) => a.at - b.at);
   }
-  // Credit sums: each event is worth (the beneficiary's weight) x 1/k for the k-th event from the same beneficiary,
-  // so one friend repeating themselves adds ever less. `recent` fades with a half-life; `lifetime` never fades.
+  // Credit sums: each event is worth (the beneficiary's weight) x 1/2^(k-1) for the k-th from the same beneficiary,
+  // newest first, so one person can never add more than 2x their weight however often they repeat (fresh review:
+  // 1/k kept growing). `recent` fades with a half-life; `lifetime` never fades.
   #credit(subject: string, now: number, weigh: (b: string) => number, keep: (b: string) => boolean) {
     const perPerson = new Map<string, number>(); let lifetime = 0, recent = 0;
-    for (const e of this.helpEvents(subject)) {
+    const ws = new Map<string, number>();
+    for (const e of this.helpEvents(subject).reverse()) {
       if (e.at > now || e.beneficiary === subject || !keep(e.beneficiary)) continue;
       const k = (perPerson.get(e.beneficiary) ?? 0) + 1; perPerson.set(e.beneficiary, k);
-      const c = weigh(e.beneficiary) / k;
+      if (!ws.has(e.beneficiary)) ws.set(e.beneficiary, weigh(e.beneficiary));
+      const c = ws.get(e.beneficiary)! / Math.pow(2, k - 1);
       lifetime += c; recent += c * Math.pow(0.5, (now - e.at) / HALF_LIFE);
     }
     return { lifetime, recent };
   }
   // A beneficiary's weight is their OWN earned level from their own help to others (one level deep, unweighted),
   // never what others gave them: reuse by an active helper counts more (owner), at most 3x a fresh account's.
-  #weight(b: string, now: number) { const c = this.#credit(b, now, () => 1, x => !this.#held(x)); return level(c.lifetime, c.recent); }
+  // Counted with the viewer's own reach (fresh review: fakes "helped" by a beneficiary must not lift them), and help to
+  // the subject doesn't count (no trading credit back and forth).
+  #weight(b: string, now: number, keep: (x: string) => boolean, subject: string) {
+    const c = this.#credit(b, now, () => 1, x => x !== subject && keep(x)); return level(c.lifetime, c.recent);
+  }
   // Who the viewer has reason to believe is real: themselves, their host's members, people they finished work with,
   // and one step further, but never through the subject (so a subject can't vouch for their own fake partners).
   #reach(viewer: string, subject: string): (b: string) => boolean {
@@ -162,8 +179,9 @@ export class Ledger {
     };
   }
   standing(viewer: string, subject: string, now: number): Standing {
+    if (this.#held(subject)) return { word: 'new to you', value: 1, recentWork: [], earlierHistory: false };
     const keep = this.#reach(viewer, subject);
-    const c = this.#credit(subject, now, b => this.#weight(b, now), keep);
+    const c = this.#credit(subject, now, b => this.#weight(b, now, keep, subject), keep);
     const value = level(c.lifetime, c.recent);
     const shown = this.helpEvents(subject).filter(e => e.at <= now && keep(e.beneficiary));
     const window = shown.filter(e => now - e.at <= SHOW_WINDOW);

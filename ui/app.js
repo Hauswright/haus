@@ -24,7 +24,7 @@ function face(a, label = true) {
   for (const on of f.cells) g.append(el('i', on ? { class: 'on' } : {}));
   return label ? el('span', { class: 'signed' }, g, el('span', { text: `Signed by ${a.name}` })) : g;
 }
-const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a.id];
+const markColor = (a, l) => ({ claude: l.accent, gemini: l.accent2, local: l.muted })[a?.id] ?? l.muted;
 function paintMarks() {
   const l = keeper.look;
   for (const a of AIS) {

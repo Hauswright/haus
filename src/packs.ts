@@ -32,7 +32,7 @@ function num(v: unknown, [lo, hi]: readonly [number, number], what: string): num
   return v;
 }
 function text(v: unknown, max: number, what: string): string {
-  if (typeof v !== 'string' || v.length < 1 || v.length > max || /[\u0000-\u001f\u007f<>]/.test(v)) throw new Error(`${what}: plain text up to ${max}`);
+  if (typeof v !== 'string' || v.length < 1 || v.length > max || /[\u0000-\u001f\u007f<>\u2028\u2029]|\p{Cf}/u.test(v)) throw new Error(`${what}: plain text up to ${max}`);
   return v;
 }
 function only(o: unknown, keys: string[], what: string): Record<string, unknown> {

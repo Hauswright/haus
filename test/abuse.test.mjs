@@ -51,15 +51,15 @@ test('a real member turns out to be a farm door: revoking them holds their whole
 
 test('burst watch: a wave of brand-new accounts crediting one person is flagged for an admin; a real launch can be cleared', () => {
   const w = new BurstWatch();
-  for (let i = 0; i < BURST.limit; i++) assert.equal(w.see({ subject: 's', from: `n${i}`, fromJoinedAt: NOW - DAY, at: NOW + i }), false);
-  for (let i = 0; i < 50; i++) w.see({ subject: 's', from: 'n0', fromJoinedAt: NOW - DAY, at: NOW + 100 + i });
+  for (let i = 0; i < BURST.limit; i++) assert.equal(w.see({ subject: 's', from: `n${i}`, fromJoinedAt: NOW - DAY, at: NOW + i }, NOW + 1000), false);
+  for (let i = 0; i < 50; i++) w.see({ subject: 's', from: 'n0', fromJoinedAt: NOW - DAY, at: NOW + 100 + i }, NOW + 1000);
   assert.deepEqual(w.flagged(), [], 'one account repeating is not a wave');
-  for (let i = 0; i < 20; i++) w.see({ subject: 'old', from: `vet${i}`, fromJoinedAt: 0, at: NOW });
+  for (let i = 0; i < 20; i++) w.see({ subject: 'old', from: `vet${i}`, fromJoinedAt: 0, at: NOW }, NOW + 1000);
   assert.deepEqual(w.flagged(), [], 'established people crediting someone is fine');
-  assert.equal(w.see({ subject: 's', from: 'n99', fromJoinedAt: NOW - DAY, at: NOW + 500 }), true);
+  assert.equal(w.see({ subject: 's', from: 'n99', fromJoinedAt: NOW - DAY, at: NOW + 500 }, NOW + 1000), true);
   assert.deepEqual(w.flagged(), ['s']);
   assert.equal(w.clear(false, 's'), false); assert.ok(w.clear(true, 's')); assert.deepEqual(w.flagged(), []);
   const slow = new BurstWatch();
-  for (let i = 0; i < 30; i++) slow.see({ subject: 'q', from: `m${i}`, fromJoinedAt: NOW + i * DAY - DAY, at: NOW + i * DAY });
+  for (let i = 0; i < 30; i++) slow.see({ subject: 'q', from: `m${i}`, fromJoinedAt: NOW + i * DAY - DAY, at: NOW + i * DAY }, NOW + i * DAY);
   assert.deepEqual(slow.flagged(), [], 'newcomers spread over weeks are normal growth');
 });

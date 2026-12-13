@@ -21,7 +21,8 @@ export interface Spar { from: string; to: string; at: number }
 export interface Scene { mode: 'quiet' | 'race' | 'tower' | 'spar'; lanes: Lane[]; tower: Block[]; towersBanked: number; spars: Spar[]; sharedTask?: string }
 
 export const PLAY = { maxLanes: 6, maxSteps: 40, towerHeight: 12, sparMs: 4000, laneLingerMs: 6000, maxSpars: 4 } as const;
-const OK = /^[A-Za-z0-9._-]{1,40}$/;
+const RE = /^[A-Za-z0-9._-]{1,40}$/;
+const OK = { test: (v: unknown) => typeof v === 'string' && RE.test(v) };
 
 export function emptyScene(): Scene { return { mode: 'quiet', lanes: [], tower: [], towersBanked: 0, spars: [] }; }
 
@@ -43,7 +44,7 @@ function apply(s: Scene, e: PlayEvent) {
       return;
     }
     case 'step': {
-      if (!OK.test(e.ai)) return;
+      if (!OK.test(e.ai) || !OK.test(e.task)) return;
       if (e.task === s.sharedTask) {
         s.tower.push({ ai: e.ai });
         if (s.tower.length >= PLAY.towerHeight) { s.towersBanked++; s.tower = []; }
@@ -54,6 +55,7 @@ function apply(s: Scene, e: PlayEvent) {
       return;
     }
     case 'done': {
+      if (!OK.test(e.ai) || !OK.test(e.task)) return;
       const l = s.lanes.find(x => x.ai === e.ai && x.task === e.task);
       if (l && l.finishedAt === undefined) { l.done = l.steps; l.finishedAt = e.at; }
       if (e.task === s.sharedTask) { if (s.tower.length) s.towersBanked++; s.tower = []; s.sharedTask = undefined; }

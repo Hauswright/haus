@@ -13,18 +13,31 @@
 
 // ---- 4. rate gate: a refilling allowance per key ----
 export const RATE = { base: 20, refillPerMin: 2, max: 3 } as const; // fresh: 20 actions, refills 2 a minute
+export const RATE_KEYS = 100000;
 export class RateGate {
   #b = new Map<string, { tokens: number; at: number }>();
   // `level` is the key's earned standing from the ledger (1 fresh .. 3), as seen by this room.
   take(key: string, level: number, now: number, cost = 1): boolean {
+    if (!Number.isFinite(now) || !Number.isFinite(cost) || cost < 0) return false;
     const m = Math.min(RATE.max, Math.max(1, Number.isFinite(level) ? level : 1));
     const cap = RATE.base * m, refill = (RATE.refillPerMin * m) / 60000;
     const cur = this.#b.get(key) ?? { tokens: cap, at: now };
     const t = Math.min(cap, cur.tokens + Math.max(0, now - cur.at) * refill);
-    if (t < cost) { this.#b.set(key, { tokens: t, at: Math.max(cur.at, now) }); return false; }
-    this.#b.set(key, { tokens: t - cost, at: Math.max(cur.at, now) });
-    if (this.#b.size > 100000) this.#b.delete(this.#b.keys().next().value!);
-    return true;
+    const ok = t >= cost;
+    // Re-insert so the map is ordered by last use; when full, only buckets that have fully refilled are forgotten
+    // (forgetting one gives it nothing it wouldn't have anyway). If none can be, a new key waits.
+    if (!this.#b.has(key) && this.#b.size >= RATE_KEYS && !this.#evict(now)) return false;
+    this.#b.delete(key); this.#b.set(key, { tokens: ok ? t - cost : t, at: Math.max(cur.at, now) });
+    return ok;
+  }
+  #evict(now: number): boolean {
+    let n = 0;
+    for (const [k, v] of this.#b) {
+      if (n++ > 1000) break;
+      const fullAt = v.at + (RATE.base * RATE.max - v.tokens) / ((RATE.refillPerMin) / 60000);
+      if (now >= fullAt) { this.#b.delete(k); return true; }
+    }
+    return false;
   }
 }
 
@@ -64,18 +77,34 @@ export class InviteChain {
 export interface CreditEvent { subject: string; from: string; fromJoinedAt: number; at: number }
 export const BURST = { windowMs: 24 * 3600 * 1000, newAccountMs: 7 * 24 * 3600 * 1000, limit: 8 } as const;
 export class BurstWatch {
-  #recent = new Map<string, CreditEvent[]>(); #flags = new Map<string, number>();
+  // per subject: newest credit time from each brand-new sender (one entry per sender, so repeats cost nothing)
+  #recent = new Map<string, Map<string, number>>(); #flags = new Map<string, number>();
   // Returns true when this subject is flagged: more than `limit` distinct brand-new accounts credited them in a day.
-  see(e: CreditEvent): boolean {
-    const isNew = e.at - e.fromJoinedAt < BURST.newAccountMs;
-    const list = (this.#recent.get(e.subject) ?? []).filter(x => e.at - x.at < BURST.windowMs);
-    if (isNew) list.push(e);
-    this.#recent.set(e.subject, list);
-    const distinct = new Set(list.map(x => x.from)).size;
-    if (distinct > BURST.limit && !this.#flags.has(e.subject)) this.#flags.set(e.subject, e.at);
+  // `now` is the server clock; events from the future are clamped to it.
+  see(e: CreditEvent, now: number): boolean {
+    if (!Number.isFinite(now) || !Number.isFinite(e.at) || !Number.isFinite(e.fromJoinedAt)) return this.#flags.has(e.subject);
+    const at = Math.min(e.at, now);
+    const isNew = at - e.fromJoinedAt < BURST.newAccountMs;
+    let m = this.#recent.get(e.subject);
+    if (m) for (const [k, t] of m) if (now - t >= BURST.windowMs) m.delete(k);
+    if (isNew) {
+      if (!m) { m = new Map(); this.#recent.set(e.subject, m); }
+      m.delete(e.from); m.set(e.from, at);
+      if (m.size > BURST.limit && !this.#flags.has(e.subject)) this.#flags.set(e.subject, now);
+    }
+    if (m && m.size === 0) this.#recent.delete(e.subject);
+    else if (m) { this.#recent.delete(e.subject); this.#recent.set(e.subject, m); }
+    if (this.#recent.size > BURST_SUBJECTS) this.#recent.delete(this.#recent.keys().next().value!); // least recently seen
     return this.#flags.has(e.subject);
   }
+  isFlagged(subject: string) { return this.#flags.has(subject); }
   flagged(): string[] { return [...this.#flags.keys()]; }
   // An admin looked and it was real (a launch day, a class): clear it.
   clear(byAdmin: boolean, subject: string): boolean { if (!byAdmin) return false; this.#recent.delete(subject); return this.#flags.delete(subject); }
+}
+export const BURST_SUBJECTS = 50000;
+
+// One wiring for the server: anyone held by the invite chain, or flagged by the burst watch, counts for nothing.
+export function wireHolds(ledger: { setHeld(f: (id: string) => boolean): void }, chain: InviteChain, burst: BurstWatch) {
+  ledger.setHeld(id => chain.isHeld(id) || burst.isFlagged(id));
 }

@@ -25,3 +25,11 @@ let a single forgery reach both.
 Round 6: no way past the read-only mark, no one-feed cut, no ownership bypass found. Fixed: a folder holding bait
 counts as bait; a clock set ahead then back reads as silent watchers; feed fields read once; no gate wired = reads only;
 repeat freezes add nothing; dead passes are swept.
+
+## Round 8 (2026-12-13): fresh reviewer on standing, anti-abuse, packs, play
+2 High, 5 Medium, 4 Low, all fixed, each with a regression test in `test/review8.test.mjs`.
+- High: one second account repeating reuse/fixes lifted standing 1 -> 2.68 (1/k kept growing). Now newest-first 1/2^(k-1), so one person adds at most 2x their weight; a reuse counts once per work and not for work you took part in.
+- High: a beneficiary's weight counted help to fakes. Now weighed with the viewer's own reach, and help to the subject excluded.
+- Medium: future-dated facts refused with a server clock (5 min skew); held subject shows as new; rate gate forgets only refilled buckets (a spammer can't flush their own); burst watch keeps one entry per sender, clamps the future, caps subjects; `wireHolds` connects the invite chain and burst watch to the ledger (server wiring itself still to build).
+- Low: play ignores task-less steps and non-string names; colour fallback for unknown AIs; NaN time/cost refuses; pack names refuse bidi/zero-width/line separators.
+- Found clean: pack data can't become markup, script, URL or CSS; signatures cover the whole checked pack; first-party ids reserved.
