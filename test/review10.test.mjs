@@ -252,7 +252,7 @@ test('M2: an AI cannot take, close, rename or hand on the person\'s task; it add
   const r = new Room(tmp());
   const made = r.addTask('you', false, 'File my taxes', { notes: 'Receipts are in the blue folder.' }), held = r.addTask('Claude', true, 'Needs your signature', { owner: 'person' });
   const doing = r.addTask('you', false, 'I am on this', { status: 'doing' }), given = r.addTask('you', false, 'Sort the photos', { owner: 'Gemini' });
-  for (const t of [made, held, doing, given]) {
+  for (const t of [made, held, doing]) {
     const was = JSON.stringify(r.tasks(true).find(x => x.id === t.id));
     for (const patch of [{ status: 'done' }, { status: 'doing' }, { status: 'blocked' }, { status: 'open' }, { takeover: true }, { status: 'doing', takeover: true }, { owner: 'Gemini' }, { owner: '' }, { owner: 'you' },
       { title: 'Renamed' }, { title: 'Renamed', notes: 'and a note' }, { notes: 'a note', status: 'done' }, { suggestDone: true, status: 'done' }, { suggestDone: false }, { notes: '   ' }, {}]) {
@@ -513,4 +513,14 @@ test('L6: the tool tells the AI how to read framed text, and the service says wh
   assert.deepEqual(taskAuthors(r.updateTask(task.id, 'Claude', true, { status: 'doing' })), ['Gemini'], 'a status change writes no words');
   assert.deepEqual(taskAuthors(r.updateTask(task.id, 'you', false, { notes: '' })), ['Gemini'], 'notes cleared: only the title\'s author is left');
   assert.deepEqual(taskAuthors({ by: 'Claude', updatedBy: 'Gemini', notes: 'x', title: 't' }), ['Claude', 'Gemini'], 'a task from before these fields: whoever made it and whoever last changed it');
+});
+
+test('a task the person handed to an AI: that AI may move its status (not title or owner); other AIs may not', async () => {
+  const r = new Room(tmp());
+  const given = r.addTask('you', false, 'Sort the photos', { owner: 'Gemini' });
+  assert.match(r.updateTask(given.id, 'Claude', true, { status: 'done' }), /is the person's/);
+  assert.match(r.updateTask(given.id, 'Gemini', true, { status: 'done', title: 'x' }), /is the person's/);
+  assert.match(r.updateTask(given.id, 'Gemini', true, { status: 'done', owner: 'Claude' }), /is the person's/);
+  const t = r.updateTask(given.id, 'Gemini', true, { status: 'done', notes: 'all 340 sorted by year' });
+  assert.equal(t.status, 'done'); assert.equal(t.title, 'Sort the photos'); assert.equal(t.owner, 'Gemini'); assert.match(t.notes, /Gemini \(AI\): all 340/);
 });

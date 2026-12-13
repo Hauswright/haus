@@ -199,6 +199,18 @@ export class Room {
     if (patch.status !== undefined && !TASK_STATES.includes(patch.status as TaskStatus)) return `status is one of: ${TASK_STATES.join(', ')}`;
     // Text from before these fields existed is counted for whoever made the task and whoever last changed it.
     if (task.titleBy === undefined) { task.titleBy = task.by; task.notesBy = [...new Set([task.by, task.updatedBy])]; }
+    // A task the person handed to this AI (they made it, it is the owner): the AI may move its status, nothing else.
+    const handed = ai && task.by === 'you' && task.owner !== 'you' && task.owner === who;
+    if (handed && patch.status !== undefined && patch.title === undefined && patch.owner === undefined && patch.takeover !== true) {
+      const st = String(patch.status);
+      if (!['open', 'doing', 'blocked', 'done'].includes(st)) return 'status is open, doing, blocked or done';
+      const add = patch.notes === undefined ? '' : plain(patch.notes, STORE.maxTaskNotes);
+      if (add) { const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add}`; if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be too long; write shorter`; task.notes = next; }
+      task.status = st as Task['status']; delete task.suggest;
+      task.updatedAt = Date.now(); task.updatedBy = who;
+      this.#save(); this.#emit({ kind: 'task', data: task });
+      return task;
+    }
     if (ai && personsTask(task)) {
       if (patch.title !== undefined || patch.status !== undefined || patch.owner !== undefined || patch.takeover === true) return `Task ${task.id} ${PERSONS_TASK}`;
       const add = patch.notes === undefined ? '' : plain(patch.notes, STORE.maxTaskNotes);
