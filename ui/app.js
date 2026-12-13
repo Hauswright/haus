@@ -1,5 +1,6 @@
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
 import { MoodMeter, FACE_WORDS, FACE_STEP_MS } from '/mood.js';
+import { HAUS_PACKS, allRefs, findSign, drawSign, signRef } from '/packs.js';
 import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
@@ -7,10 +8,10 @@ const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b'
 const keeper = new LookKeeper(BLANK);
 // Each AI's own mark and working sign. If the user leaves it to the AI, the AI picks; these are each AI's picks in
 // the prototype (in the app the AI sends its own choice, checked against the same short list).
-const marks = new MarkKeeper();
+const marks = new MarkKeeper(allRefs()); // built-in signs plus the signs in the room's packs
 const AIS = [
-  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c', own: { indicator: 'orbit', shape: 'hex', glyph: '✦' } },
-  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a', own: { indicator: 'scan', shape: 'diamond', glyph: '◆' } },
+  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c', own: { indicator: 'pack:grimoire/sigil', shape: 'hex', glyph: '✦' } },
+  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a', own: { indicator: 'pack:night-garden/fireflies', shape: 'diamond', glyph: '◆' } },
   { id: 'local', name: 'Local model', initial: 'L', key: '2b8d6f10ce5a7e93d0b4', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
 ];
 for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'circle', glyph: a.initial, color: '#000000' });
@@ -30,10 +31,18 @@ function paintMarks() {
     const ind = m.chosenBy === 'default' ? l.indicator : m.indicator;
     const color = m.chosenBy === 'default' || m.color === '#000000' ? markColor(a, l) : m.color;
     for (const row of document.querySelectorAll(`[data-who="${a.id}"]`)) {
-      row.dataset.ind = ind; row.dataset.shape = m.shape;
+      row.dataset.shape = m.shape;
       row.querySelector('.mark').style.setProperty('--mc', color);
+      const holder = row.querySelector('.mark i'), sign = findSign(ind);
+      row.dataset.ind = sign ? 'pack' : ind;
+      if (sign) holder.replaceChildren(drawSign(document, sign, { mark: color, accent: l.accent, accent2: l.accent2, ink: l.ink, muted: l.muted }));
+      else holder.replaceChildren();
       row.querySelector('.face').textContent = m.glyph;
     }
+  }
+  for (const cell of document.querySelectorAll('[data-pack-sign]')) {
+    const sign = findSign(cell.dataset.packSign);
+    if (sign) cell.querySelector('.mark i').replaceChildren(drawSign(document, sign, { mark: l.accent, accent: l.accent, accent2: l.accent2, ink: l.ink, muted: l.muted }));
   }
   renderSignState();
 }
@@ -181,7 +190,9 @@ const signUi = {};
   for (const a of AIS) {
     const sel = (opts, key) => { const s = el('select', { 'aria-label': `${a.name}: ${key}` }); for (const [v, t] of opts) s.append(el('option', { value: v, text: t }));
       s.addEventListener('input', () => { marks.userSets(a.id, { [key]: s.value }); paintMarks(); li.classList.add('done'); }); return s; };
-    const ind = sel(SIGN_NAMES, 'indicator'), shape = sel(SHAPES.map(x => [x, SHAPE_NAMES[x]]), 'shape'), glyph = sel([[a.initial, a.initial], ...GLYPHS.map(g => [g, g])], 'glyph');
+    const ind = sel(SIGN_NAMES, 'indicator');
+    for (const p of HAUS_PACKS) { const g = el('optgroup', { label: `${p.name} pack` }); for (const sg of p.signs) g.append(el('option', { value: signRef(p.id, sg.id), text: sg.name })); ind.append(g); }
+    const shape = sel(SHAPES.map(x => [x, SHAPE_NAMES[x]]), 'shape'), glyph = sel([[a.initial, a.initial], ...GLYPHS.map(g => [g, g])], 'glyph');
     const state = el('small');
     const leave = el('button', { type: 'button', class: 'ghost', text: 'Let it choose', on: { click: () => {
       marks.handBack(a.id); marks.aiSets(a.id, a.id, a.own); paintMarks(); li.classList.add('done');
@@ -193,6 +204,18 @@ const signUi = {};
     wrap.append(row);
   }
   li.append(wrap);
+  // the first sign packs, shown working, so people see what they can pick
+  const shelf = el('div', { class: 'packs' });
+  for (const p of HAUS_PACKS) {
+    const signs = el('div', { class: 'pack-signs' });
+    for (const sg of p.signs) {
+      const holder = el('span', { class: 'mark' }, el('span', { class: 'face', text: '' }), el('i'));
+      const cell = el('div', { class: 'pack-sign busy', 'data-ind': 'pack', 'data-pack-sign': signRef(p.id, sg.id) }, holder, el('small', { text: sg.name }));
+      signs.append(cell);
+    }
+    shelf.append(el('section', { class: 'pack' }, el('h4', { text: p.name }), el('p', { text: p.blurb }), signs));
+  }
+  li.append(el('p', { class: 'hint', text: 'Sign packs: pick any of these in an AI\'s list above.' }), shelf);
 }
 function renderSignState() {
   for (const a of AIS) {

@@ -1,7 +1,7 @@
 // Joins the Home page into one file for a quick look without the local service (preview only).
 import { readFileSync, writeFileSync } from 'node:fs';
-const theme = readFileSync('dist/theme.js', 'utf8').replace(/^export /gm, '') + '\n' + readFileSync('dist/mood.js', 'utf8').replace(/^export /gm, '');
-const app = readFileSync('ui/app.js', 'utf8').replace(/^import .*$/m, '');
+const theme = readFileSync('dist/theme.js', 'utf8').replace(/^export /gm, '') + '\n' + readFileSync('dist/mood.js', 'utf8').replace(/^export /gm, '') + '\n' + readFileSync('dist/packs.js', 'utf8').replace(/^export /gm, '');
+const app = readFileSync('ui/app.js', 'utf8').replace(/^import .*$/gm, '');
 const css = readFileSync('ui/app.css', 'utf8');
 let html = readFileSync('ui/index.html', 'utf8')
   .replace('<link rel="stylesheet" href="/app.css">', `<style>\n${css}\n</style>`)

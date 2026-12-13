@@ -91,6 +91,40 @@ button:disabled { opacity: .45; cursor: default; }
 @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes dots { from { width: 0; } to { width: 1.2em; } }
 
+/* pack signs: drawn as SVG around the mark; motion from the page's own keyframes */
+.mark i svg.pk { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pk-m { transform-box: fill-box; transform-origin: center; animation-duration: var(--pk-period, 2s); animation-delay: var(--pk-delay, 0s); animation-iteration-count: infinite; animation-timing-function: ease-in-out; animation-play-state: paused; }
+.busy .pk-m { animation-play-state: running; }
+.pk-spin { animation-name: pk-spin; animation-timing-function: linear; }
+.pk-spinBack { animation-name: pk-spin; animation-direction: reverse; animation-timing-function: linear; }
+.pk-pulse { animation-name: pk-pulse; }
+.pk-bob { animation-name: pk-bob; }
+.pk-blink { animation-name: pk-blink; }
+.pk-flip { animation-name: pk-flip; }
+.pk-flicker { animation-name: pk-flicker; animation-timing-function: steps(1, end); }
+.pk-drift { animation-name: pk-drift; }
+.pk-shuffle { animation-name: pk-shuffle; }
+.pk-bloom { animation-name: pk-bloom; }
+@keyframes pk-spin { to { transform: rotate(360deg); } }
+@keyframes pk-pulse { 0%, 100% { transform: scale(.8); opacity: .55; } 50% { transform: scale(1.15); opacity: 1; } }
+@keyframes pk-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } }
+@keyframes pk-blink { 0%, 100% { opacity: 0; } 45%, 60% { opacity: 1; } }
+@keyframes pk-flip { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(-1); } }
+@keyframes pk-flicker { 0% { transform: scale(1, 1); } 20% { transform: scale(.9, 1.12); } 35% { transform: scale(1.06, .94); opacity: .85; } 55% { transform: scale(.95, 1.08); opacity: 1; } 75% { transform: scale(1.03, .97); } }
+@keyframes pk-drift { 0%, 100% { transform: translate(0, 0); opacity: .3; } 25% { transform: translate(1.6px, -1.4px); opacity: 1; } 60% { transform: translate(-1.2px, -2.2px); opacity: .8; } }
+@keyframes pk-shuffle { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-3px) rotate(-8deg); } 75% { transform: translateX(3px) rotate(8deg); } }
+@keyframes pk-bloom { 0% { transform: scale(.35); opacity: 0; } 40% { transform: scale(1); opacity: 1; } 80% { transform: scale(1.05); opacity: .8; } 100% { transform: scale(1.1); opacity: 0; } }
+.packs { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--gap); max-width: 38rem; margin-top: .6rem; }
+.pack { background: var(--surface); border: var(--border) solid var(--line); border-radius: var(--radius); padding: var(--pad); }
+.pack h4 { margin: 0; font-size: .95rem; }
+.pack p { margin: .2rem 0 .7rem; color: var(--muted); font-size: .8rem; }
+.pack-signs { display: flex; gap: .9rem; flex-wrap: wrap; }
+.pack-sign { display: flex; flex-direction: column; align-items: center; gap: .45rem; }
+.pack-sign .mark { width: 2.8rem; height: 2.8rem; }
+.pack-sign .face { background: color-mix(in srgb, var(--ink) 10%, var(--bg)); }
+.pack-sign small { color: var(--muted); font-size: .7rem; }
+.hint { color: var(--muted); font-size: .85rem; margin: .8rem 0 0; }
+
 /* the per-AI sign editor */
 .signs { display: flex; flex-direction: column; gap: var(--gap); max-width: 38rem; }
 .sign { display: grid; grid-template-columns: 2.4rem 1fr; gap: .4rem .8rem; align-items: center; background: var(--surface);

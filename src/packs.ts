@@ -149,8 +149,8 @@ const L = (o: Partial<Layer> & Pick<Layer, 'kind' | 'motion'>): Layer => ({
 export const HAUS_PACKS: readonly Pack[] = [
   { id: 'grimoire', name: 'Grimoire', by: 'haus', version: 1, blurb: 'Candlelight, a turning sigil and pages that leaf over while it thinks.', signs: [
     { id: 'candle', name: 'Candle', layers: [
-      L({ kind: 'dot', radius: 17, size: 3.2, paint: 'accent2', motion: 'pulse', periodMs: 1900, opacity: 0.35 }),
-      L({ kind: 'spark', radius: 17, size: 2.1, paint: 'accent', motion: 'flicker', periodMs: 1300 }),
+      L({ kind: 'dot', radius: 17, size: 4.2, paint: 'accent2', motion: 'pulse', periodMs: 1900, opacity: 0.3 }),
+      L({ kind: 'spark', radius: 17, size: 2.8, paint: 'accent', motion: 'flicker', periodMs: 1300 }),
       L({ kind: 'dot', radius: 19, size: 0.6, paint: 'accent2', motion: 'drift', periodMs: 2600, count: 2, start: -14, spread: 28, stagger: true, opacity: 0.7 }),
     ] },
     { id: 'sigil', name: 'Sigil circle', layers: [
@@ -164,12 +164,13 @@ export const HAUS_PACKS: readonly Pack[] = [
   ] },
   { id: 'duel-table', name: 'Duel table', by: 'haus', version: 1, blurb: 'Cards shuffling, a coin in the air and a spotlight on the table.', signs: [
     { id: 'shuffle', name: 'Card shuffle', layers: [
-      L({ kind: 'bar', radius: 17, size: 2.6, paint: 'accent', motion: 'shuffle', periodMs: 1100, count: 2, start: -8, spread: 16, stagger: true, dash: 0.3 }),
-      L({ kind: 'glyph', radius: 17.5, size: 1.6, paint: 'accent2', motion: 'blink', periodMs: 2200, count: 4, start: 90, spread: 270, stagger: true, glyph: '♠', opacity: 0.8 }),
+      L({ kind: 'bar', radius: 17, size: 3.4, paint: 'accent', motion: 'shuffle', periodMs: 1100, count: 3, start: -16, spread: 32, stagger: true, dash: 0.4 }),
+      L({ kind: 'glyph', radius: 17, size: 2.2, paint: 'ink', motion: 'blink', periodMs: 2400, count: 2, start: 90, spread: 180, stagger: true, glyph: '♠', opacity: 0.85 }),
+      L({ kind: 'glyph', radius: 17, size: 2.2, paint: 'accent2', motion: 'blink', periodMs: 2400, count: 2, start: 180, spread: 180, phase: 0.25, stagger: true, glyph: '♥', opacity: 0.9 }),
     ] },
     { id: 'coin', name: 'Coin flip', layers: [
-      L({ kind: 'dot', radius: 18, size: 2.6, paint: 'accent2', motion: 'flip', periodMs: 900 }),
-      L({ kind: 'dot', radius: 18, size: 1.4, paint: 'ink', motion: 'flip', periodMs: 900, opacity: 0.35 }),
+      L({ kind: 'dot', radius: 17.5, size: 3.4, paint: 'accent2', motion: 'flip', periodMs: 900 }),
+      L({ kind: 'dot', radius: 17.5, size: 1.9, paint: 'ink', motion: 'flip', periodMs: 900, opacity: 0.35 }),
       L({ kind: 'arc', radius: 19, size: 0.6, paint: 'accent', motion: 'bob', periodMs: 1800, dash: 0.12, start: -20, opacity: 0.6 }),
     ] },
     { id: 'spotlight', name: 'Spotlight', layers: [
@@ -188,8 +189,8 @@ export const HAUS_PACKS: readonly Pack[] = [
       L({ kind: 'dot', radius: 19, size: 0.7, paint: 'accent2', motion: 'blink', periodMs: 2800, count: 6, start: 30, stagger: true }),
     ] },
     { id: 'moon', name: 'Moon phase', layers: [
-      L({ kind: 'glyph', radius: 17, size: 3.2, paint: 'accent2', motion: 'bob', periodMs: 3200, start: 40, glyph: '☾' }),
-      L({ kind: 'glyph', radius: 18, size: 1.3, paint: 'ink', motion: 'blink', periodMs: 2600, count: 3, start: 200, spread: 100, stagger: true, glyph: '✦', opacity: 0.8 }),
+      L({ kind: 'glyph', radius: 16, size: 5, paint: 'accent2', motion: 'bob', periodMs: 3200, start: 40, glyph: '☾' }),
+      L({ kind: 'glyph', radius: 18, size: 2, paint: 'ink', motion: 'blink', periodMs: 2600, count: 3, start: 190, spread: 110, stagger: true, glyph: '✦', opacity: 0.85 }),
     ] },
   ] },
 ];

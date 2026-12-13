@@ -99,6 +99,40 @@ button:disabled { opacity: .45; cursor: default; }
 @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes dots { from { width: 0; } to { width: 1.2em; } }
 
+/* pack signs: drawn as SVG around the mark; motion from the page's own keyframes */
+.mark i svg.pk { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pk-m { transform-box: fill-box; transform-origin: center; animation-duration: var(--pk-period, 2s); animation-delay: var(--pk-delay, 0s); animation-iteration-count: infinite; animation-timing-function: ease-in-out; animation-play-state: paused; }
+.busy .pk-m { animation-play-state: running; }
+.pk-spin { animation-name: pk-spin; animation-timing-function: linear; }
+.pk-spinBack { animation-name: pk-spin; animation-direction: reverse; animation-timing-function: linear; }
+.pk-pulse { animation-name: pk-pulse; }
+.pk-bob { animation-name: pk-bob; }
+.pk-blink { animation-name: pk-blink; }
+.pk-flip { animation-name: pk-flip; }
+.pk-flicker { animation-name: pk-flicker; animation-timing-function: steps(1, end); }
+.pk-drift { animation-name: pk-drift; }
+.pk-shuffle { animation-name: pk-shuffle; }
+.pk-bloom { animation-name: pk-bloom; }
+@keyframes pk-spin { to { transform: rotate(360deg); } }
+@keyframes pk-pulse { 0%, 100% { transform: scale(.8); opacity: .55; } 50% { transform: scale(1.15); opacity: 1; } }
+@keyframes pk-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } }
+@keyframes pk-blink { 0%, 100% { opacity: 0; } 45%, 60% { opacity: 1; } }
+@keyframes pk-flip { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(-1); } }
+@keyframes pk-flicker { 0% { transform: scale(1, 1); } 20% { transform: scale(.9, 1.12); } 35% { transform: scale(1.06, .94); opacity: .85; } 55% { transform: scale(.95, 1.08); opacity: 1; } 75% { transform: scale(1.03, .97); } }
+@keyframes pk-drift { 0%, 100% { transform: translate(0, 0); opacity: .3; } 25% { transform: translate(1.6px, -1.4px); opacity: 1; } 60% { transform: translate(-1.2px, -2.2px); opacity: .8; } }
+@keyframes pk-shuffle { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-3px) rotate(-8deg); } 75% { transform: translateX(3px) rotate(8deg); } }
+@keyframes pk-bloom { 0% { transform: scale(.35); opacity: 0; } 40% { transform: scale(1); opacity: 1; } 80% { transform: scale(1.05); opacity: .8; } 100% { transform: scale(1.1); opacity: 0; } }
+.packs { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--gap); max-width: 38rem; margin-top: .6rem; }
+.pack { background: var(--surface); border: var(--border) solid var(--line); border-radius: var(--radius); padding: var(--pad); }
+.pack h4 { margin: 0; font-size: .95rem; }
+.pack p { margin: .2rem 0 .7rem; color: var(--muted); font-size: .8rem; }
+.pack-signs { display: flex; gap: .9rem; flex-wrap: wrap; }
+.pack-sign { display: flex; flex-direction: column; align-items: center; gap: .45rem; }
+.pack-sign .mark { width: 2.3rem; height: 2.3rem; }
+.pack-sign .face { background: color-mix(in srgb, var(--ink) 10%, var(--bg)); }
+.pack-sign small { color: var(--muted); font-size: .7rem; }
+.hint { color: var(--muted); font-size: .85rem; margin: .8rem 0 0; }
+
 /* the per-AI sign editor */
 .signs { display: flex; flex-direction: column; gap: var(--gap); max-width: 38rem; }
 .sign { display: grid; grid-template-columns: 2.4rem 1fr; gap: .4rem .8rem; align-items: center; background: var(--surface);
@@ -464,11 +498,12 @@ function cssVars(l) {
 function hexA(h, a) { const [r, g, b] = rgb(h); return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 100) / 100})`; }
 const SHAPES = ['circle', 'square', 'hex', 'diamond', 'ring'];
 const GLYPHS = ['◆', '✦', '●', '▲', '✳', '☾', '⬡', '✺', '◎', '⟡']; // plus the AI's initial
-function checkMark(m, initial, fallback) {
+// `signs`: pack signs this room offers ("pack:<pack>/<sign>"); anything else falls back.
+function checkMark(m, initial, fallback, signs = []) {
     const p = (m && typeof m === 'object' ? m : {});
     const glyphOk = (g) => typeof g === 'string' && (GLYPHS.includes(g) || g === initial);
     return {
-        indicator: INDICATORS.includes(p.indicator) ? p.indicator : fallback.indicator,
+        indicator: INDICATORS.includes(p.indicator) || (typeof p.indicator === 'string' && signs.includes(p.indicator)) ? p.indicator : fallback.indicator,
         shape: SHAPES.includes(p.shape) ? p.shape : fallback.shape,
         glyph: glyphOk(p.glyph) ? p.glyph : fallback.glyph,
         color: isHex(p.color) ? p.color : fallback.color,
@@ -479,9 +514,11 @@ class MarkKeeper {
     #marks = new Map();
     #initials = new Map();
     #locked = new Set();
+    #signs;
+    constructor(signs = []) { this.#signs = [...signs]; }
     add(ai, initial, start) {
         this.#initials.set(ai, initial.slice(0, 1).toUpperCase());
-        this.#marks.set(ai, { ...checkMark(start, this.#initials.get(ai), { ...start, chosenBy: 'default' }), chosenBy: 'default' });
+        this.#marks.set(ai, { ...checkMark(start, this.#initials.get(ai), { ...start, chosenBy: 'default' }, this.#signs), chosenBy: 'default' });
     }
     get(ai) { const m = this.#marks.get(ai); return m && { ...m }; }
     isLocked(ai) { return this.#locked.has(ai); }
@@ -490,7 +527,7 @@ class MarkKeeper {
         const cur = this.#marks.get(ai);
         if (!cur)
             return false;
-        this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai), cur), chosenBy: 'user' });
+        this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai), cur, this.#signs), chosenBy: 'user' });
         this.#locked.add(ai);
         return true;
     }
@@ -504,7 +541,7 @@ class MarkKeeper {
             return 'not-yours';
         if (this.#locked.has(ai))
             return 'user-chose';
-        this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai), cur), chosenBy: 'ai' });
+        this.#marks.set(ai, { ...checkMark({ ...cur, ...m }, this.#initials.get(ai), cur, this.#signs), chosenBy: 'ai' });
         return 'set';
     }
 }
@@ -589,19 +626,267 @@ class MoodMeter {
     }
 }
 
+// Cosmetic sign packs (owner, 2026-12-13: "purely cosmetic... we wanna put our best foot forward").
+// A pack is DATA ONLY: a few working signs built from a fixed vocabulary of shapes and motions. No images, no code,
+// no CSS, no URLs: the room draws every sign itself, so a pack can't run anything, load anything, or read anything.
+// Packs change looks only; they never touch a score, a permission, or what an AI may do. Browser-safe (no imports).
+// Third-party packs must also carry a publisher signature checked on the server (packsign.ts) before they are offered.
+const KINDS = ['ring', 'arc', 'dot', 'bar', 'spark', 'glyph'];
+const MOTIONS = ['still', 'spin', 'spinBack', 'pulse', 'bob', 'blink', 'flip', 'flicker', 'drift', 'shuffle', 'bloom'];
+const PAINTS = ['mark', 'accent', 'accent2', 'ink', 'muted'];
+const PACK_GLYPHS = ['✦', '✧', '☾', '★', '♠', '♥', '♦', '♣', '✿', '❀', '◆', '·'];
+// Limits keep every sign small, readable and cheap to draw.
+const LIMITS = {
+    layers: 4, signs: 6, count: 8, radius: [0, 19], size: [0.4, 8], period: [400, 8000], spread: [0, 360],
+    opacity: [0.15, 1], name: 24, blurb: 120, items: 16,
+};
+const ID = /^[a-z][a-z0-9-]{1,23}$/;
+const LAYER_KEYS = ['kind', 'count', 'radius', 'size', 'paint', 'motion', 'periodMs', 'phase', 'stagger', 'start', 'spread', 'opacity', 'dash', 'glyph'];
+function num(v, [lo, hi], what) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi)
+        throw new Error(`${what}: a number from ${lo} to ${hi}`);
+    return v;
+}
+function text(v, max, what) {
+    if (typeof v !== 'string' || v.length < 1 || v.length > max || /[\u0000-\u001f\u007f<>]/.test(v))
+        throw new Error(`${what}: plain text up to ${max}`);
+    return v;
+}
+function only(o, keys, what) {
+    if (!o || typeof o !== 'object' || Array.isArray(o))
+        throw new Error(`${what}: an object`);
+    for (const k of Object.keys(o))
+        if (!keys.includes(k))
+            throw new Error(`${what}: unknown field ${k}`);
+    return o;
+}
+// The one gate. Anything not exactly in the vocabulary is refused whole (no partial packs).
+function checkPack(raw) {
+    const p = only(raw, ['id', 'name', 'by', 'version', 'blurb', 'signs'], 'pack');
+    if (typeof p.id !== 'string' || !ID.test(p.id))
+        throw new Error('pack id');
+    if (typeof p.by !== 'string' || !ID.test(p.by))
+        throw new Error('pack publisher');
+    if (!Number.isSafeInteger(p.version) || p.version < 1)
+        throw new Error('pack version');
+    if (!Array.isArray(p.signs) || p.signs.length < 1 || p.signs.length > LIMITS.signs)
+        throw new Error(`1 to ${LIMITS.signs} signs`);
+    const seen = new Set();
+    const signs = p.signs.map((s, i) => {
+        const o = only(s, ['id', 'name', 'layers'], `sign ${i}`);
+        if (typeof o.id !== 'string' || !ID.test(o.id) || seen.has(o.id))
+            throw new Error(`sign ${i} id`);
+        seen.add(o.id);
+        if (!Array.isArray(o.layers) || o.layers.length < 1 || o.layers.length > LIMITS.layers)
+            throw new Error(`sign ${i}: 1 to ${LIMITS.layers} layers`);
+        const layers = o.layers.map((l, j) => checkLayer(l, `sign ${i} layer ${j}`));
+        if (layers.reduce((n, l) => n + l.count, 0) > LIMITS.items)
+            throw new Error(`sign ${i}: at most ${LIMITS.items} pieces`);
+        return { id: o.id, name: text(o.name, LIMITS.name, `sign ${i} name`), layers };
+    });
+    return { id: p.id, name: text(p.name, LIMITS.name, 'pack name'), by: p.by, version: p.version, blurb: text(p.blurb, LIMITS.blurb, 'blurb'), signs };
+}
+function checkLayer(raw, what) {
+    const l = only(raw, LAYER_KEYS, what);
+    if (!KINDS.includes(l.kind))
+        throw new Error(`${what}: kind`);
+    if (!MOTIONS.includes(l.motion))
+        throw new Error(`${what}: motion`);
+    if (!PAINTS.includes(l.paint))
+        throw new Error(`${what}: paint`);
+    if (!Number.isInteger(l.count) || l.count < 1 || l.count > LIMITS.count)
+        throw new Error(`${what}: count 1 to ${LIMITS.count}`);
+    const glyph = l.kind === 'glyph' ? l.glyph : (l.glyph ?? '');
+    if (l.kind === 'glyph' && !PACK_GLYPHS.includes(glyph))
+        throw new Error(`${what}: glyph from the list`);
+    if (l.kind !== 'glyph' && glyph !== '')
+        throw new Error(`${what}: glyph only on glyph layers`);
+    if (typeof l.stagger !== 'boolean')
+        throw new Error(`${what}: stagger`);
+    return {
+        kind: l.kind, count: l.count, radius: num(l.radius, LIMITS.radius, `${what} radius`), size: num(l.size, LIMITS.size, `${what} size`),
+        paint: l.paint, motion: l.motion, periodMs: num(l.periodMs, LIMITS.period, `${what} period`), phase: num(l.phase, [0, 1], `${what} phase`),
+        stagger: l.stagger, start: num(l.start, [-360, 360], `${what} start`), spread: num(l.spread, LIMITS.spread, `${what} spread`),
+        opacity: num(l.opacity, LIMITS.opacity, `${what} opacity`), dash: num(l.dash, [0, 1], `${what} dash`), glyph: glyph,
+    };
+}
+function layout(sign) {
+    const out = [];
+    for (const l of sign.layers) {
+        const full = l.spread >= 360, steps = full ? l.count : Math.max(1, l.count - 1);
+        for (let i = 0; i < l.count; i++) {
+            const a = l.start + (l.count === 1 ? 0 : (l.spread * i) / steps);
+            const rad = (a - 90) * Math.PI / 180;
+            const x = Math.round(Math.cos(rad) * l.radius * 100) / 100, y = Math.round(Math.sin(rad) * l.radius * 100) / 100;
+            const delay = -Math.round(l.periodMs * ((l.phase + (l.stagger ? i / l.count : 0)) % 1));
+            out.push({ kind: l.kind, x, y, angle: a, size: l.size, paint: l.paint, motion: l.motion, periodMs: l.periodMs, delayMs: delay, opacity: l.opacity, dash: l.dash, glyph: l.glyph, radius: l.radius });
+        }
+    }
+    return out;
+}
+// Draws a sign as SVG, built element by element (no markup strings, so nothing in a pack can become markup).
+// Motion lives in the page's CSS (.pk-<motion>), driven by --pk-period and --pk-delay set through the CSSOM.
+const SVG = 'http://www.w3.org/2000/svg';
+function drawSign(doc, sign, colors) {
+    const svg = doc.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '-20 -20 40 40');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'pk');
+    const groups = new Map();
+    for (const p of layout(sign)) {
+        const c = colors[p.paint];
+        // ring and arc spin as one piece around the centre; the rest move in place where they sit
+        const whole = p.kind === 'ring' || p.kind === 'arc';
+        const at = doc.createElementNS(SVG, 'g');
+        if (!whole)
+            at.setAttribute('transform', `translate(${p.x} ${p.y}) rotate(${Math.round(p.angle)})`);
+        const mover = doc.createElementNS(SVG, 'g');
+        mover.setAttribute('class', `pk-m pk-${p.motion}`);
+        mover.style.setProperty('--pk-period', `${p.periodMs}ms`);
+        mover.style.setProperty('--pk-delay', `${p.delayMs}ms`);
+        mover.setAttribute('opacity', String(p.opacity));
+        let shape;
+        switch (p.kind) {
+            case 'ring':
+            case 'arc': {
+                shape = doc.createElementNS(SVG, 'circle');
+                shape.setAttribute('r', String(p.radius));
+                shape.setAttribute('fill', 'none');
+                shape.setAttribute('stroke', c);
+                shape.setAttribute('stroke-width', String(p.size));
+                shape.setAttribute('stroke-linecap', 'round');
+                const circ = 2 * Math.PI * p.radius;
+                if (p.kind === 'arc')
+                    shape.setAttribute('stroke-dasharray', `${(circ * Math.max(0.05, p.dash)).toFixed(2)} ${circ.toFixed(2)}`);
+                else if (p.dash > 0) {
+                    const seg = circ / Math.max(3, Math.round(24 * p.dash));
+                    shape.setAttribute('stroke-dasharray', `${(seg * 0.55).toFixed(2)} ${(seg * 0.45).toFixed(2)}`);
+                }
+                break;
+            }
+            case 'dot':
+                shape = doc.createElementNS(SVG, 'ellipse');
+                shape.setAttribute('rx', String(p.size));
+                shape.setAttribute('ry', String(p.dash > 0 ? p.size * (1 + p.dash * 1.5) : p.size));
+                shape.setAttribute('fill', c);
+                break;
+            case 'bar':
+                shape = doc.createElementNS(SVG, 'rect');
+                shape.setAttribute('x', String(-p.size / 2));
+                shape.setAttribute('y', String(-p.size * (0.7 + p.dash)));
+                shape.setAttribute('width', String(p.size));
+                shape.setAttribute('height', String(p.size * (1.4 + 2 * p.dash)));
+                shape.setAttribute('rx', String(p.size * 0.18));
+                shape.setAttribute('fill', c);
+                break;
+            case 'spark': {
+                shape = doc.createElementNS(SVG, 'path');
+                const s = p.size, t = s * 0.28;
+                shape.setAttribute('d', `M0 ${-s * 1.5}Q${t} ${-t} ${s} 0Q${t} ${t} 0 ${s}Q${-t} ${t} ${-s} 0Q${-t} ${-t} 0 ${-s * 1.5}Z`);
+                shape.setAttribute('fill', c);
+                break;
+            }
+            default: {
+                shape = doc.createElementNS(SVG, 'text');
+                shape.textContent = p.glyph;
+                shape.setAttribute('font-size', String(p.size * 2));
+                shape.setAttribute('text-anchor', 'middle');
+                shape.setAttribute('dominant-baseline', 'central');
+                shape.setAttribute('fill', c);
+                shape.setAttribute('transform', `rotate(${-Math.round(p.angle)})`);
+            }
+        }
+        mover.append(shape);
+        at.append(mover);
+        const key = whole ? 'whole' : 'parts';
+        if (!groups.has(key)) {
+            const g = doc.createElementNS(SVG, 'g');
+            groups.set(key, g);
+            svg.append(g);
+        }
+        groups.get(key).append(at);
+    }
+    return svg;
+}
+// ---- the first packs people see: one per featured look (Grimoire, Duel table, Night garden) ----
+const L = (o) => ({
+    count: 1, radius: 17, size: 2, paint: 'mark', periodMs: 2400, phase: 0, stagger: false, start: 0, spread: 360, opacity: 1, dash: 0, glyph: '', ...o,
+});
+const HAUS_PACKS = [
+    { id: 'grimoire', name: 'Grimoire', by: 'haus', version: 1, blurb: 'Candlelight, a turning sigil and pages that leaf over while it thinks.', signs: [
+            { id: 'candle', name: 'Candle', layers: [
+                    L({ kind: 'dot', radius: 17, size: 4.2, paint: 'accent2', motion: 'pulse', periodMs: 1900, opacity: 0.3 }),
+                    L({ kind: 'spark', radius: 17, size: 2.8, paint: 'accent', motion: 'flicker', periodMs: 1300 }),
+                    L({ kind: 'dot', radius: 19, size: 0.6, paint: 'accent2', motion: 'drift', periodMs: 2600, count: 2, start: -14, spread: 28, stagger: true, opacity: 0.7 }),
+                ] },
+            { id: 'sigil', name: 'Sigil circle', layers: [
+                    L({ kind: 'ring', radius: 18, size: 0.8, paint: 'accent', motion: 'spin', periodMs: 7000, dash: 0.6, opacity: 0.8 }),
+                    L({ kind: 'glyph', radius: 18, size: 2.4, paint: 'accent2', motion: 'pulse', periodMs: 2100, count: 3, stagger: true, glyph: '✧' }),
+                ] },
+            { id: 'pages', name: 'Turning page', layers: [
+                    L({ kind: 'bar', radius: 17, size: 2.2, paint: 'ink', motion: 'flip', periodMs: 1500, count: 3, start: -24, spread: 48, stagger: true, dash: 0.35, opacity: 0.85 }),
+                    L({ kind: 'arc', radius: 19, size: 0.7, paint: 'accent', motion: 'still', dash: 0.22, opacity: 0.55, start: 0 }),
+                ] },
+        ] },
+    { id: 'duel-table', name: 'Duel table', by: 'haus', version: 1, blurb: 'Cards shuffling, a coin in the air and a spotlight on the table.', signs: [
+            { id: 'shuffle', name: 'Card shuffle', layers: [
+                    L({ kind: 'bar', radius: 17, size: 3.4, paint: 'accent', motion: 'shuffle', periodMs: 1100, count: 3, start: -16, spread: 32, stagger: true, dash: 0.4 }),
+                    L({ kind: 'glyph', radius: 17, size: 2.2, paint: 'ink', motion: 'blink', periodMs: 2400, count: 2, start: 90, spread: 180, stagger: true, glyph: '♠', opacity: 0.85 }),
+                    L({ kind: 'glyph', radius: 17, size: 2.2, paint: 'accent2', motion: 'blink', periodMs: 2400, count: 2, start: 180, spread: 180, phase: 0.25, stagger: true, glyph: '♥', opacity: 0.9 }),
+                ] },
+            { id: 'coin', name: 'Coin flip', layers: [
+                    L({ kind: 'dot', radius: 17.5, size: 3.4, paint: 'accent2', motion: 'flip', periodMs: 900 }),
+                    L({ kind: 'dot', radius: 17.5, size: 1.9, paint: 'ink', motion: 'flip', periodMs: 900, opacity: 0.35 }),
+                    L({ kind: 'arc', radius: 19, size: 0.6, paint: 'accent', motion: 'bob', periodMs: 1800, dash: 0.12, start: -20, opacity: 0.6 }),
+                ] },
+            { id: 'spotlight', name: 'Spotlight', layers: [
+                    L({ kind: 'arc', radius: 17, size: 3.2, paint: 'accent', motion: 'spin', periodMs: 3400, dash: 0.16, opacity: 0.45 }),
+                    L({ kind: 'arc', radius: 17, size: 1, paint: 'accent2', motion: 'spin', periodMs: 3400, dash: 0.1 }),
+                    L({ kind: 'ring', radius: 19, size: 0.5, paint: 'muted', motion: 'still', opacity: 0.4 }),
+                ] },
+        ] },
+    { id: 'night-garden', name: 'Night garden', by: 'haus', version: 1, blurb: 'Fireflies, a slow bloom and a moon that keeps time.', signs: [
+            { id: 'fireflies', name: 'Fireflies', layers: [
+                    L({ kind: 'dot', radius: 17, size: 1.4, paint: 'accent2', motion: 'drift', periodMs: 3400, count: 5, stagger: true, start: 20, opacity: 0.95 }),
+                    L({ kind: 'dot', radius: 17, size: 3, paint: 'accent2', motion: 'blink', periodMs: 3400, count: 5, stagger: true, start: 20, opacity: 0.25 }),
+                ] },
+            { id: 'bloom', name: 'Bloom', layers: [
+                    L({ kind: 'dot', radius: 16.5, size: 2.2, paint: 'accent', motion: 'bloom', periodMs: 2800, count: 6, dash: 0.8, opacity: 0.85 }),
+                    L({ kind: 'dot', radius: 19, size: 0.7, paint: 'accent2', motion: 'blink', periodMs: 2800, count: 6, start: 30, stagger: true }),
+                ] },
+            { id: 'moon', name: 'Moon phase', layers: [
+                    L({ kind: 'glyph', radius: 16, size: 5, paint: 'accent2', motion: 'bob', periodMs: 3200, start: 40, glyph: '☾' }),
+                    L({ kind: 'glyph', radius: 18, size: 2, paint: 'ink', motion: 'blink', periodMs: 2600, count: 3, start: 190, spread: 110, stagger: true, glyph: '✦', opacity: 0.85 }),
+                ] },
+        ] },
+];
+// A sign is referred to as "pack:<pack>/<sign>". Only signs from packs this room has (first-party, or third-party
+// that passed the server's signature check) resolve.
+function signRef(pack, sign) { return `pack:${pack}/${sign}`; }
+function findSign(ref, packs = HAUS_PACKS) {
+    if (typeof ref !== 'string')
+        return undefined;
+    const m = /^pack:([a-z][a-z0-9-]{1,23})\/([a-z][a-z0-9-]{1,23})$/.exec(ref);
+    if (!m)
+        return undefined;
+    return packs.find(p => p.id === m[1])?.signs.find(s => s.id === m[2]);
+}
+function allRefs(packs = HAUS_PACKS) { return packs.flatMap(p => p.signs.map(s => signRef(p.id, s.id))); }
+
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
 
-import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
+
+
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
   radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
 const keeper = new LookKeeper(BLANK);
 // Each AI's own mark and working sign. If the user leaves it to the AI, the AI picks; these are each AI's picks in
 // the prototype (in the app the AI sends its own choice, checked against the same short list).
-const marks = new MarkKeeper();
+const marks = new MarkKeeper(allRefs()); // built-in signs plus the signs in the room's packs
 const AIS = [
-  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c', own: { indicator: 'orbit', shape: 'hex', glyph: '✦' } },
-  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a', own: { indicator: 'scan', shape: 'diamond', glyph: '◆' } },
+  { id: 'claude', name: 'Claude', initial: 'C', key: '7f3a91c2e04bd5a8613c', own: { indicator: 'pack:grimoire/sigil', shape: 'hex', glyph: '✦' } },
+  { id: 'gemini', name: 'Gemini', initial: 'G', key: 'c41e0b77a9d2f3651e8a', own: { indicator: 'pack:night-garden/fireflies', shape: 'diamond', glyph: '◆' } },
   { id: 'local', name: 'Local model', initial: 'L', key: '2b8d6f10ce5a7e93d0b4', own: { indicator: 'pulse', shape: 'ring', glyph: '◎' } },
 ];
 for (const a of AIS) marks.add(a.id, a.initial, { indicator: 'hover', shape: 'circle', glyph: a.initial, color: '#000000' });
@@ -621,10 +906,18 @@ function paintMarks() {
     const ind = m.chosenBy === 'default' ? l.indicator : m.indicator;
     const color = m.chosenBy === 'default' || m.color === '#000000' ? markColor(a, l) : m.color;
     for (const row of document.querySelectorAll(`[data-who="${a.id}"]`)) {
-      row.dataset.ind = ind; row.dataset.shape = m.shape;
+      row.dataset.shape = m.shape;
       row.querySelector('.mark').style.setProperty('--mc', color);
+      const holder = row.querySelector('.mark i'), sign = findSign(ind);
+      row.dataset.ind = sign ? 'pack' : ind;
+      if (sign) holder.replaceChildren(drawSign(document, sign, { mark: color, accent: l.accent, accent2: l.accent2, ink: l.ink, muted: l.muted }));
+      else holder.replaceChildren();
       row.querySelector('.face').textContent = m.glyph;
     }
+  }
+  for (const cell of document.querySelectorAll('[data-pack-sign]')) {
+    const sign = findSign(cell.dataset.packSign);
+    if (sign) cell.querySelector('.mark i').replaceChildren(drawSign(document, sign, { mark: l.accent, accent: l.accent, accent2: l.accent2, ink: l.ink, muted: l.muted }));
   }
   renderSignState();
 }
@@ -772,7 +1065,9 @@ const signUi = {};
   for (const a of AIS) {
     const sel = (opts, key) => { const s = el('select', { 'aria-label': `${a.name}: ${key}` }); for (const [v, t] of opts) s.append(el('option', { value: v, text: t }));
       s.addEventListener('input', () => { marks.userSets(a.id, { [key]: s.value }); paintMarks(); li.classList.add('done'); }); return s; };
-    const ind = sel(SIGN_NAMES, 'indicator'), shape = sel(SHAPES.map(x => [x, SHAPE_NAMES[x]]), 'shape'), glyph = sel([[a.initial, a.initial], ...GLYPHS.map(g => [g, g])], 'glyph');
+    const ind = sel(SIGN_NAMES, 'indicator');
+    for (const p of HAUS_PACKS) { const g = el('optgroup', { label: `${p.name} pack` }); for (const sg of p.signs) g.append(el('option', { value: signRef(p.id, sg.id), text: sg.name })); ind.append(g); }
+    const shape = sel(SHAPES.map(x => [x, SHAPE_NAMES[x]]), 'shape'), glyph = sel([[a.initial, a.initial], ...GLYPHS.map(g => [g, g])], 'glyph');
     const state = el('small');
     const leave = el('button', { type: 'button', class: 'ghost', text: 'Let it choose', on: { click: () => {
       marks.handBack(a.id); marks.aiSets(a.id, a.id, a.own); paintMarks(); li.classList.add('done');
@@ -784,6 +1079,18 @@ const signUi = {};
     wrap.append(row);
   }
   li.append(wrap);
+  // the first sign packs, shown working, so people see what they can pick
+  const shelf = el('div', { class: 'packs' });
+  for (const p of HAUS_PACKS) {
+    const signs = el('div', { class: 'pack-signs' });
+    for (const sg of p.signs) {
+      const holder = el('span', { class: 'mark' }, el('span', { class: 'face', text: '' }), el('i'));
+      const cell = el('div', { class: 'pack-sign busy', 'data-ind': 'pack', 'data-pack-sign': signRef(p.id, sg.id) }, holder, el('small', { text: sg.name }));
+      signs.append(cell);
+    }
+    shelf.append(el('section', { class: 'pack' }, el('h4', { text: p.name }), el('p', { text: p.blurb }), signs));
+  }
+  li.append(el('p', { class: 'hint', text: 'Sign packs: pick any of these in an AI\'s list above.' }), shelf);
 }
 function renderSignState() {
   for (const a of AIS) {
