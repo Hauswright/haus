@@ -9,16 +9,17 @@
 //   activeWeeks     distinct weeks with a finished shared task (time in use; can't be rushed)
 //   partners        distinct other people they finished shared tasks with
 //   confirmations   people who confirm working well with them, counted only if, for THIS viewer:
-//                   the confirmer finished a shared task with them, joined through a different host, has 4+ active
-//                   weeks, confirmed within 180 days, and is someone the viewer can reach (shares a host or a task).
+//                   the confirmer finished a shared task with them, joined through a different host, confirmed
+//                   within 180 days, and is someone the viewer can reach (see #reach; never through the subject).
+//                   No waiting period: a fresh reviewer showed it only delays honest newcomers (a faker just waits).
 //
 // RISE ALL BOATS (owner, 2026-12-13: "signals that benefit all"). Credit that only someone ELSE's gain can create,
 // so chasing the number means helping people. Each counts distinct beneficiaries, never events:
 //   helpedFinish    people whose OWN task finished with this person as a partner (their win, not yours)
 //   reusedBy        people who built on this person's finished work (server records the reuse link from the plan)
 //   fixesConfirmed  problems someone else reported that this person fixed, confirmed by the reporter only
-// A beneficiary counts only if the viewer can reach them, or they came through a different host than the subject
-// and have 4+ active weeks (so a pile of fresh fake accounts helped by you counts for nothing to strangers).
+// A beneficiary counts only if the viewer can reach them (so a pile of fake accounts helped by you counts for nothing
+// to strangers).
 // Goodhart's law applies: any published rule gets optimised against. These signals are chosen because faking them
 // costs real finished work with real, different people over weeks; a ring of fake rooms only convinces people who
 // already trust that ring (the viewer-relative count).
@@ -33,9 +34,21 @@ export interface TrackRecord {
   helpedFinish: number; reusedBy: number; fixesConfirmed: number;
 }
 
+export interface HelpEvent { kind: 'helped-finish' | 'built-on' | 'fix-confirmed'; beneficiary: string; ref: string; at: number }
+// value is for the room's own use (how much this person's reuse and confirmations weigh); people see the word and the work.
+export interface Standing { word: 'helping now' | 'helped before' | 'new to you'; value: number; recentWork: HelpEvent[]; earlierHistory: boolean }
+export const DAY = 24 * 3600 * 1000;
+export const HALF_LIFE = 60 * DAY;      // recent help halves every 60 days
+export const SHOW_WINDOW = 90 * DAY;    // named, linked work shown in detail
+// "helping now" = at least one help in the last 90 days that this viewer can see
+export const STANDING_MAX = 3;          // nobody weighs more than 3x a fresh account
+// The level from credit: 1 for no history; past help lifts up to +0.5 and never fades; recent help lifts up to +1.5.
+// So for equal past work: still helping > stopped > never helped, and stopped never sinks back to fresh.
+export function level(lifetime: number, recent: number): number {
+  return 1 + 0.5 * (1 - Math.exp(-lifetime / 4)) + 1.5 * (1 - Math.exp(-recent / 3));
+}
 export const WEEK = 7 * 24 * 3600 * 1000;
 export const CONFIRM_LIFE = 180 * 24 * 3600 * 1000;
-export const MIN_CONFIRMER_WEEKS = 4;
 
 export class Ledger {
   #members = new Map<string, Member>(); #tasks: TaskFact[] = []; #conf = new Map<string, Confirmation>(); #optIn = new Set<string>();
@@ -76,16 +89,14 @@ export class Ledger {
     if (!this.#optIn.has(subject) && viewer !== subject) return null;
     const mine = this.#shared(subject);
     const partners = new Set<string>(); for (const t of mine) for (const p of [t.owner, ...t.partners]) if (p !== subject) partners.add(p);
-    const vHost = this.#members.get(viewer)?.host, sHost = this.#members.get(subject)?.host;
+    const sHost = this.#members.get(subject)?.host, keep = this.#reach(viewer, subject);
     let confirmations = 0;
     for (const c of this.#conf.values()) {
       if (c.about !== subject || now - c.at > CONFIRM_LIFE || c.at > now) continue;
       const cm = this.#members.get(c.from); if (!cm) continue;
       if (cm.host === sHost) continue;                                  // same front door as the subject: doesn't count
-      if (this.#weeks(c.from) < MIN_CONFIRMER_WEEKS) continue;          // new accounts can't vouch yet
       if (!this.#worked(c.from, subject)) continue;
-      const reachable = c.from === viewer || cm.host === vHost || this.#worked(c.from, viewer);
-      if (!reachable) continue;                                         // a stranger ring convinces only its own members
+      if (!keep(c.from)) continue;                                               // a stranger ring convinces only its own members
       confirmations++;
     }
     // Beneficiaries: count distinct people, only those this viewer has reason to believe are real.
@@ -93,9 +104,7 @@ export class Ledger {
       let n = 0;
       for (const p of people) {
         const pm = this.#members.get(p); if (!pm || p === subject) continue;
-        const reach = p === viewer || pm.host === vHost || this.#worked(p, viewer);
-        const established = pm.host !== sHost && this.#weeks(p) >= MIN_CONFIRMER_WEEKS;
-        if (reach || established) n++;
+        if (keep(p)) n++;
       }
       return n;
     };
@@ -108,5 +117,54 @@ export class Ledger {
       guardStepIns: this.#tasks.filter(t => t.owner === subject).reduce((s, t) => s + Math.max(0, t.guardStepIns), 0),
       activeWeeks: this.#weeks(subject), partners: partners.size, confirmations,
     };
+  }
+
+  // ---- earned standing (owner, 2026-12-13) ----
+  // "someone actively helping succeed at tasks is worth more than someone who did equally then stopped, but the one
+  // who did it equally and stopped is still above a new fresh account with no history." Earned, not inherited:
+  // nothing comes from account age, who invited you, or your host. Shown as words, never as a number to compare.
+  helpEvents(subject: string): HelpEvent[] {
+    const out: HelpEvent[] = [];
+    for (const t of this.#tasks) if (t.finished && t.owner !== subject && t.partners.includes(subject)) out.push({ kind: 'helped-finish', beneficiary: t.owner, ref: t.id, at: t.at });
+    for (const r of this.#reuse) if (r.of === subject) out.push({ kind: 'built-on', beneficiary: r.by, ref: r.task, at: r.at });
+    for (const f of this.#fixes.values()) if (f.fixer === subject && f.confirmed) out.push({ kind: 'fix-confirmed', beneficiary: f.reporter, ref: f.id, at: f.at });
+    return out.sort((a, b) => a.at - b.at);
+  }
+  // Credit sums: each event is worth (the beneficiary's weight) x 1/k for the k-th event from the same beneficiary,
+  // so one friend repeating themselves adds ever less. `recent` fades with a half-life; `lifetime` never fades.
+  #credit(subject: string, now: number, weigh: (b: string) => number, keep: (b: string) => boolean) {
+    const perPerson = new Map<string, number>(); let lifetime = 0, recent = 0;
+    for (const e of this.helpEvents(subject)) {
+      if (e.at > now || e.beneficiary === subject || !keep(e.beneficiary)) continue;
+      const k = (perPerson.get(e.beneficiary) ?? 0) + 1; perPerson.set(e.beneficiary, k);
+      const c = weigh(e.beneficiary) / k;
+      lifetime += c; recent += c * Math.pow(0.5, (now - e.at) / HALF_LIFE);
+    }
+    return { lifetime, recent };
+  }
+  // A beneficiary's weight is their OWN earned level from their own help to others (one level deep, unweighted),
+  // never what others gave them: reuse by an active helper counts more (owner), at most 3x a fresh account's.
+  #weight(b: string, now: number) { const c = this.#credit(b, now, () => 1, () => true); return level(c.lifetime, c.recent); }
+  // Who the viewer has reason to believe is real: themselves, their host's members, people they finished work with,
+  // and one step further, but never through the subject (so a subject can't vouch for their own fake partners).
+  #reach(viewer: string, subject: string): (b: string) => boolean {
+    const vHost = this.#members.get(viewer)?.host;
+    const direct = new Set<string>(); for (const t of this.#tasks) if (t.finished) { const all = [t.owner, ...t.partners]; if (all.includes(viewer)) for (const p of all) direct.add(p); }
+    direct.delete(subject);
+    return (b: string) => {
+      if (b === viewer || direct.has(b)) return true;
+      const m = this.#members.get(b); if (m && vHost !== undefined && m.host === vHost) return true;
+      for (const d of direct) if (d !== viewer && this.#worked(d, b)) return true;
+      return false;
+    };
+  }
+  standing(viewer: string, subject: string, now: number): Standing {
+    const keep = this.#reach(viewer, subject);
+    const c = this.#credit(subject, now, b => this.#weight(b, now), keep);
+    const value = level(c.lifetime, c.recent);
+    const shown = this.helpEvents(subject).filter(e => e.at <= now && keep(e.beneficiary));
+    const window = shown.filter(e => now - e.at <= SHOW_WINDOW);
+    const word: Standing['word'] = window.length > 0 ? 'helping now' : c.lifetime > 0 ? 'helped before' : 'new to you';
+    return { word, value, recentWork: window, earlierHistory: shown.length > window.length };
   }
 }
