@@ -16,10 +16,14 @@ test('a block covers both people and all their AIs, both ways, whoever blocked',
   assert.ok(b.unblock('ana', 'rex')); assert.ok(b.canInteract('ana', 'rex'));
 });
 
-test('no private space with a blocked pair; public rooms fold their messages for the one who blocked', () => {
+test('no shared space owned by either of them; a third person\'s space is allowed at the blocker\'s own risk', () => {
   const b = new Blocks(own); b.block('ana', 'rex');
-  assert.equal(b.canSharePrivate(['ana', 'bo', 'rex-ai']), false);
-  assert.equal(b.canSharePrivate(['ana-ai', 'bo', 'bo-ai']), true);
+  assert.equal(b.canShare(['ana', 'rex-ai']), false, 'a direct chat');
+  assert.equal(b.canShare(['ana', 'bo', 'rex-ai'], 'rex'), false, 'rex\'s own room');
+  assert.equal(b.canShare(['ana', 'bo', 'rex-ai'], 'ana-ai'), false, 'ana\'s own room');
+  assert.equal(b.canShare(['ana', 'bo', 'rex-ai'], 'bo'), true, 'bo\'s thread: allowed, ana is warned first');
+  assert.deepEqual(b.joinWarnings('ana', ['bo', 'rex']), ['rex']);
+  assert.equal(b.canShare(['ana-ai', 'bo', 'bo-ai']), true);
   assert.ok(b.folded('ana', 'rex-ai')); assert.equal(b.folded('rex', 'ana'), false, 'nothing changes visibly for rex');
 });
 
