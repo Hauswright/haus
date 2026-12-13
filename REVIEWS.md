@@ -9,6 +9,7 @@ and every finding was fixed with a test that fails without the fix.
 | 3 | Round-2 fixes | 8 (6 reproduced) | 0 | 2 | 6 | All fixed, 49 tests |
 | 4 | Watchers + kill switch (new) | 12 | 5 | 5 | 2 | All fixed, 65 tests |
 | 5 | Round-4 fixes | 10 (7 reproduced) | 2 | 5 | 3 | All fixed, 67 tests |
+| 6 | Round-5 fixes | 6 | 0 | 2 | 4 | All fixed, 69 tests |
 
 The trend (5, then 2, then 0 High findings) says the core is converging. It doesn't say it's finished: each round still
 found real bugs. Next checks: a cross-model review by Gemini once the duo is running, and a full review again whenever
@@ -20,3 +21,6 @@ timestamps drove the heartbeat. Round 5 Highs: isolation ended at the next pass 
 on every request, cleared only by an admin); a misspelt bait name only isolated (now a forgiving spelling is checked
 against bait). Design limit kept on purpose: in deployment each watcher must get its own feed; one shared feed would
 let a single forgery reach both.
+Round 6: no way past the read-only mark, no one-feed cut, no ownership bypass found. Fixed: a folder holding bait
+counts as bait; a clock set ahead then back reads as silent watchers; feed fields read once; no gate wired = reads only;
+repeat freezes add nothing; dead passes are swept.

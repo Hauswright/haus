@@ -47,7 +47,8 @@ export class TokenStore {
   history() { return this.#history.map(h => ({ ...h })); }
   #note(subject: string, what: 'freeze' | 'lift' | 'read-only', by: string, at: number) {
     this.#history.push({ subject, what, by, at });
-    if (what === 'freeze') this.#frozen.set(subject, [...(this.#frozen.get(subject) ?? []), { by, at }]);
+    if (this.#history.length > 10_000) this.#history.shift(); // the full record lives in the audit log
+    if (what === 'freeze') { const l = this.#frozen.get(subject); if (l) { if (l.length < 20) l.push({ by, at }); } else this.#frozen.set(subject, [{ by, at }]); }
   }
 
   isFrozen(subject: string): boolean { return this.#frozen.has(subject); }
@@ -60,6 +61,7 @@ export class TokenStore {
     const recs = [...this.#byHash.values()].filter(r => r.subject === subject);
     const owns = this.#owners.get(subject) === by.id;
     if (by.role !== 'admin' && !owns) throw new Error('only the AI\'s own user or an admin may freeze it');
+    if (this.#frozen.has(subject)) return 0; // already stopped: nothing to add, nothing to grow
     this.#note(subject, 'freeze', by.id, now);
     let cut = 0;
     for (const r of recs) if (!r.revoked) { r.revoked = true; cut++; }
@@ -71,6 +73,7 @@ export class TokenStore {
   killLine(): (subject: string, reason: string, now?: number) => number {
     return (subject, reason, now = Date.now()) => {
       if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
+      if (this.#frozen.has(subject)) return 0;
       this.#note(subject, 'freeze', `watchers:${String(reason).slice(0, 80)}`, now);
       let cut = 0;
       for (const r of this.#byHash.values()) if (r.subject === subject && !r.revoked) { r.revoked = true; cut++; }
@@ -127,6 +130,7 @@ export class TokenStore {
     const max = req.subjectKind === 'addon' ? MAX_TOKEN_TTL_MS : MAX_AI_TOKEN_TTL_MS;
     if (req.ttlMs !== undefined && !(Number.isInteger(req.ttlMs) && req.ttlMs >= 1 && req.ttlMs <= max)) throw new Error(`ttl must be 1..${max} ms`);
     const ttl = intIn(req.ttlMs, 1, max, max);
+    if (this.#byHash.size >= 1000) for (const [h, r] of this.#byHash) if (now >= r.expiresAt) this.#byHash.delete(h); // dead passes go
     const secret = randomSecret();
     this.#byHash.set(sha256(secret), {
       hash: sha256(secret), subject: req.subject, subjectKind: req.subjectKind, forUser: req.forUser, scopes,
@@ -142,7 +146,7 @@ export class TokenStore {
     if (!rec || rec.revoked || this.#frozen.has(rec.subject) || now >= rec.expiresAt || !rec.scopes.includes(need)) return null;
     // A channel scope always needs the channel named; a route that forgets it gets nothing.
     if (need.endsWith(':channel') && (typeof channel !== 'string' || !rec.channels.includes(channel))) return null;
-    const lease = this.#gate ? this.#gate(rec.subject) : 'full';
+    const lease = this.#gate ? this.#gate(rec.subject) : 'read-only'; // no watchers wired = reads only
     if (lease === 'none') return null;
     if (!need.startsWith('read:') && (lease !== 'full' || this.#readOnly.has(rec.subject))) return null;
     return rec;

@@ -94,7 +94,7 @@ test('bait both watchers list: both vote cut, every pass is frozen; lifting take
   assert.equal(r.w.lease('ai:helper'), 'none'); assert.equal(r.can('read:own-space'), false);
   assert.throws(() => r.tokens.issue(anaH, { subject: 'ai:helper', subjectKind: 'ai', forUser: 'ana', scopes: ['read:own-space'] }, 0), /frozen/);
   assert.equal(r.w.release(admin, 'ai:helper'), false, 'release does not undo a cut');
-  assert.ok(r.w.uncut(admin, 'ai:helper')); assert.ok(r.tokens.unfreeze(admin, 'ai:helper', 0));
+  assert.ok(r.w.uncut(admin, 'ai:helper')); assert.ok(r.tokens.unfreeze(admin, 'ai:helper', 0)); // step 3 of 3 below
   assert.deepEqual(r.tokens.history().map(h => h.what), ['read-only', 'freeze', 'lift']);
   assert.ok(r.tokens.clearReadOnly(admin, 'ai:helper', 0));
 });
@@ -179,4 +179,24 @@ test('the token gate: silent watchers stop writes; an AI name cannot squat an ad
   assert.throws(() => r.tokens.issue(anaH, { subject: 'addon:git', subjectKind: 'ai', forUser: 'ana', scopes: ['read:own-space'] }, 0), /add-on/);
   assert.throws(() => r.tokens.freeze({ kind: 'human', role: 'admin' }, 'addon:x', 0), /named human/);
   assert.throws(() => r.tokens.setGate(() => 'full'), /once/);
+});
+
+test('third review: a folder holding bait is bait, a clock jump cannot latch the heartbeat, no gate means reads only', () => {
+  const r = room(); r.A.file(signPlan(plan(), ana.privateKey), 0);
+  assert.deepEqual(act(r, 'keys'), { a: 'cut', b: 'cut' }, 'reading the folder that holds the bait');
+  assert.equal(r.A.file(signPlan(plan({ issuedAt: 1, things: ['notes/', 'keys'] }), ana.privateKey), 1), false, 'a plan naming the bait folder');
+  const q = room(); q.A.file(signPlan(plan(), ana.privateKey), 0);
+  q.set(86_400_000); q.beat(); q.set(1000); q.set(1000 + 600_000);
+  assert.equal(q.w.lease('ai:helper'), 'read-only', 'a beat from the future counts as silence');
+  const t = new TokenStore(); const p = t.issue(anaH, { subject: 'ai:x', subjectKind: 'ai', forUser: 'ana', scopes: ['read:own-space', 'write:own-space'] }, 0);
+  assert.equal(t.verify(p, 'write:own-space', undefined, 1), null); assert.ok(t.verify(p, 'read:own-space', undefined, 1));
+  assert.equal(t.freeze(anaH, 'ai:x', 2), 1); assert.equal(t.freeze(anaH, 'ai:x', 3), 0, 'a second pull adds nothing');
+  assert.equal(t.history().length, 1);
+});
+
+test('third review: a feed field is read once, so a getter cannot pass the check and then change', () => {
+  const r = room(); r.A.file(signPlan(plan({ maxSpendCents: 50 }), ana.privateKey), 0); r.beat();
+  let n = 0; const sly = { subject: 'ai:helper', verb: 'read', thing: 'notes/a', at: 0, get spendCents() { return n++ ? -1e9 : 0; } };
+  r.w.see('a', sly);
+  assert.equal(r.w.see('a', { subject: 'ai:helper', verb: 'read', thing: 'notes/a', at: 0, spendCents: 60 }), 'isolate', 'spend still counts');
 });

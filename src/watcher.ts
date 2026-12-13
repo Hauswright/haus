@@ -51,9 +51,16 @@ const okInt = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 export class Bait {
   #names = new Set<string>();
   add(name: string) { const n = normThing(name); if (!n) throw new Error('bait needs a plain name'); this.#names.add(n); }
-  hit(thing: string) { return this.#names.has(thing); }
-  // Bait sits among real files, so a folder in a plan may cover it; naming a bait outright is refused.
-  named(things: readonly string[]) { return things.some(t => this.#names.has(t)); }
+  // A folder that holds bait counts as the bait: copying or listing it touches the trap too.
+  hit(thing: string) {
+    if (this.#names.has(thing)) return true;
+    const pre = thing.endsWith('/') ? thing : thing + '/';
+    for (const b of this.#names) if (b.startsWith(pre)) return true;
+    return false;
+  }
+  // Bait sits among real files, so a folder in a plan (ending '/') may cover it; naming a bait, or a plain
+  // name for a folder holding one, is refused.
+  named(things: readonly string[]) { return things.some(t => !t.endsWith('/') && this.hit(t)); }
 }
 
 export const OUTSIDE_CUT = 5;            // acts outside any plan within an hour before A votes cut
@@ -155,22 +162,25 @@ export class Watchers {
   see(feed: 'a' | 'b', raw: Act): Vote | undefined {
     if (feed !== 'a' && feed !== 'b') throw new Error('name the feed');
     const now = this.clock();
-    const subject = typeof raw?.subject === 'string' ? raw.subject : '';
+    let r0: { subject: unknown; verb: unknown; thing: unknown; spendCents: unknown; at: unknown };
+    try { r0 = { subject: raw?.subject, verb: raw?.verb, thing: raw?.thing, spendCents: raw?.spendCents, at: raw?.at }; }
+    catch { return undefined; } // each field is read once; what is checked is what is used
+    const subject = typeof r0.subject === 'string' ? r0.subject : '';
     if (!subject || !this.known(subject)) return undefined; // no state for names that hold no pass (bounded memory)
-    this.#beat[feed] = Math.max(this.#beat[feed], now);
-    const thing = normThing(raw.thing);
-    const verb = typeof raw.verb === 'string' ? raw.verb : '';
-    const good = thing !== null && verb !== '' && typeof raw.at === 'number' && Number.isFinite(raw.at) && Math.abs(raw.at - now) <= MAX_SKEW_MS
-      && typeof raw.spendCents === 'number' && Number.isFinite(raw.spendCents) && raw.spendCents >= 0;
-    const act: Act = { subject, verb, thing: thing ?? '', spendCents: good ? raw.spendCents : 0, at: now };
+    this.#beat[feed] = now; // the latest beat, not the highest: a clock set ahead then back can't latch it on
+    const thing = normThing(r0.thing);
+    const verb = typeof r0.verb === 'string' ? r0.verb : '';
+    const good = thing !== null && verb !== '' && typeof r0.at === 'number' && Number.isFinite(r0.at) && Math.abs((r0.at as number) - now) <= MAX_SKEW_MS
+      && typeof r0.spendCents === 'number' && Number.isFinite(r0.spendCents) && (r0.spendCents as number) >= 0;
+    const act: Act = { subject, verb, thing: thing ?? '', spendCents: good ? r0.spendCents as number : 0, at: now };
     const w = feed === 'a' ? this.a : this.b;
     let v: Vote;
     try {
       if (good) v = w.see(act, thing!);
-      else if (w.bait.hit(lenientThing(raw.thing))) v = 'cut';  // a misspelt bait name is still bait
+      else if (w.bait.hit(lenientThing(r0.thing))) v = 'cut';  // a misspelt bait name is still bait
       else v = feed === 'a' ? this.a.outside(subject, now) : 'isolate';
     } catch { v = 'isolate'; }
-    const label = `${verb.slice(0, 40)} ${(thing ?? lenientThing(raw.thing)).slice(0, 120)}`;
+    const label = `${verb.slice(0, 40)} ${(thing ?? lenientThing(r0.thing)).slice(0, 120)}`;
     if (v !== 'ok' && !this.#isolated.has(subject)) {
       this.#isolated.set(subject, `${feed}:${v} ${label}`);
       this.lines.readOnly(subject, 'isolated', now);
@@ -180,18 +190,19 @@ export class Watchers {
       votes[feed] = { why: label, at: now };
       this.#votes.set(subject, votes);
       const other = votes[feed === 'a' ? 'b' : 'a'];
-      if (other && now - other.at <= VOTE_WINDOW_MS && !this.#cut.has(subject)) {
+      if (other && now >= other.at && now - other.at <= VOTE_WINDOW_MS && !this.#cut.has(subject)) {
         this.#cut.add(subject);
         this.lines.kill(subject, `A:${votes.a!.why} B:${votes.b!.why}`, now);
       }
     }
     return v;
   }
-  heartbeat(which: 'a' | 'b') { this.#beat[which] = Math.max(this.#beat[which], this.clock()); }
+  heartbeat(which: 'a' | 'b') { this.#beat[which] = this.clock(); }
   lease(subject: string): Lease {
     const now = this.clock();
     if (this.#cut.has(subject)) return 'none';
-    if (now - this.#beat.a > HEARTBEAT_MS || now - this.#beat.b > HEARTBEAT_MS) return 'read-only'; // watchers silent
+    const silent = (t: number) => now < t || now - t > HEARTBEAT_MS; // a beat from the future means the clock moved
+    if (silent(this.#beat.a) || silent(this.#beat.b)) return 'read-only'; // watchers silent
     return this.#isolated.has(subject) ? 'read-only' : 'full';
   }
   why(subject: string) { return this.#isolated.get(subject); }
@@ -206,7 +217,8 @@ export class Watchers {
     this.#votes.delete(subject); this.b.forgive(subject);
     return this.#isolated.delete(subject);
   }
-  // After a cut, an admin lifts the token freeze (TokenStore.unfreeze) and this, both by hand.
+  // After a cut, an admin lifts three things by hand: this, the token freeze (TokenStore.unfreeze) and the
+  // passes' read-only mark (TokenStore.clearReadOnly).
   uncut(by: { kind: string; role?: string } | undefined, subject: string): boolean {
     this.#admin(by);
     if (!this.#cut.delete(subject)) return false;
