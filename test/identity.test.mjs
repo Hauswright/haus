@@ -103,6 +103,6 @@ test('each AI\'s face comes from its key: same key same face, another key anothe
   assert.deepEqual(a, a2);
   let differ = 0; for (let i = 0; i < 50; i++) { const f = keyFace(keyId(vouch(owner.privateKey, owner.publicKey, kp().publicKey, 'helper', ['dev'], 0).cert.aiKey)); if (JSON.stringify(f) !== JSON.stringify(a)) differ++; }
   assert.equal(differ, 50, 'an impostor key under the same name looks different');
-  assert.equal(a.cells.length, 25); for (let r = 0; r < 5; r++) assert.equal(a.cells[r * 5], a.cells[r * 5 + 4], 'mirrored');
+  assert.equal(a.cells.length, 49); for (let r = 0; r < 7; r++) for (let c = 0; c < 3; c++) assert.equal(a.cells[r * 7 + c], a.cells[r * 7 + 6 - c], 'mirrored');
   assert.throws(() => keyFace('not hex'));
 });

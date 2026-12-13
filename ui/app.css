@@ -210,7 +210,7 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 }
 
 /* an AI's face from its key: a 5x5 mirrored pattern */
-.keyface { display: inline-grid; grid-template-columns: repeat(5, 4px); grid-auto-rows: 4px; gap: 1px; padding: 3px; background: var(--kf-bg); border-radius: 3px; vertical-align: middle; }
+.keyface { display: inline-grid; grid-template-columns: repeat(7, 3px); grid-auto-rows: 3px; gap: 1px; padding: 3px; background: var(--kf-bg); border-radius: 3px; vertical-align: middle; }
 .keyface i { display: block; }
 .keyface i.on { background: var(--kf-ink); }
 .signed { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--muted); margin-left: .3rem; }
