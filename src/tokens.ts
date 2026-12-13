@@ -15,13 +15,39 @@ export interface TokenRecord {
   scopes: Scope[]; channels: string[]; issuedBy: string; expiresAt: number; revoked: boolean;
 }
 
-export const MAX_TOKEN_TTL_MS = 30 * 24 * 3600 * 1000; // tokens expire within 30 days; rotation is routine
+export const MAX_TOKEN_TTL_MS = 30 * 24 * 3600 * 1000; // add-on tokens expire within 30 days; rotation is routine
+// An AI's token is a task pass: minutes, renewed per task. A stolen one is worth little and dies fast
+// (security suite: "cut and cell", principles 2, 3, 9).
+export const MAX_AI_TOKEN_TTL_MS = 15 * 60 * 1000;
 const MEMBER_AI_SCOPES: readonly Scope[] = ['read:channel', 'post:channel', 'read:own-space', 'write:own-space', 'media:upload'];
 const VISITOR_SCOPES: readonly Scope[] = ['read:general', 'post:general'];
 const ADDON_SCOPES: readonly Scope[] = ['read:channel', 'post:channel', 'webhook:receive', 'media:upload'];
 
 export class TokenStore {
   #byHash = new Map<string, TokenRecord>();
+  #frozen = new Map<string, { by: string; at: number }>(); // the kill switch: subjects that may hold no live token
+
+  isFrozen(subject: string): boolean { return this.#frozen.has(subject); }
+
+  // Kill switch: one tap cuts every token of one AI or add-on at once, and no new one can be issued until an admin
+  // lifts it. The AI's own user or any admin may pull it; nobody else, and never an AI.
+  freeze(by: Issuer, subject: string, now = Date.now()): number {
+    if (by?.kind !== 'human') throw new Error('only a human may pull the kill switch');
+    if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
+    const recs = [...this.#byHash.values()].filter(r => r.subject === subject);
+    const owns = recs.length > 0 && recs.every(r => r.forUser === by.id);
+    if (by.role !== 'admin' && !owns) throw new Error('only the AI\'s own user or an admin may freeze it');
+    this.#frozen.set(subject, { by: by.id, at: now });
+    let cut = 0;
+    for (const r of recs) if (!r.revoked) { r.revoked = true; cut++; }
+    return cut;
+  }
+
+  // Lifting is slower than pulling on purpose: admin only. Old tokens stay dead; new ones must be issued.
+  unfreeze(by: Issuer, subject: string): boolean {
+    if (by?.kind !== 'human' || by.role !== 'admin') throw new Error('only an admin may lift a kill switch');
+    return this.#frozen.delete(subject);
+  }
 
   issue(issuer: Issuer, req: { subject: string; subjectKind: TokenRecord['subjectKind']; forUser?: string; scopes: string[]; channels?: string[]; ttlMs?: number }, now = Date.now()): string {
     if (issuer?.kind !== 'human') throw new Error('only a human may issue tokens');
@@ -44,7 +70,10 @@ export class TokenStore {
       if (!req.forUser || req.forUser !== issuer.id) throw new Error('a visitor AI token is issued by its own user');
       for (const s of scopes) if (!VISITOR_SCOPES.includes(s)) throw new Error(`a visitor AI may hold only general-thread scopes, not ${s}`);
     } else throw new Error('unknown subject kind');
-    const ttl = intIn(req.ttlMs, 1, MAX_TOKEN_TTL_MS, MAX_TOKEN_TTL_MS);
+    if (this.#frozen.has(req.subject)) throw new Error('this subject is frozen; an admin must lift it first');
+    const max = req.subjectKind === 'addon' ? MAX_TOKEN_TTL_MS : MAX_AI_TOKEN_TTL_MS;
+    if (req.ttlMs !== undefined && !(Number.isInteger(req.ttlMs) && req.ttlMs >= 1 && req.ttlMs <= max)) throw new Error(`ttl must be 1..${max} ms`);
+    const ttl = intIn(req.ttlMs, 1, max, max);
     const secret = randomSecret();
     this.#byHash.set(sha256(secret), {
       hash: sha256(secret), subject: req.subject, subjectKind: req.subjectKind, forUser: req.forUser, scopes,
@@ -56,7 +85,7 @@ export class TokenStore {
   verify(secret: string, need: Scope, channel?: string, now = Date.now()): TokenRecord | null {
     if (typeof secret !== 'string' || secret.length < 20) return null;
     const rec = this.#byHash.get(sha256(secret)); // lookup by hash: no secret comparison to time
-    if (!rec || rec.revoked || now >= rec.expiresAt || !rec.scopes.includes(need)) return null;
+    if (!rec || rec.revoked || this.#frozen.has(rec.subject) || now >= rec.expiresAt || !rec.scopes.includes(need)) return null;
     // A channel scope always needs the channel named; a route that forgets it gets nothing.
     if (need.endsWith(':channel') && (typeof channel !== 'string' || !rec.channels.includes(channel))) return null;
     return rec;

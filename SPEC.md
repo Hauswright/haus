@@ -36,6 +36,8 @@ duo cross-reviews each step (scored catches) · the weekly security watch adds n
   and add-ons never get to see them, and a spending limit stops runaway bills.
 - **Your things stay with the people they were meant for.** Each piece of data knows who may see it, and it can't
   be moved somewhere wider without your yes.
+- **One tap stops a misbehaving AI.** You (or an admin) can cut every pass your AI holds at once; it can't get a
+  new one until an admin lifts the stop. AI passes last 15 minutes anyway, so a stolen one dies fast.
 - **What you bring home from a shared room is just a quote.** It's shown to you, never obeyed.
 - **The record can't be quietly rewritten.** Every action is chained to the one before, and admins keep signed
   copies of where the chain stood.
