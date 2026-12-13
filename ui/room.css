@@ -221,3 +221,6 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .approval .who b { display: inline; font-size: .95rem; }
 .approval .who .tag { margin-left: .35rem; }
 .tplans { margin: .2rem 0 0; }
+
+/* taint (round 11): a fact Haus states on an AI's card */
+.haus-says .taint { margin: .4rem 0 0; padding: .35rem .55rem; border: 1px dashed var(--accent); border-radius: var(--radius); font-size: .88rem; }

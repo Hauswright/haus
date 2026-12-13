@@ -37,7 +37,7 @@ export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
 export type StepState = typeof STEP_STATES[number];
-export interface Plan { id: string; by: string; title: string; steps: string[]; at: number; state: PlanState; decidedAt?: number;
+export interface Plan { /** the author's taint when it put the plan up, kept for good (Gemini: a warning never vanishes mid-review) */ taint?: string; id: string; by: string; title: string; steps: string[]; at: number; state: PlanState; decidedAt?: number;
   reason?: string; progress?: StepState[]; stepNotes?: string[]; progressAt?: number;
   /** what of the vault it touches (vault.ts): such a plan always waits for the person's own tap */ vault?: VaultCat[];
   /** Haus signed it for the person, under the level they had set at that moment (full freedom). `seen`: when the
@@ -56,7 +56,7 @@ export type DraftState = 'draft' | 'accepted' | 'dismissed';
 // letter outside plain English): it waits for the person's tap like a vault draft. On the plan: as on any plan.
 export interface DraftItem { title: string; notes: string; owner: string; source: number[]; state: DraftState; vault?: VaultCat[]; held?: string[]; task?: number }
 export interface DraftPlan { title: string; steps: string[]; source: number[]; state: DraftState; vault?: VaultCat[]; held?: Held[]; flagged?: VaultCat[]; none?: boolean; plan?: string }
-export interface DraftSet { id: string; by: string; from: number; to: number; summary: string; items: DraftItem[]; plan?: DraftPlan; at: number;
+export interface DraftSet { taint?: string; id: string; by: string; from: number; to: number; summary: string; items: DraftItem[]; plan?: DraftPlan; at: number;
   state: 'waiting' | 'decided' | 'undone'; decidedAt?: number; auto?: { level: number; at: number; seen?: number }; key?: string }
 // Everything Haus did for the person without their tap, in order: kept in the room file and shown to them. `seen`:
 // when the person said they had looked at it. A record they have not seen is never dropped (round 11, M3).
@@ -422,7 +422,7 @@ export class Room {
     const full = this.#noRoomForPlan(x.who, x.key, more.unverified === true);
     if (full) return full;
     const { t, st, r } = x;
-    const p: Plan = { id: randomBytes(6).toString('hex'), by: x.who, title: t, steps: st, at: Date.now(), state: 'waiting', ...(x.key ? { key: x.key } : {}),
+    const p: Plan = { id: randomBytes(6).toString('hex'), by: x.who, title: t, steps: st, at: Date.now(), state: 'waiting', ...(x.key ? { key: x.key } : {}), ...(this.taintOf(x.who) ? { taint: this.taintOf(x.who)!.why } : {}),
       ...(r.cats.length ? { vault: r.cats } : {}), ...(r.flagged.length ? { flagged: r.flagged } : {}), ...(r.none ? { none: true } : {}), ...(r.found.length ? { found: r.found } : {}),
       ...(r.held.length ? { held: r.held } : {}), ...(x.reading ? { reading: x.reading } : {}), ...(x.task ? { task: x.task.id } : {}) };
     const free = x.v === 'auto';
@@ -948,7 +948,7 @@ export class Room {
     if (!items.length && !plan) return 'draft one task or more, or a plan';
     if (this.#s.drafts.filter(d => d.by === who && d.state === 'waiting').length >= STORE.maxDraftsWaiting) return `${STORE.maxDraftsWaiting} of your drafts are waiting for the person already: wait for them to decide`;
     const key = this.#kid(who);
-    const set: DraftSet = { id: randomBytes(6).toString('hex'), by: who, from, to, summary: plain(j.summary, STORE.maxSummary).replace(/\s+/g, ' '), items, ...(plan ? { plan } : {}), at: Date.now(), state: 'waiting', ...(key ? { key } : {}) };
+    const set: DraftSet = { id: randomBytes(6).toString('hex'), by: who, from, to, summary: plain(j.summary, STORE.maxSummary).replace(/\s+/g, ' '), items, ...(plan ? { plan } : {}), at: Date.now(), state: 'waiting', ...(key ? { key } : {}), ...(this.taintOf(who) ? { taint: this.taintOf(who)!.why } : {}) };
     this.#s.drafts.push(set);
     if (this.#s.drafts.length > STORE.maxDrafts) { const old = this.#s.drafts.findIndex(x => x.state !== 'waiting'); this.#s.drafts.splice(old < 0 ? 0 : old, 1); }
     const n = items.length;

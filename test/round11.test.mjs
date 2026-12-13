@@ -142,3 +142,20 @@ test('taint: a post drawing on outside content taints its author, then any AI ha
     assert.ok(home.room.taintOf('Claude'), 'a wait that hands it over taints too');
   } finally { await home.close(); }
 });
+
+test('taint (Gemini\'s rules): a plan keeps the warning it was put up with after the AI is cleared; signing resets forward only, and the next tainted read taints again', async () => {
+  const { Room } = await import('../dist/store.js');
+  const room = new Room(tmp());
+  room.post('A', true, 'from a page', { outside: true });
+  const p = room.propose('A', 'Board tidy', ['add a task "x"']);
+  assert.match(p.taint, /outside/);
+  room.decide(p.id, true);
+  assert.equal(room.taintOf('A'), undefined, 'signing one of its plans clears it');
+  assert.match(room.plan(p.id).taint, /outside/, 'the plan keeps its warning');
+  const clean = room.propose('A', 'Board tidy', ['add a task "y"']);
+  assert.equal(clean.taint, undefined, 'a plan put up after the reset carries none');
+  const m = room.post('B', true, 'more from a page', { outside: true });
+  room.handed('A', m);
+  assert.ok(room.taintOf('A'), 'a new tainted read taints it again');
+  assert.equal(room.plan(clean.id).taint, undefined, 'and that does not reach back to the clean plan');
+});

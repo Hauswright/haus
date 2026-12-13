@@ -26,6 +26,7 @@ const asks = new Map();       // question id -> question (v0.2.10: an AI asks, y
 const askCards = new Map();   // question id -> its card in the thread
 const drafts = new Map();     // draft id -> the tasks (and plan) an AI drew out of a stretch of talk
 const draftCards = new Map(); // draft id -> its card in the thread
+let taints = [];              // AIs that have read tainted text: Haus's fact, shown on their cards
 let control = 0, selfName = false, tips = [], autoLog = [], friction = [], frictionMax = 200, loaded = false;
 let personName = 'the person', replyTo = null;
 const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300, FORMERLY_MS = 30 * 86400000, FLASH_MS = 1600;
@@ -85,7 +86,7 @@ function welcome() {
 const VAULT_WORDS = { security: 'security settings', permissions: 'permissions, keys or connections', money: 'money or spending', delete: 'deleting data', outside: 'something outside Haus\'s own data' };
 const vaultWords = (cats) => cats.map(c => VAULT_WORDS[c] ?? c).join('; ');
 const lineName = (at) => at === 0 ? 'The title' : `Step ${at}`;
-function approval({ who, key, asks, conclusion, follows = [], vault = '', flags = [], details, label, aiWords = [], mismatch = '' }) {
+function approval({ who, key, asks, conclusion, follows = [], vault = '', flags = [], details, label, aiWords = [], mismatch = '', taint = '' }) {
   return el('div', { class: 'approval' },
     el('p', { class: 'who' }, el('b', { text: who }), el('span', { class: 'tag', text: 'AI' }),
       key ? el('span', { class: 'tag verified', text: 'name from its connection key' }) : el('span', { class: 'tag unverified', text: 'unverified: Haus can\'t tell which AI this is' }),
@@ -96,9 +97,22 @@ function approval({ who, key, asks, conclusion, follows = [], vault = '', flags 
       vault ? el('p', { class: 'vault', text: vault }) : null,
       follows.length ? el('ul', { class: 'follows' }, ...follows.map(t => el('li', { text: t }))) : null,
       flags.length ? el('ul', { class: 'flags', 'aria-label': 'Lines Haus did not read as work inside Haus' }, ...flags.map(t => el('li', { text: t }))) : null,
-      mismatch ? el('p', { class: 'mismatch', role: 'note', text: mismatch }) : null),
+      mismatch ? el('p', { class: 'mismatch', role: 'note', text: mismatch }) : null,
+      taintNote(who, taint)),
     details ? el('details', { class: 'exact' }, el('summary', { text: label }), details) : null,
     aiWords.length ? el('div', { class: 'ai-says' }, el('p', { class: 'voice', text: `In ${who}'s own words (not checked by Haus)` }), ...aiWords.map(t => el('p', { class: 'said', text: t }))) : null);
+}
+// Taint (round 11): this AI was handed text from outside the room, or from an AI that was. Haus's fact, with a way to
+// clear it once the person has looked.
+function taintNote(who, snap) {
+  const t = taints.find(x => x.ai === who);
+  // Kept from when it was put up (Gemini's rule): clearing the AI later never takes the warning off this card.
+  if (!t && snap) return el('p', { class: 'taint', role: 'note', text: `When ${who} put this up, it had read text that may carry instructions from outside the room (${snap}). It has been cleared since, but this was written before that.` });
+  if (!t) return null;
+  const said = el('span', { class: 'hint' });
+  const b = el('button', { type: 'button', class: 'quiet', text: 'I have looked: clear it' });
+  b.addEventListener('click', async () => { b.disabled = true; try { taints = (await api('/api/taint', { ai: who, clear: true })).taints ?? []; said.textContent = 'Cleared.'; } catch (e) { said.textContent = e.message; b.disabled = false; } });
+  return el('p', { class: 'taint', role: 'note' }, el('span', { text: `${who} has read text that may carry instructions from outside the room (${t.why}). Haus signs and accepts nothing for it until you sign one of its plans or clear this. ` }), b, said);
 }
 // Haus's verdict on a plan's words, for the card: the vault line, what follows, and each line it flagged with the reason.
 function planVerdict(p, by) {
@@ -137,7 +151,7 @@ function fillPlan(card, m) {
     const row = el('div', { class: 'row' });
     if (p.state === 'signed' && p.auto) {
       // Haus signed it for you (full freedom). The same five parts; it is yours to take back, in one press.
-      card.append(approval({ who: p.by, key: p.key, asks: `put up a plan it calls "${p.title}", and Haus signed it for you.`,
+      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `put up a plan it calls "${p.title}", and Haus signed it for you.`,
         conclusion: `Haus signed this for you under full freedom (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} now.`,
         follows: [...v.follows, ...forTask, 'The signature covers the steps as written, nothing else. Haus runs none of them itself: the AI does the work.', 'You can take the signature back: the plan is then declined and the AI is told to stop.'],
         flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }), bar());
@@ -150,7 +164,7 @@ function fillPlan(card, m) {
       if (!p.auto.seen) ok.addEventListener('click', () => seen(p.id, ok, note));
       row.append(el('span', { class: 'state signed auto', text: `Signed for you under full freedom, ${when(p.auto.at)}.` }), back, ok, note);
     } else if (p.state === 'waiting') {
-      card.append(approval({ who: p.by, key: p.key, asks: `asks you to sign a plan it calls "${p.title}".`,
+      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `asks you to sign a plan it calls "${p.title}".`,
         conclusion: `If you sign: ${p.by} may start on its ${steps}. Haus runs none of them itself: the AI does the work with its own tools.`,
         vault: v.vault, follows: [...v.follows, ...(control >= FULL && !v.vault ? ['Full freedom is on, and Haus still did not sign this by itself, for the reason above.'] : []), ...forTask,
           'Your signature can\'t be taken back afterwards; you can tell the AI to stop in the room. Declining costs nothing.'],
@@ -317,7 +331,7 @@ function fillDrafts(card, m) {
       'A task on the board is a note of work to do. It does not let an AI change anything outside Haus: that takes a plan you sign.'].filter(Boolean);
     const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
     const exact = el('div', {}, list, open && boxes.length > 1 ? el('button', { type: 'button', class: 'ghost pick', text: 'Add the ticked ones', on: { click: () => send(ticked())() } }) : null);
-    card.append(approval({ who: d.by, key: d.key, asks: `drafted ${count(all)} from your talk (messages #${d.from} to #${d.to}).`,
+    card.append(approval({ who: d.by, key: d.key, taint: d.taint, asks: `drafted ${count(all)} from your talk (messages #${d.from} to #${d.to}).`,
       conclusion: d.auto && d.state !== 'undone' ? `Haus added ${count(all.filter(it => it.state === 'accepted'))} for you under "${CONTROL[d.auto.level] ?? d.auto.level}", ${when(d.auto.at)}${left.length ? `; ${count(left)} still wait${left.length === 1 ? 's' : ''} for your tap` : ''}.`
         : open ? `If you add them: ${count(left)} ${left.filter(it => !it.steps).length ? 'go on the board' : 'is put up'}${left.some(it => it.steps) && left.some(it => !it.steps) ? ', the plan as a plan of its own' : ''}.`
         : d.state === 'undone' ? 'You took these off the board again.' : `You decided: ${count(all.filter(it => it.state === 'accepted'))} added.`,
@@ -365,7 +379,7 @@ function addMessage(m, mine = false) {
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
   else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
-  else art.append(...[el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
+  else art.append(...[el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
     quoteOf(m), ...rich(m.text), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
@@ -426,7 +440,7 @@ function fill(j) {
   for (const p of j.plans ?? []) plans.set(p.id, p);
   for (const a of j.asks ?? []) asks.set(a.id, a);
   for (const d of j.drafts ?? []) drafts.set(d.id, d);
-  control = j.control ?? 0; selfName = j.selfName === true; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
+  control = j.control ?? 0; selfName = j.selfName === true; taints = j.taints ?? []; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
@@ -481,6 +495,7 @@ function listen() {
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
+  on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', drawAis);
