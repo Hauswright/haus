@@ -25,7 +25,16 @@ const ADDON_SCOPES: readonly Scope[] = ['read:channel', 'post:channel', 'webhook
 
 export class TokenStore {
   #byHash = new Map<string, TokenRecord>();
-  #frozen = new Map<string, { by: string; at: number }>(); // the kill switch: subjects that may hold no live token
+  #frozen = new Map<string, { by: string; at: number }[]>(); // the kill switch: subjects that may hold no live token
+  #owners = new Map<string, string>(); // an AI subject belongs to the first user who issued it a token, for good
+  #history: { subject: string; what: 'freeze' | 'lift' | 'read-only'; by: string; at: number }[] = [];
+
+  ownerOf(subject: string): string | undefined { return this.#owners.get(subject); }
+  history() { return this.#history.map(h => ({ ...h })); }
+  #note(subject: string, what: 'freeze' | 'lift' | 'read-only', by: string, at: number) {
+    this.#history.push({ subject, what, by, at });
+    if (what === 'freeze') this.#frozen.set(subject, [...(this.#frozen.get(subject) ?? []), { by, at }]);
+  }
 
   isFrozen(subject: string): boolean { return this.#frozen.has(subject); }
 
@@ -35,18 +44,47 @@ export class TokenStore {
     if (by?.kind !== 'human') throw new Error('only a human may pull the kill switch');
     if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
     const recs = [...this.#byHash.values()].filter(r => r.subject === subject);
-    const owns = recs.length > 0 && recs.every(r => r.forUser === by.id);
+    const owns = this.#owners.get(subject) === by.id;
     if (by.role !== 'admin' && !owns) throw new Error('only the AI\'s own user or an admin may freeze it');
-    this.#frozen.set(subject, { by: by.id, at: now });
+    this.#note(subject, 'freeze', by.id, now);
     let cut = 0;
     for (const r of recs) if (!r.revoked) { r.revoked = true; cut++; }
     return cut;
   }
 
+  // The watchers' single-purpose line: it can only freeze, never lift, issue or read. The room hands it to the
+  // watcher pair at start-up; nothing else in the watcher can touch the token store.
+  killLine(): (subject: string, reason: string, now?: number) => number {
+    return (subject, reason, now = Date.now()) => {
+      if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
+      this.#note(subject, 'freeze', `watchers:${String(reason).slice(0, 80)}`, now);
+      let cut = 0;
+      for (const r of this.#byHash.values()) if (r.subject === subject && !r.revoked) { r.revoked = true; cut++; }
+      return cut;
+    };
+  }
+
+  // The watchers' second line: isolation takes effect now, not at the next renewal. Live passes of the subject
+  // lose every scope but reading. It can't add, issue, lift or read anything.
+  readOnlyLine(): (subject: string, reason: string, now?: number) => number {
+    return (subject, reason, now = Date.now()) => {
+      if (typeof subject !== 'string' || subject.length === 0) throw new Error('name the subject');
+      this.#history.push({ subject, what: 'read-only', by: `watchers:${String(reason).slice(0, 80)}`, at: now });
+      let n = 0;
+      for (const r of this.#byHash.values()) if (r.subject === subject && !r.revoked) {
+        const keep = r.scopes.filter(x => x.startsWith('read:'));
+        if (keep.length !== r.scopes.length) { r.scopes = keep; n++; }
+      }
+      return n;
+    };
+  }
+
   // Lifting is slower than pulling on purpose: admin only. Old tokens stay dead; new ones must be issued.
-  unfreeze(by: Issuer, subject: string): boolean {
+  unfreeze(by: Issuer, subject: string, now = Date.now()): boolean {
     if (by?.kind !== 'human' || by.role !== 'admin') throw new Error('only an admin may lift a kill switch');
-    return this.#frozen.delete(subject);
+    if (!this.#frozen.delete(subject)) return false;
+    this.#history.push({ subject, what: 'lift', by: by.id, at: now });
+    return true;
   }
 
   issue(issuer: Issuer, req: { subject: string; subjectKind: TokenRecord['subjectKind']; forUser?: string; scopes: string[]; channels?: string[]; ttlMs?: number }, now = Date.now()): string {
@@ -71,6 +109,10 @@ export class TokenStore {
       for (const s of scopes) if (!VISITOR_SCOPES.includes(s)) throw new Error(`a visitor AI may hold only general-thread scopes, not ${s}`);
     } else throw new Error('unknown subject kind');
     if (this.#frozen.has(req.subject)) throw new Error('this subject is frozen; an admin must lift it first');
+    if (req.subjectKind !== 'addon') {
+      const owner = this.#owners.get(req.subject);
+      if (owner !== undefined && owner !== req.forUser) throw new Error('this AI belongs to another user');
+    }
     const max = req.subjectKind === 'addon' ? MAX_TOKEN_TTL_MS : MAX_AI_TOKEN_TTL_MS;
     if (req.ttlMs !== undefined && !(Number.isInteger(req.ttlMs) && req.ttlMs >= 1 && req.ttlMs <= max)) throw new Error(`ttl must be 1..${max} ms`);
     const ttl = intIn(req.ttlMs, 1, max, max);
@@ -79,6 +121,7 @@ export class TokenStore {
       hash: sha256(secret), subject: req.subject, subjectKind: req.subjectKind, forUser: req.forUser, scopes,
       channels: [...channels], issuedBy: issuer.id, expiresAt: now + ttl, revoked: false,
     });
+    if (req.subjectKind !== 'addon' && req.forUser) this.#owners.set(req.subject, req.forUser);
     return secret; // shown once; only the hash is kept
   }
 
