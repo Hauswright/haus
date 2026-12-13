@@ -11,7 +11,7 @@ export interface RecordLine { label: 'Work' | 'Games' | 'Reviews' | 'Help' | 'Id
 export interface RecordInput {
   standing?: { word: string; recentWork: string[]; earlierHistory: boolean };
   ladder?: { cautious: number; onBoard: boolean; owners: number; played: number } | null;
-  reviews?: { counts: Record<string, number>; from: number; ownWords?: string[] };   // reviews.ts about(); own AI's shown apart, weight 0
+  reviews?: { counts: Record<string, number>; from: number; ownWords?: string[]; ownDeclined?: number };   // reviews.ts about(); own AI's shown apart, weight 0
   helpAlert?: string;
   vouchedDays?: number;
   pairWarnings?: string[];
@@ -38,6 +38,7 @@ export function trackRecord(x: RecordInput): RecordLine[] {
     out.push({ label: 'Reviews', text: `from ${x.reviews.from} other ${x.reviews.from === 1 ? 'person' : 'people'}: ${top.join(', ')}`, tone: 'plain' });
   }
   if (x.reviews?.ownWords?.length) out.push({ label: 'Reviews', text: `their own AI says (not counted): ${x.reviews.ownWords.slice(0, 2).map(w => tidy(w, 50)).join(', ')}`, tone: 'note' });
+  if (x.reviews?.ownDeclined) out.push({ label: 'Reviews', text: `their own AI's review: not published (${x.reviews.ownDeclined})`, tone: 'plain' });
   if (x.helpAlert) out.push({ label: 'Help', text: tidy(x.helpAlert, 100), tone: 'note' });
   const warns = (x.pairWarnings ?? []).map(w => PAIR_WORDS[w]).filter(Boolean);
   if (warns.length) out.push({ label: 'Identity', text: warns.join('; '), tone: 'warn' });

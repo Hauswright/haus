@@ -28,7 +28,7 @@ export type Statement = keyof typeof STATEMENTS;
 
 export interface Review {
   id: string; task: string; byAi: string; byOwner: string; about: string; statements: Statement[]; note: string;
-  at: number; cosigned: boolean; own: boolean; published: boolean; reply?: string;
+  at: number; cosigned: boolean; own: boolean; published: boolean; ownChoice?: 'published' | 'declined'; reply?: string;
 }
 // What anyone else sees (owner, 2026-12-13: "too revealing of people's personal work... unless you have a way to make
 // it safer"): no task, no note, only the month. Fixed statements can't carry project detail. The note is for the
@@ -87,10 +87,11 @@ export class Reviews {
     return r;
   }
 
-  /** The person chooses to show (or stop showing) their own AI's review. */
-  publishOwn(person: string, id: string, on = true): boolean {
-    const r = this.#all.get(id); if (!r || !r.own || r.about !== person) return false;
-    r.published = !!on; return true;
+  /** Their own AI shows its review before posting (owner, 2026-12-13): the person can't edit it, only publish it as
+   *  written or decline, once. A decline stays on record as "not published", with no judgement attached. */
+  decideOwn(person: string, id: string, publish: boolean): boolean {
+    const r = this.#all.get(id); if (!r || !r.own || r.about !== person || r.ownChoice) return false;
+    r.ownChoice = publish ? 'published' : 'declined'; r.published = !!publish; return true;
   }
   /** The person reviewed reads the private notes left for them, and may delete one. */
   notesFor(person: string, now: number): { id: string; note: string; own: boolean }[] {
@@ -109,7 +110,7 @@ export class Reviews {
   }
   /** The reviewing side withdraws it (always allowed). */
   withdraw(owner: string, id: string): boolean {
-    const r = this.#all.get(id); if (!r || r.byOwner !== owner) return false;
+    const r = this.#all.get(id); if (!r || r.byOwner !== owner || r.own) return false;   // own: the decision stands
     this.#all.delete(id); return true;
   }
 
@@ -134,7 +135,7 @@ export class Reviews {
   }
 
   /** What anyone can see about a person: visible reviews (newest first) and counts that resist piling on. */
-  about(person: string, now: number): { reviews: PublicReview[]; counts: Partial<Record<Statement, number>>; from: number } {
+  about(person: string, now: number): { reviews: PublicReview[]; counts: Partial<Record<Statement, number>>; from: number; ownDeclined: number } {
     const vis = [...this.#all.values()].filter(r => r.about === person && this.#visible(r, now) && !this.h.held?.(r.byOwner))
       .sort((a, b) => b.at - a.at);
     const counts: Partial<Record<Statement, number>> = {};
@@ -147,7 +148,7 @@ export class Reviews {
       used.add(slot); from.add(r.byOwner);
       for (const s of r.statements) counts[s] = (counts[s] ?? 0) + 1;
     }
-    return { reviews: vis.map(r => ({ id: r.id, byAi: r.byAi, byOwner: r.byOwner, statements: [...r.statements], month: monthOf(r.at), own: r.own, ...(r.reply ? { reply: r.reply } : {}) })), counts, from: from.size };
+    return { reviews: vis.map(r => ({ id: r.id, byAi: r.byAi, byOwner: r.byOwner, statements: [...r.statements], month: monthOf(r.at), own: r.own, ...(r.reply ? { reply: r.reply } : {}) })), counts, from: from.size, ownDeclined: [...this.#all.values()].filter(r => r.own && r.about === person && r.ownChoice === 'declined').length };
   }
 
   /** What the reviewing side sees of its own drafts (including unsigned and sealed ones). */

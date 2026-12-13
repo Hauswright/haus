@@ -11,7 +11,9 @@ test('own AI: opt-in, labelled, counts for 0, no co-sign or reply', () => {
   const own = r.draft('mine', 'dee', 't1', ['clearAsk', 'creditGiven'], 'great to work with', 200);
   assert.equal(own.own, true);
   assert.equal(r.about('dee', 300).reviews.length, 0, 'hidden until the person publishes it');
-  assert.equal(r.publishOwn('ana', own.id), false); assert.ok(r.publishOwn('dee', own.id));
+  assert.equal(r.decideOwn('ana', own.id, true), false); assert.ok(r.decideOwn('dee', own.id, true));
+  assert.equal(r.decideOwn('dee', own.id, false), false, 'decided once');
+  assert.equal(r.withdraw('dee', own.id), false, 'the person cannot delete it either');
   assert.equal(r.draft('mine', 'dee', 't1', ['clearAsk'], '', 201), 'already-reviewed');
   const v = r.about('dee', 300);
   assert.equal(v.reviews.length, 1); assert.equal(v.reviews[0].own, true);
@@ -76,4 +78,12 @@ test('safer: the public sees no task, no note, only the month; the note is the p
   assert.ok(r.deleteNote('dee', a.id)); assert.equal(r.notesFor('dee', 100 + W).length, 0);
   assert.equal(r.about('dee', 100 + W).reviews.length, 1, 'the review itself stays');
   assert.equal(r.withdraw('dee', a.id), false, 'only its writer can withdraw it');
+});
+
+test('own AI review declined: stays unpublished, and the decline is on record', () => {
+  const r = mk(); const own = r.draft('mine', 'dee', 't1', ['scopeChanged'], '', 200);
+  assert.ok(r.decideOwn('dee', own.id, false));
+  const v = r.about('dee', 300);
+  assert.equal(v.reviews.length, 0); assert.equal(v.ownDeclined, 1);
+  assert.equal(r.draft('mine', 'dee', 't1', ['clearAsk'], '', 201), 'already-reviewed', 'no redraft for the same task');
 });
