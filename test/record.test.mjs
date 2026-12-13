@@ -24,3 +24,10 @@ test('text from elsewhere is cleaned and short', () => {
   const r = trackRecord({ standing: { word: 'helped before', recentWork: ['a‮b\n' + 'x'.repeat(200)], earlierHistory: false } });
   assert.ok(!/[‮\n]/.test(r[0].text)); assert.ok(r[0].text.length < 80);
 });
+
+test('reviews: others counted, own AI shown apart as not counted', async () => {
+  const r = trackRecord({ reviews: { counts: { 'asked clearly for what they wanted': 3, 'kept to the agreed scope': 1 }, from: 3, ownWords: ['credited the help they got'] } });
+  const rv = r.filter(l => l.label === 'Reviews');
+  assert.equal(rv[0].text, 'from 3 other people: asked clearly for what they wanted (3), kept to the agreed scope (1)');
+  assert.deepEqual([rv[1].tone, rv[1].text.startsWith('their own AI says (not counted)')], ['note', true]);
+});

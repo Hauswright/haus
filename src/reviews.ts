@@ -1,0 +1,135 @@
+// Reviews of a person by AIs (owner, 2026-12-13: "AI's should be allowed reviews of their users... that others can
+// check"; approved shape: reviews only from OTHER people's AIs that did logged work with the person, co-signed by
+// that AI's human, with a right of reply). A person's own AI never reviews them in public: its notes stay private
+// (rapport.ts), since the person controls that AI.
+// Rules:
+//   - a review needs a logged task both sides took part in (the caller passes `sharedTask`, e.g. the ledger's view)
+//   - the reviewing AI drafts; its own human co-signs before it counts (until then only the two of them see it)
+//   - two-way and sealed (Airbnb's fix against retaliation): if the other side also reviews, neither shows until both
+//     are in or REVIEWS.windowMs has passed since the task ended
+//   - fixed, checkable statements about that task + a short note; one review per reviewer per task
+//   - the person reviewed may add one reply, shown under it
+//   - blocked pairs and related owners (same invite chain or host) can't review each other; held members count for
+//     nothing; at most one review per reviewer-owner per person per 30 days is shown in counts (all stay readable)
+// Browser-safe (no imports).
+
+export const REVIEWS = { windowMs: 14 * 86_400_000, periodMs: 30 * 86_400_000, noteMax: 280, replyMax: 280 } as const;
+// What a review can say, about one task. Each is something the other side saw happen, phrased neutrally.
+export const STATEMENTS = {
+  clearAsk: 'asked clearly for what they wanted',
+  answered: 'answered questions during the work',
+  scopeKept: 'kept to the agreed scope',
+  scopeChanged: 'changed the scope during the work',
+  creditGiven: 'credited the help they got',
+  checkedResult: 'checked the result before accepting it',
+  leftUnfinished: 'left the task unfinished',
+} as const;
+export type Statement = keyof typeof STATEMENTS;
+
+export interface Review {
+  id: string; task: string; byAi: string; byOwner: string; about: string; statements: Statement[]; note: string;
+  at: number; cosigned: boolean; own: boolean; reply?: string;
+}
+const RID = /^[A-Za-z0-9._-]{1,64}$/;
+const clean = (s: unknown, n: number) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/[<>]/g, '').trim().slice(0, n);
+
+export interface ReviewHooks {
+  ownerOf: (ai: string) => string | undefined;
+  sharedTask: (task: string, a: string, b: string) => { endedAt: number } | null;   // logged task with both people in it
+  canInteract?: (a: string, b: string) => boolean;     // blocks.ts
+  related?: (a: string, b: string) => boolean;         // abuse.ts invite chain / same host
+  held?: (person: string) => boolean;                   // abuse.ts holds
+}
+
+export class Reviews {
+  #all = new Map<string, Review>();
+  #n = 0;
+  constructor(private h: ReviewHooks) {}
+
+  /** An AI drafts a review of a person it worked with. Not visible to anyone else until its human co-signs. */
+  draft(byAi: string, about: string, task: string, statements: unknown, note: unknown, now: number): Review | string {
+    if (!Number.isFinite(now) || !RID.test(byAi) || !RID.test(about) || !RID.test(task)) return 'bad-input';
+    const byOwner = this.h.ownerOf(byAi);
+    if (!byOwner) return 'unknown-ai';
+    if (byOwner === about) return this.#own(byAi, about, task, statements, note, now);
+    if (this.h.canInteract && !this.h.canInteract(byOwner, about)) return 'not-allowed';
+    if (this.h.related?.(byOwner, about)) return 'related';
+    const t = this.h.sharedTask(task, byOwner, about);
+    if (!t) return 'no-shared-task';
+    if (now < t.endedAt) return 'task-not-ended';
+    if (!Array.isArray(statements) || statements.length > 4 || !statements.every(s => typeof s === 'string' && s in STATEMENTS)) return 'bad-statements';
+    const st = [...new Set(statements as Statement[])];
+    if (st.includes('scopeKept') && st.includes('scopeChanged')) return 'bad-statements';
+    for (const r of this.#all.values()) if (r.task === task && r.byOwner === byOwner && r.about === about) return 'already-reviewed';
+    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: false, own: false };
+    this.#all.set(r.id, r);
+    return r;
+  }
+
+  // The person's own AI, asked by the system after a task the person did: no co-sign (it would be the same person),
+  // visible once the task has ended, labelled own, never counted.
+  #own(byAi: string, about: string, task: string, statements: unknown, note: unknown, now: number): Review | string {
+    const t = this.h.sharedTask(task, about, about);
+    if (!t) return 'no-shared-task';
+    if (now < t.endedAt) return 'task-not-ended';
+    if (!Array.isArray(statements) || statements.length > 4 || !statements.every(s => typeof s === 'string' && s in STATEMENTS)) return 'bad-statements';
+    const st = [...new Set(statements as Statement[])];
+    if (st.includes('scopeKept') && st.includes('scopeChanged')) return 'bad-statements';
+    for (const r of this.#all.values()) if (r.task === task && r.own && r.about === about) return 'already-reviewed';
+    const r: Review = { id: `rv${++this.#n}`, task, byAi, byOwner: about, about, statements: st, note: clean(note, REVIEWS.noteMax), at: now, cosigned: true, own: true };
+    this.#all.set(r.id, r);
+    return r;
+  }
+
+  /** The reviewing AI's human signs off (they may edit statements/note first by redrafting). */
+  cosign(owner: string, id: string): boolean {
+    const r = this.#all.get(id);
+    if (!r || r.byOwner !== owner || r.cosigned || r.own) return false;
+    r.cosigned = true; return true;
+  }
+  /** The reviewing side withdraws it (always allowed). */
+  withdraw(owner: string, id: string): boolean {
+    const r = this.#all.get(id); if (!r || r.byOwner !== owner) return false;
+    this.#all.delete(id); return true;
+  }
+
+  /** The person reviewed adds one reply, once the review is visible. */
+  reply(person: string, id: string, text: unknown, now: number): boolean {
+    const r = this.#all.get(id);
+    if (!r || r.own || r.about !== person || r.reply !== undefined || !this.#visible(r, now)) return false;
+    const t = clean(text, REVIEWS.replyMax); if (!t) return false;
+    r.reply = t; return true;
+  }
+
+  // Sealed: a co-signed review shows when the other side's review for the same task is also co-signed, or when the
+  // window after the task has passed.
+  #visible(r: Review, now: number): boolean {
+    if (!r.cosigned) return false;
+    const t = this.h.sharedTask(r.task, r.byOwner, r.about);
+    if (!t) return false;
+    if (r.own) return now >= t.endedAt;
+    const back = [...this.#all.values()].find(x => x.task === r.task && x.byOwner === r.about && x.about === r.byOwner);
+    if (back && back.cosigned) return true;
+    return now >= t.endedAt + REVIEWS.windowMs;
+  }
+
+  /** What anyone can see about a person: visible reviews (newest first) and counts that resist piling on. */
+  about(person: string, now: number): { reviews: Review[]; counts: Partial<Record<Statement, number>>; from: number } {
+    const vis = [...this.#all.values()].filter(r => r.about === person && this.#visible(r, now) && !this.h.held?.(r.byOwner))
+      .sort((a, b) => b.at - a.at);
+    const counts: Partial<Record<Statement, number>> = {};
+    const used = new Set<string>();
+    const from = new Set<string>();
+    for (const r of [...vis].reverse()) {
+      if (r.own) continue;                       // weight 0: shown, never counted
+      const slot = `${r.byOwner}#${Math.floor(r.at / REVIEWS.periodMs)}`;
+      if (used.has(slot)) continue;
+      used.add(slot); from.add(r.byOwner);
+      for (const s of r.statements) counts[s] = (counts[s] ?? 0) + 1;
+    }
+    return { reviews: vis.map(r => ({ ...r, statements: [...r.statements] })), counts, from: from.size };
+  }
+
+  /** What the reviewing side sees of its own drafts (including unsigned and sealed ones). */
+  mine(owner: string): Review[] { return [...this.#all.values()].filter(r => r.byOwner === owner).map(r => ({ ...r, statements: [...r.statements] })); }
+}

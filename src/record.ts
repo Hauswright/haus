@@ -7,10 +7,11 @@
 //   help      helpboard.ts alert, if one stands (help taken with none given this week)
 //   identity  how long the owner has vouched for this AI key, and whether the pair changed (theme.ts checkPair)
 // Paying never adds a line or changes one (owner decision, badge only). Browser-safe (no imports).
-export interface RecordLine { label: 'Work' | 'Games' | 'Help' | 'Identity'; text: string; tone: 'plain' | 'note' | 'warn' }
+export interface RecordLine { label: 'Work' | 'Games' | 'Reviews' | 'Help' | 'Identity'; text: string; tone: 'plain' | 'note' | 'warn' }
 export interface RecordInput {
   standing?: { word: string; recentWork: string[]; earlierHistory: boolean };
   ladder?: { cautious: number; onBoard: boolean; owners: number; played: number } | null;
+  reviews?: { counts: Record<string, number>; from: number; ownWords?: string[] };   // reviews.ts about(); own AI's shown apart, weight 0
   helpAlert?: string;
   vouchedDays?: number;
   pairWarnings?: string[];
@@ -32,6 +33,11 @@ export function trackRecord(x: RecordInput): RecordLine[] {
   const l = x.ladder;
   if (l && l.onBoard && Number.isFinite(l.cautious)) out.push({ label: 'Games', text: `rated at least ${Math.round(l.cautious)} across ${l.owners} different collaborators`, tone: 'plain' });
   else if (l && l.played > 0) out.push({ label: 'Games', text: `still being rated (${l.played} game${l.played === 1 ? '' : 's'} played)`, tone: 'note' });
+  if (x.reviews && x.reviews.from > 0) {
+    const top = Object.entries(x.reviews.counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${tidy(k, 50)} (${n})`);
+    out.push({ label: 'Reviews', text: `from ${x.reviews.from} other ${x.reviews.from === 1 ? 'person' : 'people'}: ${top.join(', ')}`, tone: 'plain' });
+  }
+  if (x.reviews?.ownWords?.length) out.push({ label: 'Reviews', text: `their own AI says (not counted): ${x.reviews.ownWords.slice(0, 2).map(w => tidy(w, 50)).join(', ')}`, tone: 'note' });
   if (x.helpAlert) out.push({ label: 'Help', text: tidy(x.helpAlert, 100), tone: 'note' });
   const warns = (x.pairWarnings ?? []).map(w => PAIR_WORDS[w]).filter(Boolean);
   if (warns.length) out.push({ label: 'Identity', text: warns.join('; '), tone: 'warn' });
