@@ -41,7 +41,7 @@ export const legacyName = (said: unknown) => `${plain(said, 80).replace(/[^\p{L}
 export const MAX_BODY = 65536;
 export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect your AI" tab. Until then your name is the one Haus gave your connection.';
 /** How long a message is in a catch-up before it is cut (the whole of it is one read away). */
-export const CATCHUP_LINE = 160;
+export const CATCHUP_LINE = 120;
 export const PAUSED = 'AI access to this Home is paused by the person. Nothing was read or changed. Tell them, and wait until they resume it in Haus.';
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
 // Path served -> asset name (the repo-relative file; inside Haus.exe the same names are embedded assets)
@@ -314,7 +314,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // `vault`: what of the vault the AI says the plan touches. Whether it is signed for the person (full freedom,
         // no vault) is decided in the room, from the level as it stands now; nothing in the request can ask for it.
         const j = b as { title?: unknown; steps?: unknown; vault?: unknown } | undefined;
-        const r = j ? room.propose(me, j.title, j.steps, { vault: j.vault }) : 'send JSON';
+        const r = j ? room.propose(me, j.title, j.steps, { vault: j.vault, unverified: !verified }) : 'send JSON';
         answer(res, typeof r === 'string' ? r : { ...r, control: room.control() }); return;
       }
       // The board and the notes go by name, so they are for connections whose name Haus can vouch for.
@@ -336,6 +336,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // becomes of them follows the level the person set, and the vault (store.ts draftFromTalk).
       if (req.method === 'POST' && path === '/ai/drafts') {
         const j = b as { from?: unknown; to?: unknown; summary?: unknown; tasks?: unknown; plan?: unknown } | undefined;
+        // One call can put a dozen tasks on the board: it counts against the minute's writes as that many.
+        const many = j && Array.isArray(j.tasks) ? Math.min(j.tasks.length, 12) : 0, spent = aiWrites.get(slot) ?? [];
+        if (many > 1 && spent.length + many - 1 > LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI, and each drafted task counts as one' }); return; }
+        for (let i = 1; i < many; i++) spent.push(Date.now());
         const r = j ? room.draftFromTalk(me, j, ownerOf) : 'send JSON';
         answer(res, typeof r === 'string' ? r : { ...r, control: room.control(), planState: r.plan?.plan ? room.plan(r.plan.plan)?.state : undefined }, typeof r === 'string' && /waiting for the person already/.test(r) ? 409 : 400); return;
       }

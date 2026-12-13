@@ -139,3 +139,38 @@ button.opt .tag { margin-left: .5rem; }
 .progress progress { flex: 1; max-width: 16rem; height: .5rem; accent-color: var(--accent2); }
 input.why { flex: 1; min-width: 9rem; font: inherit; font-size: .85rem; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .35rem .6rem; }
 .plan .row { flex-wrap: wrap; }
+
+/* ---- v0.2.10: calm by default, tips, the level and the vault, draft cards, name history ---- */
+[hidden] { display: none !important; }
+.nudge { color: var(--accent); font-weight: 700; }
+.tab:has(.nudge:not([hidden])) { border-color: var(--accent); color: var(--ink); }
+.tip { margin: 0 0 .8rem; padding: .5rem .8rem; border-left: 3px solid var(--accent2); background: var(--surface); border-radius: var(--radius); font-size: .88rem; color: var(--muted); }
+.banner.free { border-color: var(--accent2); border-width: 2px; margin-top: .8rem; }
+.banner.free strong { color: var(--accent2); }
+.banner.free button { margin-left: .4rem; }
+.vault { color: var(--accent); font-size: .85rem; }
+p.vault { margin: .3rem 0 0; }
+.state.auto { color: var(--accent2); font-size: .85rem; }
+ul.drafts { list-style: none; margin: .4rem 0; padding: 0; }
+ul.drafts > li { margin: .45rem 0; padding: .35rem .5rem; border: 1px solid var(--line); border-radius: var(--radius); }
+ul.drafts > li.dismissed { opacity: .6; }
+ul.drafts label { cursor: pointer; }
+ul.drafts input { accent-color: var(--accent); }
+ul.drafts .src { display: block; }
+ul.drafts ol { margin: .2rem 0; padding-left: 1.3rem; font-size: .9rem; }
+.msg.flash, .sys.flash { outline: 2px solid var(--accent2); outline-offset: 2px; }
+.levels { border: 0; margin: .4rem 0; padding: 0; }
+.level { margin: .35rem 0; padding: .3rem .5rem; border: 1px solid transparent; border-radius: var(--radius); }
+.level.now { border-color: var(--line); background: var(--bg); }
+.level input { accent-color: var(--accent); margin-right: .4rem; }
+.level label { cursor: pointer; }
+.level .row { display: flex; gap: .5rem; margin-top: .4rem; }
+.face { width: .95em; height: .95em; fill: currentColor; align-self: center; vertical-align: -.1em; margin-right: .25rem; flex: none; opacity: .85; }
+.tag.was, .chip .was { font-weight: 400; font-style: italic; }
+.check { margin: .6rem 0; }
+.check input { accent-color: var(--accent); }
+ul.paths { margin: .3rem 0; padding-left: 1.2rem; font-size: .9rem; }
+form.conn { display: flex; gap: .4rem; align-items: center; margin: .5rem 0; }
+form.conn input { flex: 1; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: .35rem .6rem; font: inherit; }
+h3.sub { font-size: .95rem; margin: .8rem 0 .2rem; }
+.auto-line { margin: .15rem 0; }

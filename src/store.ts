@@ -252,7 +252,7 @@ export class Room {
   /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts); either one
    *  makes it a plan only the person's own tap signs. Under full freedom (level 4) a plan that touches nothing of the
    *  vault is signed by Haus for the person at once, and that is written down (autoLog) and said in the room. */
-  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown } = {}): Plan | string {
+  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean } = {}): Plan | string {
     const t = plain(title, 200);
     if (!t) return 'a plan needs a title';
     if (!Array.isArray(steps) || steps.length === 0 || steps.length > STORE.maxSteps) return `a plan needs 1 to ${STORE.maxSteps} steps`;
@@ -261,13 +261,14 @@ export class Room {
     const v = vaultCheck([t, ...st], more.vault);
     if (typeof v === 'string') return v;
     const p: Plan = { id: randomBytes(6).toString('hex'), by: name(by), title: t, steps: st, at: Date.now(), state: 'waiting', ...(v.cats.length ? { vault: v.cats } : {}) };
-    const free = this.control() >= CONTROL.fullFreedom && !v.cats.length;
+    // Nothing is signed for a connection Haus can't tell apart (the old shared key): its plans wait, at every level.
+    const free = this.control() >= CONTROL.fullFreedom && !v.cats.length && more.unverified !== true;
     this.#s.plans.push(p);
     if (this.#s.plans.length > STORE.maxPlans) this.#s.plans.splice(0, this.#s.plans.length - STORE.maxPlans);
     this.post(by, true, free ? `Plan, signed for you under full freedom: ${t}` : `Plan for your signature: ${t}`, { plan: p.id });
     this.#emit({ kind: 'plan', data: p });
     if (free) this.#autoSign(p);
-    return p;
+    return p;                                                   // (a plan from an unverified connection is never `free`)
   }
   // Haus signs for the person. Only here, only at level 4 as it stands at this moment, never a plan with a vault mark.
   #autoSign(p: Plan) {

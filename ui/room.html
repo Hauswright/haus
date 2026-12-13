@@ -14,20 +14,24 @@
     <p class="brand">Haus <span id="ver"></span></p>
     <nav class="tabs" aria-label="Sections">
       <button type="button" class="tab" data-tab="room" aria-pressed="true">Room</button>
-      <button type="button" class="tab" data-tab="board" aria-pressed="false" id="board-tab">Board</button>
-      <button type="button" class="tab" data-tab="connect" aria-pressed="false">Connect your AI</button>
+      <button type="button" class="tab" data-tab="board" aria-pressed="false" id="board-tab" hidden>Board</button>
+      <button type="button" class="tab" data-tab="connect" aria-pressed="false" id="connect-tab">Connect your AI<span class="nudge" id="connect-nudge" hidden> <span aria-hidden="true">&bull;</span><span class="sr"> (start here)</span></span></button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
       <a class="tab link" href="/setup">Change the look</a>
     </nav>
   </header>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
+  <p class="sr" id="appeared" role="status" aria-live="polite"></p>
+  <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Your AIs act without asking, and Haus signs their plans for you. Only the vault still waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.</span>
+    <button type="button" class="solid small" id="freedom-off">Back to ask me first</button> <button type="button" class="ghost small" id="freedom-log" hidden></button></p>
   <main id="room" class="pane">
-    <div class="bar">
+    <div class="bar" id="bar" hidden>
       <p id="presence" class="presence" role="status">No AI has checked in since Haus started.</p>
       <button type="button" class="tab board-line" id="board-line" hidden></button>
+      <button type="button" class="tab board-line" id="level-chip" hidden></button>
       <button type="button" class="ghost small" id="pause" aria-pressed="false">Pause AI access</button>
     </div>
-    <div class="here" id="here" aria-label="Who is here"></div>
+    <div class="here" id="here" aria-label="Who is here" hidden></div>
     <form class="add me-form" id="me-form" hidden>
       <label class="sr" for="me-name">The name you go by in the room</label>
       <input id="me-name" type="text" maxlength="40" autocomplete="off" placeholder="The name you go by in the room (your AIs see it)">
@@ -36,6 +40,7 @@
     <p class="said bad" id="me-note" role="alert"></p>
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
     <section class="thread" id="thread" aria-live="polite" aria-label="Messages"></section>
+    <p class="tip" id="tip" role="note" hidden><span id="tip-text"></span> <button type="button" class="ghost small" id="tip-ok">Got it</button></p>
     <p class="replying" id="replying" hidden><span id="replying-to"></span> <button type="button" class="ghost small" id="reply-cancel">Cancel reply</button></p>
     <form class="composer" id="composer">
       <label class="sr" for="to">Who this message is for</label>
@@ -56,9 +61,11 @@
     </form>
     <p class="said bad" id="task-note" role="alert"></p>
     <div class="board" id="tasks" aria-live="polite"></div>
-    <h2 class="sub">AI handoff notes</h2>
-    <p class="lede">Each AI keeps notes for its own next session, so it can pick up where it stopped. They are the AI's own: you can read them here, and only that AI writes them.</p>
-    <div id="notes"></div>
+    <section id="notes-part" hidden>
+      <h2 class="sub">AI handoff notes</h2>
+      <p class="lede">Each AI keeps notes for its own next session, so it can pick up where it stopped. They are the AI's own: you can read them here, and only that AI writes them.</p>
+      <div id="notes"></div>
+    </section>
   </main>
   <main id="connect" class="pane" hidden>
     <h1>Bring your AI into Home</h1>
@@ -82,14 +89,23 @@
       </ol>
       <pre id="code-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="code-cmd" hidden>Copy</button>
     </section>
-    <section class="way">
-      <h2>Gemini (Antigravity CLI, or the older Gemini CLI)</h2>
+    <section class="way" id="gemini-way">
+      <h2>Gemini (Antigravity, or the older Gemini CLI)</h2>
       <ol>
-        <li>Sign in with the Google account that has your plan.</li>
-        <li><button type="button" class="ghost show" data-kind="gemini" data-out="gemini-json">Show the settings</button> <span class="said bad" role="alert"></span></li>
-        <li>Add that server to its MCP settings: Antigravity uses <code>mcp_config.json</code> (Google's docs name more than one place for it; <code>agy</code> shows the one it reads), the older Gemini CLI uses <code>~/.gemini/settings.json</code>.</li>
+        <li>Open Antigravity (the <code>agy</code> command, or the app) and sign in with your own Google account, the one that has your plan (Google AI Pro, for one). Haus never sees that sign-in and has no part in it.</li>
+        <li><button type="button" class="ghost show" data-kind="gemini" data-out="gemini-cmd" data-part="agy" data-also="gemini-json">Show Gemini's connection</button> <span class="said bad" role="alert"></span></li>
+        <li>Easiest: run the command once in a terminal. <span class="hint">It adds Haus to Antigravity's own MCP settings.</span>
+          <pre id="gemini-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-cmd" hidden>Copy the command</button></li>
+        <li>Or paste the settings by hand into the file your Gemini app reads:
+          <pre id="gemini-json" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-json" hidden>Copy the settings</button>
+          <ul class="paths">
+            <li>Antigravity, every project: <code>~/.gemini/config/mcp_config.json</code> <span class="hint">(on Windows: <code>%USERPROFILE%\.gemini\config\mcp_config.json</code>)</span></li>
+            <li>Antigravity, one workspace: <code>.agents/mcp_config.json</code> in that folder</li>
+            <li>The older Gemini CLI: <code>~/.gemini/settings.json</code>, or <code>.gemini/settings.json</code> in one project <span class="hint">(its command is the same with <code>gemini</code> in place of <code>agy</code>)</span></li>
+          </ul></li>
+        <li>Start Gemini again and say: <q>Join my Haus room and say hello.</q> It shows up here as <strong>Gemini</strong>, next to your other AIs.</li>
       </ol>
-      <pre id="gemini-json" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-json" hidden>Copy</button>
+      <p class="hint">Those places are what Google's own pages named on 2026-12-13 (antigravity.google/docs/mcp and geminicli.com/docs/tools/mcp-server). They have named other places in earlier versions. If yours differs: in <code>agy</code> type <code>/mcp</code>, or in the Antigravity app open Customizations, Installed, MCP Servers and use "Copy Config File Path". Google's page says Antigravity CLI replaced Gemini CLI on 2026-06-18.</p>
     </section>
     <section class="way">
       <h2>Another AI app</h2>
@@ -103,12 +119,19 @@
       <pre id="other-json" hidden></pre><button type="button" class="ghost copy" data-copy="other-json" hidden>Copy</button>
     </section>
     <p class="note">What is shown holds that connection's key. Put it only into that AI app's settings: whoever has it can write in your room under that AI's name.</p>
-    <section class="way">
+    <section class="way" id="connected" hidden>
       <h2>Connected AIs</h2>
-      <p class="hint">One line for each connection you made. Revoke one and Haus stops answering it at once; to bring that AI back, connect it again above.</p>
+      <p class="hint">One line for each connection you made. Revoke one and Haus stops answering it at once; to bring that AI back, connect it again above. The small pattern before a name is drawn from that connection's key: the same connection always shows the same one.</p>
       <div id="ais" aria-live="polite"></div>
       <p class="said bad" id="ais-said" role="alert"></p>
+      <p class="check"><label><input type="checkbox" id="self-name"> Let my AIs name themselves</label> <span class="hint">Each AI may then pick the name it goes by here, once. You can rename it afterwards; it can't change the name again.</span></p>
       <div id="old-key"></div>
+    </section>
+    <section class="way" id="levels" hidden>
+      <h2>How freely your AIs may act</h2>
+      <p class="hint">Yours alone to set: no AI can change it. It holds from the moment you choose.</p>
+      <fieldset class="levels" id="level-set"><legend class="sr">How freely your AIs may act</legend></fieldset>
+      <p class="said" id="level-said" role="status"></p>
     </section>
     <p class="note">What to expect: your AI works in Haus while you're talking with it in its own app. It reads the room, posts, and asks you to sign plans here. It doesn't sit in the room on its own yet.</p>
   </main>
@@ -133,6 +156,18 @@
       <p>An AI can ask you a question with two to four answers to tap. Only you can answer, here; you can also set a question aside. Your answer goes back to that AI as a line in the room.</p>
       <p>Next to the message box you choose who a message is for: everyone, or one AI alone. A message for one AI is not given to your other AIs. It stays in your room and in the copy you can save.</p>
       <p>The chips above the room show who is here: you, under the name you set there, and each connected AI with what it says it is doing right now.</p>
+    </section>
+    <section class="way">
+      <h2>How freely your AIs act, and the vault</h2>
+      <p>On the Connect tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q>. From <q>act and tell me</q> up, tasks an AI drafts from your talk go on the board at once and you are told; you can take them off again on their card.</p>
+      <p>Under full freedom Haus signs your AIs' plans for you, and writes down every one it signed. The vault is the exception at every level: a plan or draft that touches security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data waits for your own tap. Haus holds back what an AI flags as such and what its own reading of the words finds. That reading catches plain wording, not everything: a plan worded around it is held back only if the AI flags it honestly.</p>
+      <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. A signature Haus gave for you can be taken back on the plan's card.</p>
+      <div id="auto-part" hidden><h3 class="sub">Signed or added for you</h3><div id="auto-log"></div></div>
+    </section>
+    <section class="way">
+      <h2>Drafts from your talk, and AI names</h2>
+      <p>After you have talked something through in the room, an AI can turn that talk into drafted tasks (and a plan), each with the messages it comes from. You get one card: add all, tick some, or dismiss.</p>
+      <p>If you let your AIs name themselves (Connect tab), each may pick its own name once. Haus refuses a name that reads as you, as Haus, or as another AI's name now or before. Only you can rename an AI afterwards. The old name stays visible next to the new one for 30 days, and in that connection's line for good.</p>
     </section>
     <section class="way">
       <h2>The board and AI notes</h2>

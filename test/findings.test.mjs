@@ -17,7 +17,7 @@ const { startServer, LIMITS, WAIT_FROM } = await import('../dist/server.js');
 const { Room, STORE, mentions, cleanRefs } = await import('../dist/store.js');
 const { ago } = await import('../dist/mcp.js');
 const MAIN = fileURLToPath(new URL('../dist/main.js', import.meta.url));
-const PORT = 4436, B = `http://127.0.0.1:${PORT}`;
+const PORT = 4481, B = `http://127.0.0.1:${PORT}`;
 const tmp = () => mkdtempSync(join(tmpdir(), 'haus-findings-room-'));
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let home, cookie, keys = {};

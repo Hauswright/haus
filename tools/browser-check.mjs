@@ -4,6 +4,9 @@
 // v0.2.10: who is here (your name, an AI's status that clears itself), the reason with a decline, the progress bar on a
 // signed plan, a question answered with a tap, a reply with its quoted line, a message for one AI, and mentions,
 // file chips and code blocks, all placed as text.
+// v0.2.10: the calm first run (nothing on the page that has nothing in it yet) and each part arriving with its data;
+// tips that retire once used; a draft card (pick, add, undo); the level picker, full freedom and its one-tap way
+// back, an auto-signed plan and a vault plan; an AI naming itself and you renaming it; Gemini's command and paths.
 // Fails on any console error or blocked (CSP) load. Screenshots: /tmp/haus-shots. Needs Playwright (not a
 // dependency of Haus): set PLAYWRIGHT_MODULE, or have it under /opt/node-tools or /opt/npm-tools.
 import { createRequire } from 'node:module';
@@ -21,8 +24,9 @@ const { chromium } = createRequire(import.meta.url)(found);
 const { startServer } = await import('../dist/server.js');
 let quits = 0;
 const home = await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], onQuit: () => { quits++; void home.close(); } });
-// The AI here is a connection the person made earlier (Claude Desktop): it carries that connection's own key.
-const token = home.keys.mint('claude-desktop').key.key;
+// The AI here is a connection the person makes after the first look at the empty room (Claude Desktop): it carries
+// that connection's own key.
+let token = '';
 const ai = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
 mkdirSync(SHOTS, { recursive: true });
 
@@ -40,6 +44,28 @@ try {
     assert.match(await page.textContent('#welcome'), /Connect your AI/);
     await page.screenshot({ path: `${SHOTS}/1-welcome.png` });
   });
+  // What a person and a screen reader are offered: every control that is shown (hidden ones are out of the tab order too).
+  const offered = () => page.evaluate(() => [...document.querySelectorAll('button, a[href], input, select, textarea')].filter(e => e.offsetParent !== null && !e.closest('[hidden]')).map(e => e.id || e.textContent.trim()));
+  await step('first run is calm: the room, the way to connect an AI, help; nothing that has nothing in it yet', async () => {
+    assert.deepEqual(await offered(), ['Room', 'connect-tab', 'Help and data', 'Change the look', 'Connect your AI', 'pick it yourself', 'say', 'send']);
+    for (const id of ['board-tab', 'bar', 'here', 'to', 'freedom', 'tip', 'level-chip', 'board-line', 'pause', 'replying']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} is not on the first page`);
+    assert.equal(await page.isVisible('#connect-nudge'), true, 'the Connect tab is marked as the place to start');
+    assert.equal(await page.textContent('#connect-tab .sr'), ' (start here)');
+    // by keyboard: Tab walks only what is shown, in order
+    await page.focus('.tab[data-tab=room]');
+    const walked = [];
+    for (let i = 0; i < 9; i++) { walked.push(await page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim())); await page.keyboard.press('Tab'); }
+    assert.deepEqual(walked, ['Room', 'connect-tab', 'Help and data', 'Change the look', 'Connect your AI', 'pick it yourself', 'say', 'send', 'BODY'].map((w, i) => i === 8 ? walked[8] : w));
+    await page.click('#connect-tab');
+    for (const id of ['connected', 'levels']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} waits for a first connection`);
+    await page.screenshot({ path: `${SHOTS}/1a-first-run-connect.png`, fullPage: true });
+    await page.click('.tab[data-tab=help]');
+    assert.equal(await page.isHidden('#auto-part'), true);
+    await page.click('.tab[data-tab=board]', { force: true }).catch(() => { });      // not there to click
+    assert.equal(await page.isHidden('#board'), true);
+    await page.click('.tab[data-tab=room]');
+    token = home.keys.mint('claude-desktop').key.key;         // the person connects Claude Desktop
+  });
   await step('Enter sends, Shift+Enter makes a new line', async () => {
     await page.fill('#say', 'line one');
     await page.press('#say', 'Shift+Enter');
@@ -56,12 +82,24 @@ try {
     assert.equal(await page.textContent('.msg:not(.mine) p'), '<img src=x onerror=alert(1)> <b>hi</b>');
     assert.equal(await page.locator('.msg img, .msg p b').count(), 0);
     assert.match(await page.textContent('#presence'), /Claude last checked in/);
+    // with the first AI, its parts arrive: who is here, the pause, the Board tab; and a screen reader is told
+    await page.waitForSelector('#here .chip.ai');
+    for (const id of ['bar', 'here', 'pause', 'board-tab']) assert.equal(await page.isVisible(`#${id}`), true, `#${id} is here with the first AI`);
+    for (const id of ['connect-nudge', 'to', 'board-line', 'freedom', 'level-chip']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} still has nothing in it`);
+    await page.waitForFunction(() => /who is here|Board tab/.test(document.querySelector('#appeared').textContent));
+    assert.deepEqual([await page.getAttribute('#appeared', 'role'), await page.getAttribute('#appeared', 'aria-live')], ['status', 'polite']);
+    assert.equal(await page.locator('#here .chip.ai svg.face rect').count() > 0, true, 'the chip carries the pattern of its key');
+    await page.screenshot({ path: `${SHOTS}/1b-first-ai.png` });
   });
   let planId = '';
   await step('a plan waits: card, steps, (1) in the title; signing settles it', async () => {
     planId = (await (await ai('/ai/plans', { title: 'Tidy the notes', steps: ['Read them', 'Sort them'] })).json()).id;
     await page.waitForSelector('.msg.plan button.solid');
     assert.equal(await page.title(), '(1) Haus');
+    // a tip for the first plan: there while it helps
+    await page.waitForSelector('#tip:not([hidden])');
+    assert.match(await page.textContent('#tip-text'), /^A plan waits for you\. Only you can sign it, and it takes two presses/);
+    assert.equal(await page.getAttribute('#tip', 'role'), 'note');
     assert.deepEqual(await page.locator('.msg.plan ol li').allTextContents(), ['Read them', 'Sort them']);
     await page.screenshot({ path: `${SHOTS}/2-plan.png` });
     const sign = page.locator('.msg.plan button.solid'), state = async () => (await (await ai(`/ai/plans/${planId}`)).json()).state;
@@ -80,10 +118,14 @@ try {
     assert.equal(await page.title(), 'Haus: Home');
     assert.equal((await (await ai(`/ai/plans/${planId}`)).json()).state, 'signed');
     assert.equal(await page.locator('.msg.plan button').count(), 0);
+    // the tip retired with its use, for good: Haus remembers, and the next plan brings none
+    await page.waitForSelector('#tip', { state: 'hidden' });
+    assert.deepEqual(home.room.tips(), ['sign']);
   });
   await step('declining a second plan takes one press; the reason you type goes to the AI with it', async () => {
     const id = (await (await ai('/ai/plans', { title: 'Second', steps: ['One'] })).json()).id;
     await page.waitForSelector('.msg.plan button.ghost');
+    assert.equal(await page.isHidden('#tip'), true, 'no tip the second time');
     await page.fill('.msg.plan input.why', 'Not today <b>please</b>');
     await page.click('.msg.plan button.ghost');
     await page.waitForSelector('.msg.plan .state.declined');
@@ -161,13 +203,18 @@ try {
     await ai('/ai/messages', { text: 'Good.', reply_to: mine.id });
     await page.waitForFunction(() => document.querySelectorAll('.quote').length === 2);
     assert.equal(await page.locator('.quote').last().textContent(), 'You: I saw it');
-    // one AI alone
-    assert.deepEqual(await page.locator('#to option').allTextContents(), ['To everyone', 'Only Claude']);
+    // one AI alone: the choice is only there once there are two AIs to choose between
+    assert.equal(await page.isHidden('#to'), true, 'with one AI there is nobody to leave out');
+    await page.evaluate(() => fetch('/api/connect/show', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'claude-code' }) }));
+    await page.waitForSelector('#to:not([hidden])');
+    await page.waitForFunction(() => /With two AIs here you can write to one alone/.test(document.querySelector('#tip-text').textContent));
+    assert.deepEqual(await page.locator('#to option').allTextContents(), ['To everyone', 'Only Claude', 'Only Claude Code']);
     await page.selectOption('#to', 'Claude');
     assert.match(await page.getAttribute('#say', 'placeholder'), /^Message Claude only\./);
     await page.fill('#say', 'between us: the budget is 40'); await page.press('#say', 'Enter');
     await page.waitForSelector('.msg.direct');
     assert.equal(await page.textContent('.msg.direct .tag.only'), 'only Claude sees this');
+    assert.ok(home.room.tips().includes('direct'), 'used once: that tip is retired');
     const dm = home.room.messages().at(-1);
     assert.deepEqual([dm.text, dm.to], ['between us: the budget is 40', 'Claude']);
     assert.ok((await (await ai('/ai/room?since=0')).json()).messages.some(m => m.id === dm.id && m.direct));
@@ -266,9 +313,9 @@ try {
     await page.click('.tab[data-tab=connect]');
     const secret = token.split('.')[1];
     assert.ok(!(await page.content()).includes(secret), 'the page holds no key before a press');
-    for (const id of ['desktop-json', 'code-cmd', 'gemini-json', 'other-json']) { assert.equal(await page.isHidden(`#${id}`), true, id); assert.equal(await page.textContent(`#${id}`), ''); }
-    assert.deepEqual(await page.locator('#ais .conn .ai').allTextContents(), ['Claude']);
-    assert.match(await page.textContent('#ais .conn'), /^ClaudeAI Claude Desktop, connected .*; last here .* Revoke$/);
+    for (const id of ['desktop-json', 'code-cmd', 'gemini-cmd', 'gemini-json', 'other-json']) { assert.equal(await page.isHidden(`#${id}`), true, id); assert.equal(await page.textContent(`#${id}`), ''); }
+    assert.deepEqual(await page.locator('#ais .conn .ai').allTextContents(), ['Claude', 'Claude Code']);
+    assert.match(await page.textContent('#ais .conn'), /^ClaudeAI Claude Desktop, connected .*; last here .* RenameRevoke$/);
     await page.click('#add-desktop');
     await page.waitForFunction(() => /quit Claude Desktop/.test(document.querySelector('#desktop-said').textContent));
     const written = JSON.parse(readFileSync(join(dir, 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers.haus;
@@ -286,6 +333,11 @@ try {
     await page.waitForSelector('#gemini-json:not([hidden])');
     const gem = JSON.parse(await page.textContent('#gemini-json')).mcpServers.haus.env.HAUS_AI_KEY;
     assert.match(gem, /^[a-f0-9]{16}\.[a-f0-9]{64}$/); assert.notEqual(gem, token); assert.ok(!cmd.includes(gem));
+    // Gemini: one press shows the command for Antigravity and the same settings to paste, both with Gemini's own key
+    assert.match(await page.textContent('#gemini-cmd'), new RegExp(`^agy mcp add -e HAUS_AI_KEY=${gem} .*haus -- .*--mcp$`));
+    assert.deepEqual([await page.isVisible('[data-copy="gemini-cmd"]'), await page.isVisible('[data-copy="gemini-json"]')], [true, true]);
+    const way = await page.textContent('#gemini-way');
+    for (const part of ['~/.gemini/config/mcp_config.json', '.agents/mcp_config.json', '~/.gemini/settings.json', 'your own Google account', 'Haus never sees that sign-in', '2026-12-13', 'Copy Config File Path']) assert.ok(way.includes(part), part);
     await page.waitForFunction(() => document.querySelectorAll('#ais .conn').length === 3);
     assert.deepEqual(await page.locator('#ais .conn .ai').allTextContents(), ['Claude', 'Claude Code', 'Gemini']);
     // another AI app, named by you: its name is text; a name that reads like a connected one gets that one's settings
@@ -309,7 +361,7 @@ try {
     const gem = JSON.parse(await page.textContent('#gemini-json')).mcpServers.haus.env.HAUS_AI_KEY;
     const asGemini = () => fetch(B + '/ai/ping', { headers: { authorization: `Bearer ${gem}` } });
     assert.equal((await asGemini()).status, 200);
-    const revoke = page.locator('#ais .conn').nth(2).locator('button');
+    const revoke = page.locator('#ais .conn').nth(2).locator('button').last();
     await revoke.dblclick();                                  // a slip of the hand
     assert.equal(await revoke.textContent(), 'Confirm revoke');
     await page.waitForTimeout(300);
@@ -356,6 +408,163 @@ try {
     const bg = await page.evaluate(() => document.documentElement.style.getPropertyValue('--bg'));
     assert.match(bg, /^#[0-9a-f]{6}$/i);
     await page.screenshot({ path: `${SHOTS}/7-room-with-look.png` });
+  });
+  // ---- v0.2.10: drafts from talk, the level and the vault, names ----
+  const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()), [path, body]);
+  await step('a draft card: tasks an AI drew from your talk, each with its source; untick one, add the rest; the tip retires', async () => {
+    await page.fill('#say', 'We need a release checklist, tests for the loader, and <b>someone</b> must renew the domain.'); await page.press('#say', 'Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.msg.mine p')].some(p => /release checklist/.test(p.textContent)));
+    const src = home.room.lastId(), before = home.room.tasks(true).length;
+    const d = await (await ai('/ai/drafts', { from: src, to: src, summary: 'A checklist, loader tests, the domain <i>x</i>', tasks: [
+      { title: 'Write the release checklist <img src=x onerror=alert(1)>', source: [src], owner: 'me' }, { title: 'Test the loader', source: [src], notes: 'edge cases <u>first</u>' }, { title: 'Renew the domain', source: [src] }] })).json();
+    await page.waitForSelector('.msg.drafted ul.drafts');
+    assert.equal(await page.title(), '(1) Haus');
+    assert.equal(await page.textContent('.msg.drafted .title'), 'A checklist, loader tests, the domain <i>x</i>');
+    assert.equal(await page.locator('.msg.drafted li.draft input[type=checkbox]:checked').count(), 3);
+    assert.equal(await page.locator('.msg.drafted img, .msg.drafted i, .msg.drafted u').count(), 0, 'an AI\'s words on the card are text');
+    assert.match(await page.locator('.msg.drafted li.draft').nth(2).textContent(), /Renew the domain Touches the vault \(money or spending\)\.from #\d+$/);
+    assert.match(await page.textContent('#tip-text'), /^Your AI drafted tasks from what was said here/);
+    assert.equal(home.room.tasks(true).length, before, 'nothing is on the board before you decide');
+    // "from #N" brings the message into view
+    await page.locator('.msg.drafted .src button').first().click();
+    await page.waitForSelector(`.msg.flash[data-id="${src}"]`);
+    await page.screenshot({ path: `${SHOTS}/9a-drafts.png`, fullPage: true });
+    // by keyboard: Space unticks the third, Enter on "Add the ticked ones"
+    await page.locator('.msg.drafted li.draft input').nth(2).focus(); await page.keyboard.press('Space');
+    await page.locator('.msg.drafted button', { hasText: 'Add the ticked ones' }).focus(); await page.keyboard.press('Enter');
+    await page.waitForSelector('.msg.drafted .state.signed');
+    assert.deepEqual(home.room.draftsById(d.id).items.map(i => i.state), ['accepted', 'accepted', 'dismissed']);
+    assert.equal(home.room.tasks(true).length, before + 2);
+    const made = home.room.draftsById(d.id).items.map(i => i.task);
+    assert.deepEqual(await page.locator('.msg.drafted li.draft .tag').allTextContents(), [`task ${made[0]}`, `task ${made[1]}`, 'not added']);
+    assert.equal(await page.locator('.msg.drafted button:not(.reply)').count(), 0); assert.equal(await page.title(), 'Haus: Home');
+    assert.ok(home.room.tips().includes('drafts'));
+    assert.match(await page.locator('.sys span').last().textContent(), /^You accepted 2 of 3 drafts from Claude/);
+  });
+  await step('the level: yours to set on the Connect tab; "act and tell me" puts drafts on the board at once, tells you, and you can take them off again', async () => {
+    await page.click('.tab[data-tab=connect]');
+    assert.equal(await page.isVisible('#levels'), true);
+    assert.equal(await page.locator('#level-set input[type=radio]').count(), 5);
+    assert.equal(await page.isChecked('#level-0'), true);
+    await page.focus('#level-0'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');     // by keyboard: two levels up
+    await page.waitForFunction(() => /Set: act and tell me\./.test(document.querySelector('#level-said').textContent));
+    assert.equal(home.room.control(), 2);
+    await page.click('.tab[data-tab=room]');
+    assert.equal(await page.textContent('#level-chip'), 'AIs: act and tell me');
+    assert.equal(await page.isHidden('#freedom'), true);
+    const src = home.room.messages().filter(m => !m.ai && !m.sys).pop().id, before = home.room.tasks(true).length;
+    const d = await (await ai('/ai/drafts', { from: src, to: src, summary: 'Two more', tasks: [{ title: 'Draft the notes', source: [src] }, { title: 'Pay the registrar', source: [src] }] })).json();
+    await page.waitForFunction(() => document.querySelectorAll('.msg.drafted').length === 2);
+    const card = page.locator('.msg.drafted').last();
+    assert.match(await card.locator('.state.auto').textContent(), /^Added for you under "act and tell me", /);
+    assert.equal(home.room.tasks(true).length, before + 1, 'the one that touches no vault is on the board');
+    assert.match(await card.locator('li.draft').nth(1).textContent(), /Pay the registrar Touches the vault \(money or spending\): it waits for your tap\./);
+    assert.equal(await card.locator('li.draft input:checked').count(), 1, 'the vault draft is still yours to tick');
+    assert.match(await page.locator('.sys span').last().textContent(), /^Haus put 1 drafted task on the board \(task \d+\) for you, from Claude's draft .* accepted by default under "act and tell me" \(level 2\)\. 1 more touches the vault and waits for your tap\. You can take them off again\.$/);
+    await page.screenshot({ path: `${SHOTS}/9b-act-and-tell.png`, fullPage: true });
+    await card.locator('button', { hasText: 'Take them off the board' }).click();
+    await card.locator('.state.declined').waitFor();
+    assert.equal(home.room.tasks(true).length, before); assert.equal(home.room.draftsById(d.id).state, 'undone');
+    await page.click('.tab[data-tab=board]');
+    assert.equal(await page.locator('.task .title', { hasText: 'Draft the notes' }).count(), 0, 'and it is off the Board on the page');
+    await page.click('.tab[data-tab=room]');
+  });
+  await step('full freedom: two presses to turn on; a line at the top says so with one tap back; a normal plan is signed for you (and can be taken back), a vault plan waits for your tap', async () => {
+    await page.click('#level-chip');                           // the chip leads to the picker
+    await page.waitForSelector('#levels');
+    await page.check('#level-4');
+    await page.waitForSelector('#level-confirm');
+    assert.equal(home.room.control(), 2, 'one press turns nothing on');
+    assert.equal((await ai('/ai/control', { level: 4 })).status, 404, 'and an AI has no door to it');
+    await page.screenshot({ path: `${SHOTS}/9c-confirm-freedom.png`, fullPage: true });
+    await page.click('#level-confirm');
+    await page.waitForSelector('#freedom:not([hidden])');
+    assert.equal(home.room.control(), 4);
+    assert.match(await page.textContent('#freedom'), /^Full freedom is on\. Your AIs act without asking, and Haus signs their plans for you\. Only the vault still waits for your tap/);
+    await page.waitForFunction(() => /Full freedom is on/.test(document.querySelector('#appeared').textContent));
+    await page.click('.tab[data-tab=room]');
+    assert.equal(await page.isVisible('#freedom'), true, 'the line shows on every tab'); assert.equal(await page.isHidden('#level-chip'), true);
+    const normal = await (await ai('/ai/plans', { title: 'Tidy the board <b>now</b>', steps: ['Group the open tasks'] })).json();
+    const held = await (await ai('/ai/plans', { title: 'Renew the hosting', steps: ['Pay the invoice'] })).json();
+    assert.deepEqual([normal.state, normal.auto.level, held.state, held.vault], ['signed', 4, 'waiting', ['money']]);
+    const auto = page.locator('.msg.plan', { hasText: 'Tidy the board' }), vault = page.locator('.msg.plan', { hasText: 'Renew the hosting' });
+    await auto.locator('.state.auto').waitFor();
+    assert.match(await auto.locator('.state.auto').textContent(), /^Signed for you under full freedom, /);
+    assert.equal(await auto.locator('b').count(), 1, 'the title is text');
+    await vault.locator('button.solid').waitFor();
+    assert.equal(await vault.locator('p.vault').textContent(), 'Touches the vault: money or spending. Only your own tap signs this, whatever level you set.');
+    assert.equal(await vault.locator('button.solid').textContent(), 'Sign plan');
+    assert.equal(await page.textContent('#freedom-log'), 'Signed or added for you: 2');
+    await page.screenshot({ path: `${SHOTS}/9d-full-freedom.png`, fullPage: true });
+    // what was signed for you is listed, in Haus's own words
+    await page.click('#freedom-log');
+    assert.equal(await page.isVisible('#auto-part'), true);
+    assert.match(await page.locator('#auto-log .auto-line').first().textContent(), new RegExp(`: for Claude, Haus signed plan ${normal.id} \\(1 step\\), under full freedom\\.$`));
+    await page.screenshot({ path: `${SHOTS}/9e-signed-for-you.png`, fullPage: true });
+    await page.click('.tab[data-tab=room]');
+    // take the signature back: one press
+    await auto.locator('button', { hasText: 'Take it back' }).click();
+    await auto.locator('.state.declined').waitFor();
+    assert.match(await auto.locator('.state.declined').textContent(), /^You took this plan back, /);
+    assert.equal(home.room.plan(normal.id).state, 'declined');
+    // one tap back, by keyboard; the next plan waits again
+    await page.focus('#freedom-off'); await page.keyboard.press('Enter');
+    await page.waitForSelector('#freedom', { state: 'hidden' });
+    assert.equal(home.room.control(), 0);
+    const after = await (await ai('/ai/plans', { title: 'Sort the notes', steps: ['By date'] })).json();
+    assert.equal(after.state, 'waiting');
+    await page.locator('.msg.plan', { hasText: 'Sort the notes' }).locator('button.ghost', { hasText: 'Decline' }).click();
+    await vault.locator('button.ghost', { hasText: 'Decline' }).click();
+    await page.waitForFunction(() => document.title === 'Haus: Home');
+  });
+  await step('a setup suggestion that asks for full freedom says what it means and takes two presses', async () => {
+    // suggested by the second connection: the first has used most of its 30 writes this minute by now
+    const second = home.keys.mint('claude-code').key.key;
+    const sent = await fetch(B + '/ai/setup', { method: 'POST', headers: { authorization: `Bearer ${second}`, 'content-type': 'application/json' }, body: JSON.stringify({ look: { name: 'Calm' }, control: 4, why: 'You said to run with it.' }) });
+    assert.equal(sent.status, 200);
+    await page.waitForSelector('#setup-card');
+    assert.match(await page.textContent('#setup-card ul'), /How freely it may act: full freedom.*Only the vault waits for your tap/);
+    const use = page.locator('#setup-card button.solid');
+    await use.dblclick(); await page.waitForTimeout(300);
+    assert.equal(await use.textContent(), 'Confirm full freedom'); assert.equal(home.room.control(), 0, 'a double-click turns nothing on');
+    await page.locator('#setup-card button', { hasText: 'No thanks' }).click();
+    await page.waitForSelector('#setup-card', { state: 'detached' });
+    assert.equal(home.room.control(), 0);
+  });
+  await step('names: an AI names itself once you allow it; the old name shows next to the new one; you rename it; the name is text', async () => {
+    const code = home.keys.mint('claude-code').key, asCode = (path, body) => fetch(B + path, { method: 'POST', headers: { authorization: `Bearer ${code.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await asCode('/ai/name', { name: 'Sol' })).status, 403, 'not before you allow it');
+    await page.click('.tab[data-tab=connect]');
+    await page.focus('#self-name'); await page.keyboard.press('Space');
+    await page.waitForFunction(() => document.querySelector('#self-name').checked);
+    await page.waitForTimeout(150);
+    assert.equal(home.room.selfName(), true);
+    assert.equal((await asCode('/ai/name', { name: 'Claude' })).status, 400, 'not another AI\'s name');
+    assert.equal((await asCode('/ai/name', { name: 'Sol' })).status, 200);
+    await page.waitForFunction(() => [...document.querySelectorAll('#ais .conn .ai')].some(e => e.textContent === 'Sol'));
+    const row = page.locator('#ais .conn', { hasText: 'Sol' });
+    assert.equal(await row.locator('.tag.was').textContent(), 'formerly Claude Code');
+    assert.match(await row.textContent(), /Earlier names: Claude Code until .* \(it chose a new name itself\)/);
+    assert.equal(await row.locator('svg.face').count(), 1);
+    await page.click('.tab[data-tab=room]');
+    assert.equal(await page.locator('#here .chip.ai', { hasText: 'Sol' }).locator('.was').textContent(), ' formerly Claude Code');
+    assert.match(await page.locator('.sys span').last().textContent(), /^Sol chose its own name \(formerly Claude Code\)\. It is the same AI on the same connection\.$/);
+    assert.deepEqual(await page.locator('#to option').allTextContents().then(o => o.includes('Only Sol')), true);
+    await page.screenshot({ path: `${SHOTS}/9f-self-name.png` });
+    // you rename it, by keyboard; markup in a name is text
+    await page.click('.tab[data-tab=connect]');
+    await row.locator('button', { hasText: 'Rename' }).click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'rename-name');
+    await page.fill('#rename-name', 'Claude'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /another kind of AI app; pick another/.test(document.querySelector('#ais-said').textContent));
+    const quiet = errors.splice(0).filter(e => !/status of 400/.test(e)); errors.push(...quiet);
+    await page.fill('#rename-name', '<b>Sunny</b>'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('#ais .conn .ai')].some(e => e.textContent === '<b>Sunny</b>'));
+    assert.equal(await page.locator('#ais b').count(), 0);
+    assert.equal(home.keys.byId(code.id).name, '<b>Sunny</b>'); assert.equal(home.keys.byId(code.id).key, code.key, 'the same key under the new name');
+    assert.equal((await asCode('/ai/name', { name: 'Luna' })).status, 409, 'the AI cannot change it again');
+    await page.screenshot({ path: `${SHOTS}/9g-renamed.png`, fullPage: true });
+    await page.click('.tab[data-tab=room]');
   });
   assert.deepEqual(errors, [], 'no console errors or blocked loads before Haus is quit');
   await step('Quit Haus: one button under Help and data; the page says Haus has quit', async () => {

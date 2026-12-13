@@ -29,8 +29,51 @@ Using Claude Code, Gemini or another AI app instead? The same tab has
 a "Show" button for each: press it, then copy what it shows into that
 app. What it shows holds that connection's key: put it nowhere else.
 
+GEMINI AS A SECOND AI (next to Claude, or alone)
+1. Open Antigravity (the "agy" command, or the app) and sign in with
+   your own Google account, the one that has your plan. Haus never
+   sees that sign-in.
+2. In Home, "Connect your AI", Gemini: "Show Gemini's connection".
+3. Run the command it shows once in a terminal (agy mcp add ...). Or
+   copy the settings into the file your Gemini app reads:
+     Antigravity:    %USERPROFILE%\.gemini\config\mcp_config.json
+     one workspace:  .agents\mcp_config.json in that folder
+     old Gemini CLI: %USERPROFILE%\.gemini\settings.json
+   Google's own pages named these places on 2026-12-13; earlier
+   versions used others. In agy, /mcp shows what it reads.
+4. Start Gemini again and say:  Join my Haus room and say hello.
+   It appears in the room as Gemini. Your AIs see each other's
+   messages and tasks, and can hand tasks to each other.
+
 NEW IN THIS VERSION ({VERSION})
-A fresh AI used the last version and said what was missing. This one:
+Your AIs can do more on their own, inside lines you set:
+- A calmer page. Home starts with the room and little else. The Board,
+  the list of who is here, the pause and the rest appear when there is
+  something in them. A short tip explains a new thing once.
+- How freely your AIs may act (Connect tab, once an AI is connected):
+  five levels, from "ask me first" to "full freedom". Only you can set
+  it. From "act and tell me" up, tasks an AI drafts from your talk go
+  on the board at once and you are told; one button takes them off.
+- Full freedom: Haus signs your AIs' plans for you and lists every one
+  it signed (Help and data). It takes two presses to turn on. While it
+  is on, a line at the top says so, with one button "Back to ask me
+  first". A plan signed for you can be taken back on its card.
+- The vault: at every level, a plan or draft that touches security
+  settings, permissions, keys or connections, money, deleting data,
+  or anything outside Haus waits for your own tap. Haus holds back
+  what an AI flags and what its own reading of the words finds. That
+  reading catches plain wording, not every wording.
+- Drafts from your talk: after you talked something through, an AI
+  can turn it into drafted tasks (and a plan), each showing the
+  message it comes from. One card: add all, tick some, or dismiss.
+- Picking up where it left off: an AI's first look at the room is a
+  short catch-up of what changed and what waits on it.
+- AI names: tick "Let my AIs name themselves" (Connect tab) and each
+  AI may pick its name once. You can rename an AI; it can't change the
+  name again. The old name shows next to the new one for 30 days.
+- Gemini as a second AI: see above.
+
+A fresh AI also used the last version and said what was missing:
 - Your decisions reach your AI by themselves. When you sign or decline
   a plan, answer a question, or change a task, Haus writes a small line
   in the room and a waiting AI wakes on it. When you decline you can
@@ -70,7 +113,9 @@ FROM v0.2.00 (still true)
 
 GOOD TO KNOW
 - Only you can sign or decline a plan an AI proposes, and only you can
-  answer a question an AI asks, in the Home window.
+  answer a question an AI asks, in the Home window. The one exception
+  is full freedom, which you turn on yourself and can turn off with
+  one press.
 - "Pause AI access" in the room stops every AI at once until you resume.
 - Your AI is in the room while you are talking with it in its own app.
   It does not sit in the room on its own yet.

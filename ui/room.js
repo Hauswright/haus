@@ -24,8 +24,21 @@ const notes = new Map();      // AI name -> its handoff notes
 const byId = new Map();       // message id -> message (for the line a reply quotes)
 const asks = new Map();       // question id -> question (v0.2.10: an AI asks, you tap an answer)
 const askCards = new Map();   // question id -> its card in the thread
+const drafts = new Map();     // draft id -> the tasks (and plan) an AI drew out of a stretch of talk
+const draftCards = new Map(); // draft id -> its card in the thread
+let control = 0, selfName = false, tips = [], autoLog = [], loaded = false;
 let personName = 'the person', replyTo = null;
-const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300;
+const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300, FORMERLY_MS = 30 * 86400000, FLASH_MS = 1600;
+// How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
+const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
+const LEVEL_MEANS = [
+  'Your AIs ask before they act. Every plan waits for your signature.',
+  'Your AIs may bring ideas unasked. Every plan still waits for your signature.',
+  'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
+  'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
+  'Your AIs act without asking, and Haus signs their plans for you. Only the vault waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.',
+];
+const FULL = 4;
 let currentLook = null, setupNow = null;
 let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false;
 
@@ -74,13 +87,23 @@ function fillPlan(card, m) {
         el('span', { class: 'hint', text: `${done} of ${prog.length} steps done${blocked ? `, ${blocked} blocked` : ''}` })));
     }
     const row = el('div', { class: 'row' });
-    if (p.state === 'waiting') {
+    // What of the vault the plan touches: said before the buttons, because it is why Haus did not sign it for you.
+    if (p.vault?.length && p.state === 'waiting') card.append(el('p', { class: 'vault', text: `Touches the vault: ${vaultWords(p.vault)}. Only your own tap signs this, whatever level you set.` }));
+    if (p.state === 'signed' && p.auto) {
+      // Haus signed it for you (full freedom). It is yours to take back, in one press.
+      const note = el('span', { class: 'state', role: 'status' });
+      const back = el('button', { type: 'button', class: 'ghost small', text: 'Take it back', on: { click: async () => {
+        back.disabled = true;
+        try { setPlan(await api(`/api/plans/${p.id}`, { sign: false, reason: '' })); } catch (e) { note.textContent = e.message; back.disabled = false; }
+      } } });
+      row.append(el('span', { class: 'state signed auto', text: `Signed for you under full freedom, ${when(p.auto.at)}.` }), back, note);
+    } else if (p.state === 'waiting') {
       const note = el('span', { class: 'state', role: 'status' });
       // Declining stays one press; a reason is yours to give or not. Your AI is told either way.
       const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you decline)', 'aria-label': 'Why you decline (optional)' });
       const decide = (sign) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
-        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign } : { sign, reason: why.value })); }
+        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign } : { sign, reason: why.value })); retire('sign'); }
         catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
       // Sign plan, then Confirm sign: the first press only arms the button, and it goes back by itself.
@@ -98,7 +121,7 @@ function fillPlan(card, m) {
       });
       row.append(sign, el('button', { type: 'button', class: 'ghost', text: 'Decline', on: { click: () => { clearTimeout(back); decide(false)(); } } }), why, note);
     } else {
-      row.append(el('span', { class: `state ${p.state}`, text: `${p.state === 'signed' ? 'You signed this plan' : 'You declined this plan'}${p.decidedAt ? `, ${when(p.decidedAt)}` : ''}.${p.reason ? ` Why: ${p.reason}` : ''}` }));
+      row.append(el('span', { class: `state ${p.state}`, text: `${p.state === 'signed' ? 'You signed this plan' : p.auto ? 'You took this plan back' : 'You declined this plan'}${p.decidedAt ? `, ${when(p.decidedAt)}` : ''}.${p.reason ? ` Why: ${p.reason}` : ''}` }));
     }
     card.append(row);
   }
@@ -169,7 +192,7 @@ function fillAsk(card, m) {
       const note = el('span', { class: 'state', role: 'status' });
       const answer = (option) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
-        try { setAsk(await api(`/api/asks/${a.id}`, { option })); }
+        try { setAsk(await api(`/api/asks/${a.id}`, { option })); retire('ask'); }
         catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
       row.append(...a.options.map((o, i) => el('button', { type: 'button', class: `${a.recommended === i + 1 ? 'solid' : 'ghost'} opt`, 'data-option': String(i + 1), on: { click: answer(i + 1) } },
@@ -190,6 +213,62 @@ function setAsk(a) {
   title();
 }
 
+// ---- drafts an AI drew out of a stretch of talk: one card. Add all, tick some, or dismiss. Everything is text. ----
+const VAULT_WORDS = { security: 'security settings', permissions: 'permissions, keys or connections', money: 'money or spending', delete: 'deleting data', outside: 'something outside Haus\'s own data' };
+const vaultWords = (cats) => cats.map(c => VAULT_WORDS[c] ?? c).join('; ');
+// "from #12, #14": each is a button that brings that message into view, so you see why the draft is there.
+const sourceLinks = (ids) => el('span', { class: 'hint src' }, el('span', { text: 'from ' }), ...ids.flatMap((id, i) => [i ? el('span', { text: ', ' }) : null,
+  el('button', { type: 'button', class: 'reply', text: `#${id}`, 'aria-label': `Show message ${id}`, on: { click: () => { const t = thread.querySelector(`[data-id="${id}"]`); if (t) { t.scrollIntoView({ block: 'center' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), FLASH_MS); } } } })]));
+function fillDrafts(card, m) {
+  const d = drafts.get(m.drafts);
+  card.replaceChildren(el('b', {}, el('span', { text: m.who }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'tag', text: 'drafted from your talk' })));
+  if (!d) { card.append(el('p', { text: m.text })); }
+  else {
+    const open = d.state === 'waiting', boxes = [];
+    card.append(el('p', { class: 'title', text: d.summary || `From messages #${d.from} to #${d.to}` }));
+    const item = (it, n, label) => {
+      const pick = open && it.state === 'draft' ? el('input', { type: 'checkbox', checked: true, 'aria-label': `Add: ${it.title}` }) : null;
+      if (pick) { pick.checked = true; boxes.push([n, pick]); }
+      return el('li', { class: `draft ${it.state}` }, el('label', {}, pick, el('span', { text: ` ${label ? `${label}: ` : ''}${it.title}` })),
+        it.state === 'accepted' ? el('span', { class: 'tag', text: it.task ? `task ${it.task}` : it.plan ? 'now a plan' : 'added' }) : it.state === 'dismissed' ? el('span', { class: 'tag', text: 'not added' }) : null,
+        it.owner ? el('span', { class: 'hint', text: ` for ${it.owner === 'you' ? 'you' : it.owner}` }) : null,
+        it.vault?.length ? el('span', { class: 'vault', text: ` Touches the vault (${vaultWords(it.vault)})${it.state === 'draft' && (d.auto || control >= 2) ? ': it waits for your tap' : ''}.` }) : null,
+        it.notes ? el('p', { class: 'tnotes', text: it.notes }) : null,
+        it.steps ? el('ol', {}, ...it.steps.map(s => el('li', { text: s }))) : null,
+        sourceLinks(it.source ?? []));
+    };
+    card.append(el('ul', { class: 'drafts' }, ...d.items.map((it, i) => item(it, i + 1)), d.plan ? item(d.plan, 'plan', 'Plan') : null));
+    const row = el('div', { class: 'row' }), note = el('span', { class: 'state', role: 'status' });
+    const send = (body) => async () => {
+      for (const b of row.querySelectorAll('button')) b.disabled = true;
+      try { setDrafts(await api(`/api/drafts/${d.id}`, body)); retire('drafts'); }
+      catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
+    };
+    if (d.auto && d.state !== 'undone') card.append(el('p', { class: 'state auto', text: `Added for you under "${CONTROL[d.auto.level] ?? d.auto.level}", ${when(d.auto.at)}.` }));
+    if (open) {
+      const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
+      row.append(el('button', { type: 'button', class: 'solid', text: boxes.length === 1 ? 'Add it' : 'Add all', on: { click: send({ accept: 'all' }) } }),
+        boxes.length > 1 ? el('button', { type: 'button', class: 'ghost', text: 'Add the ticked ones', on: { click: () => send(ticked())() } }) : null,
+        el('button', { type: 'button', class: 'ghost', text: 'Dismiss', on: { click: send({ accept: 'none' }) } }));
+    } else if (d.state === 'undone') row.append(el('span', { class: 'state declined', text: `You took these off the board again${d.decidedAt ? `, ${when(d.decidedAt)}` : ''}.` }));
+    else if (!d.auto) row.append(el('span', { class: 'state signed', text: `You decided${d.decidedAt ? `, ${when(d.decidedAt)}` : ''}.` }));
+    if (d.auto && d.state !== 'undone' && d.items.some(it => it.task)) row.append(el('button', { type: 'button', class: 'ghost small', text: 'Take them off the board', on: { click: send({ undo: true }) } }));
+    row.append(note);
+    card.append(row);
+  }
+  card.append(el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }));
+}
+function setDrafts(d) {
+  if (!d || !d.id) return;
+  drafts.set(d.id, d);
+  const card = draftCards.get(d.id);
+  if (card) fillDrafts(card, card._m);
+  title(); calm();
+}
+
+// A line Haus wrote speaks of "the person" (it is written for your AIs); here it is said to you.
+const forYou = (t) => t.replace(/^The person /, 'You ').replace(/\bthe person's (tap|signature)\b/g, 'your $1').replace(/ for the person\b/g, ' for you').replace(/\bThe person can\b/g, 'You can')
+  .replace(/ for them\b/g, ' for you').replace(/\btheir (own )?(tap|signature)\b/g, 'your $1$2').replace(/\bHaus signs nothing for them\b/, 'Haus signs nothing for you');
 function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
   shown.add(m.id); byId.set(m.id, m);
@@ -197,13 +276,14 @@ function addMessage(m, mine = false) {
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
   // A line Haus wrote because you decided something: small, in the middle, so you see what your AIs were told.
   if (m.sys) {
-    thread.append(el('p', { class: 'sys', 'data-id': String(m.id) }, el('span', { text: m.text.replace(/^The person /, 'You ') }), el('time', { class: 'hint', datetime: new Date(m.at).toISOString(), text: ` ${when(m.at)}` })));
+    thread.append(el('p', { class: 'sys', 'data-id': String(m.id) }, el('span', { text: forYou(m.text) }), el('time', { class: 'hint', datetime: new Date(m.at).toISOString(), text: ` ${when(m.at)}` })));
     if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
     return;
   }
-  const art = el('article', { class: `msg${m.ai ? '' : ' mine'}${m.plan ? ' plan' : ''}${m.ask ? ' ask' : ''}${m.to ? ' direct' : ''}`, 'data-id': String(m.id) });
+  const art = el('article', { class: `msg${m.ai ? '' : ' mine'}${m.plan ? ' plan' : ''}${m.ask ? ' ask' : ''}${m.drafts ? ' plan drafted' : ''}${m.to ? ' direct' : ''}`, 'data-id': String(m.id) });
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
+  else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
   else art.append(...[el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
     quoteOf(m), ...rich(m.text), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
@@ -222,12 +302,14 @@ function title() {
   let n = 0;
   for (const p of plans.values()) if (p.state === 'waiting') n++;
   for (const a of asks.values()) if (a.state === 'waiting' && askCards.has(a.id)) n++;
+  for (const d of drafts.values()) if (d.state === 'waiting' && draftCards.has(d.id)) n++;
   document.title = n ? `(${n}) Haus` : 'Haus: Home';
+  tip();
 }
 
 // ---- who is here, and the AI pause ----
 function setPresence(ai) {
-  if (ai !== undefined) lastAi = ai;
+  if (ai !== undefined) { lastAi = ai; calm(); }
   const p = $('#presence');
   p.classList.toggle('on', !!lastAi && !paused);
   p.textContent = lastAi ? `${lastAi.who} last checked in at ${clock(lastAi.at)}.${lastAi.verified === false ? ' It is on the old shared key: connect it again under Connect your AI.' : ''}` : 'No AI has checked in since Haus started.';
@@ -239,7 +321,7 @@ function setPaused(on) {
   const b = $('#pause');
   b.textContent = paused ? 'Resume AI access' : 'Pause AI access';
   b.setAttribute('aria-pressed', String(paused));
-  setPresence();
+  setPresence(); calm();
 }
 $('#pause').addEventListener('click', async () => {
   const b = $('#pause'); b.disabled = true;
@@ -261,12 +343,15 @@ function fill(j) {
   $('#ver').textContent = j.version ?? '';
   for (const p of j.plans ?? []) plans.set(p.id, p);
   for (const a of j.asks ?? []) asks.set(a.id, a);
+  for (const d of j.drafts ?? []) drafts.set(d.id, d);
+  control = j.control ?? 0; selfName = j.selfName === true; tips = j.tips ?? []; autoLog = j.auto ?? [];
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
   for (const m of j.messages ?? []) addMessage(m);
   for (const [id, card] of cards) if (plans.has(id)) fillPlan(card, card._m);
   for (const [id, card] of askCards) if (asks.has(id)) fillAsk(card, card._m);
+  for (const [id, card] of draftCards) if (drafts.has(id)) fillDrafts(card, card._m);
   thread.removeAttribute('aria-busy');
   welcome(); title(); setPaused(j.paused); setPresence(j.ai); currentLook = j.look; setLook(j.look); setSetup(j.setup);
   tasks.clear(); for (const t of j.tasks ?? []) tasks.set(t.id, t);
@@ -275,6 +360,7 @@ function fill(j) {
   $('#quit').hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
+  drawLevels(); drawAuto(); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -305,8 +391,14 @@ function listen() {
   on('presence', setPresence);
   on('look', (l) => { currentLook = l; setLook(l); });
   on('setup', setSetup);
-  on('task', (t) => { tasks.set(t.id, t); drawBoard(); });
-  on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); });
+  on('task', (t) => { tasks.set(t.id, t); drawBoard(); calm(); });
+  on('gone', (g) => { for (const id of g.tasks ?? []) tasks.delete(id); drawBoard(); calm(); });
+  on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); calm(); });
+  on('drafts', setDrafts);
+  on('control', (c) => { control = c.control; drawLevels(); calm(); });
+  on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
+  on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; });
+  on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', drawAis);
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
@@ -336,7 +428,103 @@ say.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && replyTo) setReply(null);
 });
 $('#reply-cancel').addEventListener('click', () => setReply(null));
-$('#to').addEventListener('change', () => { say.placeholder = $('#to').value ? `Message ${$('#to').value} only. Your other AIs are not given it.` : 'Message the room. Your AI reads it when it checks Haus.'; $('#composer').classList.toggle('direct', !!$('#to').value); });
+$('#to').addEventListener('change', () => { if ($('#to').value) retire('direct'); say.placeholder = $('#to').value ? `Message ${$('#to').value} only. Your other AIs are not given it.` : 'Message the room. Your AI reads it when it checks Haus.'; $('#composer').classList.toggle('direct', !!$('#to').value); });
+
+// ---- calm by default: a part of the page is there when something is in it, and a screen reader hears it arrive ----
+function announce(words) { const a = $('#appeared'); a.textContent = ''; setTimeout(() => { a.textContent = words; }, 60); }
+function appear(node, on, words) {
+  const was = !node.hidden;
+  node.hidden = !on;
+  if (on && !was && loaded && words) announce(words);
+}
+function calm() {
+  const list = aisNow?.list ?? [], anyAi = list.length > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
+  appear($('#board-tab'), all.length > 0 || notes.size > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
+  appear($('#bar'), anyAi || paused || active || control > 0);
+  $('#presence').hidden = !lastAi;
+  $('#pause').hidden = !(anyAi || paused);
+  appear($('#here'), list.length > 0, 'Above the room: who is here.');
+  appear($('#to'), list.length > 1, 'Next to the message box you can now choose one AI to write to alone.');
+  $('#connect-nudge').hidden = anyAi;
+  appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || aisNow?.legacy?.allowed === false);
+  appear($('#levels'), list.length > 0 || control > 0);
+  appear($('#notes-part'), notes.size > 0);
+  const chip = $('#level-chip');
+  chip.hidden = !(control > 0 && control < FULL); chip.textContent = `AIs: ${CONTROL[control] ?? control}`;
+  appear($('#freedom'), control >= FULL, 'Full freedom is on: your AIs act without asking, except on the vault. The button Back to ask me first is at the top of the page.');
+  const logged = $('#freedom-log');
+  logged.hidden = !autoLog.length; logged.textContent = `Signed or added for you: ${autoLog.length}`;
+  appear($('#auto-part'), autoLog.length > 0);
+  tip();
+}
+// ---- tips: one at a time, each there until its feature was used once (or "Got it"), then never again ----
+const TIP = {
+  sign: [() => [...plans.values()].some(p => p.state === 'waiting' && cards.has(p.id)), 'A plan waits for you. Only you can sign it, and it takes two presses (Sign plan, then Confirm sign), so a slip signs nothing.'],
+  ask: [() => [...asks.values()].some(a => a.state === 'waiting' && askCards.has(a.id)), 'Your AI asked you something. Tap an answer and it is told. "Set aside" answers nothing.'],
+  drafts: [() => [...drafts.values()].some(d => d.state === 'waiting' && draftCards.has(d.id)), 'Your AI drafted tasks from what was said here. Add all, untick what you don\'t want, or dismiss. "from #" shows the message a draft comes from.'],
+  board: [() => tasks.size > 0, 'Your AIs put their work on the Board (the tab above). A task you add there is yours: only you close it.'],
+  direct: [() => (aisNow?.list ?? []).length > 1, 'With two AIs here you can write to one alone: choose who next to the message box.'],
+};
+let tipNow = '';
+function tip() {
+  // The tip on the page stays while it still fits: it is never swapped under the reader for another.
+  const fits = (k) => !tips.includes(k) && TIP[k][0]();
+  const next = tipNow && fits(tipNow) ? tipNow : Object.keys(TIP).find(fits) ?? '';
+  if (next === tipNow) return;
+  tipNow = next;
+  $('#tip').hidden = !next; $('#tip-text').textContent = next ? TIP[next][1] : '';
+}
+async function retire(k) {
+  if (tips.includes(k)) return;
+  tips = [...tips, k]; tip();
+  try { await api('/api/tips', { done: k }); } catch { /* it shows again next time */ }
+}
+$('#tip-ok').addEventListener('click', () => { if (tipNow) retire(tipNow); });
+
+// ---- how freely your AIs may act: five levels. Going up to full freedom takes two presses; coming down, one. ----
+let arming = false;
+async function setLevel(level) {
+  const said = $('#level-said');
+  try { control = (await api('/api/control', { level })).control; said.className = 'said'; said.textContent = `Set: ${CONTROL[control]}.`; }
+  catch (e) { said.className = 'said bad'; said.textContent = e.message; }
+  arming = false; drawLevels(); calm();
+}
+function drawLevels() {
+  const box = $('#level-set'), had = document.activeElement?.name === 'level' ? document.activeElement.value : null;
+  box.replaceChildren(el('legend', { class: 'sr', text: 'How freely your AIs may act' }), ...CONTROL.map((w, n) => {
+    const pick = el('input', { type: 'radio', name: 'level', value: String(n), id: `level-${n}` });
+    pick.checked = arming ? n === FULL : n === control;
+    pick.addEventListener('change', () => { if (n === FULL && control !== FULL) { arming = true; drawLevels(); } else setLevel(n); });
+    return el('p', { class: `level${n === control ? ' now' : ''}` }, pick, el('label', { for: `level-${n}` }, el('strong', { text: w }), el('span', { class: 'hint', text: ` ${LEVEL_MEANS[n]}` })),
+      n === FULL && arming ? el('span', { class: 'row' },
+        el('button', { type: 'button', class: 'solid confirm', id: 'level-confirm', text: 'Turn on full freedom', on: { click: () => setLevel(FULL) } }),
+        el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { arming = false; drawLevels(); } } })) : null);
+  }));
+  if (had !== null) box.querySelector(`input[value="${arming ? FULL : had}"]`)?.focus();
+}
+$('#freedom-off').addEventListener('click', () => setLevel(0));
+$('#level-chip').addEventListener('click', () => { show('connect'); $('#levels').scrollIntoView({ block: 'center' }); });
+$('#freedom-log').addEventListener('click', () => { show('help'); $('#auto-part').scrollIntoView({ block: 'center' }); });
+// Everything Haus signed or added for you without your tap, newest first. Its words are Haus's own.
+function drawAuto() {
+  $('#auto-log').replaceChildren(...autoLog.slice(0, 50).map(a => el('p', { class: 'hint auto-line', text: `${when(a.at)}: for ${a.by}, Haus ${a.what}, under ${CONTROL[a.level] ?? `level ${a.level}`}.` })));
+}
+// A small pattern drawn from a connection's key id (the part that is no secret): the same connection always shows
+// the same one, so an AI that only took another's name looks different.
+function face(id) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 5 5'); svg.setAttribute('class', 'face'); svg.setAttribute('aria-hidden', 'true');
+  let bits = 0;
+  try { bits = parseInt(String(id).slice(0, 8), 16) || 0; } catch { /* no pattern */ }
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) if ((bits >> (y * 3 + x)) & 1) for (const cx of x === 2 ? [2] : [x, 4 - x]) {
+    const r = document.createElementNS(NS, 'rect');
+    r.setAttribute('x', String(cx)); r.setAttribute('y', String(y)); r.setAttribute('width', '1'); r.setAttribute('height', '1');
+    svg.append(r);
+  }
+  return svg;
+}
+// The name a connection went by until lately: shown next to its new one for 30 days.
+const formerly = (k) => { const w = k.was?.[k.was.length - 1]; return w && Date.now() - w.at < FORMERLY_MS ? w : null; };
 
 // ---- who is here: you (and the name you go by), and each connected AI with what it says it is doing ----
 function drawHere() {
@@ -353,8 +541,10 @@ function drawHere() {
   box.replaceChildren(me, ...list.map(k => {
     const on = !paused && (k.waiting || (k.usedAt && now - k.usedAt < ONLINE_MS)), st = k.status && k.status.until > now ? k.status : null;
     if (st && (!soonest || st.until < soonest)) soonest = st.until;
+    const was = formerly(k);
     return el('span', { class: `chip ai${on ? ' on' : ''}`, 'data-ai': k.name },
-      el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'nm', text: k.name }),
+      el('span', { class: 'dot', 'aria-hidden': 'true' }), face(k.id), el('span', { class: 'nm', text: k.name }),
+      was ? el('span', { class: 'hint was', text: ` formerly ${was.name}` }) : null,
       el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
       st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
   }));
@@ -377,6 +567,7 @@ function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
   for (const b of document.querySelectorAll('.tab[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === name));
+  if (name === 'board' && loaded) retire('board');
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
 }
@@ -423,18 +614,18 @@ function hideWay(out) {
   out.textContent = ''; out.hidden = true;
   const c = document.querySelector(`[data-copy="${out.id}"]`); if (c) c.hidden = true;
 }
-async function showWay(kind, out, part, name, said, button) {
+async function showWay(kind, out, part, name, said, button, also = null) {
   button.disabled = true; said.textContent = '';
   try {
     const j = await api('/api/connect/show', name === undefined ? { kind } : { kind, name });
-    out.textContent = part === 'code' ? j.code : JSON.stringify(j.desktop, null, 2);
-    out.hidden = false;
-    const c = document.querySelector(`[data-copy="${out.id}"]`); if (c) c.hidden = false;
+    const put = (o, text) => { o.textContent = text; o.hidden = false; const c = document.querySelector(`[data-copy="${o.id}"]`); if (c) c.hidden = false; };
+    put(out, part === 'code' ? j.code : part === 'agy' ? j.agy : JSON.stringify(j.desktop, null, 2));
+    if (also) put(also, JSON.stringify(j.desktop, null, 2));           // Gemini: the command, and the same settings to paste by hand
     button.disabled = false;
     return j;
-  } catch (e) { hideWay(out); said.textContent = e.message; button.disabled = false; return null; }
+  } catch (e) { hideWay(out); if (also) hideWay(also); said.textContent = e.message; button.disabled = false; return null; }
 }
-for (const b of document.querySelectorAll('button.show')) b.addEventListener('click', () => showWay(b.dataset.kind, document.getElementById(b.dataset.out), b.dataset.part, undefined, b.parentElement.querySelector('.said'), b));
+for (const b of document.querySelectorAll('button.show')) b.addEventListener('click', () => showWay(b.dataset.kind, document.getElementById(b.dataset.out), b.dataset.part, undefined, b.parentElement.querySelector('.said'), b, b.dataset.also ? document.getElementById(b.dataset.also) : null));
 $('#other-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = $('#other-name'), name = input.value.trim(), said = $('#other-said');
@@ -447,7 +638,12 @@ $('#other-form').addEventListener('submit', async (e) => {
 const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code', gemini: 'Gemini', other: 'another AI app' };
 // Revoke, then Confirm revoke: the same two presses as signing. Which line is armed is kept here, not on the
 // button, because the list is drawn again whenever an AI checks in.
-let aisNow = null, revoking = { id: '', at: 0, back: 0 };
+let aisNow = null, revoking = { id: '', at: 0, back: 0 }, renaming = { id: '', value: '' };
+$('#self-name').addEventListener('change', async () => {
+  const box = $('#self-name');
+  try { selfName = (await api('/api/selfname', { allow: box.checked })).selfName; $('#ais-said').textContent = ''; } catch (e) { $('#ais-said').textContent = e.message; }
+  box.checked = selfName;
+});
 function drawAis(a) {
   if (!a) return;
   aisNow = a;
@@ -457,8 +653,8 @@ function drawAis(a) {
   to.replaceChildren(el('option', { value: '', text: 'To everyone' }), ...list.map(k => el('option', { value: k.name, text: `Only ${k.name}` })));
   to.value = list.some(k => k.name === was) ? was : '';
   if (to.value !== was) to.dispatchEvent(new Event('change'));
-  to.hidden = !list.length;
-  drawHere();
+  drawHere(); calm();
+  const typing = document.activeElement?.id === 'rename-name';
   box.replaceChildren(...(list.length ? list.map(k => {
     const armed = revoking.id === k.id && Date.now() - revoking.at < CONFIRM_MS;
     const b = el('button', { type: 'button', class: `ghost small${armed ? ' confirm' : ''}`, text: armed ? 'Confirm revoke' : 'Revoke' });
@@ -472,14 +668,34 @@ function drawAis(a) {
       clearTimeout(revoking.back); revoking = { id: '', at: 0, back: 0 }; b.disabled = true;
       try {
         drawAis((await api(`/api/keys/${k.id}`, { revoke: true })).ais); $('#ais-said').textContent = '';
-        for (const id of ['desktop-json', 'code-cmd', 'gemini-json', 'other-json']) hideWay($(`#${id}`));   // one of them may show the key that is gone
+        for (const id of ['desktop-json', 'code-cmd', 'gemini-cmd', 'gemini-json', 'other-json']) hideWay($(`#${id}`));   // one of them may show the key that is gone
       }
       catch (e) { $('#ais-said').textContent = e.message; drawAis(aisNow); }
     });
+    // Rename: yours alone. The line stays open while the list is drawn again (an AI checking in redraws it).
+    if (renaming.id === k.id) {
+      const input = el('input', { type: 'text', id: 'rename-name', maxlength: '40', autocomplete: 'off', value: renaming.value, 'aria-label': `New name for ${k.name}` });
+      input.value = renaming.value;
+      input.addEventListener('input', () => { renaming.value = input.value; });
+      const form = el('form', { class: 'add conn', 'data-id': k.id }, face(k.id), input,
+        el('button', { type: 'submit', class: 'ghost small', text: 'Save name' }), el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { renaming = { id: '', value: '' }; drawAis(aisNow); } } }));
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { const r = await api(`/api/keys/${k.id}`, { rename: input.value }); renaming = { id: '', value: '' }; $('#ais-said').textContent = ''; drawAis(r.ais); }
+        catch (err) { $('#ais-said').textContent = err.message; }
+      });
+      return form;
+    }
+    const rename = el('button', { type: 'button', class: 'ghost small', text: 'Rename', 'aria-label': `Rename ${k.name}`, on: { click: () => { renaming = { id: k.id, value: k.name }; drawAis(aisNow); $('#rename-name')?.focus(); } } });
+    // Every name it had, for good: who changed it and when.
+    const names = (k.was ?? []).map(w => `${w.name} until ${when(w.at)} (${w.by === 'ai' ? 'it chose a new name itself' : 'you renamed it'})`).join('; ');
     return el('p', { class: 'conn', 'data-id': k.id },
-      el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
-      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'} ` }), b);
+      face(k.id), el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
+      formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
+      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''} ` }), rename, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
+  if (typing) $('#rename-name')?.focus();
+  $('#self-name').checked = selfName;
   const old = a.legacy ?? { allowed: true, last: null };
   const flip = el('button', { type: 'button', class: 'ghost small', text: old.allowed ? 'Turn the old key off' : 'Allow the old key again' });
   flip.addEventListener('click', async () => {
@@ -526,6 +742,7 @@ function drawBoard() {
   const count = (s) => all.filter(t => t.status === s).length;
   const active = all.length - count('done');
   $('#board-tab').textContent = active ? `Board (${active})` : 'Board';
+  calm();
   const line = $('#board-line');
   line.hidden = !active;
   line.textContent = `Board: ${[['doing', 'doing'], ['blocked', 'blocked'], ['open', 'open']].filter(([s]) => count(s)).map(([s, w]) => `${count(s)} ${w}`).join(', ')}`;
@@ -561,6 +778,7 @@ $('#task-form').addEventListener('submit', async (e) => {
 function drawNotes() {
   const box = $('#notes');
   const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.ai));
+  $('#notes-part').hidden = !notes.size;
   if (!notes.size) { box.replaceChildren(el('p', { class: 'hint', text: 'No AI has left notes yet.' })); return; }
   box.replaceChildren(...[...notes.values()].sort((a, b) => b.at - a.at).map(n => el('details', { class: 'way note', 'data-ai': n.ai, open: open.has(n.ai) },
     el('summary', {}, el('span', { class: 'ai', text: n.ai }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'hint', text: ` ${n.text.length} characters, saved ${when(n.at)}` })),
@@ -584,7 +802,7 @@ show(location.hash.slice(1), false);
 load().then((ok) => { if (ok) listen(); else reconnect(); });
 
 // ---- your AI's setup suggestion: preview, then approve or decline. Nothing applies before you approve. ----
-const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space'];
+// A suggestion that asks for full freedom says what that means, and takes two presses to approve.
 function setSetup(p) {
   setupNow = p;
   $('#setup-card')?.remove();
@@ -601,12 +819,24 @@ function setSetup(p) {
     try { const r = await api('/api/setup', approve ? { approve, id: p.id } : { approve, id: p.id, reason: why.value }); if (!approve) setLook(currentLook); setSetup(r); }
     catch (e) { note.textContent = e.message; for (const b of card.querySelectorAll('button')) b.disabled = false; }
   };
+  let armedAt = 0, back = 0;
+  const use = el('button', { type: 'button', class: 'solid', text: 'Use this setup' });
+  use.addEventListener('click', () => {
+    if (p.control < FULL) { decide(true)(); return; }
+    if (!armedAt) {
+      armedAt = Date.now(); use.textContent = 'Confirm full freedom'; use.classList.add('confirm');
+      note.textContent = `This turns on full freedom. Press Confirm full freedom within ${CONFIRM_MS / 1000} seconds.`;
+      back = setTimeout(() => { armedAt = 0; use.textContent = 'Use this setup'; use.classList.remove('confirm'); note.textContent = ''; }, CONFIRM_MS); return;
+    }
+    if (Date.now() - armedAt < ARM_MS) return;
+    clearTimeout(back); decide(true)();
+  });
   const card = el('section', { class: 'msg plan setup-card', id: 'setup-card', 'aria-label': 'Setup suggestion from your AI' },
     el('b', { text: `${p.by} suggests a setup for you` }),
     el('p', { text: p.why || 'No reason given.' }),
-    el('ul', {}, el('li', { text: `Look: ${p.look.name ?? 'custom'}` }), el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control}` })),
-    el('div', { class: 'row' }, prev,
-      el('button', { type: 'button', class: 'solid', text: 'Use this setup', on: { click: decide(true) } }),
+    el('ul', {}, el('li', { text: `Look: ${p.look.name ?? 'custom'}` }), el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control}` }),
+      p.control >= FULL ? el('li', { class: 'vault', text: LEVEL_MEANS[FULL] }) : null),
+    el('div', { class: 'row' }, prev, use,
       el('button', { type: 'button', class: 'ghost', text: 'No thanks', on: { click: decide(false) } }), why,
       el('a', { href: '/setup', class: 'tab link', text: 'Pick it myself' }), note));
   const w = $('#welcome');

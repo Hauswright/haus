@@ -51,7 +51,7 @@ const NODE_RELEASE_KEYS = {
 const NODE_KEYRINGS = ['https://raw.githubusercontent.com/nodejs/release-keys/main/gpg-only-active-keys/pubring.kbx',
   'https://github.com/nodejs/release-keys/raw/refs/heads/main/gpg-only-active-keys/pubring.kbx'];
 const SUBSYSTEM_GUI = 2, SUBSYSTEM_CONSOLE = 3;
-const TOOL_COUNT = 18;                                              // what tools/list must offer (mcp.ts TOOLS)
+const TOOL_COUNT = 20;                                              // what tools/list must offer (mcp.ts TOOLS)
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'build', 'exe');
 const flags = new Set(process.argv.slice(2));
@@ -389,8 +389,25 @@ async function selfTest(exe) {
     if (early.isError !== true || !/not signed yet/.test(v3.early) || !v3.heard.includes(`Haus: The person signed plan ${pid} by Claude.`) || !/step 1 of 2 is done\. 1 of 2 done\./.test(v3.stepped)
       || !v3.answer.includes(`Haus: The person answered question ${qid} from Claude: option 1.`) || !/Answer: Yes/.test(v3.answer) || !/^\(they stayed quiet\)/.test(v3.quiet)
       || !/Hello from the built Haus\./.test(v3.found) || !/^status set, 1m left: checking the build/.test(v3.status)) throw new Error(`v0.2.10 check failed: ${JSON.stringify(v3)}`);
+    // v0.2.10, the proactive part, in the built program: under full freedom a normal plan is signed for the person and a
+    // vault plan is not; a draft from talk goes on the board; back at ask me first the next plan waits; no self-name
+    // unless the person allows it; the first read of the session was the catch-up
+    await person('/api/control', { level: 4 });
+    const free = await use('haus_propose_plan', { title: 'Tidy the board', steps: ['group the tasks'] });
+    const held = await use('haus_propose_plan', { title: 'Renew the hosting', steps: ['pay the invoice'] });
+    const line = await (await person('/api/messages', { text: 'We need a checklist for the build.' })).json();
+    const drafted = await use('haus_draft_from_talk', { from: line.id, to: line.id, summary: 'A checklist', tasks: [{ title: 'Write the build checklist', source: [line.id] }] });
+    await person('/api/control', { level: 0 });
+    const calm = await use('haus_propose_plan', { title: 'Tidy the board again', steps: ['group the tasks'] });
+    const named = await use('haus_choose_name', { name: 'Sol' });
+    const pro = { free: free.content[0].text, held: held.content[0].text, drafted: drafted.content[0].text, calm: calm.content[0].text, named: named.content[0].text, catchup: read.content[0].text };
+    if (!/is signed: Haus signed it for the person under full freedom \(level 4\)/.test(pro.free) || !/is waiting for their signature.*It touches the vault \(money or spending\), so full freedom does not cover it/.test(pro.held)
+      || !/On the board now, accepted by default under "full freedom" \(level 4\): task 2\./.test(pro.drafted) || !/is waiting for their signature/.test(pro.calm) || /touches the vault/.test(pro.calm)
+      || named.isError !== true || !/has not let their AIs name themselves/.test(pro.named)
+      || !/^here: /.test(pro.catchup) || !/This is your first look at this room\./.test(pro.catchup) || !/How freely you may act: ask me first \(level 0\)/.test(pro.catchup) || Buffer.byteLength(pro.catchup) > 2000) throw new Error(`proactive check failed: ${JSON.stringify(pro)}`);
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
+    if (seen.auto?.length !== 2 || seen.control !== 0) throw new Error(`what Haus signed for the person is not listed: ${JSON.stringify(seen.auto)}`);
     if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== TOOL_COUNT || posted.content[0].text !== 'posted #1'
       || !/#1 Claude \(AI, you\): Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text) || !/its own key, known to Haus as Claude/.test(diag.content[0].text)
       || seen.messages[0]?.text !== 'Hello from the built Haus.' || seen.ai?.who !== 'Claude'
@@ -417,7 +434,7 @@ async function selfTest(exe) {
     const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{}' });
     const code = await Promise.race([gone, new Promise(r => setTimeout(() => r('still running'), 8000))]);
     if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
-    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
+    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(read.content[0].text)} bytes; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
   } finally {
     server.kill();
     rmSync(home, { recursive: true, force: true });

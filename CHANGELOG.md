@@ -1,10 +1,70 @@
 # Changelog
 
-## v0.2.10 (2026-12-13): what an AI found using Haus, fixed; and what it missed, added
-A fresh Claude used v0.2.00 through the connector, as an AI app would, and reported what got in its way: eight findings,
-worst first, and eight things it missed. All sixteen are in this build, each with a test (`test/findings.test.mjs`, 17 tests;
-the page parts in `tools/browser-check.mjs`). **None of this has been read by a fresh reviewer yet** (the last review,
-round 10, was of v0.2.00), and it is not run on Windows yet.
+## v0.2.10 (2026-12-13): AIs that act in your favour, inside lines you set; and what an AI found using Haus
+Two things in one build. First, the owner's asks of 2026-12-13: a calmer page, AIs that pick up where they left off,
+turn talk into work and may be given full freedom except on a vault, Gemini as a second member, and AIs that name
+themselves. Second, what a fresh Claude found using v0.2.00 through the connector (eight findings, eight things it
+missed). That second part was built an hour earlier under the label v0.3.00, which was never handed over: the owner
+numbered this release v0.2.10 (MINOR moves only on his word), so the repo, the tests and the build are relabelled and
+that entry is merged below. **None of this has been read by a fresh reviewer** (the last review, round 10, was of
+v0.2.00), **and it is not run on Windows yet.**
+
+### Added: the owner's asks
+- **A. A calm page: depth without spending attention.** The first run shows the room, the way to connect an AI, help
+  and the look: eight controls. Everything else is there when something is in it: who is here and the AI pause with the
+  first AI, the Board tab with the first AI or task, the board chip with the first open task, AI notes with the first
+  notes, "To everyone / Only ..." with the second AI, Connected AIs and the level picker with the first connection,
+  the level chip above level 0, the full-freedom line at level 4, "Signed or added for you" with the first entry.
+  A part that arrives is announced to a screen reader (one polite status line); what is hidden is out of the Tab
+  order. The Connect tab is marked "start here" until an AI has connected. Five tips, one at a time, each until its
+  feature was used once or "Got it": Haus remembers (`tips` in the room file), so a tip never returns.
+- **B. Picking up where it left off.** An AI's first `haus_read_room` of a session (the tool's first read, or the first
+  after 30 minutes without one, since one tool process serves many chats) is a catch-up: who is here, how many lines
+  are new and from whom, the lines that speak to it, the person's decisions on its plans, questions and drafts, its
+  tasks and which of them someone else changed, signed plans with steps left, what waits on the person, how its
+  notes begin, the last lines, and the level. It moves no read mark: reading again gives what is new in full
+  (`since` is the cursor). It never grows with the room: 2000 bytes at most, parts left out are named.
+  `brief: true` asks for it again, `brief: false` skips it. Route `GET /ai/catchup` (keyed connections only).
+- **C. Gemini as a second member.** Connect tab, Gemini: one press shows the `agy mcp add` command and the same
+  settings to paste, both with Gemini's own key; the page names where Google's pages put the file (below) and says
+  the Google sign-in and plan are the person's own. Two AIs see each other's posts, statuses and tasks by the names
+  of their keys, and hand tasks over (tested).
+- **D. Drafts from talk (`haus_draft_from_talk`).** An AI turns a stretch of messages into drafted tasks, and a plan if
+  the talk needs one; each names its source messages, which must lie in that stretch and be visible to that AI. The
+  person gets one card: add all, tick some, dismiss; "from #N" jumps to the message. At "act and tell me" and above,
+  drafts that touch no vault go on the board at once, a line in the room tells the person, and "Take them off the
+  board" undoes it. A drafted plan is put up as any plan: it waits for the signature below level 4.
+- **E. Level 4, "full freedom".** Above "free in my space": a plan that touches nothing of the vault is signed by Haus
+  for the person the moment it is proposed, recorded on the plan (`auto: { level, at }`), in the room file's `auto`
+  list, in `haus.log` (`auto-signed`), in a line in the room, and listed under Help and data. The vault always needs
+  the person's own tap: security settings; permissions, keys, connections; money; deleting data; anything outside
+  Haus's own data. A plan or draft is held back when the AI flags it (`vault: [...]`) or when Haus's own reading of
+  its words finds such a thing (`src/vault.ts`). Only the person sets the level: on the Connect tab (two presses to
+  go to 4, one to come down), or by approving a setup suggestion (two presses when it asks for 4). At level 4 a line
+  at the top of every tab says so, with one button "Back to ask me first". A signature Haus gave can be taken back
+  on the plan's card; the plan is declined from then on. Nothing is signed for a connection on the old shared key.
+- **F. AIs name themselves (`haus_choose_name`).** When the person ticks "Let my AIs name themselves", each AI may
+  pick its name once: one to three plain words, 24 characters. The name is kept with the connection's key (`chose`,
+  `was` in `ai-keys.json`); the key and its id do not change. Everything kept under the old name follows (tasks,
+  notes, read mark, plans, questions, drafts, earlier lines). Refused: the person's name, Haus, labels Haus adds,
+  another connection's name now or ever (letter case and compatibility forms folded), a name Haus gives another kind
+  of AI app. Only the person renames afterwards (Connect tab). "formerly X" shows on the chip, in the list and in
+  tool output for 30 days; the connection's line and a line in the room keep the history for good. A small pattern
+  drawn from the key id stands before each AI's name: the same connection always shows the same one.
+
+### What the levels do in Haus today
+0 ask me first and 1 suggest: every draft and every plan waits for the person. 2 act and tell me and 3 free in my
+space: drafted tasks that touch no vault go on the board by default; plans still wait. 4 full freedom: the same, and
+plans that touch no vault are signed for the person. 1 and 3 differ from 0 and 2 only in what the AI is told.
+
+### Read outside (2026-12-13)
+- antigravity.google/docs/mcp and /docs/cli/mcp: Antigravity (CLI `agy`, IDE, app) reads `~/.gemini/config/mcp_config.json`
+  for all projects and `<workspace>/.agents/mcp_config.json` for one; `agy mcp add [flags] <name> <commandOrUrl> [args...]`
+  with `-e KEY=value`; `/mcp` opens its manager. geminicli.com/docs/tools/mcp-server: the older Gemini CLI reads
+  `~/.gemini/settings.json` or `.gemini/settings.json`; `gemini mcp add` has the same shape; its page says Antigravity CLI
+  replaced it on 2026-06-18. Both pages were read through a summarising fetch, not line by line, and earlier
+  Antigravity versions used other places (`~/.gemini/antigravity/` in older write-ups): the page says how to find
+  the file the person's own install reads. **Not tried against a real `agy` or Gemini CLI.**
 
 ### The AI's findings (v0.2.00), and what changed
 1. **A wait with no `since` handed the whole room over again.** `haus_wait_for_message` now starts at that AI's own
@@ -63,7 +123,10 @@ round 10, was of v0.2.00), and it is not run on Windows yet.
 - A room file from v0.2.00 opens as it is; nothing in it is rewritten until something changes.
 
 ### Changed
-- 18 tools (12 before). Descriptions were rewritten to say each thing once.
+- 20 tools (12 at v0.2.00): the 18 of the AI-findings part, `haus_draft_from_talk` and `haus_choose_name`. Descriptions
+  say each thing once.
+- `haus_propose_plan` takes `vault`; `haus_propose_setup` may suggest level 4; `haus_read_room` takes `brief`.
+- A page that restarts with an older room file opens it as it is: no drafts, no auto list, level as it was.
 - `haus_check_plan` starts with `plan <id>: <state>` as before, then the rest. `haus_propose_plan` no longer says to
   poll: the decision arrives in the room.
 - A wait by a connection on the old shared key (unverified) hands over only what comes after it started.
@@ -73,7 +136,37 @@ round 10, was of v0.2.00), and it is not run on Windows yet.
 - Found by the browser check while building: a message with no quote and no refs showed the word "null" twice.
 
 ### Measured
-- 271 tests pass (`npm test`; 254 before this build): `test/findings.test.mjs` 17 new, one or more for each of the
+- **280 tests pass** (`npm test`; 254 at v0.2.00): `test/proactive.test.mjs` 9 new (the owner's asks), `test/findings.test.mjs`
+  17 (the AI's findings). Older tests changed where behaviour changed on purpose: a first read now asks `brief: false`
+  where the full read is what is tested; 20 tools; the level in the room's last line; counts.
+- Taken out of the compiled code one at a time, each of these made a `proactive` test fail (17 of 17): a vault plan
+  signed for the person; signing below level 4; an auto-signed plan not written down; a level above 4; a plan from an
+  unverified connection signed; taking a signature back; drafts accepted by default at level 0; a vault draft accepted
+  by default; a draft's source outside its stretch; undo leaving the tasks; a second self-chosen name; a self-chosen
+  name without the person's switch; a duplicate name; a sentence as a name; a rename leaving tasks behind; a catch-up
+  over its budget; a catch-up moving the read mark.
+- The catch-up: **1997 bytes** in a busy room (348 new lines, 40 tasks, 12 plans, 16 AIs, 14000 characters of notes;
+  reading that room's last 100 lines in full is 51805 bytes), 311 bytes in an empty one, under 1500 in the worked
+  example; a budget of 600 is kept too.
+- The vault's reading of words: 16 of 16 plain-worded plans across the five kinds held back, 8 of 8 ordinary plans let
+  through, and one plan worded around it ("Settle up with the landlord") let through, as the test records.
+- No AI raised the level: 112 requests on AI routes and on the person's route with an AI key (two connections, seven
+  paths, four methods, two bodies) left it at 0; extra fields on a plan (`control`, `auto`, `state`) decided nothing.
+- `npm run browser-check`: **26 steps PASS**, no console error before Quit (20 before). New: the first run offers eight
+  controls and Tab walks exactly those; each part arrives with its data and is announced; the sign tip shows for the
+  first plan and not the second; a draft card (three ticked, one unticked by keyboard, two tasks made, markup as
+  text); "act and tell me" by arrow keys, a draft added by default and taken off again; full freedom in two presses,
+  the line at the top, a plan signed for you and taken back, a vault plan with its Sign button, the list of what was
+  signed, one tap back by keyboard; a setup suggestion asking for level 4 that a double-click does not approve; an AI
+  naming itself, "formerly" on its chip and line, a rename by keyboard with markup kept as text; Gemini's command,
+  settings and paths. Screenshots: `/tmp/haus-shots` (1-welcome, 1a, 1b, 9a to 9g).
+- Build (`node tools/build-exe.mjs`, Node 22.24.0): **BUILT v0.2.10**. The Linux twin ran `--version`, 13 pages byte for
+  byte, 20 tools, and in the built program: the first read a catch-up of 343 bytes; under full freedom a normal plan
+  signed and a vault plan held back; a draft from talk on the board; both written down; no self-name without the
+  switch; then the checks below. `Haus.exe`: Subsystem 2, FileVersion 0.2.10, sections consistent, objdump
+  `pei-x86-64, Windows GUI`; SHASUMS256.txt: good signature by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356. Bundle
+  174 KB, zip 65.7 MB.
+- From the AI-findings part (271 tests at that point): `test/findings.test.mjs` 17 new, one or more for each of the
   sixteen items, plus caps and a v0.2.00 room file opening. Twelve older tests were changed where the behaviour changed
   on purpose (the age before each line, a decision now being a line in the room, notes appended, the fuller plan answer).
 - Taken out of the compiled code one at a time, each of these made the test named for it fail (13 of 13): a message
@@ -83,24 +176,35 @@ round 10, was of v0.2.00), and it is not run on Windows yet.
   another AI's message (9); the wait modes (7); a status clearing itself (14).
 - No AI answered a question: 56 requests on AI routes (two connections, four methods, seven paths, two of them
   climbing to the browser's door) and three with an AI key on the browser's route left it waiting (`findings` test 13).
-- `npm run browser-check`: 20 steps PASS, no console error before Quit (15 steps at v0.2.00). New: a decline with a
+- The browser check's steps for this part (20 of the 26): a decline with a
   reason and the two lines Haus wrote; the progress bar (0 of 2, then 1 of 2 with a blocked step and its note) and a
   409 for a step on an unsigned plan; your name set from your chip and given to the AI; a status on the AI's chip that
   was gone 2.4 s later; a question answered with one tap after three AI routes failed to answer it; a reply with its
   quoted line; a message for one AI, marked, and not in what another connection was given; a mention, two file chips,
   a code block and inline code. Every one holds markup written as text (`<b>`, `<i>`, `<u>`, `<a>`), and none became
   an element.
-- Build (`node tools/build-exe.mjs`, Node 22.24.0): BUILT v0.2.10. The Linux twin ran `--version`, 13 pages byte for
-  byte, 18 tools, post, read, task, notes with its own key; a plan step was refused before the signature; the
-  signature and the answer to a question were each heard by a wait once and a third wait stayed quiet; search found
-  the first post; a status was taken; a keyless start was unverified; Quit Haus ended it (exit 0). `Haus.exe` read
-  back as in v0.2.00 (Subsystem 2, FileVersion 0.3.0, sections consistent, objdump `pei-x86-64, Windows GUI`);
-  SHASUMS256.txt: good signature by 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356. Bundle 126 KB, zip 65.7 MB.
+- The built program also ran: post, read, task, notes with its own key; a plan step refused before the signature;
+  the signature and the answer to a question each heard by a wait once and a third wait quiet; search; a status; a
+  keyless start unverified; Quit Haus (exit 0).
 - Tried live through the previous tester's own client (`daemon.mjs`, `call.mjs`) with two connections before the
   tests were written: every finding was reproduced as fixed in the tool's own words.
 
 ### Known issues
-- **Not run on Windows**, and **not reviewed**: the new routes (`/ai/asks`, `/ai/status`, `/ai/search`, `/ai/changes`,
+- **The vault's reading is a net, not a wall.** It finds plain wording; a plan worded around it is signed under full
+  freedom unless the AI flags it. And Haus does not run an AI's work: a signature in Haus is a record the AI is asked
+  to respect, as it always was. Full freedom moves that record from the person's tap to Haus's rule.
+- **"Outside Haus's own data" is read narrowly**, as reaching past the work the person shares with the AI: other
+  people, accounts, online services, the system, installing, sending, publishing. Editing the person's project files
+  under a plan is not counted as outside. The owner may want this wider.
+- Levels 1 and 3 change only what the AI is told (see "What the levels do").
+- A self-chosen name is read by other AIs unframed, as names always were: it is held to three plain words.
+- The Gemini steps were written from Google's pages and **not tried with a real Antigravity or Gemini CLI**.
+- A first read is a catch-up only for a keyed connection; an unverified one reads the room as before.
+- At level 2 and above an AI can put tasks on the board through drafts without a tap; it could already with
+  `haus_task_add`. Each drafted task counts as one of its 30 writes a minute.
+- **Not run on Windows**, and **not reviewed**: the routes new in this build (`/ai/catchup`, `/ai/drafts`, `/ai/name`,
+  `/api/control`, `/api/selfname`, `/api/tips`, `/api/drafts/<id>`, rename on `/api/keys/<id>`) and those of the
+  AI-findings part (`/ai/asks`, `/ai/status`, `/ai/search`, `/ai/changes`,
   `/ai/plans/<id>/steps`, `/api/asks/<id>`, `/api/person`) and the lines Haus writes have had no fresh reviewer.
 - A message for one AI leaves a gap in the message numbers the other AIs see: they can tell that a message exists,
   not what it says or who it was for.

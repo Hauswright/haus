@@ -34,7 +34,7 @@ let lastKnown = 0;                         // the newest message id this tool wa
 let lastLook = 0;                          // when this tool last read the room: the first read after a long quiet is a catch-up
 /** A read after this long without one starts a new session: an AI app keeps one tool running across many chats. */
 export const SESSION_GAP_MS = 30 * 60_000;
-/** A catch-up stays under this many characters, whatever the room holds (measured in test/proactive.test.mjs). */
+/** A catch-up stays under this many bytes, whatever the room holds (measured in test/proactive.test.mjs). */
 export const CATCHUP_BUDGET = 2000;
 
 /** The secret goes only to a service that has just proved it is this person's Haus (hello.ts). */
@@ -187,30 +187,34 @@ export function catchUpText(r: any, f: string, budget = CATCHUP_BUDGET): string 
   const h = r.here, me = h.ais.find((a: any) => a.you);
   const around = h.ais.filter((a: any) => !a.you && (a.online || a.status)), away = h.ais.length - around.length - (me ? 1 : 0);
   const here = `here: ${[`${h.person.name === 'the person' ? 'the person' : `${h.person.name} (the person)`}${h.person.pageOpen ? ', Home page open' : ', Home page closed'}`,
-    ...around.slice(0, 4).map((a: any) => `${a.name} (${a.formerly ? `formerly ${a.formerly}; ` : ''}${a.online ? `here ${ago(a.lastSeen)}` : `last here ${ago(a.lastSeen)}`}${a.status ? '; has a status' : ''})`),
-    ...(away + Math.max(0, around.length - 4) > 0 ? [`${away + Math.max(0, around.length - 4)} more connected, not here now`] : [])].join(' · ')}`;
-  const who = Object.entries(r.fresh.from as Record<string, number>).map(([k, n]) => `${k === 'you' ? personLabel() : k === 'haus' ? 'Haus' : k} ${n}`).join(', ');
+    ...around.slice(0, 3).map((a: any) => `${a.name} (${a.formerly ? `formerly ${a.formerly}; ` : ''}${a.online ? `here ${ago(a.lastSeen)}` : `last here ${ago(a.lastSeen)}`}${a.status ? '; has a status' : ''})`),
+    ...(away + Math.max(0, around.length - 3) > 0 ? [`${away + Math.max(0, around.length - 3)} more connected`] : [])].join(' · ')}`;
+  const writers = Object.entries(r.fresh.from as Record<string, number>).sort((a, b) => b[1] - a[1]);
+  const who = [...writers.slice(0, 4).map(([k, n]) => `${k === 'you' ? personLabel() : k === 'haus' ? 'Haus' : k} ${n}`), ...(writers.length > 4 ? [`${writers.length - 4} others ${writers.slice(4).reduce((n, w) => n + w[1], 0)}`] : [])].join(', ');
   const since = r.first ? `This is your first look at this room${r.fresh.count ? `: ${r.fresh.count} line${r.fresh.count === 1 ? '' : 's'} in it (${who})` : ''}.`
     : r.fresh.count ? `Since you last looked (${ago(r.since)}): ${r.fresh.count} new line${r.fresh.count === 1 ? '' : 's'} (${who})${r.fresh.calls ? `, ${r.fresh.calls} speaking to you${r.fresh.direct ? ` (${r.fresh.direct} to you alone)` : ''}` : ''}.`
     : `Nothing new in the room since you last looked (${ago(r.since)}).`;
   const more = `${r.fresh.count ? `haus_read_room again gives the ${r.fresh.count} new line${r.fresh.count === 1 ? '' : 's'} in full (since: ${Math.max(0, r.fresh.firstId - 1)} reads from there). ` : ''}You are ${r.you} here${me?.formerly ? ` (formerly ${me.formerly})` : ''}. ${levelLine(r.control)}${r.canName ? ' The person lets you choose your own name, once: haus_choose_name.' : ''} last id: ${r.last}.`;
   const parts: [string, string][] = [];
   if (r.calls.length) parts.push(['the lines that speak to you', `Speaks to you:\n${r.calls.map((m: any) => line(m, f)).join('\n')}`]);
-  if (r.decided.length) parts.push(['the decisions on yours', `Decided on yours:\n${r.decided.map((d: any) => `[${ago(d.at)}] ${d.kind === 'plan' ? `plan ${d.id} ${d.auto && d.state === 'signed' ? 'signed by Haus under full freedom' : d.auto ? 'taken back by the person' : `${d.state} by the person`}: ${clip(d.title, 70)}${d.reason ? ` (their reason: ${clip(d.reason, 90)})` : ''}`
-    : d.kind === 'ask' ? `question ${d.id} ${d.state === 'answered' ? `answered: ${clip(String(d.answer), 70)}` : 'set aside'}` : `draft ${d.id} ${d.state === 'undone' ? 'taken off the board again' : d.tasks.length ? `accepted: ${d.tasks.map((t: number) => `task ${t}`).join(', ')}` : 'dismissed'}`}`).join('\n')}${r.decidedMore ? `\n(${r.decidedMore} more: haus_plans mine: true)` : ''}`]);
-  const onYou = [...r.yours.map((t: any) => `task ${t.id} [${t.status}]${t.title ? ` ${clip(t.title, 50)}` : ''}${t.changed ? ` (changed by ${t.by === 'you' ? 'the person' : t.by})` : ''}`), ...(r.yoursMore ? [`${r.yoursMore} more tasks`] : []),
-    ...r.steps.map((p: any) => `plan ${p.id}: ${p.left} of ${p.of} steps left`), ...(r.stepsMore ? [`${r.stepsMore} more signed plans`] : [])];
+  if (r.decided.length) parts.push(['the decisions on yours', `Decided on yours:\n${r.decided.slice(0, 3).map((d: any) => `[${ago(d.at)}] ${d.kind === 'plan' ? `plan ${d.id} ${d.auto && d.state === 'signed' ? 'signed by Haus under full freedom' : d.auto ? 'taken back by the person' : `${d.state} by the person`}: ${clip(d.title, 70)}${d.reason ? ` (their reason: ${clip(d.reason, 90)})` : ''}`
+    : d.kind === 'ask' ? `question ${d.id} ${d.state === 'answered' ? `answered: ${clip(String(d.answer), 70)}` : 'set aside'}` : `draft ${d.id} ${d.state === 'undone' ? 'taken off the board again' : d.tasks.length ? `accepted: ${d.tasks.map((t: number) => `task ${t}`).join(', ')}` : 'dismissed'}`}`).join('\n')}${r.decidedMore + Math.max(0, r.decided.length - 3) ? `\n(${r.decidedMore + Math.max(0, r.decided.length - 3)} more: haus_plans mine: true)` : ''}`]);
+  const onYou = [...r.yours.slice(0, 4).map((t: any) => `task ${t.id} [${t.status}]${t.title ? ` ${clip(t.title, 40)}` : ''}${t.changed ? ` (changed by ${t.by === 'you' ? 'the person' : t.by})` : ''}`), ...(r.yoursMore + Math.max(0, r.yours.length - 4) ? [`${r.yoursMore + Math.max(0, r.yours.length - 4)} more tasks`] : []),
+    ...r.steps.slice(0, 2).map((p: any) => `plan ${p.id}: ${p.left} of ${p.of} steps left`), ...(r.stepsMore + Math.max(0, r.steps.length - 2) ? [`${r.stepsMore + Math.max(0, r.steps.length - 2)} more signed plans with steps left`] : [])];
   if (onYou.length) parts.push(['what waits on you', `Waiting on you: ${onYou.join('; ')}.`]);
-  const onThem = [...r.waiting.plans.map((p: any) => `plan ${p.id} (their signature${p.vault ? `; touches the vault: ${vaultWords(p.vault)}` : ''})`), ...r.waiting.asks.map((q: string) => `question ${q}`), ...r.waiting.drafts.map((d: string) => `draft ${d}`)];
+  const onThem = [...r.waiting.plans.slice(-3).map((p: any) => `plan ${p.id} (their signature${p.vault ? `; touches the vault: ${vaultWords(p.vault)}` : ''})`), ...(r.waiting.plans.length > 3 ? [`${r.waiting.plans.length - 3} more plans`] : []),
+    ...(r.waiting.asks.length ? [`${r.waiting.asks.length === 1 ? `question ${r.waiting.asks[0]}` : `${r.waiting.asks.length} questions`}`] : []), ...(r.waiting.drafts.length ? [`${r.waiting.drafts.length === 1 ? `draft ${r.waiting.drafts[0]}` : `${r.waiting.drafts.length} drafts`}`] : [])];
   if (onThem.length) parts.push(['what waits on the person', `Waiting on the person, from you: ${onThem.join('; ')}.`]);
-  parts.push(['the board', `${boardLine(r.board)}${r.boardChanged ? ` ${r.boardChanged} changed by others since you looked.` : ''}`]);
-  if (r.notes) parts.push(['your notes', `Your notes (${r.notes.size} characters, saved ${ago(r.notes.at)}; haus_notes_read) begin: ${clip(r.notes.head, 160)}`]);
+  parts.push(['the board', `Board: ${r.board.open} open, ${r.board.doing} doing, ${r.board.blocked} blocked${r.board.yours?.length ? `; ${r.board.yours.length} yours` : ''} (haus_tasks).${r.boardChanged ? ` ${r.boardChanged} changed by others since you looked.` : ''}`]);
+  if (r.notes) parts.push(['your notes', `Your notes (${r.notes.size} characters, saved ${ago(r.notes.at)}; haus_notes_read) begin: ${clip(r.notes.head, 120)}`]);
   else parts.push(['your notes', 'You have no handoff notes yet (haus_notes_write before you stop).']);
-  if (r.tail.length) parts.push(['the last lines', `Last lines:\n${r.tail.map((m: any) => line(m, f)).join('\n')}`]);
-  const out = [here, since], left: string[] = [];
-  let size = here.length + since.length + more.length + 60;
-  for (const [what, body] of parts) { if (size + body.length + 2 <= budget) { out.push(body); size += body.length + 2; } else left.push(what); }
-  return [...out, `${left.length ? `Left out to keep this short: ${left.join(', ')} (haus_read_room brief: false). ` : ''}${more}`].join('\n\n');
+  const tail = r.tail.filter((m: any) => !r.calls.some((c: any) => c.id === m.id)).slice(-2);
+  if (tail.length) parts.push(['the last lines', `Last lines:\n${tail.map((m: any) => line(m, f)).join('\n')}`]);
+  // Each part is taken if the whole, as it would be sent, still fits; counted in bytes, so no alphabet makes it longer.
+  const whole = (taken: string[], left: string[]) => [here, since, ...taken, `${left.length ? `Left out to keep this short: ${left.join(', ')} (haus_read_room brief: false). ` : ''}${more}`].join('\n\n');
+  const taken: string[] = [], left: string[] = [];
+  parts.forEach(([what, body], i) => { if (Buffer.byteLength(whole([...taken, body], [...left, ...parts.slice(i + 1).map(p => p[0])])) <= budget) taken.push(body); else left.push(what); });
+  return whole(taken, left);
 }
 // After a tool that isn't a read: one line when the room holds something this AI hasn't read.
 const news = () => unread.count ? `\n${unread.count} new in the room${unread.mentions ? `, ${unread.mentions} calling you by name` : ''}: haus_read_room.` : '';
