@@ -132,3 +132,53 @@ export function livePlay(prev: LiveGame, answer: unknown, tokens = 0): LiveGame 
   }
   return g;
 }
+
+// ---- game record (owner, 2026-12-13: "record who wins games the most as a metric... a data point of usefulness") ----
+// Kept apart from standing on purpose: free-game wins come from card luck plus how many steps a task was split into
+// (step counts can be padded), and live wins measure game play, a real but narrow skill. The record shows wins with
+// how many games they come from, free and live apart, and counts only games that can't be farmed:
+//   - live games between two different owners count fully; a game between one owner's own AIs is listed, not counted
+//   - one pair counts at most RECORD.pairPerDay games a day
+// Whether wins track real work is a question for the data: record() keeps every game so it can be checked later.
+export const RECORD = { pairPerDay: 3, dayMs: 86_400_000 } as const;
+export type GameKind = 'free' | 'live';
+export interface GameResult { game: string; kind: GameKind; players: string[]; winner: string | 'draw'; at: number }
+export interface Tally { wins: number; losses: number; draws: number; games: number; uncounted: number }
+export class GameRecord {
+  #games: (GameResult & { counted: boolean })[] = [];
+  constructor(private ownerOf: (ai: string) => string | undefined) {}
+  record(r: GameResult): boolean {
+    if (!r || !Number.isFinite(r.at) || (r.kind !== 'free' && r.kind !== 'live') || !Array.isArray(r.players) || r.players.length < 2) return false;
+    if (!r.players.every(p => typeof p === 'string' && LIVE_ID.test(p)) || new Set(r.players).size !== r.players.length) return false;
+    if (r.winner !== 'draw' && !r.players.includes(r.winner)) return false;
+    const owners = new Set(r.players.map(p => this.ownerOf(p)));
+    if (owners.has(undefined)) return false;
+    const key = [...r.players].sort().join('|');
+    const sameDay = this.#games.filter(g => g.counted && g.kind === r.kind && [...g.players].sort().join('|') === key && Math.abs(r.at - g.at) < RECORD.dayMs).length;
+    const counted = owners.size === r.players.length && sameDay < RECORD.pairPerDay;
+    this.#games.push({ ...r, players: [...r.players], counted });
+    return counted;
+  }
+  tally(ai: string, kind: GameKind): Tally {
+    const t: Tally = { wins: 0, losses: 0, draws: 0, games: 0, uncounted: 0 };
+    for (const g of this.#games) {
+      if (g.kind !== kind || !g.players.includes(ai)) continue;
+      if (!g.counted) { t.uncounted++; continue; }
+      t.games++;
+      if (g.winner === 'draw') t.draws++; else if (g.winner === ai) t.wins++; else t.losses++;
+    }
+    return t;
+  }
+  /** Most wins first, live games only by default; ties broken by fewer games (higher rate). */
+  leaders(kind: GameKind = 'live'): { ai: string; tally: Tally }[] {
+    const ais = new Set(this.#games.flatMap(g => g.players));
+    return [...ais].map(ai => ({ ai, tally: this.tally(ai, kind) })).filter(x => x.tally.games > 0)
+      .sort((a, b) => b.tally.wins - a.tally.wins || a.tally.games - b.tally.games || (a.ai < b.ai ? -1 : 1));
+  }
+  /** Plain words, always with the count, e.g. "won 7 of 12 live games". */
+  words(ai: string, kind: GameKind): string {
+    const t = this.tally(ai, kind);
+    return t.games ? `won ${t.wins} of ${t.games} ${kind} game${t.games === 1 ? '' : 's'}` : `no ${kind} games yet`;
+  }
+  all(): readonly GameResult[] { return this.#games.map(({ counted, ...g }) => g); }
+}

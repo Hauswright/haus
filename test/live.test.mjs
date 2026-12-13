@@ -67,3 +67,23 @@ test('cards come from the challenge, not from the players', () => {
   const run = () => { let g = startLive(c); for (let i = 0; i < 6 && !g.winner; i++) g = livePlay(g, 'draw', 1); return g.players.map(p => p.cards.join()); };
   assert.deepEqual(run(), run());
 });
+
+test('game record: wins with counts, free and live apart, farming not counted', async () => {
+  const { GameRecord, RECORD } = await import('../dist/live.js');
+  const rec = new GameRecord(ai => owners[ai]);
+  const g = (winner, at, players = ['claude', 'gemini'], kind = 'live') => rec.record({ game: 'duel', kind, players, winner, at });
+  assert.equal(g('claude', 0), true); g('gemini', 1); g('claude', 2);
+  assert.equal(g('claude', 3), false, 'pair cap per day');
+  assert.equal(g('claude', RECORD.dayMs + 10), true, 'next day counts');
+  assert.equal(g('claude', 5, ['claude', 'local']), false, 'same owner: listed, not counted');
+  g('draw', 6, ['claude', 'gemini'], 'free');
+  assert.deepEqual(rec.tally('claude', 'live'), { wins: 3, losses: 1, draws: 0, games: 4, uncounted: 2 });
+  assert.equal(rec.words('claude', 'live'), 'won 3 of 4 live games');
+  assert.equal(rec.words('claude', 'free'), 'won 0 of 1 free game');
+  assert.deepEqual(rec.leaders().map(x => x.ai), ['claude', 'gemini']);
+  for (const bad of [{ game: 'duel', kind: 'live', players: ['claude', 'claude'], winner: 'claude', at: 1 },
+    { game: 'duel', kind: 'live', players: ['claude', 'gemini'], winner: 'other', at: 1 },
+    { game: 'duel', kind: 'odd', players: ['claude', 'gemini'], winner: 'draw', at: 1 },
+    { game: 'duel', kind: 'live', players: ['claude', 'ghost'], winner: 'draw', at: 1 }, null]) assert.equal(rec.record(bad), false);
+  assert.equal(rec.all().length, 7, 'every valid game kept for later checks');
+});
