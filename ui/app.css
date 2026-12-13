@@ -124,3 +124,13 @@ button:disabled { opacity: .45; cursor: default; }
 .ghost-wrap:hover .ghostbtn { border-color: var(--accent); }
 input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline: 2px solid var(--accent); }
 .upload:has(input.sr:focus-visible) .ghostbtn { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* own words as the decision: same chosen treatment as a pressed card, plus the words shown as the answer */
+.own-box { margin-top: .8rem; max-width: 34rem; border-radius: var(--radius); }
+.own-box .own { margin-top: 0; }
+.own-box.chosen { background: var(--surface); border: var(--border) solid var(--accent); box-shadow: var(--glow), inset 0 0 0 1px var(--accent); padding: var(--pad); }
+.own-box.chosen .own input { border-color: var(--accent); }
+.chosen-words:empty { display: none; }
+.chosen-words { margin-top: .7rem; display: flex; flex-direction: column; gap: .15rem; }
+.chosen-words b { font-size: .8rem; color: var(--accent); }
+.chosen-words q { font-size: 1.05rem; font-weight: 600; quotes: '\201C' '\201D'; }

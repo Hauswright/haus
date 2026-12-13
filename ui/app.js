@@ -46,7 +46,9 @@ function cardGroup(choices, onPick, label) {
   }
   return wrap;
 }
-function ownWords(li, placeholder) {
+// Your own words, when used, become the decision: the box is marked chosen, the cards are unmarked, and the words
+// you typed are shown as the answer. Tapping a card afterwards moves the decision back to that card.
+function ownWords(li, placeholder, cards) {
   const id = 'w' + Math.random().toString(36).slice(2, 8);
   const input = el('input', { id, type: 'text', maxlength: '300', placeholder, autocomplete: 'off' });
   const heard = el('p', { class: 'heard', 'aria-live': 'polite' });
@@ -55,22 +57,29 @@ function ownWords(li, placeholder) {
     const keys = Object.keys(patch);
     if (keys.length === 0) { heard.textContent = 'Nothing I could turn into a look yet. Try words like dark, warm, minimal, round or neon.'; return; }
     change(patch);
+    if (cards) for (const x of cards.children) x.setAttribute('aria-pressed', 'false');
+    box.classList.add('chosen');
+    chosen.replaceChildren(el('b', { text: 'Your answer' }), el('q', { text: input.value.trim().slice(0, 300) }));
     heard.textContent = 'Changed: ' + keys.join(', ') + '. Your own AI will read longer answers once it is connected.';
     li.classList.add('done');
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-  li.append(el('div', { class: 'own' }, el('label', { for: id, class: 'sr', text: 'Or say it in your own words' }), input,
-    el('button', { type: 'button', class: 'ghost', text: 'Use my words', on: { click: go } })), heard);
+  const chosen = el('div', { class: 'chosen-words', 'aria-live': 'polite' });
+  const box = el('div', { class: 'own-box' }, el('div', { class: 'own' }, el('label', { for: id, class: 'sr', text: 'Or say it in your own words' }), input,
+    el('button', { type: 'button', class: 'ghost', text: 'Use my words', on: { click: go } })), chosen);
+  if (cards) cards.addEventListener('click', e => { if (e.target.closest('.card')) { box.classList.remove('chosen'); chosen.replaceChildren(); } });
+  li.append(box, heard);
 }
 
 for (const q of QUESTIONS) {
   const li = step(q.ask, null);
-  li.append(cardGroup(q.choices, c => {
+  const cards = cardGroup(q.choices, c => {
     let patch = c.patch;
     if (q.id === 'light' && c.id === 'any') patch = matchMedia('(prefers-color-scheme: dark)').matches ? QUESTIONS[0].choices[2].patch : QUESTIONS[0].choices[0].patch;
     change(patch); li.classList.add('done');
-  }, q.ask));
-  ownWords(li, 'Or say it your way, e.g. "dark and calm, a bit of gold"');
+  }, q.ask);
+  li.append(cards);
+  ownWords(li, 'Or say it your way, e.g. "dark and calm, a bit of gold"', cards);
 }
 
 // starter looks, each card painted in its own colours
