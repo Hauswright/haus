@@ -41,10 +41,11 @@ const LEVEL_MEANS = [
 ];
 const FULL = 4;
 let currentLook = null, setupNow = null;
-let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false;
+let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false, csrf = '';
 
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const headers = { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) };
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
@@ -436,6 +437,7 @@ function setLook(look) {
 
 // ---- loading, and staying in step ----
 function fill(j) {
+  if (j.csrf) csrf = j.csrf;
   $('#ver').textContent = j.version ?? '';
   for (const p of j.plans ?? []) plans.set(p.id, p);
   for (const a of j.asks ?? []) asks.set(a.id, a);

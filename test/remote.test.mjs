@@ -1,0 +1,198 @@
+// Thin Remote Mode (--remote) tests: off by default, OAuth 2.1 S256 PKCE + exact redirect allowlist + DCR +
+// .well-known metadata, Streamable HTTP /mcp mapped to per-AI key_id, Origin/Host/Cookie/CSRF hardening,
+// and Instant Kill Switch token revocation.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { request } from 'node:http';
+import { startServer } from '../dist/server.js';
+import { s256 } from '../dist/remote.js';
+
+const PORT_BASE = 4650;
+let nextPort = PORT_BASE;
+
+function rawReq(port, { method = 'GET', path = '/', host, headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = request({ hostname: '127.0.0.1', port, method, path, headers: { host: host ?? `127.0.0.1:${port}`, ...headers } }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+test('Remote mode is OFF by default: no OAuth or /mcp routes exposed without --remote', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-rem-off-'));
+  const port = nextPort++;
+  const h = await startServer({ port, dir });
+  try {
+    for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server', '/oauth/register', '/mcp']) {
+      const r = await rawReq(port, { method: path.startsWith('/.well') ? 'GET' : 'POST', path });
+      assert.ok(r.status === 404 || r.status === 405, `${path} must be refused (404/405) when remote is off, got ${r.status}`);
+    }
+    const home = await rawReq(port, { path: '/' });
+    assert.match(String(home.headers['set-cookie']), /SameSite=Strict/);
+  } finally {
+    await h.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Remote mode: discovery, DCR exact redirect allowlist, Host/Origin/Cookie/CSRF, OAuth 2.1 PKCE -> /mcp, and Instant Kill Switch', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-rem-on-'));
+  const port = nextPort++;
+  const publicUrl = 'https://haus.example.test';
+  const publicHost = 'haus.example.test';
+  const h = await startServer({ port, dir, remote: { publicUrl } });
+  try {
+    // 1. Host allowlist rejects unknown Host
+    const badHost = await rawReq(port, { path: '/.well-known/oauth-protected-resource', host: 'evil.example.test' });
+    assert.equal(badHost.status, 421);
+
+    // 2. Discovery metadata (.well-known)
+    const prm = await rawReq(port, { path: '/.well-known/oauth-protected-resource', host: publicHost });
+    assert.equal(prm.status, 200);
+    assert.equal(JSON.parse(prm.text).resource, `${publicUrl}/mcp`);
+
+    const asm = await rawReq(port, { path: '/.well-known/oauth-authorization-server', host: publicHost });
+    assert.equal(asm.status, 200);
+    const meta = JSON.parse(asm.text);
+    assert.equal(meta.issuer, publicUrl);
+    assert.deepEqual(meta.code_challenge_methods_supported, ['S256']);
+
+    // 3. Unauthenticated /mcp returns 401 with WWW-Authenticate resource_metadata
+    const unauth = await rawReq(port, { method: 'POST', path: '/mcp', host: publicHost, headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(unauth.status, 401);
+    assert.match(String(unauth.headers['www-authenticate']), /resource_metadata="https:\/\/haus\.example\.test\/\.well-known\/oauth-protected-resource"/);
+
+    // 4. DCR enforces exact redirect URI allowlist
+    const badReg = await rawReq(port, {
+      method: 'POST', path: '/oauth/register', host: publicHost,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Evil', redirect_uris: ['https://claude.ai.evil.test/cb'] }),
+    });
+    assert.equal(badReg.status, 400);
+
+    const claudeCb = 'https://claude.ai/api/mcp/auth_callback';
+    const goodReg = await rawReq(port, {
+      method: 'POST', path: '/oauth/register', host: publicHost,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Claude Web', redirect_uris: [claudeCb] }),
+    });
+    assert.equal(goodReg.status, 201);
+    const clientId = JSON.parse(goodReg.text).client_id;
+
+    // 5. Human session cookie is SameSite=Lax; HttpOnly; Secure in HTTPS remote mode
+    const home = await rawReq(port, { path: '/', host: publicHost });
+    assert.equal(home.status, 200);
+    const setCookie = String(home.headers['set-cookie']);
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /SameSite=Lax/);
+    assert.match(setCookie, /Secure/);
+    const cookieHdr = setCookie.split(';')[0];
+
+    const roomRes = await rawReq(port, { path: '/api/room', host: publicHost, headers: { cookie: cookieHdr } });
+    const csrf = JSON.parse(roomRes.text).csrf;
+    assert.ok(csrf && csrf.length >= 32, 'csrf token returned in /api/room');
+
+    // 6. CSRF enforced on human writes (pause / approvals / taint-clear)
+    const noCsrf = await rawReq(port, {
+      method: 'POST', path: '/api/pause', host: publicHost,
+      headers: { cookie: cookieHdr, origin: publicUrl, 'content-type': 'application/json' },
+      body: JSON.stringify({ paused: true }),
+    });
+    assert.equal(noCsrf.status, 403);
+
+    const badOrigin = await rawReq(port, {
+      method: 'POST', path: '/api/pause', host: publicHost,
+      headers: { cookie: cookieHdr, origin: 'https://evil.example.test', 'x-haus-csrf': csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ paused: true }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // 7. OAuth 2.1 S256 PKCE authorization + single-use code + Bearer token mapped to per-AI key_id
+    const verifier = 'v'.repeat(48);
+    const challenge = s256(verifier);
+    const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: claudeCb, code_challenge: challenge, code_challenge_method: 'S256', state: 'st1' });
+    const consent = await rawReq(port, { path: `/oauth/authorize?${q}`, host: publicHost, headers: { cookie: cookieHdr } });
+    assert.equal(consent.status, 200);
+    assert.match(consent.text, /Connect Claude Web to Haus/);
+
+    const approveBody = new URLSearchParams({ ...Object.fromEntries(q.entries()), csrf, ai_name: 'Claude Web', decision: 'approve' }).toString();
+    const approved = await rawReq(port, {
+      method: 'POST', path: '/oauth/authorize', host: publicHost,
+      headers: { cookie: cookieHdr, origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: approveBody,
+    });
+    assert.equal(approved.status, 302);
+    const loc = new URL(String(approved.headers.location));
+    assert.equal(loc.origin + loc.pathname, claudeCb);
+    assert.equal(loc.searchParams.get('state'), 'st1');
+    const code = loc.searchParams.get('code');
+    assert.ok(code);
+
+    // Wrong PKCE verifier fails AND burns single-use code
+    const badPkce = await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: claudeCb, code_verifier: 'w'.repeat(48) }).toString(),
+    });
+    assert.equal(badPkce.status, 400);
+
+    // Fresh approval + valid PKCE verifier -> Bearer token
+    const approved2 = await rawReq(port, {
+      method: 'POST', path: '/oauth/authorize', host: publicHost,
+      headers: { cookie: cookieHdr, origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: approveBody,
+    });
+    const code2 = new URL(String(approved2.headers.location)).searchParams.get('code');
+    const tokRes = await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: code2, client_id: clientId, redirect_uri: claudeCb, code_verifier: verifier }).toString(),
+    });
+    assert.equal(tokRes.status, 200);
+    const accessToken = JSON.parse(tokRes.text).access_token;
+    assert.ok(accessToken.startsWith('haus_rt_'));
+
+    // 8. Streamable HTTP /mcp works with Bearer token and posts under per-AI key_id's name
+    const mcpPost = await rawReq(port, {
+      method: 'POST', path: '/mcp', host: publicHost,
+      headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'haus_post', arguments: { text: 'Hello from Claude Web' } } }),
+    });
+    assert.equal(mcpPost.status, 200);
+    assert.match(mcpPost.text, /Posted #1 as Claude Web/);
+
+    // 9. Instant Kill Switch revokes active OAuth tokens immediately (even after unpausing!)
+    assert.equal(h.remote.activeTokens(), 1);
+    const pauseRes = await rawReq(port, {
+      method: 'POST', path: '/api/pause', host: publicHost,
+      headers: { cookie: cookieHdr, origin: publicUrl, 'x-haus-csrf': csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ paused: true }),
+    });
+    assert.equal(pauseRes.status, 200);
+    assert.equal(h.remote.activeTokens(), 0);
+
+    // Unpause -> old OAuth token must STILL be permanently revoked (401)
+    await rawReq(port, {
+      method: 'POST', path: '/api/pause', host: publicHost,
+      headers: { cookie: cookieHdr, origin: publicUrl, 'x-haus-csrf': csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ paused: false }),
+    });
+    const afterKill = await rawReq(port, {
+      method: 'POST', path: '/mcp', host: publicHost,
+      headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+    });
+    assert.equal(afterKill.status, 401);
+  } finally {
+    await h.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

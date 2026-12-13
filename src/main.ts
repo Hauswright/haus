@@ -46,11 +46,21 @@ async function main() {
   const argv = process.argv.slice(2);   // the same in Haus.exe: Node repeats the exe path where the script path would be
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
   if (argv.includes('--mcp')) { runMcp(); return; }
+  const argVal = (flag: string) => { const i = argv.indexOf(flag); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; };
+  const isRemote = argv.includes('--remote');
+  let remote: { publicUrl: string; bind?: string; redirectAllowlist?: string[] } | undefined;
+  if (isRemote) {
+    const publicUrl = (argVal('--public-url') || process.env.HAUS_PUBLIC_URL || '').trim();
+    if (!publicUrl || !/^https:\/\/[^/\s]+/i.test(publicUrl)) { fail('--remote requires an HTTPS public URL via --public-url https://... or HAUS_PUBLIC_URL.'); return; }
+    const bind = (argVal('--bind') || process.env.HAUS_BIND || '').trim() || undefined;
+    const extra = (argVal('--remote-redirect') || process.env.HAUS_REMOTE_REDIRECTS || '').split(',').map(s => s.trim()).filter(Boolean);
+    remote = { publicUrl, bind, ...(extra.length ? { redirectAllowlist: extra } : {}) };
+  }
   const url = `http://127.0.0.1:${PORT}/`;
   let home: HausServer;
   try {
     // Quit Haus (the button in Home): the service closes, then this program ends. A stuck close can't keep it alive.
-    home = await startServer({ exePath: isExe() ? process.execPath : undefined, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
+    home = await startServer({ exePath: isExe() ? process.execPath : undefined, remote, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
   } catch (e: any) {
     if (e.code !== 'EADDRINUSE') throw e;
     // Started a second time: only if what holds the address proves it is this person's Haus, show it.
@@ -63,8 +73,8 @@ async function main() {
     if (!argv.includes('--no-open')) openBrowser(url);
     return;
   }
-  log('home-open', { version: VERSION, port: PORT });
-  console.log(`Haus ${VERSION}\nYour Home is open at ${url} (this computer only).\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
-  if (!argv.includes('--no-open')) openBrowser(url);
+  log('home-open', { version: VERSION, port: PORT, remote: isRemote });
+  console.log(`Haus ${VERSION}\nYour Home is open at ${remote ? remote.publicUrl : url} (${remote ? 'remote mode ON' : 'this computer only'}).\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
+  if (!argv.includes('--no-open') && !remote) openBrowser(url);
 }
 main().catch(e => fail(String(e?.message ?? e)));
