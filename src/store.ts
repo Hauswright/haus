@@ -1025,7 +1025,7 @@ export class Room {
     for (const f of s.friction) f.by = sw(f.by);
     if (s.setup) s.setup.by = sw(s.setup.by);
     const at = this.#hereSaved.get(o); this.#hereSaved.delete(o); if (at) this.#hereSaved.set(n, at);
-    this.#sys('name', how === 'chose' ? `${n} chose its own name (formerly ${o}). It is the same AI on the same connection.` : `The person renamed an AI: ${n} (formerly ${o}). It is the same AI on the same connection.`, { for: n });
+    this.#sys('name', how === 'chose' ? `${n} chose its own name (formerly ${o}). It is the same AI on the same connection.` : `The person renamed an AI: ${n} (formerly ${o}). It is the same AI on the same connection.`, how === 'chose' ? { for: n, actor: n } : { for: n });   // its own choice is never news to it
   }
 
   // ---- picking up where it left off (v0.2.10) ----

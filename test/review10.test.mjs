@@ -204,7 +204,7 @@ test('M1: the old shared secret is a limited, unverified identity: it reads and 
     const init = await t.start();
     assert.ok(init.result.instructions.endsWith(RECONNECT));
     const r = (await t.use('haus_read_room', { brief: false })).content[0].text;
-    assert.match(r, /You are Claude \(unverified\) here\./); assert.ok(r.endsWith(RECONNECT));
+    assert.match(r, /You are Claude \(unverified\) here\./); assert.ok(r.endsWith(RECONNECT), "the reconnect notice is the last line an unverified AI reads");
     assert.match((await t.use('haus_post', { text: 'x' })).content[0].text, /^posted #\d+ as Claude \(unverified\)/);
     const w = await t.use('haus_notes_write', { text: 'x' });
     assert.equal(w.isError, true); assert.equal(w.content[0].text, `Haus: ${RECONNECT}`);
@@ -235,7 +235,7 @@ test('M1: the person sees the connections and revokes one; that AI gets 401 at o
   // connected again, the AI has a new key and the old one stays dead
   const again = (await me('/api/connect/show', { kind: 'claude-code' })).json.desktop.mcpServers.haus.env.HAUS_AI_KEY;
   assert.notEqual(again, keys.Code); assert.equal((await ai('Code', '/ai/ping')).status, 401);
-  keys.Code = again; assert.equal((await ai('Code', '/ai/ping')).json.you, 'Claude Code');
+  keys.Code = again; assert.equal((await ai('Code', '/ai/ping')).json.you, 'Claude Code 2', 'a new connection, never the revoked name (round 11, H1)');
   // the old shared secret can be turned off as a whole
   assert.equal((await me('/api/legacy', { allow: false })).json.ais.legacy.allowed, false);
   const off = await old('Claude', '/ai/room');
