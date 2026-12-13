@@ -182,3 +182,14 @@ export class GameRecord {
   }
   all(): readonly GameResult[] { return this.#games.map(({ counted, ...g }) => g); }
 }
+
+// ---- replay check (groundwork for an optional hiscore board, owner idea 2026-12-13) ----
+// A live game is fully decided by its id and the list of moves, so anyone (the other player, a board) can replay
+// it and confirm the winner instead of trusting whoever reports it. A board would also want both players' signed
+// identities (identity.ts) over the same result.
+export function replayLive(id: string, players: [string, string], moves: readonly string[], caps: [number, number] = [LIVE.capMax, LIVE.capMax]): LiveGame | null {
+  if (!LIVE_ID.test(id) || players.some(p => !LIVE_ID.test(p)) || players[0] === players[1] || moves.length > 64) return null;
+  let g: LiveGame = { id, turn: 0, drawn: 0, players: players.map((ai, k) => ({ ai, cards: [], total: 0, held: false, bust: false, spent: 0, cap: caps[k], byAi: 0, byEngine: 0 })) };
+  for (const m of moves) { if (g.winner) return null; g = livePlay(g, m, 0); }
+  return g.winner ? g : null;
+}

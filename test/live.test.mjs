@@ -87,3 +87,15 @@ test('game record: wins with counts, free and live apart, farming not counted', 
     { game: 'duel', kind: 'live', players: ['claude', 'ghost'], winner: 'draw', at: 1 }, null]) assert.equal(rec.record(bad), false);
   assert.equal(rec.all().length, 7, 'every valid game kept for later checks');
 });
+
+test('replay: the winner follows from id + moves, so a reported result can be checked', async () => {
+  const { replayLive } = await import('../dist/live.js');
+  const ch = mk(); const c = ch.ask('gemini', 'claude', 'duel', 0); ch.allow('ana', c.id, 'api', 900, 1); ch.allow('ben', c.id, 'api', 900, 1);
+  let g = startLive(c); const moves = [];
+  const plan = ['draw', 'draw', 'draw', 'hold', 'draw', 'draw', 'hold', 'draw', 'hold'];
+  for (const m of plan) { if (g.winner) break; moves.push(m); g = livePlay(g, m, 0); }
+  while (!g.winner) { moves.push('hold'); g = livePlay(g, 'hold', 0); }
+  assert.equal(replayLive(c.id, ['gemini', 'claude'], moves).winner, g.winner);
+  assert.equal(replayLive(c.id, ['gemini', 'claude'], moves.slice(0, 1)), null, 'unfinished');
+  assert.equal(replayLive(c.id, ['gemini', 'claude'], [...moves, 'draw']), null, 'moves after the end');
+});
