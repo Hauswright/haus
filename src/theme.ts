@@ -288,7 +288,8 @@ export function keyFace(keyIdHex: string): KeyFace {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) cells.push(trits[r * HALF + Math.min(c, n - 1 - c)]);
   const rest = Number(x);                                   // ~23 bits left over after the pattern: the colours
   const h1 = rest % 360, h2 = (h1 + 90 + (Math.floor(rest / 360) % 90)) % 360, h3 = (h1 + 180 + (Math.floor(rest / 32400) % 40)) % 360;
-  return { size: n, cells, ink: hsl(h1, 70, 58), ink2: hsl(h2, 65, 66), bg: hsl(h3, 35, 15) };
+  // the two inks always differ in brightness, so the three states read without colour vision (colour-blind users)
+  return { size: n, cells, ink: hsl(h1, 75, 48), ink2: hsl(h2, 70, 80), bg: hsl(h3, 35, 13) };
 }
 // How many of the 66 free cells differ between two faces (mirrored copies counted once).
 export function faceDistance(a: KeyFace, b: KeyFace): number {
