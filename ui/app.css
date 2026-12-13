@@ -164,3 +164,5 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 .signed { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--muted); margin-left: .3rem; }
 .name-face { display: inline-flex; align-items: center; gap: .5rem; }
 .suggestions li .signed { display: flex; margin: .4rem 0 0; }
+
+.more-label { color: var(--muted); font-size: .9rem; margin: 1rem 0 .5rem; }

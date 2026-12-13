@@ -173,6 +173,8 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 .name-face { display: inline-flex; align-items: center; gap: .5rem; }
 .suggestions li .signed { display: flex; margin: .4rem 0 0; }
 
+.more-label { color: var(--muted); font-size: .9rem; margin: 1rem 0 .5rem; }
+
 </style>
 
 </head>
@@ -222,19 +224,21 @@ const FONTS = {
 const FONT_LABELS = { grotesk: 'Plain', humanist: 'Friendly', serif: 'Bookish', geometric: 'Geometric', rounded: 'Rounded', condensed: 'Narrow' };
 const INDICATORS = ['pulse', 'orbit', 'hover', 'scan', 'dots', 'none'];
 // Starter looks: original, generic, meant to be tailored. Names describe a feeling, not anyone's product.
+// FEATURED are always offered first (owner's picks, 2026-12-13).
+const FEATURED = ['Grimoire', 'Duel table', 'Night garden'];
 const STARTERS = [
-    { name: 'Monolith', bg: '#0e1418', surface: '#18222a', ink: '#e4eef2', muted: '#8fa4ae', accent: '#5fd4d8', accent2: '#c9d6dc',
-        radius: 2, density: 1, border: 1, font: 'geometric', scale: 1, motion: 1, indicator: 'scan', glow: 0.7 },
-    { name: 'Hangar', bg: '#1a1b1d', surface: '#25272a', ink: '#ecebe6', muted: '#a09d94', accent: '#f2a531', accent2: '#d6493b',
-        radius: 0, density: 2, border: 2, font: 'condensed', scale: 0.95, motion: 1, indicator: 'dots', glow: 0.2 },
     { name: 'Grimoire', bg: '#17130f', surface: '#221c16', ink: '#eadfca', muted: '#a8977b', accent: '#c9a45c', accent2: '#7a8f6a',
         radius: 4, density: 0, border: 1, font: 'serif', scale: 1.08, motion: 0, indicator: 'pulse', glow: 0.35 },
     { name: 'Duel table', bg: '#14122a', surface: '#211d40', ink: '#f1eefc', muted: '#a49fc6', accent: '#ffcf3d', accent2: '#ff5d8f',
         radius: 10, density: 1, border: 3, font: 'grotesk', scale: 1, motion: 2, indicator: 'orbit', glow: 0.5 },
-    { name: 'Daylight studio', bg: '#eef1f3', surface: '#ffffff', ink: '#1b2530', muted: '#5b6a78', accent: '#2f6fd6', accent2: '#1f9e7a',
-        radius: 12, density: 1, border: 1, font: 'humanist', scale: 1, motion: 1, indicator: 'hover', glow: 0 },
     { name: 'Night garden', bg: '#10181a', surface: '#17242a', ink: '#e1ece6', muted: '#8aa49a', accent: '#8fd19e', accent2: '#c7a3e6',
         radius: 18, density: 0, border: 0, font: 'rounded', scale: 1.05, motion: 1, indicator: 'hover', glow: 0.3 },
+    { name: 'Monolith', bg: '#0e1418', surface: '#18222a', ink: '#e4eef2', muted: '#8fa4ae', accent: '#5fd4d8', accent2: '#c9d6dc',
+        radius: 2, density: 1, border: 1, font: 'geometric', scale: 1, motion: 1, indicator: 'scan', glow: 0.7 },
+    { name: 'Hangar', bg: '#1a1b1d', surface: '#25272a', ink: '#ecebe6', muted: '#a09d94', accent: '#f2a531', accent2: '#d6493b',
+        radius: 0, density: 2, border: 2, font: 'condensed', scale: 0.95, motion: 1, indicator: 'dots', glow: 0.2 },
+    { name: 'Daylight studio', bg: '#eef1f3', surface: '#ffffff', ink: '#1b2530', muted: '#5b6a78', accent: '#2f6fd6', accent2: '#1f9e7a',
+        radius: 12, density: 1, border: 1, font: 'humanist', scale: 1, motion: 1, indicator: 'hover', glow: 0 },
 ];
 // ---- colour arithmetic ----
 const HEX = /^#[0-9a-f]{6}$/;
@@ -642,16 +646,18 @@ for (const q of QUESTIONS) {
 {
   const li = step('Start from a look', 'Each one is a starting point. Pick one and tailor it below, or use a picture you love.');
   const wrap = el('div', { class: 'cards', role: 'group', 'aria-label': 'Starter looks' });
+  const more = el('div', { class: 'cards', role: 'group', 'aria-label': 'More looks' });
   for (const s of STARTERS) {
+    const into = FEATURED.includes(s.name) ? wrap : more;
     const sw = el('div', { class: 'swatch', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
     const [a, b, c] = sw.children; a.style.background = s.bg; b.style.background = s.accent; c.style.background = s.accent2;
     const card = el('button', { type: 'button', class: 'card look', 'aria-pressed': 'false', on: { click: () => {
-      for (const x of wrap.children) x.setAttribute('aria-pressed', String(x === card));
+      for (const x of [...wrap.children, ...more.children]) x.setAttribute('aria-pressed', String(x === card));
       const { name, ...rest } = s; change({ ...rest, name }); li.classList.add('done');
     } } }, sw, el('div', { class: 'meta' }, el('b', { text: s.name }), el('span', { text: `${FONT_LABELS[s.font]} type, ${['calm', 'balanced', 'dense'][s.density]}` })));
     card.style.background = s.surface; card.style.color = s.ink; card.style.fontFamily = FONTS[s.font];
     for (const [k, v] of [['--muted', s.muted], ['--accent', s.accent], ['--line', s.surface === s.bg ? s.muted : s.bg]]) card.style.setProperty(k, v);
-    wrap.append(card);
+    into.append(card);
   }
   const status = el('p', { class: 'heard', 'aria-live': 'polite' });
   const pic = el('input', { id: 'pic', type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', class: 'sr' });
@@ -666,7 +672,7 @@ for (const q of QUESTIONS) {
       status.textContent = `Colours taken from ${f.name}. The picture stays on this computer; only its colours were used.`;
     } catch { status.textContent = 'That picture could not be read. Try another file.'; }
   });
-  li.append(wrap, el('div', { class: 'upload' }, el('label', { for: 'pic', class: 'ghost-label' },
+  li.append(wrap, el('p', { class: 'more-label', text: 'More looks' }), more, el('div', { class: 'upload' }, el('label', { for: 'pic', class: 'ghost-label' },
     el('span', { class: 'ghostbtn', text: 'Use a picture you love' })), pic), status);
   $('.ghost-label', li).classList.add('ghost-wrap');
 }

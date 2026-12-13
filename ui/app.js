@@ -1,5 +1,5 @@
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
-import { STARTERS, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
+import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
   radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
@@ -118,16 +118,18 @@ for (const q of QUESTIONS) {
 {
   const li = step('Start from a look', 'Each one is a starting point. Pick one and tailor it below, or use a picture you love.');
   const wrap = el('div', { class: 'cards', role: 'group', 'aria-label': 'Starter looks' });
+  const more = el('div', { class: 'cards', role: 'group', 'aria-label': 'More looks' });
   for (const s of STARTERS) {
+    const into = FEATURED.includes(s.name) ? wrap : more;
     const sw = el('div', { class: 'swatch', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
     const [a, b, c] = sw.children; a.style.background = s.bg; b.style.background = s.accent; c.style.background = s.accent2;
     const card = el('button', { type: 'button', class: 'card look', 'aria-pressed': 'false', on: { click: () => {
-      for (const x of wrap.children) x.setAttribute('aria-pressed', String(x === card));
+      for (const x of [...wrap.children, ...more.children]) x.setAttribute('aria-pressed', String(x === card));
       const { name, ...rest } = s; change({ ...rest, name }); li.classList.add('done');
     } } }, sw, el('div', { class: 'meta' }, el('b', { text: s.name }), el('span', { text: `${FONT_LABELS[s.font]} type, ${['calm', 'balanced', 'dense'][s.density]}` })));
     card.style.background = s.surface; card.style.color = s.ink; card.style.fontFamily = FONTS[s.font];
     for (const [k, v] of [['--muted', s.muted], ['--accent', s.accent], ['--line', s.surface === s.bg ? s.muted : s.bg]]) card.style.setProperty(k, v);
-    wrap.append(card);
+    into.append(card);
   }
   const status = el('p', { class: 'heard', 'aria-live': 'polite' });
   const pic = el('input', { id: 'pic', type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', class: 'sr' });
@@ -142,7 +144,7 @@ for (const q of QUESTIONS) {
       status.textContent = `Colours taken from ${f.name}. The picture stays on this computer; only its colours were used.`;
     } catch { status.textContent = 'That picture could not be read. Try another file.'; }
   });
-  li.append(wrap, el('div', { class: 'upload' }, el('label', { for: 'pic', class: 'ghost-label' },
+  li.append(wrap, el('p', { class: 'more-label', text: 'More looks' }), more, el('div', { class: 'upload' }, el('label', { for: 'pic', class: 'ghost-label' },
     el('span', { class: 'ghostbtn', text: 'Use a picture you love' })), pic), status);
   $('.ghost-label', li).classList.add('ghost-wrap');
 }

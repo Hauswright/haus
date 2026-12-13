@@ -79,3 +79,9 @@ test('each AI\'s working sign: the user\'s pick sticks; left to it, the AI picks
   k.aiSets('gemini', 'gemini', { glyph: 'C' }); assert.equal(k.get('gemini').glyph, 'G', 'not another AI\'s initial');
   assert.ok(GLYPHS.length >= 8); assert.equal(k.aiSets('x', 'x', {}), 'unknown');
 });
+
+import { FEATURED } from '../dist/theme.js';
+test('the owner\'s three picks are always offered first', () => {
+  assert.deepEqual(STARTERS.slice(0, 3).map(s => s.name), ['Grimoire', 'Duel table', 'Night garden']);
+  assert.deepEqual([...FEATURED], ['Grimoire', 'Duel table', 'Night garden']);
+});

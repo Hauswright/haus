@@ -32,19 +32,21 @@ export const FONT_LABELS: Record<FontKey, string> = { grotesk: 'Plain', humanist
 export const INDICATORS: readonly Indicator[] = ['pulse', 'orbit', 'hover', 'scan', 'dots', 'none'];
 
 // Starter looks: original, generic, meant to be tailored. Names describe a feeling, not anyone's product.
+// FEATURED are always offered first (owner's picks, 2026-12-13).
+export const FEATURED: readonly string[] = ['Grimoire', 'Duel table', 'Night garden'];
 export const STARTERS: Look[] = [
-  { name: 'Monolith', bg: '#0e1418', surface: '#18222a', ink: '#e4eef2', muted: '#8fa4ae', accent: '#5fd4d8', accent2: '#c9d6dc',
-    radius: 2, density: 1, border: 1, font: 'geometric', scale: 1, motion: 1, indicator: 'scan', glow: 0.7 },
-  { name: 'Hangar', bg: '#1a1b1d', surface: '#25272a', ink: '#ecebe6', muted: '#a09d94', accent: '#f2a531', accent2: '#d6493b',
-    radius: 0, density: 2, border: 2, font: 'condensed', scale: 0.95, motion: 1, indicator: 'dots', glow: 0.2 },
   { name: 'Grimoire', bg: '#17130f', surface: '#221c16', ink: '#eadfca', muted: '#a8977b', accent: '#c9a45c', accent2: '#7a8f6a',
     radius: 4, density: 0, border: 1, font: 'serif', scale: 1.08, motion: 0, indicator: 'pulse', glow: 0.35 },
   { name: 'Duel table', bg: '#14122a', surface: '#211d40', ink: '#f1eefc', muted: '#a49fc6', accent: '#ffcf3d', accent2: '#ff5d8f',
     radius: 10, density: 1, border: 3, font: 'grotesk', scale: 1, motion: 2, indicator: 'orbit', glow: 0.5 },
-  { name: 'Daylight studio', bg: '#eef1f3', surface: '#ffffff', ink: '#1b2530', muted: '#5b6a78', accent: '#2f6fd6', accent2: '#1f9e7a',
-    radius: 12, density: 1, border: 1, font: 'humanist', scale: 1, motion: 1, indicator: 'hover', glow: 0 },
   { name: 'Night garden', bg: '#10181a', surface: '#17242a', ink: '#e1ece6', muted: '#8aa49a', accent: '#8fd19e', accent2: '#c7a3e6',
     radius: 18, density: 0, border: 0, font: 'rounded', scale: 1.05, motion: 1, indicator: 'hover', glow: 0.3 },
+  { name: 'Monolith', bg: '#0e1418', surface: '#18222a', ink: '#e4eef2', muted: '#8fa4ae', accent: '#5fd4d8', accent2: '#c9d6dc',
+    radius: 2, density: 1, border: 1, font: 'geometric', scale: 1, motion: 1, indicator: 'scan', glow: 0.7 },
+  { name: 'Hangar', bg: '#1a1b1d', surface: '#25272a', ink: '#ecebe6', muted: '#a09d94', accent: '#f2a531', accent2: '#d6493b',
+    radius: 0, density: 2, border: 2, font: 'condensed', scale: 0.95, motion: 1, indicator: 'dots', glow: 0.2 },
+  { name: 'Daylight studio', bg: '#eef1f3', surface: '#ffffff', ink: '#1b2530', muted: '#5b6a78', accent: '#2f6fd6', accent2: '#1f9e7a',
+    radius: 12, density: 1, border: 1, font: 'humanist', scale: 1, motion: 1, indicator: 'hover', glow: 0 },
 ];
 
 // ---- colour arithmetic ----
