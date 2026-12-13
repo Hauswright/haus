@@ -249,6 +249,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11).
       const flag = (m: Message) => (verified && room.handed(me, m), { ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
+      // Tasks, plans and notes written by a tainted AI taint the AI they are handed to as well (round 12, M1).
+      const giveTasks = <T extends { id: number; taint?: string; by?: string }>(l: T[]) => { if (verified) for (const t of l) room.handedRecord(me, t, `task ${t.id}`); return l; };
+      const givePlans = <T extends { id: string; taint?: string; by?: string }>(l: T[]) => { if (verified) for (const p of l) room.handedRecord(me, p, `plan ${p.id}`); return l; };
       // What this AI can do here is said in full the first time this connection reads, and when it changed since;
       // otherwise the tool says one short line (v0.2.10, found by an AI using Haus: the block came with every read).
       const canNews = (c: Can): 'first' | 'changed' | undefined => { const now = JSON.stringify(c), had = canTold.get(slot); canTold.set(slot, now); return had === undefined ? 'first' : had !== now ? 'changed' : undefined; };
@@ -277,7 +280,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const notes = verified ? room.notes(me) : undefined;
         const out = { you: me, verified, ...(verified ? {} : { notice: RECONNECT }), here: here(),
           messages: list.map(flag),
-          plans: room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
+          plans: givePlans(room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000)), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
           control: room.levelFor(me), canName: canName(), can: can(), canNews: canNews(can()),
@@ -324,7 +327,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true, you: me, verified, person: room.person() }); return; }    // the tool's first call: connected, not paused, and who Haus takes it for
       // One plan by its id. Anything that is no plan's id is told what an id looks like (not "no such route").
       const m = /^\/ai\/plans\/([^/]+)$/.exec(path);
-      if (req.method === 'GET' && m) { const p = /^[a-f0-9]{12}$/.test(m[1]) ? room.plan(m[1]) : undefined; json(res, p ? 200 : 404, p ? { ...p, ...(p.task !== undefined ? { taskNow: room.tasks(true).find(t => t.id === p.task)?.status ?? 'gone' } : {}) } : { error: PLAN_NOT_FOUND }); return; }
+      if (req.method === 'GET' && m) { const p = /^[a-f0-9]{12}$/.test(m[1]) ? room.plan(m[1]) : undefined; if (p) givePlans([p]); json(res, p ? 200 : 404, p ? { ...p, ...(p.task !== undefined ? { taskNow: room.tasks(true).find(t => t.id === p.task)?.status ?? 'gone' } : {}) } : { error: PLAN_NOT_FOUND }); return; }
       // Plans, newest first: ?mine=1 this AI's own, ?state= waiting, signed or declined.
       if (req.method === 'GET' && path === '/ai/plans') {
         const state = url.searchParams.get('state') ?? '';
@@ -332,7 +335,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const mine = url.searchParams.get('mine') === '1';
         // A plan drafted from talk that still sits on its draft card is no plan yet; it is listed with them, so the
         // AI that drafted it finds it (v0.2.10: a vault plan waiting on a card was in no list at all).
-        json(res, 200, { you: me, plans: room.plansOf(mine ? me : undefined, state || undefined), drafted: !state || state === 'waiting' ? room.draftedPlans(mine ? me : undefined) : [] }); return;
+        json(res, 200, { you: me, plans: givePlans(room.plansOf(mine ? me : undefined, state || undefined)), drafted: !state || state === 'waiting' ? room.draftedPlans(mine ? me : undefined) : [] }); return;
       }
       // What others changed since this AI last read the feed (or since ?since=): messages, the person's decisions,
       // the board, plan steps, notes. Messages handed over here are not new to it afterwards.
@@ -347,13 +350,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/ai/search') {
         const r = room.search(me, url.searchParams.get('q'));
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
+        giveTasks(r.tasks); givePlans(r.plans);
         json(res, 200, { ...r, messages: r.messages.map(flag) }); return;
       }
       // The board: every task not done, and those done in the last day (all of them with ?done=1).
-      if (req.method === 'GET' && path === '/ai/tasks') { json(res, 200, { you: me, verified, tasks: room.tasks(url.searchParams.get('done') === '1').map(withPlans), board: room.board(me) }); return; }
+      if (req.method === 'GET' && path === '/ai/tasks') { json(res, 200, { you: me, verified, tasks: giveTasks(room.tasks(url.searchParams.get('done') === '1')).map(withPlans), board: room.board(me) }); return; }
       // Handoff notes: its own, or (read only) another AI's with ?of=Name. `others` lists who else keeps notes.
       if (req.method === 'GET' && path === '/ai/notes') {
         const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
+        if (verified && n) room.handedRecord(me, n, `${of}'s notes`);
         json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
       }
       if (req.method === 'POST') {
@@ -364,7 +369,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
-        answer(res, j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside }) : 'send JSON'); return;
+        answer(res, j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified }) : 'send JSON'); return;
       }
       if (req.method === 'POST' && path === '/ai/plans') {
         // `vault`: what of the vault the AI says the plan touches. Whether it is signed for the person (full freedom,

@@ -430,7 +430,7 @@ test('F: an AI names itself only when the person allows it, once; the name is ke
   // refused: the person, Haus, labels, another AI's name however it is written, a sentence
   for (const [bad, why] of [['Robin', /reads as the person/], ['robin', /reads as the person/], ['Haus', /reads as the person, as Haus/], ['you', /reads as the person/], ['System', /reads as the person/], ['AI', /reads as the person/],
     // a model or its maker (round 11, Low d): Haus can't check which model a connection is, so no name claims one
-    ['Gemini', /reads as a model or its maker/], ['gemini', /model or its maker/], ['Ｇｅｍｉｎｉ', /model or its maker/], ['GEMINI', /model or its maker/], ['Claude Code', /model or its maker/],
+    ['Gemini', /reads as a model or its maker/], ['gemini', /model or its maker/], ['Ｇｅｍｉｎｉ', /model or its maker|plain letters A to Z/], ['GEMINI', /model or its maker/], ['Claude Code', /model or its maker/],
     ['Claude Opus', /model or its maker/], ['Gemini Pro', /model or its maker/], ['GPT', /model or its maker/], ['gpt4o', /model or its maker/], ['Opus', /model or its maker/], ['ChatGPT Plus', /model or its maker/], ['Dr. Claude', /model or its maker/],
     // a word so common that ordinary sentences would call it (a small stop list)
     ['The', /so common/], ['Task', /so common/], ['ok', /so common/], ['The Plan', /so common/], ['Help', /so common/],

@@ -296,7 +296,7 @@ async function useTool(name: string, a: any): Promise<any> {
     }
     case 'haus_post': {
       const m = await call('/ai/messages', { method: 'POST', body: { text: a?.text, ...(a?.reply_to !== undefined && a?.reply_to !== null ? { reply_to: a.reply_to } : {}), ...(a?.refs !== undefined && a?.refs !== null ? { refs: a.refs } : {}), ...(typeof a?.outside === 'boolean' ? { outside: a.outside } : {}) } });
-      return text(`posted #${m.id}${m.taint ? ' (tainted: ' + m.taint + ')' : ''}${m.re ? ` (re #${m.re})` : ''}${verified ? '' : ` as ${m.who}`}${news()}${unverifiedNote()}`);
+      return text(`posted #${m.id}${m.re ? ` (re #${m.re})` : ''}${verified ? '' : ` as ${m.who}`}${m.taint ? ' (tainted: ' + m.taint + ')' : ''}${news()}${unverifiedNote()}`);
     }
     case 'haus_ask': {
       if (a?.withdraw !== undefined && a?.withdraw !== null) { const q = await call('/ai/asks', { method: 'POST', body: { withdraw: String(a.withdraw) } }); return text(`question ${q.id} is withdrawn${news()}`); }

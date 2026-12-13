@@ -47,7 +47,7 @@ const COMMON_WORDS = new Set(('the a an and or but if so it this that these thos
 // is dropped. So "Hеlper" (Cyrillic e), "Help-er" and "H e l p e r" all read as "helper". Ownership never rests on
 // this: what the room keeps is tied to the key id. The skeleton only keeps a chip from passing for another AI.
 const LOOKS: Record<string, string> = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ї': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'һ': 'h', 'ԛ': 'q', 'ԝ': 'w', 'ӏ': 'l', 'ɡ': 'g',
-  'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'χ': 'x', 'ω': 'w', 'ı': 'i', '0': 'o', '1': 'l', '|': 'l' };
+  'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'χ': 'x', 'ω': 'w', 'ı': 'i', 'к': 'k', 'м': 'm', 'т': 't', 'н': 'h', 'в': 'b', 'μ': 'u', 'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ʀ': 'r', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v', 'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z', '0': 'o', '1': 'l', '|': 'l' };
 export const skel = (s: string): string => [...fold(s)].map(c => LOOKS[c] ?? c).join('').replace(/[^\p{L}\p{N}]/gu, '');
 // A name whose letters come from more than one script ("Hеlper": Latin with one Cyrillic e) is refused: no honest
 // name needs it. Japanese may mix Han, Hiragana and Katakana; digits, spaces and emoji are not letters and don't count.
@@ -68,7 +68,9 @@ export function ownNameRefused(folded: string): string {
 export const CAP_MAX = 3;
 const validCap = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) <= CAP_MAX;
 /** A name an AI gives itself: a few plain words, so a name can't carry a sentence to the AIs that read it. */
-export const OWN_NAME = /^\p{L}[\p{L}\p{N}'.-]*( [\p{L}\p{N}][\p{L}\p{N}'.-]*){0,2}$/u;
+// A name an AI gives itself is plain Latin letters and digits (round 12, M3): no table of look-alikes covers every
+// script, so an AI's own pick stays where the skeleton can see every letter. Names the person types may be any script.
+export const OWN_NAME = /^[A-Za-z][A-Za-z0-9'.-]*( [A-Za-z0-9][A-Za-z0-9'.-]*){0,2}$/;
 /** The name a connection went by until lately (30 days): shown next to its new one. */
 export const formerly = (k: { was?: Former[] }, now = Date.now()): Former | undefined => { const last = k.was?.[k.was.length - 1]; return last && now - last.at < KEYS.formerlyDays * 86_400_000 ? last : undefined; };
 export type AiKeyInfo = Omit<AiKey, 'key'>;
@@ -190,7 +192,7 @@ export class AiKeys {
     if (by === 'ai') {
       if (k.chose) return `you chose your name already (${k.name}); only the person can rename you now`;
       if (k.was?.some(w => w.by === 'person')) return `the person gave you your name (${k.name}); only they can change it`;
-      if (n.length > KEYS.maxOwnName || !OWN_NAME.test(n)) return `a name you give yourself is one to ${KEYS.maxOwnWords} plain words, ${KEYS.maxOwnName} characters at most: letters and digits, starting with a letter`;
+      if (n.length > KEYS.maxOwnName || !OWN_NAME.test(n)) return `a name you give yourself is one to ${KEYS.maxOwnWords} plain words, ${KEYS.maxOwnName} characters at most: plain letters A to Z and digits, starting with a letter`;
       const no = ownNameRefused(f);
       if (no) return no;
     }

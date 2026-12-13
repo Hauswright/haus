@@ -83,7 +83,7 @@ export type TaskStatus = typeof TASK_STATES[number];
 // `titleBy`, `notesBy`: who wrote the title and the notes as they stand, so the tool can tell an AI which text came
 // from another AI (review round 10, L6).
 // `suggest`: an AI thinks one of the person's tasks is done; only the person closes it (review round 10, M2).
-export interface Task { id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
+export interface Task { /** text in it came from a tainted AI (round 12, M1) */ taint?: string; id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
   titleBy?: string; notesBy?: string[]; suggest?: { by: string; at: number };
   /** the draft it came from, and the messages that draft named for it */ from?: { draft: string; source: number[] };
   /** the key id behind `owner`, when an AI holds it (round 11, H1) */ ownerKey?: string;
@@ -97,7 +97,7 @@ export const taskAuthors = (t: Task): string[] => [...new Set(t.titleBy !== unde
 export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, status or owner. Send notes (they are added under your name) or suggestDone: true (the person confirms it in Haus).';
 // An AI's handoff notes (v0.2): a scratchpad each AI keeps for its own next session. Only that AI writes it; the
 // person and the other AIs can read it.
-export interface Notes { ai: string; text: string; at: number; key?: string }
+export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
@@ -114,7 +114,7 @@ export interface Taint { ai: string; key?: string; why: string; at: number }
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown }
+export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -334,6 +334,7 @@ export class Room {
     if (more.to !== undefined && ai) return 'only the person writes to one AI alone';
     if (more.outside !== undefined && typeof more.outside !== 'boolean') return 'outside is true or false';
     const tw = more.outside === true ? (ai ? `${by} marked it as drawing on content from outside the room` : 'the person marked it as pasted from outside')
+      : ai && more.unverified === true ? 'came from a connection Haus can\'t tell apart (the old shared key)'
       : ai ? this.taintOf(by) && `${by} had read tainted text` : undefined;
     if (ai && more.outside === true) this.taint(by, 'you marked a post of yours as drawing on outside content');
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
@@ -479,10 +480,18 @@ export class Room {
   taint(ai: string, why: string): boolean {
     const n = name(ai);
     if (n === 'you' || this.taintOf(n)) return false;
-    const k = this.#kid(n), t: Taint = { ai: n, ...(k ? { key: k } : {}), why: plain(why, 200), at: Date.now() };
-    this.#s.taints = [...(this.#s.taints ?? []).filter(x => x.ai !== n), t].slice(-STORE.maxSeen);
+    // Only a keyed connection is tainted: one Haus can't tell apart (the old shared key) has every post tainted
+    // instead (round 12, M2), so nothing it writes passes as clean and nobody can flush this list by naming.
+    const k = this.#kid(n);
+    if (!k) return false;
+    const t: Taint = { ai: n, key: k, why: plain(why, 200), at: Date.now() };
+    this.#s.taints = [...(this.#s.taints ?? []).filter(x => x.ai !== n), t];
     this.#emit({ kind: 'taint', data: this.taints() }); this.#save();
     return true;
+  }
+  /** Handing a task, a plan or notes to an AI: a tainted one written by another taints it (round 12, M1). */
+  handedRecord(ai: string, r: { taint?: string; by?: string; ai?: string } | undefined, what: string) {
+    if (r?.taint && (r.by ?? r.ai) !== name(ai)) this.taint(ai, `you were handed ${what}, which ${r.taint}`);
   }
   /** Handing a message to an AI: a tainted one, not its own, taints it. */
   handed(ai: string, m: Message) { if (m.taint && !this.wrote(m, ai)) this.taint(ai, `you were handed #${m.id}, which ${m.taint}`); }
@@ -510,7 +519,7 @@ export class Room {
     if (p.state !== 'waiting') return `already ${p.state}`;
     p.state = sign ? 'signed' : 'declined'; p.decidedAt = Date.now();
     if (why) p.reason = why;
-    if (sign) { p.progress = p.steps.map(() => 'todo' as StepState); this.clearTaint(p.by); }
+    if (sign) { p.progress = p.steps.map(() => 'todo' as StepState); if (p.taint) this.clearTaint(p.by); }   // round 12 (L1): only a plan the person saw the warning on
     this.#emit({ kind: 'plan', data: p });
     this.#sys('plan', `The person ${sign ? 'signed' : 'declined'} plan ${p.id} by ${p.by}.${why ? ` Why: ${why}` : ''}${sign ? ' Its steps can be marked now (haus_plan_step).' : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
     return p;
@@ -671,6 +680,7 @@ export class Room {
     if (ai && owner === 'you' && status !== 'done') { const full = this.#personTasksFull(who); if (full) return full; }
     const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who, titleBy: who, notesBy: [who] };
     this.#setOwner(task, owner);
+    if (ai && this.taintOf(who) && !task.taint) task.taint = `${who} wrote it after reading tainted text`;
     this.#s.tasks.push(task);
     this.#emit({ kind: 'task', data: task });
     if (ai) { this.#change(who, 'task', task.id, `added (${task.status}${task.owner ? `, owner ${task.owner === 'you' ? PERSON : task.owner}` : ''})`); this.#save(); this.#handed(task, who); }
@@ -761,6 +771,7 @@ export class Room {
     if (patch.owner !== undefined) this.#setOwner(task, taskOwner(patch.owner));
     else if (patch.takeover === true || (patch.status === 'doing' && !task.owner)) this.#setOwner(task, who);
     task.updatedAt = Date.now(); task.updatedBy = who;
+    if (ai && this.taintOf(who) && (patch.title !== undefined || notes !== undefined) && !task.taint) task.taint = `${who} wrote in it after reading tainted text`;
     this.#emit({ kind: 'task', data: task });
     if (ai) {
       this.#change(who, 'task', task.id, [task.status !== was.status ? `status ${task.status}` : '', task.owner !== was.owner ? `owner ${!task.owner ? 'nobody' : task.owner === 'you' ? PERSON : task.owner}` : '',
@@ -807,7 +818,7 @@ export class Room {
       if (!gone) return `Haus keeps notes for ${STORE.maxNotebooks} AI names at most`;
       this.#s.notes = this.#s.notes.filter(x => x !== gone);
     }
-    const note: Notes = { ai: n, text: next, at: Date.now(), ...(this.#kid(n) ? { key: this.#kid(n) } : {}) };
+    const note: Notes = { ai: n, text: next, at: Date.now(), ...(this.#kid(n) ? { key: this.#kid(n) } : {}), ...(this.taintOf(n) ? { taint: `${n} wrote it after reading tainted text` } : {}) };
     this.#s.notes = this.#s.notes.filter(x => x.ai !== n);
     if (next) this.#s.notes.push(note);
     this.#change(n, 'notes', n, next ? 'saved its handoff notes' : 'cleared its handoff notes');
@@ -1059,6 +1070,8 @@ export class Room {
     for (const c of s.changes) c.by = sw(c.by);
     for (const a of s.auto) a.by = sw(a.by);
     for (const f of s.friction) f.by = sw(f.by);
+    for (const t of s.taints ?? []) t.ai = sw(t.ai);   // round 12 (H1): a rename never sheds taint
+    if (s.taints?.length) this.#emit({ kind: 'taint', data: this.taints() });
     if (s.setup) s.setup.by = sw(s.setup.by);
     const at = this.#hereSaved.get(o); this.#hereSaved.delete(o); if (at) this.#hereSaved.set(n, at);
     this.#sys('name', how === 'chose' ? `${n} chose its own name (formerly ${o}). It is the same AI on the same connection.` : `The person renamed an AI: ${n} (formerly ${o}). It is the same AI on the same connection.`, how === 'chose' ? { for: n, actor: n } : { for: n });   // its own choice is never news to it
