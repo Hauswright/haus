@@ -1,5 +1,8 @@
 // Direct Claude API participant for a Haus room (zero runtime dependencies, Node 22 fetch).
-//   - API key lives ONLY in memory (entered for this session or passed via ANTHROPIC_API_KEY) and is never written
+//   - Safe by default: Claude API starts OFF (enabled = false), even when an API key is preloaded via
+//     ANTHROPIC_API_KEY, --anthropic-key-file, or --anthropic-key-stdin, unless explicitly opted in
+//     (--enable-claude-api / HAUS_CLAUDE_API=1) or turned on by the human in the Connect tab.
+//   - API key lives ONLY in memory and is never accepted in argv (prevents ps/cmdline leaks) and never written
 //     to disk, room.json, ai-keys.json, exports, diagnostics, or logs.
 //   - Every outbound call goes through KeyBroker (src/broker.ts): write-only key, x-api-key header only, worst-case
 //     cost reserved before the call, daily spend cap enforced, concurrency capped at 1, and all replies/errors redacted.
@@ -7,6 +10,7 @@
 //     caps, so a key can never be redirected or exfiltrated to another host.
 //   - Model IDs and base prices verified against Anthropic's Models Overview (platform.claude.com/docs/en/models/overview,
 //     read 2026-12-13).
+import { readFileSync, statSync } from 'node:fs';
 import { KeyBroker, type Price, type Request, type Send } from './broker.js';
 import { fold, STORE, type Message } from './store.js';
 
@@ -24,6 +28,7 @@ export const CLAUDE_API_LIMITS = {
   maxContextMessages: 30,
   maxContextChars: 32_000,
   maxResponseBytes: 262_144, // 256 KB upstream cap
+  maxKeyInputBytes: 4096,    // 4 KB cap for automated key files / stdin
   timeoutMs: 60_000,
 } as const;
 
@@ -43,10 +48,11 @@ export const CLAUDE_API_MODELS: readonly ClaudeModelSpec[] = [
 
 export const DEFAULT_CLAUDE_MODEL = CLAUDE_API_MODELS[0].id;
 
-export type KeySource = 'none' | 'env' | 'session';
+export type KeySource = 'none' | 'env' | 'file' | 'stdin' | 'session';
 
 export interface ClaudeApiStatus {
   configured: boolean;
+  enabled: boolean;
   source: KeySource;
   model: string;
   models: readonly { id: string; label: string; summary: string; inPerMTokCents: number; outPerMTokCents: number }[];
@@ -64,6 +70,25 @@ export interface ClaudeReplyResult {
   included: Message[];
 }
 
+export interface ClaudeApiOptions {
+  /** Preloaded API key (kept in memory only). */
+  apiKey?: string | null;
+  /** Alias for apiKey when loaded from ANTHROPIC_API_KEY. */
+  envKey?: string | null;
+  /** Where a preloaded key came from (default: 'env'). */
+  source?: Exclude<KeySource, 'none'>;
+  /** Safe by default: starts OFF (false) unless explicitly enabled. */
+  enabled?: boolean;
+  /** Optional initial model ID (must be in CLAUDE_API_MODELS). */
+  model?: string;
+  /** Optional initial daily cap in cents (10..10000). */
+  dailyCapCents?: number;
+  /** Optional initial max output tokens (64..4096). */
+  maxOutputTokens?: number;
+  /** Tests: mock outbound transport (still goes through KeyBroker). */
+  send?: Send;
+}
+
 export function claudeModelById(id: unknown): ClaudeModelSpec | undefined {
   return typeof id === 'string' ? CLAUDE_API_MODELS.find(m => m.id === id) : undefined;
 }
@@ -74,6 +99,149 @@ export function validateApiKey(raw: unknown): string | null {
   const trimmed = raw.trim();
   if (!/^[\x21-\x7e]{8,512}$/.test(trimmed)) return null;
   return trimmed;
+}
+
+/** Extracts the first non-empty line from a key file or stdin buffer and validates it. */
+function parseKeyBlob(raw: string): { key: string } | { error: string } {
+  const firstLine = raw.replace(/^\uFEFF/, '').split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? '';
+  const key = validateApiKey(firstLine);
+  if (!key) return { error: 'Key source did not contain a valid API key (expected 8 to 512 printable ASCII characters).' };
+  return { key };
+}
+
+/** Reads an Anthropic API key from a local file (e.g. systemd LoadCredential / tmpfs secret file), max 4 KB. */
+export function readKeyFile(filePath: string): { key: string } | { error: string } {
+  if (typeof filePath !== 'string' || !filePath.trim()) return { error: 'Key file path is required.' };
+  try {
+    const st = statSync(filePath);
+    if (!st.isFile()) return { error: 'Key file path must point to a regular file.' };
+    if (st.size > CLAUDE_API_LIMITS.maxKeyInputBytes) return { error: `Key file exceeds ${CLAUDE_API_LIMITS.maxKeyInputBytes} byte limit.` };
+    const raw = readFileSync(filePath, 'utf8');
+    return parseKeyBlob(raw);
+  } catch (e: unknown) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    return { error: `Could not read Anthropic key file${code ? ` (${code})` : ''}.` };
+  }
+}
+
+/** Reads an Anthropic API key from a readable stream (such as process.stdin), max 4 KB. */
+export async function readKeyStream(stream: NodeJS.ReadableStream, maxBytes = CLAUDE_API_LIMITS.maxKeyInputBytes): Promise<{ key: string } | { error: string }> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for await (const chunk of stream) {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk as Uint8Array);
+      total += buf.byteLength;
+      if (total > maxBytes) return { error: `Stdin key input exceeds ${maxBytes} byte limit.` };
+      chunks.push(buf);
+    }
+  } catch {
+    return { error: 'Could not read Anthropic API key from stdin.' };
+  }
+  return parseKeyBlob(Buffer.concat(chunks).toString('utf8'));
+}
+
+export interface ParsedClaudeStartup {
+  keyFile?: string;
+  keyStdin: boolean;
+  envKey?: string;
+  enabled: boolean;
+  model?: string;
+  dailyCapCents?: number;
+}
+
+/** Parses automated Claude API startup flags and env vars without ever accepting a raw key in argv. */
+export function parseClaudeStartup(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): ParsedClaudeStartup | { error: string } {
+  let keyFile: string | undefined;
+  let keyStdin = false;
+  let enabled = env.HAUS_CLAUDE_API === '1' || env.HAUS_CLAUDE_API === 'true';
+  let model = env.HAUS_CLAUDE_MODEL?.trim() || undefined;
+  let dailyCapCents: number | undefined;
+  if (env.HAUS_CLAUDE_CAP_CENTS !== undefined && env.HAUS_CLAUDE_CAP_CENTS.trim() !== '') {
+    const n = Number(env.HAUS_CLAUDE_CAP_CENTS);
+    if (!Number.isInteger(n)) return { error: 'HAUS_CLAUDE_CAP_CENTS must be an integer number of cents.' };
+    dailyCapCents = n;
+  }
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--anthropic-key' || a.startsWith('--anthropic-key=') || a === '--anthropic-api-key' || a.startsWith('--anthropic-api-key=')) {
+      return { error: 'Refusing raw API key on the command line (visible to other processes). Use ANTHROPIC_API_KEY, --anthropic-key-file, or --anthropic-key-stdin instead.' };
+    }
+    if (a === '--enable-claude-api') { enabled = true; continue; }
+    if (a === '--anthropic-key-stdin') { keyStdin = true; continue; }
+    if (a === '--anthropic-key-file') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) return { error: '--anthropic-key-file requires a file path.' };
+      keyFile = next; continue;
+    }
+    if (a.startsWith('--anthropic-key-file=')) {
+      keyFile = a.slice('--anthropic-key-file='.length);
+      if (!keyFile) return { error: '--anthropic-key-file requires a file path.' };
+      continue;
+    }
+    if (a === '--claude-model') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) return { error: '--claude-model requires a model ID.' };
+      model = next; continue;
+    }
+    if (a.startsWith('--claude-model=')) { model = a.slice('--claude-model='.length); continue; }
+    if (a === '--claude-cap-cents') {
+      const next = argv[++i];
+      const n = Number(next);
+      if (!next || !Number.isInteger(n)) return { error: '--claude-cap-cents requires an integer number of cents.' };
+      dailyCapCents = n; continue;
+    }
+    if (a.startsWith('--claude-cap-cents=')) {
+      const n = Number(a.slice('--claude-cap-cents='.length));
+      if (!Number.isInteger(n)) return { error: '--claude-cap-cents requires an integer number of cents.' };
+      dailyCapCents = n; continue;
+    }
+  }
+
+  if (!keyFile && !keyStdin && env.ANTHROPIC_API_KEY_FILE?.trim()) {
+    keyFile = env.ANTHROPIC_API_KEY_FILE.trim();
+  }
+  if (keyFile && keyStdin) {
+    return { error: 'Use either --anthropic-key-file or --anthropic-key-stdin, not both.' };
+  }
+  if (model !== undefined && !claudeModelById(model)) {
+    return { error: `Unknown Claude model "${model}"; choose one of: ${CLAUDE_API_MODELS.map(m => m.id).join(', ')}` };
+  }
+  if (dailyCapCents !== undefined && (dailyCapCents < CLAUDE_API_LIMITS.minCapCents || dailyCapCents > CLAUDE_API_LIMITS.maxCapCents)) {
+    return { error: `Daily cap must be between ${CLAUDE_API_LIMITS.minCapCents} and ${CLAUDE_API_LIMITS.maxCapCents} cents ($0.10 to $100.00).` };
+  }
+  const envKey = !keyFile && !keyStdin && env.ANTHROPIC_API_KEY ? env.ANTHROPIC_API_KEY : undefined;
+  return { ...(keyFile ? { keyFile } : {}), keyStdin, ...(envKey ? { envKey } : {}), enabled, ...(model ? { model } : {}), ...(dailyCapCents !== undefined ? { dailyCapCents } : {}) };
+}
+
+/** Resolves automated startup flags + env/file/stdin into ClaudeApiOptions (stays OFF unless opted in). */
+export async function loadClaudeStartup(argv: readonly string[], env: NodeJS.ProcessEnv = process.env, stdin: NodeJS.ReadableStream = process.stdin): Promise<ClaudeApiOptions | { error: string }> {
+  const parsed = parseClaudeStartup(argv, env);
+  if ('error' in parsed) return parsed;
+  let apiKey: string | undefined;
+  let source: Exclude<KeySource, 'none'> | undefined;
+  if (parsed.keyStdin) {
+    const r = await readKeyStream(stdin);
+    if ('error' in r) return r;
+    apiKey = r.key; source = 'stdin';
+  } else if (parsed.keyFile) {
+    const r = readKeyFile(parsed.keyFile);
+    if ('error' in r) return r;
+    apiKey = r.key; source = 'file';
+  } else if (parsed.envKey) {
+    const valid = validateApiKey(parsed.envKey);
+    if (valid) { apiKey = valid; source = 'env'; }
+  }
+  if (parsed.enabled && !apiKey) {
+    return { error: 'Cannot enable Claude API at startup without a key. Provide ANTHROPIC_API_KEY, --anthropic-key-file, or --anthropic-key-stdin.' };
+  }
+  return {
+    ...(apiKey ? { apiKey, source } : {}),
+    enabled: parsed.enabled && !!apiKey,
+    ...(parsed.model ? { model: parsed.model } : {}),
+    ...(parsed.dailyCapCents !== undefined ? { dailyCapCents: parsed.dailyCapCents } : {}),
+  };
 }
 
 /** Reads a fetch Response body up to maxBytes to prevent unbounded memory growth from upstream responses. */
@@ -187,6 +355,7 @@ function friendlyApiError(status: number, body: unknown): string {
 export class ClaudeApi {
   #broker: KeyBroker;
   #source: KeySource = 'none';
+  #enabled = false;
   #model: ClaudeModelSpec = CLAUDE_API_MODELS[0];
   #dailyCapCents: number = CLAUDE_API_LIMITS.defaultCapCents;
   #maxOutputTokens: number = CLAUDE_API_LIMITS.defaultOutputTokens;
@@ -195,17 +364,21 @@ export class ClaudeApi {
   #lastError: string | null = null;
   #sendOverride?: Send;
 
-  constructor(opts: { envKey?: string | null; send?: Send } = {}) {
+  constructor(opts: ClaudeApiOptions = {}) {
     this.#sendOverride = opts.send;
     this.#broker = new KeyBroker(
       { perMemberDayCents: this.#dailyCapCents, perRoomDayCents: this.#dailyCapCents, maxConcurrent: 1 },
       { claude: this.#model.price, gemini: { inPerMTokCents: 100, outPerMTokCents: 400 } },
       (provider, body, authHeader) => this.#dispatch(provider, body, authHeader),
     );
-    const validEnv = validateApiKey(opts.envKey);
-    if (validEnv) {
-      this.#broker.setKey('claude', validEnv);
-      this.#source = 'env';
+    const cfgErr = this.configure({ model: opts.model, dailyCapCents: opts.dailyCapCents, maxOutputTokens: opts.maxOutputTokens });
+    if (cfgErr) throw new Error(cfgErr);
+    const validPreload = validateApiKey(opts.apiKey ?? opts.envKey);
+    if (validPreload) {
+      this.#broker.setKey('claude', validPreload);
+      this.#source = opts.source ?? 'env';
+      // Safe by default: preloaded keys stay OFF unless explicitly opted in.
+      this.#enabled = opts.enabled === true;
     }
   }
 
@@ -236,21 +409,30 @@ export class ClaudeApi {
   }
 
   configured(): boolean { return this.#broker.hasKey('claude'); }
+  enabled(): boolean { return this.#enabled && this.#broker.hasKey('claude'); }
   inFlight(): boolean { return this.#inFlight; }
   model(): ClaudeModelSpec { return this.#model; }
 
-  setKey(raw: unknown): string | null {
+  setKey(raw: unknown, source: Exclude<KeySource, 'none'> = 'session'): string | null {
     const k = validateApiKey(raw);
     if (!k) return 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.';
     this.#broker.setKey('claude', k);
-    this.#source = 'session';
+    this.#source = source;
     this.#lastError = null;
+    return null;
+  }
+
+  setEnabled(on: boolean): string | null {
+    if (typeof on !== 'boolean') return 'enabled must be true or false';
+    if (on && !this.#broker.hasKey('claude')) return 'Set an Anthropic API key before turning Claude API on.';
+    this.#enabled = on;
     return null;
   }
 
   clearKey(): void {
     this.#broker.clearKey('claude');
     this.#source = 'none';
+    this.#enabled = false;
     this.#lastError = null;
   }
 
@@ -291,6 +473,7 @@ export class ClaudeApi {
   status(now = Date.now()): ClaudeApiStatus {
     return {
       configured: this.#broker.hasKey('claude'),
+      enabled: this.enabled(),
       source: this.#source,
       model: this.#model.id,
       models: CLAUDE_API_MODELS.map(m => ({ id: m.id, label: m.label, summary: m.summary, inPerMTokCents: m.price.inPerMTokCents, outPerMTokCents: m.price.outPerMTokCents })),
@@ -306,6 +489,7 @@ export class ClaudeApi {
 
   async reply(allMessages: readonly Message[], personName: string, now = Date.now()): Promise<ClaudeReplyResult | { error: string; status: number }> {
     if (!this.#broker.hasKey('claude')) return { error: 'Set a Claude API key on the Connect tab first.', status: 409 };
+    if (!this.#enabled) return { error: 'Claude API is turned off. Turn it on under Connect your AI when you want to use it.', status: 409 };
     if (this.#inFlight) return { error: 'Claude API is already answering a message. Wait a moment.', status: 429 };
 
     const prompt = buildRoomPrompt(allMessages, personName);

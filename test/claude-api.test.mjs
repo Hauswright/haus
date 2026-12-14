@@ -1,10 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { startServer } from '../dist/server.js';
-import { buildRoomPrompt, CLAUDE_API_MODELS, CLAUDE_API_NAME, ClaudeApi, computeUsageCents, validateApiKey } from '../dist/claude-api.js';
+import {
+  buildRoomPrompt,
+  CLAUDE_API_MODELS,
+  CLAUDE_API_NAME,
+  ClaudeApi,
+  computeUsageCents,
+  loadClaudeStartup,
+  parseClaudeStartup,
+  readKeyFile,
+  readKeyStream,
+  validateApiKey,
+} from '../dist/claude-api.js';
 
 const SECRET_KEY = 'sk-ant-api03-TEST-SECRET-DO-NOT-LEAK-987654321';
 
@@ -77,6 +89,105 @@ test('buildRoomPrompt excludes DMs to other AIs, merges turns, frames other AIs 
   assert.equal(prompt.included.some(m => m.id === 1), false);
 });
 
+test('security regression: safe-off-by-default even when ANTHROPIC_API_KEY is preloaded, and enabling requires model card', async () => {
+  let calls = 0;
+  const ctx = await setupServer({
+    anthropicApiKey: SECRET_KEY,
+    claudeApiSend: async () => {
+      calls++;
+      return { status: 200, body: { content: [{ type: 'text', text: 'hello' }], usage: { input_tokens: 10, output_tokens: 5 } } };
+    },
+  });
+  try {
+    const initial = await (await ctx.person('/api/claude')).json();
+    assert.equal(initial.configured, true, 'env key is staged in memory');
+    assert.equal(initial.enabled, false, 'Claude API MUST start OFF by default for safety');
+    assert.equal(initial.source, 'env');
+
+    // Outbound calls blocked while off
+    const blockedAsk = await ctx.person('/api/claude/ask', { prompt: 'should not send' });
+    assert.equal(blockedAsk.status, 409);
+    assert.match((await blockedAsk.json()).error, /turned off/i);
+    assert.equal(calls, 0);
+
+    // Turning ON in browser requires reading the Claude model card first
+    const unreadEnable = await ctx.person('/api/claude/config', { enabled: true });
+    assert.equal(unreadEnable.status, 409);
+    assert.match((await unreadEnable.json()).error, /card/i);
+
+    // After reading the Claude card, human can toggle ON and OFF cleanly
+    assert.equal((await ctx.person('/api/models/claude', { read: true })).status, 200);
+    const turnedOn = await ctx.person('/api/claude/config', { enabled: true });
+    assert.equal(turnedOn.status, 200);
+    assert.equal((await turnedOn.json()).enabled, true);
+
+    assert.equal((await ctx.person('/api/claude/ask', { prompt: 'now allowed' })).status, 200);
+    assert.equal(calls, 1);
+
+    // Turning OFF keeps key staged in memory and stops outbound calls again
+    const turnedOff = await ctx.person('/api/claude/config', { enabled: false });
+    assert.equal(turnedOff.status, 200);
+    const offSt = await turnedOff.json();
+    assert.equal(offSt.configured, true);
+    assert.equal(offSt.enabled, false);
+    assert.equal((await ctx.person('/api/claude/ask', { prompt: 'blocked again' })).status, 409);
+    assert.equal(calls, 1);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('security regression: automated key loaders (env, file, stdin, opt-in flags) refuse raw keys in argv and oversized inputs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-key-loader-'));
+  try {
+    // Raw key on argv is always refused (prevents ps/cmdline leaks)
+    for (const argv of [['--anthropic-key', SECRET_KEY], [`--anthropic-key=${SECRET_KEY}`], [`--anthropic-api-key=${SECRET_KEY}`]]) {
+      const r = parseClaudeStartup(argv, {});
+      assert.ok('error' in r);
+      assert.match(r.error, /command line/i);
+      assert.ok(!r.error.includes(SECRET_KEY), 'error must never echo secret');
+    }
+
+    // Env key loads OFF by default; HAUS_CLAUDE_API=1 or --enable-claude-api opts in
+    const envOff = await loadClaudeStartup([], { ANTHROPIC_API_KEY: SECRET_KEY });
+    assert.deepEqual(envOff, { apiKey: SECRET_KEY, source: 'env', enabled: false });
+    const envOn = await loadClaudeStartup(['--enable-claude-api', '--claude-model', 'claude-haiku-5-5', '--claude-cap-cents', '300'], { ANTHROPIC_API_KEY: SECRET_KEY });
+    assert.deepEqual(envOn, { apiKey: SECRET_KEY, source: 'env', enabled: true, model: 'claude-haiku-5-5', dailyCapCents: 300 });
+
+    // Enabling without any key fails cleanly
+    const noKeyEnable = await loadClaudeStartup(['--enable-claude-api'], {});
+    assert.ok('error' in noKeyEnable);
+
+    // Key file loader (e.g. systemd LoadCredential / tmpfs secret)
+    const keyFile = join(dir, 'anthropic.key');
+    writeFileSync(keyFile, `\n  ${SECRET_KEY}\nignored-second-line\n`, 'utf8');
+    const fromFile = await loadClaudeStartup(['--anthropic-key-file', keyFile], {});
+    assert.deepEqual(fromFile, { apiKey: SECRET_KEY, source: 'file', enabled: false });
+
+    const fromEnvFile = await loadClaudeStartup([], { ANTHROPIC_API_KEY_FILE: keyFile, HAUS_CLAUDE_API: '1' });
+    assert.deepEqual(fromEnvFile, { apiKey: SECRET_KEY, source: 'file', enabled: true });
+
+    // Oversized key file (> 4 KB) and directories are refused
+    const bigFile = join(dir, 'huge.key');
+    writeFileSync(bigFile, 'a'.repeat(5000), 'utf8');
+    assert.ok('error' in readKeyFile(bigFile));
+    assert.ok('error' in readKeyFile(dir));
+    assert.ok('error' in readKeyFile(join(dir, 'missing.key')));
+
+    // Stdin loader (e.g. `pass show ... | haus --anthropic-key-stdin`)
+    const fromStdin = await loadClaudeStartup(['--anthropic-key-stdin'], {}, Readable.from([`${SECRET_KEY}\n`]));
+    assert.deepEqual(fromStdin, { apiKey: SECRET_KEY, source: 'stdin', enabled: false });
+    const bigStdin = await readKeyStream(Readable.from(['x'.repeat(5000)]));
+    assert.ok('error' in bigStdin);
+
+    // Both --anthropic-key-file and --anthropic-key-stdin rejected
+    const both = parseClaudeStartup(['--anthropic-key-file', keyFile, '--anthropic-key-stdin'], {});
+    assert.ok('error' in both);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('security regression: API key never leaks to disk, exports, diagnostics, status, replies, or error messages', async () => {
   const seenHeaders = [];
   const sentBodies = [];
@@ -99,12 +210,13 @@ test('security regression: API key never leaks to disk, exports, diagnostics, st
     assert.equal(blocked.status, 409);
     assert.match((await blocked.json()).error, /card/i);
 
-    // Acknowledge Claude model card, then set session key
+    // Acknowledge Claude model card, then set session key (explicit user action enables it)
     assert.equal((await ctx.person('/api/models/claude', { read: true })).status, 200);
     const cfg = await ctx.person('/api/claude/config', { apiKey: SECRET_KEY, model: 'claude-haiku-5-5', dailyCapCents: 250 });
     assert.equal(cfg.status, 200);
     const st = await cfg.json();
     assert.equal(st.configured, true);
+    assert.equal(st.enabled, true);
     assert.equal(st.source, 'session');
     assert.equal(st.model, 'claude-haiku-5-5');
     assert.equal(st.dailyCapCents, 250);
@@ -142,7 +254,7 @@ test('security regression: API key never leaks to disk, exports, diagnostics, st
 
 test('security regression: unauthenticated, cross-origin, wrong-host, and AI-bearer callers cannot touch Claude API', async () => {
   const ctx = await setupServer({
-    anthropicApiKey: SECRET_KEY,
+    claudeApi: { apiKey: SECRET_KEY, enabled: true },
     claudeApiSend: async () => ({ status: 200, body: { content: [{ type: 'text', text: 'ok' }] } }),
   });
   try {
@@ -181,8 +293,8 @@ test('security regression: daily spend cap survives model switching and blocks r
   let pendingResolve;
   let calls = 0;
   const ctx = await setupServer({
-    anthropicApiKey: SECRET_KEY,
-    claudeApiSend: async (_p, body) => {
+    claudeApi: { apiKey: SECRET_KEY, enabled: true },
+    claudeApiSend: async () => {
       calls++;
       if (calls === 1) {
         return await new Promise(r => { pendingResolve = r; });
@@ -226,7 +338,7 @@ test('security regression: AI pause blocks Claude API before and even mid-flight
   let pendingResolve;
   let calls = 0;
   const ctx = await setupServer({
-    anthropicApiKey: SECRET_KEY,
+    claudeApi: { apiKey: SECRET_KEY, enabled: true },
     claudeApiSend: async () => {
       calls++;
       return await new Promise(r => { pendingResolve = r; });
@@ -255,7 +367,7 @@ test('security regression: AI pause blocks Claude API before and even mid-flight
 
 test('security regression: transitive taint propagates when Claude API reads tainted room input', async () => {
   const ctx = await setupServer({
-    anthropicApiKey: SECRET_KEY,
+    claudeApi: { apiKey: SECRET_KEY, enabled: true },
     claudeApiSend: async () => ({
       status: 200,
       body: { content: [{ type: 'text', text: 'Summary of the pasted text' }], usage: { input_tokens: 50, output_tokens: 20 } },
@@ -283,16 +395,22 @@ test('security regression: atomic config validation and clearKey without requiri
   const ctx = await setupServer({ anthropicApiKey: SECRET_KEY });
   try {
     assert.equal(ctx.srv.claudeApi.status().source, 'env');
+    assert.equal(ctx.srv.claudeApi.status().enabled, false);
     // Clearing env key is always allowed even before reading the Claude card
     const clr = await ctx.person('/api/claude/config', { clearKey: true });
     assert.equal(clr.status, 200);
-    assert.equal((await clr.json()).configured, false);
+    const clrJson = await clr.json();
+    assert.equal(clrJson.configured, false);
+    assert.equal(clrJson.enabled, false);
 
     // Acknowledge card, then send a valid key paired with an invalid model -> must reject atomically and NOT store key
     assert.equal((await ctx.person('/api/models/claude', { read: true })).status, 200);
     const bad = await ctx.person('/api/claude/config', { apiKey: SECRET_KEY, model: 'not-a-claude-model' });
     assert.equal(bad.status, 400);
     assert.equal(ctx.srv.claudeApi.configured(), false, 'invalid model must prevent apiKey from being saved');
+
+    // Enabling without a key is refused
+    assert.equal((await ctx.person('/api/claude/config', { enabled: true })).status, 400);
 
     // Out-of-range caps rejected
     for (const badCap of [0, 9, 10001, 50.5, '500', null]) {
@@ -313,7 +431,7 @@ test('friendly error messages redact keys on upstream 401, low-balance 400, 429,
     { name: 'network throw', send: async () => { throw new Error(`ECONNRESET with ${SECRET_KEY}`); }, expectStatus: 502, match: /Could not reach Anthropic API/ },
   ];
   for (const c of cases) {
-    const api = new ClaudeApi({ envKey: SECRET_KEY, send: c.send });
+    const api = new ClaudeApi({ apiKey: SECRET_KEY, enabled: true, send: c.send });
     const res = await api.reply([{ id: 1, who: 'you', ai: false, text: 'hi', at: 1 }], 'Hauswright');
     assert.ok('error' in res, c.name);
     assert.equal(res.status, c.expectStatus, c.name);

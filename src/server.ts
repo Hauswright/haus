@@ -29,7 +29,7 @@ import { log, logTail } from './log.js';
 import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
-import { ClaudeApi, CLAUDE_API_NAME, validateApiKey } from './claude-api.js';
+import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
@@ -106,7 +106,8 @@ function body(req: IncomingMessage): Promise<unknown> {
 
 export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; close(): Promise<void> }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
-  /** optional Anthropic API key from ANTHROPIC_API_KEY env var (session-only, never written to disk) */ anthropicApiKey?: string | null;
+  /** optional preloaded Claude API options (stays OFF by default unless enabled: true) */ claudeApi?: ClaudeApiOptions;
+  /** shorthand/tests: optional Anthropic API key (still starts OFF unless claudeApi.enabled is true) */ anthropicApiKey?: string | null;
   /** tests: mock outbound transport for KeyBroker/ClaudeApi */ claudeApiSend?: Send;
   /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void }
 
@@ -115,7 +116,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const room = new Room(opts.dir);
   const token = aiToken(opts.dir);                               // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(opts.dir);
-  const claudeApi = new ClaudeApi({ envKey: opts.anthropicApiKey, send: opts.claudeApiSend });
+  const claudeApi = new ClaudeApi({
+    ...opts.claudeApi,
+    ...(opts.anthropicApiKey !== undefined ? { apiKey: opts.anthropicApiKey } : {}),
+    ...(opts.claudeApiSend ? { send: opts.claudeApiSend } : {}),
+  });
   const session = randomBytes(24).toString('hex');
   room.setNames(() => keys.names());
   room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
@@ -539,7 +544,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { version: VERSION, system: `${platform()} ${release()} ${arch()}`, node: process.versions.node, run: isExe() ? 'Haus.exe' : 'dev run',
           port, dataDir: tidy(opts.dir ?? dataDir()), paused: room.paused(), ai: lastAi ? { who: lastAi.who, secondsAgo: Math.round((Date.now() - lastAi.at) / 1000) } : null,
           connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
-          claudeApi: ca.configured ? { source: ca.source, model: ca.model, spentTodayCents: ca.spentTodayCents, dailyCapCents: ca.dailyCapCents } : null,
+          claudeApi: ca.configured ? { source: ca.source, enabled: ca.enabled, model: ca.model, spentTodayCents: ca.spentTodayCents, dailyCapCents: ca.dailyCapCents } : null,
           counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), namesRetired: keys.gone().length, log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
@@ -699,40 +704,56 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const k = fromCard(made(m), j!.model);
         json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, ...connectInfo(opts.exePath, k.key) }); return;
       }
-      // Direct Claude API (session-only key in memory or ANTHROPIC_API_KEY env var; never saved to disk or backups).
-      // Browser-only: no /ai/* route can read, set, configure, clear, or trigger outbound Claude API calls.
+      // Direct Claude API (session-only key in memory or preloaded via env/file/stdin; starts OFF by default).
+      // Browser-only: no /ai/* route can read, set, configure, clear, toggle, or trigger outbound Claude API calls.
       if (req.method === 'GET' && path === '/api/claude') { json(res, 200, claudeApi.status()); return; }
       if (req.method === 'POST' && path === '/api/claude/config') {
         if (!b || typeof b !== 'object' || Array.isArray(b)) { json(res, 400, { error: 'send JSON' }); return; }
-        const j = b as { apiKey?: unknown; clearKey?: unknown; model?: unknown; dailyCapCents?: unknown; maxOutputTokens?: unknown };
+        const j = b as { apiKey?: unknown; clearKey?: unknown; enabled?: unknown; model?: unknown; dailyCapCents?: unknown; maxOutputTokens?: unknown };
         if (j.apiKey !== undefined && j.clearKey === true) { json(res, 400, { error: 'send apiKey or clearKey, not both' }); return; }
-        if (j.apiKey !== undefined) {
+        if (j.enabled !== undefined && typeof j.enabled !== 'boolean') { json(res, 400, { error: 'enabled must be true or false' }); return; }
+        if (j.clearKey === true && j.enabled === true) { json(res, 400, { error: 'cannot enable Claude API while clearing its key' }); return; }
+        const willHaveKey = j.clearKey === true ? false : j.apiKey !== undefined ? true : claudeApi.configured();
+        const wantEnable = j.enabled === true || (j.apiKey !== undefined && j.enabled !== false);
+        if (j.apiKey !== undefined || j.enabled === true) {
           const unread = cardOf('claude', 'claude-desktop');
           if (unread) { json(res, 409, { error: unread }); return; }
-          if (!validateApiKey(j.apiKey)) { json(res, 400, { error: 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.' }); return; }
+        }
+        if (j.apiKey !== undefined && !validateApiKey(j.apiKey)) {
+          json(res, 400, { error: 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.' }); return;
+        }
+        if (wantEnable && !willHaveKey) {
+          json(res, 400, { error: 'Set an Anthropic API key before turning Claude API on.' }); return;
         }
         if (j.model !== undefined || j.dailyCapCents !== undefined || j.maxOutputTokens !== undefined) {
           const cfgErr = claudeApi.configure({ model: j.model, dailyCapCents: j.dailyCapCents, maxOutputTokens: j.maxOutputTokens });
           if (cfgErr) { json(res, /wait for the current/.test(cfgErr) ? 409 : 400, { error: cfgErr }); return; }
         }
         if (j.apiKey !== undefined) {
-          const keyErr = claudeApi.setKey(j.apiKey);
+          const keyErr = claudeApi.setKey(j.apiKey, 'session');
           if (keyErr) { json(res, 400, { error: keyErr }); return; }
+          const enErr = claudeApi.setEnabled(j.enabled !== false);
+          if (enErr) { json(res, 400, { error: enErr }); return; }
         } else if (j.clearKey === true) {
           claudeApi.clearKey();
+        } else if (j.enabled !== undefined) {
+          const enErr = claudeApi.setEnabled(j.enabled);
+          if (enErr) { json(res, 400, { error: enErr }); return; }
         }
         const st = claudeApi.status();
-        log('claude-api-config', { configured: st.configured, source: st.source, model: st.model, dailyCapCents: st.dailyCapCents });
+        log('claude-api-config', { configured: st.configured, enabled: st.enabled, source: st.source, model: st.model, dailyCapCents: st.dailyCapCents });
         tell('claudeApi', st);
         json(res, 200, st); return;
       }
       if (req.method === 'POST' && path === '/api/claude/ask') {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
         if (!claudeApi.configured()) { json(res, 409, { error: 'Set a Claude API key on the Connect tab first.' }); return; }
+        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on under Connect your AI when you want to use it.' }); return; }
         if (claudeApi.inFlight()) { json(res, 429, { error: 'Claude API is already answering a message. Wait a moment.' }); return; }
         const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { prompt?: unknown; reply_to?: unknown };
+        if (j.prompt !== undefined && j.prompt !== null && typeof j.prompt !== 'string') { json(res, 400, { error: 'prompt must be plain text' }); return; }
         let userMsg: Message | undefined;
-        if (j.prompt !== undefined && j.prompt !== null && String(j.prompt).trim() !== '') {
+        if (typeof j.prompt === 'string' && j.prompt.trim() !== '') {
           const posted = room.post('you', false, j.prompt, { re: j.reply_to });
           if (typeof posted === 'string') { json(res, 400, { error: posted }); return; }
           userMsg = posted;

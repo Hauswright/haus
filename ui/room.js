@@ -539,7 +539,7 @@ function appear(node, on, words) {
   if (on && !was && loaded && words) announce(words);
 }
 function calm() {
-  const list = aisNow?.list ?? [], apiOn = !!claudeApi?.configured, anyAi = list.length > 0 || !!lastAi || apiOn, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
+  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled), anyAi = list.length > 0 || !!lastAi || apiOn, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
   appear($('#board-tab'), all.length > 0 || notes.size > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
   appear($('#bar'), anyAi || paused || active || control > 0);
   $('#presence').hidden = !lastAi;
@@ -783,8 +783,9 @@ $('#other-form').addEventListener('submit', async (e) => {
   if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings.`;
 });
 
-// ---- direct Claude API (session-only key in memory, model picker, daily spend cap) ----
+// ---- direct Claude API (starts OFF by default; session-only or automated env/file/stdin key) ----
 let claudeApi = null;
+const API_SOURCE_LABEL = { env: 'from ANTHROPIC_API_KEY', file: 'from key file', stdin: 'from stdin', session: 'session key in memory', none: '' };
 function drawClaudeApi(st) {
   if (!st) return;
   claudeApi = st;
@@ -799,6 +800,13 @@ function drawClaudeApi(st) {
   }
   const cap = $('#claude-api-cap');
   if (cap && document.activeElement !== cap) cap.value = (st.dailyCapCents / 100).toFixed(2);
+  const toggle = $('#claude-api-toggle');
+  if (toggle) {
+    toggle.hidden = !st.configured;
+    toggle.textContent = st.enabled ? 'Turn off' : 'Turn Claude API on';
+    toggle.className = st.enabled ? 'ghost' : 'solid';
+    toggle.setAttribute('aria-pressed', st.enabled ? 'true' : 'false');
+  }
   const clear = $('#claude-api-clear');
   if (clear) clear.hidden = !st.configured;
   const status = $('#claude-api-status');
@@ -806,9 +814,12 @@ function drawClaudeApi(st) {
     const m = (st.models ?? []).find(x => x.id === st.model);
     const spent = (st.spentTodayCents / 100).toFixed(2);
     const lim = (st.dailyCapCents / 100).toFixed(2);
-    status.textContent = st.configured
-      ? `Connected (${st.source === 'env' ? 'from ANTHROPIC_API_KEY' : 'session key in memory'}) · ${m?.label ?? st.model} · Today's spend: $${spent} / $${lim} cap${st.inFlight ? ' · thinking…' : ''}`
-      : `Not configured yet. Today's spend: $${spent} / $${lim} cap.`;
+    const src = API_SOURCE_LABEL[st.source] || st.source;
+    status.textContent = st.configured && st.enabled
+      ? `On (${src}) · ${m?.label ?? st.model} · Today's spend: $${spent} / $${lim} cap${st.inFlight ? ' · thinking…' : ''}`
+      : st.configured
+        ? `Off (key ready ${src} — starts off by default for safety) · Today's spend: $${spent} / $${lim} cap.`
+        : `Off (no key loaded). Today's spend: $${spent} / $${lim} cap.`;
   }
   calm();
 }
@@ -828,13 +839,26 @@ $('#claude-api-key-form')?.addEventListener('submit', async (e) => {
   }
   save.disabled = false;
 });
+$('#claude-api-toggle')?.addEventListener('click', async () => {
+  const toggle = $('#claude-api-toggle'), said = $('#claude-api-said');
+  if (!claudeApi?.configured) return;
+  toggle.disabled = true; said.className = 'said';
+  try {
+    const st = await api('/api/claude/config', { enabled: !claudeApi.enabled });
+    drawClaudeApi(st);
+    said.textContent = st.enabled ? 'Claude API is now on for this session.' : 'Claude API is now off. Your key stays staged in memory until you clear it or close Haus.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  toggle.disabled = false;
+});
 $('#claude-api-clear')?.addEventListener('click', async () => {
   const clear = $('#claude-api-clear'), said = $('#claude-api-said');
   clear.disabled = true; said.className = 'said';
   try {
     drawClaudeApi(await api('/api/claude/config', { clearKey: true }));
     $('#claude-api-key').value = '';
-    said.textContent = 'API key cleared from memory.';
+    said.textContent = 'API key cleared from memory and Claude API turned off.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }
@@ -858,7 +882,7 @@ $('#claude-api-opts-save')?.addEventListener('click', async () => {
 });
 $('#ask-claude-api')?.addEventListener('click', async () => {
   const askBtn = $('#ask-claude-api'), send = $('#send'), note = $('#say-note');
-  if (paused || !claudeApi?.configured || claudeApi?.inFlight) return;
+  if (paused || !claudeApi?.configured || !claudeApi?.enabled || claudeApi?.inFlight) return;
   const prompt = say.value.trim();
   const re = replyTo ? replyTo.id : undefined;
   askBtn.disabled = true; send.disabled = true; note.textContent = '';

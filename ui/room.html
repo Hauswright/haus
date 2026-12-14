@@ -106,12 +106,13 @@
     </section>
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
-      <p class="hint">Use an Anthropic API key (including your Max monthly API credit from Claude Console) to talk to Claude right inside this room. Your key stays in memory for this session only (or from the <code>ANTHROPIC_API_KEY</code> environment variable) and is never saved to disk or room backups. Every call goes through Haus's key broker with a daily spend cap and no tool access.</p>
-      <p id="claude-api-status" class="hint" role="status">Not configured yet.</p>
+      <p class="hint">Starts off by default for safety. Use an Anthropic API key (including your Max monthly API credit from Claude Console) to talk to Claude right inside this room. Your key stays in memory for this session only and is never saved to disk or room backups. Every call goes through Haus's key broker with a daily spend cap and no tool access.</p>
+      <p id="claude-api-status" class="hint" role="status">Off (no key loaded).</p>
       <form class="add" id="claude-api-key-form">
         <label class="sr" for="claude-api-key">Anthropic API key (session only)</label>
         <input id="claude-api-key" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="sk-ant-... (kept in memory only)">
         <button type="submit" class="solid" id="claude-api-save">Use key for this session</button>
+        <button type="button" class="ghost" id="claude-api-toggle" hidden>Turn Claude API on</button>
         <button type="button" class="ghost" id="claude-api-clear" hidden>Clear key</button>
       </form>
       <div class="api-opts">
@@ -123,6 +124,7 @@
         </label>
         <button type="button" class="ghost" id="claude-api-opts-save">Save settings</button>
       </div>
+      <p class="hint">Automated setups: pass <code>ANTHROPIC_API_KEY</code>, <code>--anthropic-key-file &lt;path&gt;</code>, or <code>--anthropic-key-stdin</code> (it stays off at startup unless you also pass <code>--enable-claude-api</code> or <code>HAUS_CLAUDE_API=1</code>, or turn it on above).</p>
       <p class="said" id="claude-api-said" role="status"></p>
     </section>
     <section class="way" id="gemini-way" data-needs="gemini" hidden>
