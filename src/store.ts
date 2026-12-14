@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, type VaultCat, type Held, type Verdict } from './vault.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, verifyFrozenMask, enforceRoomCollision, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
   maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50,
@@ -21,8 +22,8 @@ export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps
   // review round 11: one connection can't flood what waits for the person or what Haus did for them unseen (M3);
   // a search reads at most this many characters of messages, newest first (M2); an AI's own reading of its plan
   maxPlansWaiting: 10, maxAutoUnseen: 20, maxPersonTasks: 20, maxTaskPlans: 10, searchChars: 12_000_000, maxReading: 300,
-  // v0.2.12: safe-by-default permission grant log
-  maxPermLog: 500 } as const;
+  // v0.2.12: safe-by-default permission grant log; v0.2.15: owner-minted AI masks
+  maxPermLog: 500, maxMasks: 64 } as const;
 export type Who = 'you' | string;            // 'you' = the person at this computer; otherwise an AI's display name
 /** A file or a place in one that a post points at. Shown as a chip; never opened or read by Haus. */
 export interface Ref { path: string; lines?: string }
@@ -103,10 +104,12 @@ export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, st
 export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string }
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
-export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access';
+export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke';
 export interface PermissionEvent { id: string; at: number; perm: PermKind; action: 'grant' | 'revoke' | 'change' | 'skip' | 'undo'; from: string; to: string;
-  risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo'; detail?: string }
+  risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks'; detail?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
+/** Owner-minted frozen AI mask persisted in room.json (v0.2.15). Immutable once minted; revocation leaves a tombstone. */
+export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
@@ -115,7 +118,9 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
   /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; words?: string[] }>;
   /** v0.2.12: first-launch setup state, structured permission grant log, and external config backups for one-tap undo */
-  firstRun?: FirstRunState; permissionsLog?: PermissionEvent[]; externalWrites?: ExternalConfigWrite[] }
+  firstRun?: FirstRunState; permissionsLog?: PermissionEvent[]; externalWrites?: ExternalConfigWrite[];
+  /** v0.2.15: stable Home owner key fingerprint (non-secret) and owner-minted frozen AI masks */
+  ownerKeyId?: string; masks?: Record<string, StoredMask> }
 // Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
 // where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
 // a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
@@ -142,7 +147,8 @@ export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; dat
   | { kind: 'autoseen'; data: AutoRecord[] }
   | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } } | { kind: 'taint'; data: Taint[] } | { kind: 'routing'; data: { table: Table; suggest: ReturnType<typeof suggestions> } }
   | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> }
-  | { kind: 'permissions'; data: { firstRun: FirstRunState; log: PermissionEvent[] } };
+  | { kind: 'permissions'; data: { firstRun: FirstRunState; log: PermissionEvent[] } }
+  | { kind: 'masks'; data: Record<string, StoredMask> };
 
 export function dataDir(): string {
   const base = process.env.HAUS_HOME || (process.platform === 'win32' && process.env.APPDATA ? join(process.env.APPDATA, 'Haus') : join(homedir(), '.haus'));
@@ -296,7 +302,17 @@ export class Room {
               ? { state: j.firstRun.state, ...(Number.isFinite(j.firstRun.at) ? { at: j.firstRun.at } : {}) }
               : (j.messages.length || j.plans.length || tasks.length || (Number(j.control) || 0) > 0) ? { state: 'done' } : { state: 'pending' },
             permissionsLog: Array.isArray(j.permissionsLog) ? j.permissionsLog.filter((e: PermissionEvent) => e && typeof e.id === 'string' && Number.isFinite(e.at) && typeof e.perm === 'string' && typeof e.action === 'string').slice(-STORE.maxPermLog) : [],
-            externalWrites: Array.isArray(j.externalWrites) ? j.externalWrites.filter((w: ExternalConfigWrite) => w && typeof w.file === 'string' && Number.isFinite(w.at)).slice(-16) : [] };
+            externalWrites: Array.isArray(j.externalWrites) ? j.externalWrites.filter((w: ExternalConfigWrite) => w && typeof w.file === 'string' && Number.isFinite(w.at)).slice(-16) : [],
+            ownerKeyId: typeof j.ownerKeyId === 'string' && /^owner-[a-f0-9]{16,64}$/.test(j.ownerKeyId) ? j.ownerKeyId : undefined,
+            masks: {} };
+          if (j.masks && typeof j.masks === 'object' && !Array.isArray(j.masks)) {
+            const loadedMasks: Record<string, StoredMask> = {};
+            for (const [kid, rec] of Object.entries(j.masks as Record<string, StoredMask>).slice(0, STORE.maxMasks)) {
+              if (!/^[a-z0-9_-]{4,64}$/i.test(kid) || !rec || typeof rec !== 'object' || !verifyFrozenMask(rec.mask) || rec.mask.aiKeyId !== kid) continue;
+              loadedMasks[kid] = { mask: rec.mask, aiName: plain(rec.aiName, 40) || 'AI', mintedAt: Number.isFinite(rec.mintedAt) ? rec.mintedAt : Date.now(), ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}) };
+            }
+            this.#s.masks = loadedMasks;
+          }
           this.#s.nextFriction = Math.max(Number(j.nextFriction) || 1, this.#s.friction.reduce((n, f) => Math.max(n, f.id), 0) + 1);
           if (j.models && typeof j.models === 'object' && !Array.isArray(j.models)) for (const [id, a] of Object.entries(j.models as Record<string, ModelAck>).slice(0, STORE.maxModelAcks)) {
             if (/^[a-z0-9-]{1,40}$/.test(id) && a && Number.isFinite(a.at)) this.#s.models[id] = { at: a.at, ...(Number.isInteger(a.limit) && a.limit! >= 0 && a.limit! < CONTROL.max ? { limit: a.limit } : {}) };
@@ -1303,9 +1319,77 @@ export class Room {
       tasks: this.#s.tasks.filter(t => hit(foldFast(`${t.title}\n${t.notes}`))).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, STORE.maxFound),
       plans: this.#s.plans.filter(p => hit(planText(p))).slice(-STORE.maxFound).reverse() };
   }
+  // ---- owner-minted AI masks (v0.2.15): immutable once minted, verified on load, zero AI-route write access ----
+  /** Stable non-secret owner fingerprint for this Home's 8 shared owner glyphs. Generated once and persisted on write. */
+  ownerKeyId(persist = false): string {
+    if (!this.#s.ownerKeyId || !/^owner-[a-f0-9]{16,64}$/.test(this.#s.ownerKeyId)) {
+      this.#s.ownerKeyId = `owner-${randomBytes(16).toString('hex')}`;
+      if (persist) this.#save();
+    }
+    return this.#s.ownerKeyId;
+  }
+  masks(): Record<string, StoredMask> {
+    return JSON.parse(JSON.stringify(this.#s.masks ?? {}));
+  }
+  maskFor(aiKeyId: string): StoredMask | undefined {
+    const m = this.#s.masks;
+    if (!m || !Object.prototype.hasOwnProperty.call(m, aiKeyId)) return undefined;
+    return JSON.parse(JSON.stringify(m[aiKeyId]));
+  }
+  /** Owner mints and freezes a mask for one connected AI key. Immutable once minted; room silhouette collision is enforced. */
+  mintMask(input: { aiKeyId: string; aiName: string; archetype: unknown; material: unknown; rhythm: unknown; writeMark: unknown; origin: unknown; reflectionNote?: string; activeKeyIds?: readonly string[] }): StoredMask | string {
+    if (!/^[a-z0-9_-]{8,64}$/i.test(input.aiKeyId)) return 'aiKeyId must be 8..64 letters, digits, _ or -';
+    if (typeof input.archetype !== 'string' || !ARCHETYPES.includes(input.archetype as Archetype)) return `archetype must be one of: ${ARCHETYPES.join(', ')}`;
+    if (typeof input.material !== 'string' || !MATERIALS.includes(input.material as Material)) return `material must be one of: ${MATERIALS.join(', ')}`;
+    if (typeof input.rhythm !== 'string' || !RHYTHMS.includes(input.rhythm as Rhythm)) return `rhythm must be one of: ${RHYTHMS.join(', ')}`;
+    if (typeof input.writeMark !== 'string' || !WRITE_MARKS.includes(input.writeMark as WriteMark)) return `writeMark must be one of: ${WRITE_MARKS.join(', ')}`;
+    if (typeof input.origin !== 'string' || !ORIGINS.includes(input.origin as MaskOrigin)) return `origin must be one of: ${ORIGINS.join(', ')}`;
+    const all = this.#s.masks ?? (this.#s.masks = {});
+    if (Object.prototype.hasOwnProperty.call(all, input.aiKeyId)) {
+      const existing = all[input.aiKeyId];
+      if (existing.revokedAt) return 'this AI key was revoked; reconnect with a fresh key to mint a new mask';
+      return 'this AI already has a frozen mask; masks are immutable once minted';
+    }
+    if (Object.keys(all).length >= STORE.maxMasks) return `at most ${STORE.maxMasks} masks can be stored in one Home`;
+    const activeSet = input.activeKeyIds ? new Set(input.activeKeyIds) : null;
+    const activeMasks = Object.values(all)
+      .filter(r => !r.revokedAt && (!activeSet || activeSet.has(r.mask.aiKeyId)))
+      .map(r => r.mask);
+    const col = enforceRoomCollision({ aiKeyId: input.aiKeyId, archetype: input.archetype as Archetype }, activeMasks);
+    if (!col.ok) return col.suggestedArchetype ? `${col.reason} (try ${col.suggestedArchetype})` : col.reason;
+    const frozen = freezeMask({
+      ownerKeyId: this.ownerKeyId(true),
+      aiKeyId: input.aiKeyId,
+      archetype: input.archetype as Archetype,
+      material: input.material as Material,
+      rhythm: input.rhythm as Rhythm,
+      writeMark: input.writeMark as WriteMark,
+      origin: input.origin as MaskOrigin,
+      ...(input.reflectionNote ? { reflectionNote: input.reflectionNote } : {}),
+    });
+    if (typeof frozen === 'string') return frozen;
+    const rec: StoredMask = { mask: frozen, aiName: name(input.aiName), mintedAt: Date.now() };
+    all[input.aiKeyId] = rec;
+    this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'unminted', to: `${frozen.archetype} / ${frozen.material} (${rec.aiName})`, risk: 'normal', confirmed: 'single', source: 'masks', detail: `${input.aiKeyId} · ${frozen.origin}` });
+    this.#save();
+    this.#emit({ kind: 'masks', data: this.masks() });
+    return JSON.parse(JSON.stringify(rec));
+  }
+  /** Revokes an AI's frozen mask tombstone when its key is revoked (strips Living Patina to 0 permanently). */
+  revokeMask(aiKeyId: string): StoredMask | null {
+    const all = this.#s.masks;
+    if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;
+    const rec = all[aiKeyId];
+    if (rec.revokedAt) return JSON.parse(JSON.stringify(rec));
+    rec.revokedAt = Date.now();
+    this.logPermission({ perm: 'mask_revoke', action: 'revoke', from: `${rec.mask.archetype} (${rec.aiName})`, to: 'revoked (patina stripped)', risk: 'normal', confirmed: 'none', source: 'masks', detail: aiKeyId });
+    this.#save();
+    this.#emit({ kind: 'masks', data: this.masks() });
+    return JSON.parse(JSON.stringify(rec));
+  }
   /** Everything in the room, for the person's own copy. */
-  export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
-    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), firstRun: this.firstRun(), permissionsLog: this.permissionsLog(STORE.maxPermLog), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
+  export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; masks: Record<string, StoredMask>; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
+    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), firstRun: this.firstRun(), permissionsLog: this.permissionsLog(STORE.maxPermLog), masks: this.masks(), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
 }
 
 /** The secret an AI connection uses to reach this computer's Home. Kept in the user's own folder. */

@@ -381,7 +381,7 @@ function addMessage(m, mine = false) {
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
   else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
-  else art.append(...[el('b', {}, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
+  else art.append(...[el('b', {}, m.ai ? miniMaskNode(m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
     quoteOf(m), ...rich(m.text), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
@@ -445,6 +445,7 @@ function fill(j) {
   for (const d of j.drafts ?? []) drafts.set(d.id, d);
   control = j.control ?? 0; selfName = j.selfName === true; taints = j.taints ?? []; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
   permsNow = j.permissions ?? permsNow;
+  masksNow = j.masks ?? masksNow;
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
@@ -460,7 +461,7 @@ function fill(j) {
   $('#quit').hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); calm(); loaded = true;
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -503,9 +504,10 @@ function listen() {
   on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
   on('permissions', () => { refreshPermissions(); });
+  on('masks', (m) => { masksNow = m; drawMasks(); drawHere(); });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
-  on('ais', (a) => { drawAis(a); refreshPermissions(); });
-  on('claudeApi', drawClaudeApi);
+  on('ais', (a) => { drawAis(a); refreshPermissions(); refreshMasks(); });
+  on('claudeApi', (c) => { drawClaudeApi(c); refreshMasks(); });
   on('claudeStream', drawClaudeStream);
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
@@ -703,6 +705,7 @@ function drawHere() {
   const apiChip = claudeApi?.configured && claudeApi?.enabled
     ? el('span', { class: `chip ai${!paused ? ' on' : ''}`, 'data-ai': 'Claude (API)' },
         el('span', { class: 'dot', 'aria-hidden': 'true' }),
+        miniMaskNode('Claude (API)'),
         el('span', { class: 'nm', text: 'Claude (API)' }),
         el('span', { class: 'hint seen', text: paused ? ' paused' : claudeApi.inFlight ? ' replying…' : ' ready' }))
     : null;
@@ -711,7 +714,7 @@ function drawHere() {
     if (st && (!soonest || st.until < soonest)) soonest = st.until;
     const was = formerly(k);
     return el('span', { class: `chip ai${on ? ' on' : ''}`, 'data-ai': k.name },
-      el('span', { class: 'dot', 'aria-hidden': 'true' }), face(k.id), el('span', { class: 'nm', text: k.name }),
+      el('span', { class: 'dot', 'aria-hidden': 'true' }), miniMaskNode(k.name) ?? face(k.id), el('span', { class: 'nm', text: k.name }),
       was ? el('span', { class: 'hint was', text: ` formerly ${was.name}` }) : null,
       el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
       st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
@@ -730,12 +733,13 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
-const TABS = ['room', 'board', 'connect', 'permissions', 'help'];
+const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
   for (const b of document.querySelectorAll('.tab[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === name));
   if (name === 'board' && loaded) retire('board');
+  if (name === 'masks') refreshMasks();
   if (name === 'permissions') refreshPermissions();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
@@ -1381,7 +1385,8 @@ async function undoPerm(target, keyId) {
 }
 const PERM_LABELS = { first_run: 'First-launch setup', control: 'AI freedom level', self_name: 'AI self-naming', legacy_key: 'Old shared key',
   ai_connect: 'AI connection', ai_revoke: 'AI revocation', ai_limit: 'Per-AI limit', claude_desktop_config: 'Claude Desktop settings file',
-  ai_pause: 'AI access pause', setup_proposal: 'AI setup proposal', file_scope: 'External file scope', outside_access: 'Outside access' };
+  ai_pause: 'AI access pause', setup_proposal: 'AI setup proposal', file_scope: 'External file scope', outside_access: 'Outside access',
+  mask_mint: 'Mask minted', mask_revoke: 'Mask revoked' };
 function drawPermissions() {
   const sum = $('#perm-summary'), logBox = $('#perm-log');
   if (!sum || !logBox || !permsNow) return;
@@ -1427,3 +1432,184 @@ function drawPermissions() {
     el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} -> ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
 }
 $('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
+
+// ---- v0.2.15: Masks tab & Owner Mask Minting studio (browser-sandboxed SVG Blob <img>, zero markup parsing) ----
+let masksNow = null;
+let mintTargetId = null;
+let masksRefreshTimer = 0;
+const maskBlobUrls = new Map();
+function maskImg(markup, alt, px, cacheKey = '') {
+  if (typeof markup !== 'string' || !markup.trim().startsWith('<svg')) return null;
+  let url = cacheKey ? maskBlobUrls.get(cacheKey) : '';
+  if (!url) {
+    url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
+    if (cacheKey) {
+      if (maskBlobUrls.size > 120) {
+        const first = maskBlobUrls.keys().next().value;
+        if (first) { URL.revokeObjectURL(maskBlobUrls.get(first)); maskBlobUrls.delete(first); }
+      }
+      maskBlobUrls.set(cacheKey, url);
+    }
+  }
+  const img = el('img', { src: url, alt: alt || 'Verified AI mask', width: String(px), height: String(px), class: 'mask-img' });
+  if (!cacheKey) img.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+  return img;
+}
+function miniMaskNode(aiName) {
+  const m = masksNow?.byName?.[aiName];
+  if (!m?.miniSvg) return null;
+  const img = maskImg(m.miniSvg, `${aiName} mask (${m.label})`, 20, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
+  if (!img) return null;
+  return el('span', { class: 'mini-mask', title: `${aiName} · ${m.label} (${m.archetype} · ${m.traceStamp})` }, img);
+}
+function refreshMasks() {
+  clearTimeout(masksRefreshTimer);
+  masksRefreshTimer = setTimeout(() => {
+    api('/api/masks').then(m => { masksNow = m; drawMasks(); drawHere(); }).catch(() => {});
+  }, 80);
+}
+const ORIGIN_LABELS = { co_designed: 'Co-designed together', true_reflection: 'True reflection (AI self-picked)', crew_deliberation: 'Crew deliberation' };
+const prettyWord = (s) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+function drawMasks() {
+  const roster = $('#masks-roster'), ownerLine = $('#masks-owner-line'), forge = $('#masks-forge');
+  if (!roster || !ownerLine) return;
+  if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading masks…' })); return; }
+  ownerLine.textContent = `Home owner seal: ${masksNow.ownerKeyId} (the 8 owner glyphs shared across every AI in your crew).`;
+  const targets = masksNow.targets ?? [];
+  if (!targets.length) {
+    roster.replaceChildren(el('div', { class: 'mask-card' },
+      el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
+      el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to mint its verified mask here.' }),
+      el('button', { type: 'button', class: 'solid', text: 'Open Connect your AI', on: { click: () => show('connect') } })));
+    if (forge) forge.hidden = true;
+    return;
+  }
+  roster.replaceChildren(...targets.map(t => {
+    if (!t.hasMask) {
+      return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
+        el('div', { class: 'mask-card-head' },
+          el('div', { class: 'mask-stage unminted', text: 'Unminted' }),
+          el('div', { class: 'mask-meta' },
+            el('span', { class: 'mask-name', text: t.name }),
+            el('div', { class: 'mask-tags' },
+              el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? 'connected' : 'off' }),
+              el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind })),
+            el('span', { class: 'hint', text: 'No frozen mask yet. Only you can mint it.' }))),
+        el('div', { class: 'mask-actions' },
+          el('button', { type: 'button', class: 'solid small', text: `Mint mask for ${t.name}`, on: { click: () => openMintForge(t) } })));
+    }
+    const stage = el('div', { class: 'mask-stage' });
+    const img = maskImg(t.view?.svg, `${t.name} verified mask`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}`);
+    if (img) stage.append(img);
+    return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
+      el('div', { class: 'mask-card-head' },
+        stage,
+        el('div', { class: 'mask-meta' },
+          el('span', { class: 'mask-name', text: t.name }),
+          el('div', { class: 'mask-tags' },
+            el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }),
+            el('span', { class: 'tag', text: prettyWord(t.mask.archetype) }),
+            el('span', { class: 'tag', text: prettyWord(t.mask.material) }),
+            el('span', { class: 'tag', text: `Patina: ${prettyWord(t.patina?.tier ?? 'fresh')}` })),
+          el('span', { class: 'mask-trace', text: `${t.traceStamp} · Year ${t.growth?.continuousYearsBig ?? '0'} · Frozen` }))),
+      t.mask.reflectionNote ? el('p', { class: 'hint', text: `“${t.mask.reflectionNote}”` }) : null);
+  }));
+  if (mintTargetId) {
+    const active = targets.find(x => x.aiKeyId === mintTargetId && !x.hasMask);
+    if (!active && forge) { mintTargetId = null; forge.hidden = true; }
+  }
+}
+
+function openMintForge(target) {
+  const forge = $('#masks-forge'), body = $('#masks-forge-body'), title = $('#masks-forge-title');
+  if (!forge || !body || !masksNow?.catalog) return;
+  mintTargetId = target.aiKeyId;
+  title.textContent = `Mint & freeze mask for ${target.name}`;
+  const cat = masksNow.catalog;
+  const occupied = new Set(masksNow.occupiedArchetypes ?? []);
+  const firstFree = cat.archetypes.find(a => !occupied.has(a)) ?? cat.archetypes[0];
+  const makeSel = (id, label, items, initial, fmt = prettyWord) => {
+    const sel = el('select', { id });
+    for (const v of items) {
+      const taken = id === 'mint-archetype' && occupied.has(v);
+      sel.append(el('option', { value: v, text: taken ? `${fmt(v)} (in use)` : fmt(v) }));
+    }
+    sel.value = initial;
+    return { wrap: el('label', {}, el('span', { text: label }), sel), sel };
+  };
+  const arch = makeSel('mint-archetype', 'Silhouette (unique per AI)', cat.archetypes, firstFree);
+  const mat = makeSel('mint-material', 'Material', cat.materials, 'obsidian');
+  const rhy = makeSel('mint-rhythm', 'Light rhythm', cat.rhythms, 'breath');
+  const mark = makeSel('mint-write-mark', 'Write mark (orange when writing)', cat.writeMarks, 'diamond');
+  const orig = makeSel('mint-origin', 'Origin', cat.origins, 'co_designed', v => ORIGIN_LABELS[v] ?? prettyWord(v));
+  const noteIn = el('input', { id: 'mint-note', type: 'text', maxlength: '200', placeholder: 'Optional reflection note (frozen with the mask)' });
+  const stage = el('div', { class: 'mask-preview-stage' });
+  const traceEl = el('span', { class: 'mask-trace', text: 'Computing seal…' });
+  const colEl = el('p', { class: 'said bad', role: 'alert' });
+  const statusEl = el('p', { class: 'said', role: 'status' });
+  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint & freeze for ${target.name}` });
+  const cancelBtn = el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
+
+  const draftBody = () => ({
+    aiKeyId: target.aiKeyId,
+    archetype: arch.sel.value,
+    material: mat.sel.value,
+    rhythm: rhy.sel.value,
+    writeMark: mark.sel.value,
+    origin: orig.sel.value,
+    reflectionNote: noteIn.value.trim(),
+  });
+  let previewReq = 0;
+  const updatePreview = async () => {
+    const seq = ++previewReq;
+    try {
+      const r = await api('/api/masks/preview', draftBody());
+      if (seq !== previewReq) return;
+      const img = maskImg(r.view?.svg, `${target.name} mask preview`, 96);
+      stage.replaceChildren(...(img ? [img] : []));
+      traceEl.textContent = `${r.traceStamp} · 8 owner + 12 AI glyphs`;
+      if (r.collision && !r.collision.ok) {
+        colEl.textContent = r.collision.suggestedArchetype ? `${r.collision.reason} (try ${prettyWord(r.collision.suggestedArchetype)})` : r.collision.reason;
+        mintBtn.disabled = true;
+      } else {
+        colEl.textContent = '';
+        mintBtn.disabled = false;
+      }
+    } catch (e) {
+      if (seq !== previewReq) return;
+      colEl.textContent = e.message;
+      mintBtn.disabled = true;
+    }
+  };
+  for (const s of [arch.sel, mat.sel, rhy.sel, mark.sel, orig.sel]) s.addEventListener('change', updatePreview);
+  mintBtn.addEventListener('click', async () => {
+    mintBtn.disabled = true; statusEl.className = 'said'; statusEl.textContent = 'Freezing mask…';
+    try {
+      const r = await api('/api/masks/mint', draftBody());
+      masksNow = r.masks;
+      mintTargetId = null;
+      forge.hidden = true;
+      drawMasks(); drawHere(); refreshPermissions();
+    } catch (e) {
+      statusEl.className = 'said bad'; statusEl.textContent = e.message;
+      mintBtn.disabled = false;
+    }
+  });
+
+  body.replaceChildren(
+    el('div', { class: 'mask-forge-layout' },
+      el('div', { class: 'mask-preview-box' },
+        stage,
+        traceEl,
+        el('p', { class: 'hint', text: 'Free-floating cryptographic seal. Immutable once frozen.' })),
+      el('div', {},
+        el('div', { class: 'mask-controls' },
+          arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap,
+          el('label', { class: 'full' }, el('span', { text: 'Reflection note (optional, <=200 chars)' }), noteIn)),
+        colEl,
+        el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
+  forge.hidden = false;
+  forge.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  void updatePreview();
+}

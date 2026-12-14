@@ -32,6 +32,7 @@ import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
 import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, enforceRoomCollision, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -182,6 +183,77 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     },
     log: room.permissionsLog(100),
   });
+  const CLAUDE_API_MASK_KEY = 'claude-api-session';
+  const maskTargets = () => {
+    const out: { aiKeyId: string; name: string; kind: string; connected: boolean; canWrite: boolean }[] = keys.list().map(k => ({
+      aiKeyId: k.id, name: k.name, kind: k.kind, connected: true, canWrite: !room.paused() && room.levelFor(k.name) >= CONTROL.actAndTell,
+    }));
+    const apiSt = claudeApi.status();
+    if (apiSt.configured || room.maskFor(CLAUDE_API_MASK_KEY)) {
+      out.push({ aiKeyId: CLAUDE_API_MASK_KEY, name: CLAUDE_API_NAME, kind: 'claude-api', connected: apiSt.configured && apiSt.enabled, canWrite: false });
+    }
+    return out;
+  };
+  const masksView = () => {
+    const ownerKeyId = room.ownerKeyId(false);
+    const stored = room.masks();
+    const targetsList = maskTargets();
+    const activeIds = new Set(targetsList.map(t => t.aiKeyId));
+    const occupied = Object.values(stored).filter(r => !r.revokedAt && activeIds.has(r.mask.aiKeyId)).map(r => r.mask.archetype);
+    const now = Date.now();
+    const targets = targetsList.map(t => {
+      const rec = Object.prototype.hasOwnProperty.call(stored, t.aiKeyId) ? stored[t.aiKeyId] : undefined;
+      if (!rec) return { ...t, hasMask: false as const };
+      const revoked = !!rec.revokedAt;
+      const daysSinceMint = Math.max(0, Math.floor((now - rec.mintedAt) / 86_400_000));
+      const activeWeeks = Math.max(1, Math.floor(daysSinceMint / 7) + 1);
+      const patina = computePatina({ approvedTasks: 0, cleanReviews: 0, helpedOthers: 0, activeWeeks }, revoked);
+      const view = renderMaskView(rec.mask, {
+        authenticatedOwnerKeyId: ownerKeyId,
+        authenticatedAiKeyId: t.aiKeyId,
+        verdict: revoked ? 'revoked' : 'known',
+        canWrite: t.canWrite && !revoked,
+        emotive: t.connected ? 'ready' : 'waiting',
+        patina,
+        size: 76,
+      });
+      const mini = renderMaskView(rec.mask, {
+        authenticatedOwnerKeyId: ownerKeyId,
+        authenticatedAiKeyId: t.aiKeyId,
+        verdict: revoked ? 'revoked' : 'known',
+        canWrite: t.canWrite && !revoked,
+        emotive: t.connected ? 'ready' : 'waiting',
+        patina,
+        size: 24,
+      });
+      const dna = deriveMaskDNA(rec.mask);
+      const growth = computeContinuityGrowth({ firstMintedAt: rec.mintedAt, now, unbrokenChain: !revoked, revoked });
+      return {
+        ...t,
+        hasMask: true as const,
+        revoked,
+        mintedAt: rec.mintedAt,
+        mask: rec.mask,
+        view,
+        miniSvg: mini.svg,
+        dna,
+        traceStamp: formatTraceStamp(dna, 0),
+        patina,
+        growth: { ...growth, continuousYearsBig: String(growth.continuousYearsBig), decadeCrestsBig: String(growth.decadeCrestsBig) },
+      };
+    });
+    const byName: Record<string, { aiKeyId: string; miniSvg: string; verdict: string; label: string; archetype: string; traceStamp: string }> = {};
+    for (const t of targets) {
+      if (t.hasMask) byName[t.name] = { aiKeyId: t.aiKeyId, miniSvg: t.miniSvg, verdict: t.view.verdict, label: t.view.label, archetype: t.mask.archetype, traceStamp: t.traceStamp };
+    }
+    return {
+      ownerKeyId,
+      occupiedArchetypes: occupied,
+      catalog: { archetypes: ARCHETYPES, materials: MATERIALS, rhythms: RHYTHMS, writeMarks: WRITE_MARKS, origins: ORIGINS },
+      targets,
+      byName,
+    };
+  };
   const tell = (kind: string, data: unknown) => {
     const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const s of [...streams]) {
@@ -198,6 +270,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     // signed exists outside the room file. Plan text only: never a message (log.ts).
     if (e.kind === 'auto') log('auto-signed', { kind: e.data.kind, ref: e.data.ref, level: e.data.level, by: e.data.by, ...(e.text ? { title: e.text.title, steps: e.text.steps } : {}) });
     if (e.kind === 'autoseen') log('auto-seen', { records: e.data.length });
+    if (e.kind === 'masks') { tell('masks', masksView()); return; }
     tell(e.kind, e.data);
   });
   // A connection's name changed: its status and everything the room keeps under the old name follow it; a call of
@@ -725,6 +798,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const gone = keys.revoke(id);
         if (!gone) return null;
         remote?.revokeForKey(gone.id);
+        room.revokeMask(gone.id);
         statuses.delete(gone.name);
         for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
         used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
@@ -735,8 +809,70 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
-          permissions: permissionsView(), claudeApi: claudeApi.status(),
+          permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(),
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
+      }
+      // Owner-only Mask Minting & live preview (v0.2.15, browser-only: no AI route reaches these).
+      if (req.method === 'GET' && path === '/api/masks') { json(res, 200, masksView()); return; }
+      if (req.method === 'POST' && path === '/api/masks/preview') {
+        const j = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
+        const aiKeyId = typeof j.aiKeyId === 'string' ? j.aiKeyId.trim() : '';
+        const target = maskTargets().find(t => t.aiKeyId === aiKeyId);
+        if (!target) { json(res, 404, { error: 'no connected AI matches that aiKeyId' }); return; }
+        if (typeof j.archetype !== 'string' || !ARCHETYPES.includes(j.archetype as Archetype)) { json(res, 400, { error: 'invalid archetype' }); return; }
+        if (typeof j.material !== 'string' || !MATERIALS.includes(j.material as Material)) { json(res, 400, { error: 'invalid material' }); return; }
+        if (typeof j.rhythm !== 'string' || !RHYTHMS.includes(j.rhythm as Rhythm)) { json(res, 400, { error: 'invalid rhythm' }); return; }
+        if (typeof j.writeMark !== 'string' || !WRITE_MARKS.includes(j.writeMark as WriteMark)) { json(res, 400, { error: 'invalid writeMark' }); return; }
+        const origin = j.origin === undefined ? 'co_designed' : j.origin;
+        if (typeof origin !== 'string' || !ORIGINS.includes(origin as MaskOrigin)) { json(res, 400, { error: 'invalid origin' }); return; }
+        const ownerKeyId = room.ownerKeyId(false);
+        const draft = freezeMask({
+          ownerKeyId,
+          aiKeyId: target.aiKeyId,
+          archetype: j.archetype as Archetype,
+          material: j.material as Material,
+          rhythm: j.rhythm as Rhythm,
+          writeMark: j.writeMark as WriteMark,
+          origin: origin as MaskOrigin,
+          ...(typeof j.reflectionNote === 'string' && j.reflectionNote.trim() ? { reflectionNote: j.reflectionNote } : {}),
+        });
+        if (typeof draft === 'string') { json(res, 400, { error: draft }); return; }
+        const activeIds = new Set(maskTargets().map(t => t.aiKeyId));
+        const activeMasks = Object.values(room.masks())
+          .filter(r => !r.revokedAt && r.mask.aiKeyId !== target.aiKeyId && activeIds.has(r.mask.aiKeyId))
+          .map(r => r.mask);
+        const collision = enforceRoomCollision({ aiKeyId: target.aiKeyId, archetype: draft.archetype }, activeMasks);
+        const view = renderMaskView(draft, {
+          authenticatedOwnerKeyId: ownerKeyId,
+          authenticatedAiKeyId: target.aiKeyId,
+          verdict: 'new_to_you',
+          canWrite: target.canWrite,
+          emotive: 'ready',
+          size: 96,
+        });
+        const dna = deriveMaskDNA(draft);
+        json(res, 200, { ok: true, view, dna, traceStamp: formatTraceStamp(dna, 0), collision }); return;
+      }
+      if (req.method === 'POST' && path === '/api/masks/mint') {
+        const j = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
+        const aiKeyId = typeof j.aiKeyId === 'string' ? j.aiKeyId.trim() : '';
+        const targets = maskTargets();
+        const target = targets.find(t => t.aiKeyId === aiKeyId);
+        if (!target) { json(res, 404, { error: 'no connected AI matches that aiKeyId' }); return; }
+        const minted = room.mintMask({
+          aiKeyId: target.aiKeyId,
+          aiName: target.name,
+          archetype: j.archetype,
+          material: j.material,
+          rhythm: j.rhythm,
+          writeMark: j.writeMark,
+          origin: j.origin === undefined ? 'co_designed' : j.origin,
+          ...(typeof j.reflectionNote === 'string' && j.reflectionNote.trim() ? { reflectionNote: j.reflectionNote } : {}),
+          activeKeyIds: targets.map(t => t.aiKeyId),
+        });
+        if (typeof minted === 'string') { json(res, /already has a frozen mask|already claimed|revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
+        log('mask-minted', { aiKeyId: target.aiKeyId, archetype: minted.mask.archetype, material: minted.mask.material });
+        json(res, 200, { minted, masks: masksView() }); return;
       }
       // Unified Permissions view & first-launch setup (v0.2.12, browser-only: no AI route reaches these).
       if (req.method === 'GET' && path === '/api/permissions') { json(res, 200, permissionsView()); return; }
