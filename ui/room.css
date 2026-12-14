@@ -230,3 +230,19 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 #routing-table th, #routing-table td { padding: .25rem .6rem .25rem 0; text-align: left; font-weight: normal; }
 #routing-table thead th { font-size: .82rem; opacity: .75; }
 #routing-suggest li { margin: .3rem 0; }
+
+/* v0.2.12: safe-by-default first-launch setup & unified Permissions view */
+#permissions h1 { font-size: 1.8rem; margin: .5rem 0; }
+.first-run { border-color: var(--accent); margin-top: 0; }
+.first-run .row, #perm-summary-box .row, .confirm-box { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .5rem; }
+.confirm-box { padding: .45rem .65rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); font-size: .9rem; }
+.confirm-box.high { border-color: #ff9b9b; }
+.perm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .45rem 0; border-top: 1px solid var(--line); }
+.perm-row:first-child { border-top: 0; }
+.perm-row .perm-meta { flex: 1; min-width: 14rem; }
+.perm-row .perm-name { font-weight: 600; }
+.tag.risk-high { color: #ff9b9b; }
+.tag.state-on { color: var(--accent2); }
+.tag.state-off { color: var(--muted); }
+.perm-log-item { border-top: 1px solid var(--line); padding: .4rem 0; font-size: .88rem; }
+.perm-log-item:first-child { border-top: 0; }

@@ -199,6 +199,7 @@ test('the person saves it as a work list: markdown with a box for each, most sev
 
 test('an unverified connection may record friction too (being unverified is friction); it is named as unverified', async () => {
   await open();
+  home.keys.setLegacy(true);
   const old = await tool('', { HAUS_AI_KEY: '' });
   const r = await old.use('haus_friction', { what: 'I am told I am unverified and can\'t tell why', severity: 2 });
   assert.match(r.text, /^noted as friction #1/);

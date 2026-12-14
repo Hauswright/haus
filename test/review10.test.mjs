@@ -67,7 +67,7 @@ after(async () => { await home.close(); });
 test('M1: the person\'s Connect actions each make that connection\'s own key, and hand it to the AI app as HAUS_AI_KEY', async () => {
   assert.equal(existsSync(join(dir, 'ai-keys.json')), false, 'no key exists before the person connects anything');
   // Claude Desktop: the button writes the key into Claude's settings
-  assert.equal((await me('/api/connect/claude-desktop', {})).status, 200);
+  assert.equal((await me('/api/connect/claude-desktop', { confirm: true, doubleConfirm: true })).status, 200);
   const written = JSON.parse(readFileSync(join(dir, 'Claude', 'claude_desktop_config.json'), 'utf8')).mcpServers.haus;
   assert.match(written.env.HAUS_AI_KEY, /^[a-f0-9]{16}\.[a-f0-9]{64}$/); assert.equal(written.env.HAUS_HOME, dir, 'HAUS_HOME is still passed');
   keys.Claude = written.env.HAUS_AI_KEY;
@@ -175,6 +175,7 @@ test('M1: hello proves the very key the tool holds; an unknown key is named as t
 });
 
 test('M1: the old shared secret is a limited, unverified identity: it reads and posts; no notes, no tasks, no read mark', async () => {
+  await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const before_ = JSON.stringify([home.room.allNotes(), home.room.tasks(true)]), seenClaude = home.room.seen('Claude');
   const ping = await old('Claude', '/ai/ping');
   assert.deepEqual([ping.status, ping.json.you, ping.json.verified], [200, 'Claude (unverified)', false]);
@@ -236,13 +237,13 @@ test('M1: the person sees the connections and revokes one; that AI gets 401 at o
   const again = (await me('/api/connect/show', { kind: 'claude-code' })).json.desktop.mcpServers.haus.env.HAUS_AI_KEY;
   assert.notEqual(again, keys.Code); assert.equal((await ai('Code', '/ai/ping')).status, 401);
   keys.Code = again; assert.equal((await ai('Code', '/ai/ping')).json.you, 'Claude Code 2', 'a new connection, never the revoked name (round 11, H1)');
-  // the old shared secret can be turned off as a whole
+  // the old shared secret can be turned off as a whole (and requires double confirm to turn on)
   assert.equal((await me('/api/legacy', { allow: false })).json.ais.legacy.allowed, false);
   const off = await old('Claude', '/ai/room');
   assert.deepEqual([off.status, off.json.error], [401, LEGACY_OFF]);
   assert.equal((await ai('Claude', '/ai/ping')).status, 200);
   assert.equal(JSON.parse(readFileSync(join(dir, 'ai-keys.json'), 'utf8')).legacy, false, 'kept across a restart');
-  assert.equal((await me('/api/legacy', { allow: true })).json.ais.legacy.allowed, true);
+  assert.equal((await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true })).json.ais.legacy.allowed, true);
   assert.equal((await old('Claude', '/ai/ping')).status, 200);
 });
 
@@ -350,6 +351,7 @@ test('L3: one AI connection gets 120 reads a minute; the 121st is refused, and t
     assert.equal((await get(b, '/ai/room')).status, 200, 'another connection has its own count');
     assert.equal((await req(base, '/ai/messages', { body: { text: 'a write is counted with the writes' }, headers: { authorization: `Bearer ${a}` } })).status, 200);
     // the old shared secret is one connection, whatever names it rotates through
+    h.keys.setLegacy(true);
     const tok = readFileSync(join(d, 'ai-token'), 'utf8').trim();
     const statuses = [];
     for (let i = 0; i < LIMITS.aiReadsPerMinute + 5; i++) statuses.push((await req(base, '/ai/ping', { headers: { authorization: `Bearer ${tok}`, 'x-haus-ai': `Bot ${i}` } })).status);

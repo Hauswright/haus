@@ -103,7 +103,7 @@ test('taint: a post drawing on outside content taints its author, then any AI ha
     const keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
     const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
     const ai = (who, path, body) => req(path, { body, headers: { authorization: `Bearer ${keys[who]}` } });
-    assert.equal((await me('/api/control', { level: 4 })).json.control, 4);
+    assert.equal((await me('/api/control', { level: 4, confirm: true, doubleConfirm: true })).json.control, 4);
     const ok = { title: 'Board tidy', steps: ['add a task "Write the release notes"'] };
     const signed = async (who) => (await ai(who, '/ai/plans', ok)).json.state;
     assert.equal(await signed('Gemini'), 'signed', 'clean: Haus signs plain Haus work at level 4');

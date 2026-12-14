@@ -20,7 +20,9 @@ export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps
   maxFriction: 200, maxFrictionText: 400, maxModelAcks: 40,
   // review round 11: one connection can't flood what waits for the person or what Haus did for them unseen (M3);
   // a search reads at most this many characters of messages, newest first (M2); an AI's own reading of its plan
-  maxPlansWaiting: 10, maxAutoUnseen: 20, maxPersonTasks: 20, maxTaskPlans: 10, searchChars: 12_000_000, maxReading: 300 } as const;
+  maxPlansWaiting: 10, maxAutoUnseen: 20, maxPersonTasks: 20, maxTaskPlans: 10, searchChars: 12_000_000, maxReading: 300,
+  // v0.2.12: safe-by-default permission grant log
+  maxPermLog: 500 } as const;
 export type Who = 'you' | string;            // 'you' = the person at this computer; otherwise an AI's display name
 /** A file or a place in one that a post points at. Shown as a chip; never opened or read by Haus. */
 export interface Ref { path: string; lines?: string }
@@ -99,13 +101,21 @@ export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, st
 // An AI's handoff notes (v0.2): a scratchpad each AI keeps for its own next session. Only that AI writes it; the
 // person and the other AIs can read it.
 export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string }
+// Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
+export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
+export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access';
+export interface PermissionEvent { id: string; at: number; perm: PermKind; action: 'grant' | 'revoke' | 'change' | 'skip' | 'undo'; from: string; to: string;
+  risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo'; detail?: string }
+export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
   drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
   friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[];
   /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
-  /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; words?: string[] }> }
+  /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; words?: string[] }>;
+  /** v0.2.12: first-launch setup state, structured permission grant log, and external config backups for one-tap undo */
+  firstRun?: FirstRunState; permissionsLog?: PermissionEvent[]; externalWrites?: ExternalConfigWrite[] }
 // Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
 // where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
 // a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
@@ -131,7 +141,8 @@ export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; dat
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }
   | { kind: 'autoseen'; data: AutoRecord[] }
   | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } } | { kind: 'taint'; data: Taint[] } | { kind: 'routing'; data: { table: Table; suggest: ReturnType<typeof suggestions> } }
-  | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> };
+  | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> }
+  | { kind: 'permissions'; data: { firstRun: FirstRunState; log: PermissionEvent[] } };
 
 export function dataDir(): string {
   const base = process.env.HAUS_HOME || (process.platform === 'win32' && process.env.APPDATA ? join(process.env.APPDATA, 'Haus') : join(homedir(), '.haus'));
@@ -280,7 +291,12 @@ export class Room {
             learned: Array.isArray(j.learned) ? j.learned.filter((l: Learned) => l && typeof l.word === 'string' && KINDS.includes(l.kind)).slice(0, 2000) : [],
             outcomes: Array.isArray(j.outcomes) ? j.outcomes.filter((o: Outcome) => o && typeof o.tier === 'string').slice(0, 100) : [],
             routed: j.routed && typeof j.routed === 'object' && !Array.isArray(j.routed) ? j.routed : {},
-            taints: Array.isArray(j.taints) ? j.taints.filter((t: Taint) => t && typeof t.ai === 'string' && typeof t.why === 'string' && Number.isFinite(t.at)).slice(-STORE.maxSeen) : [] };
+            taints: Array.isArray(j.taints) ? j.taints.filter((t: Taint) => t && typeof t.ai === 'string' && typeof t.why === 'string' && Number.isFinite(t.at)).slice(-STORE.maxSeen) : [],
+            firstRun: j.firstRun && typeof j.firstRun === 'object' && ['pending', 'done', 'skipped'].includes(j.firstRun.state)
+              ? { state: j.firstRun.state, ...(Number.isFinite(j.firstRun.at) ? { at: j.firstRun.at } : {}) }
+              : (j.messages.length || j.plans.length || tasks.length || (Number(j.control) || 0) > 0) ? { state: 'done' } : { state: 'pending' },
+            permissionsLog: Array.isArray(j.permissionsLog) ? j.permissionsLog.filter((e: PermissionEvent) => e && typeof e.id === 'string' && Number.isFinite(e.at) && typeof e.perm === 'string' && typeof e.action === 'string').slice(-STORE.maxPermLog) : [],
+            externalWrites: Array.isArray(j.externalWrites) ? j.externalWrites.filter((w: ExternalConfigWrite) => w && typeof w.file === 'string' && Number.isFinite(w.at)).slice(-16) : [] };
           this.#s.nextFriction = Math.max(Number(j.nextFriction) || 1, this.#s.friction.reduce((n, f) => Math.max(n, f.id), 0) + 1);
           if (j.models && typeof j.models === 'object' && !Array.isArray(j.models)) for (const [id, a] of Object.entries(j.models as Record<string, ModelAck>).slice(0, STORE.maxModelAcks)) {
             if (/^[a-z0-9-]{1,40}$/.test(id) && a && Number.isFinite(a.at)) this.#s.models[id] = { at: a.at, ...(Number.isInteger(a.limit) && a.limit! >= 0 && a.limit! < CONTROL.max ? { limit: a.limit } : {}) };
@@ -729,6 +745,36 @@ export class Room {
   /** The AI pause (kill switch): while it is on, the service answers no AI request. Kept across restarts. */
   paused(): boolean { return this.#s.paused === true; }
   setPaused(on: boolean) { if (this.paused() === on) return; this.#s.paused = on; this.#save(); this.#emit({ kind: 'pause', data: { paused: on } }); }
+  /** Safe-by-default first-launch setup state (v0.2.12). Pending on a fresh install until completed or skipped. */
+  firstRun(): FirstRunState { return this.#s.firstRun ? { ...this.#s.firstRun } : { state: 'pending' }; }
+  finishFirstRun(action: 'done' | 'skipped'): FirstRunState {
+    const prev = this.firstRun().state;
+    this.#s.firstRun = { state: action, at: Date.now() };
+    this.logPermission({ perm: 'first_run', action: action === 'skipped' ? 'skip' : 'change', from: prev, to: action === 'skipped' ? 'skipped (all permissions OFF)' : 'completed', risk: 'normal', confirmed: 'single', source: 'first_run' });
+    return this.firstRun();
+  }
+  /** Records a permission grant, change, revocation, skip, or undo in the room file. */
+  logPermission(ev: Omit<PermissionEvent, 'id' | 'at'>): PermissionEvent {
+    const entry: PermissionEvent = { id: randomBytes(6).toString('hex'), at: Date.now(), ...ev, ...(ev.detail ? { detail: plain(ev.detail, 260) } : {}) };
+    const list = this.#s.permissionsLog ?? [];
+    list.push(entry);
+    if (list.length > STORE.maxPermLog) list.splice(0, list.length - STORE.maxPermLog);
+    this.#s.permissionsLog = list;
+    this.#save();
+    this.#emit({ kind: 'permissions', data: { firstRun: this.firstRun(), log: this.permissionsLog(100) } });
+    return { ...entry };
+  }
+  /** Permission grant & change log, newest first. */
+  permissionsLog(limit = 100): PermissionEvent[] { return (this.#s.permissionsLog ?? []).slice(-limit).reverse().map(e => ({ ...e })); }
+  externalWrites(): ExternalConfigWrite[] { return (this.#s.externalWrites ?? []).map(w => ({ ...w })); }
+  recordExternalWrites(writes: ExternalConfigWrite[]) {
+    if (!writes.length) return;
+    const byFile = new Map((this.#s.externalWrites ?? []).map(w => [w.file, w]));
+    for (const w of writes) byFile.set(w.file, w);
+    this.#s.externalWrites = [...byFile.values()].slice(-16);
+    this.#save();
+  }
+  clearExternalWrites() { if (!this.#s.externalWrites?.length) return; delete this.#s.externalWrites; this.#save(); }
   counts() { return { messages: this.#s.messages.length, plans: this.#s.plans.length, waiting: this.#s.plans.filter(p => p.state === 'waiting').length,
     tasks: this.#s.tasks.length, notebooks: this.#s.notes.length, asks: this.#s.asks.length, asksWaiting: this.#s.asks.filter(a => a.state === 'waiting').length,
     drafts: this.#s.drafts.length, draftsWaiting: this.#s.drafts.filter(d => d.state === 'waiting').length, autoSigned: this.#s.auto.length, friction: this.#s.friction.length }; }
@@ -1258,8 +1304,8 @@ export class Room {
       plans: this.#s.plans.filter(p => hit(planText(p))).slice(-STORE.maxFound).reverse() };
   }
   /** Everything in the room, for the person's own copy. */
-  export(): { person: string; control: number; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
-    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
+  export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
+    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), firstRun: this.firstRun(), permissionsLog: this.permissionsLog(STORE.maxPermLog), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
 }
 
 /** The secret an AI connection uses to reach this computer's Home. Kept in the user's own folder. */

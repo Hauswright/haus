@@ -19,11 +19,11 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, STORE, type Message, type Task } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, type Message, type Task } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
-import { addToClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
+import { addToClaudeDesktop, undoClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
 import { VERSION } from './version.js';
 import { log, logTail } from './log.js';
 import type { Can } from './can.js';
@@ -129,11 +129,34 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const streams = new Set<ServerResponse>();
   let lastAi: { who: string; at: number; verified: boolean } | null = null;   // who last used the AI door (this run only)
   let lastLegacy: { who: string; at: number } | null = null;     // the last connection on the old shared secret
+  let lastLegacyDenied: { who: string; at: number } | null = null; // last blocked old-key attempt (helps upgrading users)
   const flushOnExit = () => { try { room.flush(); } catch { /* the folder is gone */ } };
   process.on('exit', flushOnExit);
   const waiting = (slot: string) => [...waiters].some(w => w.slot === slot);
-  const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy } });
-  const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of streams) s.write(line); };
+  const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } });
+  const revokeConnection = (id: string) => {
+    const gone = keys.revoke(id);
+    if (!gone) return null;
+    statuses.delete(gone.name);
+    for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
+    used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
+    log('key-revoked', { kind: gone.kind, id: gone.id });
+    return gone;
+  };
+  const permissionsView = () => ({
+    firstRun: room.firstRun(),
+    current: {
+      control: room.control(), controlWord: CONTROL_WORDS[room.control()] ?? String(room.control()),
+      autoDrafts: room.control() >= CONTROL.actAndTell, autoSign: room.control() >= CONTROL.fullFreedom,
+      selfName: room.selfName(), legacyKey: keys.legacyAllowed(), paused: room.paused(),
+      connectedAis: keys.list().map(k => ({ id: k.id, name: k.name, kind: k.kind, at: k.at, ...(k.cap !== undefined ? { cap: k.cap } : {}) })),
+      fileScope: [] as string[], outsideAccess: false,
+      claudeDesktopTargets: (opts.claudeConfigs ?? claudeDesktopConfigs()).map(tidy),
+      claudeDesktopWritten: room.externalWrites().map(w => ({ file: tidy(w.file), created: w.created, hasBackup: !!w.backup, at: w.at })),
+    },
+    log: room.permissionsLog(100),
+  });
+  const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of [...streams]) { try { s.write(line); } catch { streams.delete(s); } } };
   room.on(e => {
     // A waiting AI hears the person, and another AI that calls it by name.
     if (e.kind === 'message') for (const w of [...waiters]) if (hears(w.me, e.data, w.from)) w.message(e.data);
@@ -199,7 +222,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
       const key = keys.find(bearer);
       if (!key && !(bearer && same(bearer, token))) { send(res, 401, { error: 'not connected' }); return; }
-      if (!key && !keys.legacyAllowed()) { send(res, 401, { error: LEGACY_OFF }); return; }
+      if (!key && !keys.legacyAllowed()) {
+        const now = Date.now(), who = legacyName(req.headers['x-haus-ai']);
+        const shouldTell = !lastLegacyDenied || lastLegacyDenied.who !== who || now - lastLegacyDenied.at >= 5000;
+        lastLegacyDenied = { who, at: now };
+        if (shouldTell) tell('ais', ais());
+        send(res, 401, { error: LEGACY_OFF }); return;
+      }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
       // the AI says about itself (the x-haus-ai header, a `who` in the body) decides nothing for a keyed connection.
@@ -502,7 +531,91 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
-          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction }); return;
+          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
+          permissions: permissionsView() }); return;
+      }
+      // Unified Permissions view & first-launch setup (v0.2.12, browser-only: no AI route reaches these).
+      if (req.method === 'GET' && path === '/api/permissions') { json(res, 200, permissionsView()); return; }
+      if (req.method === 'POST' && path === '/api/first-run') {
+        const j = b as { action?: unknown } | undefined;
+        if (!j || (j.action !== 'skip' && j.action !== 'complete')) { json(res, 400, { error: 'say action: "skip" or "complete"' }); return; }
+        const firstRun = room.finishFirstRun(j.action === 'skip' ? 'skipped' : 'done');
+        log(j.action === 'skip' ? 'first-run-skipped' : 'first-run-completed');
+        json(res, 200, { firstRun, permissions: permissionsView() }); return;
+      }
+      // One-tap undo / revocation: every target makes permissions stricter or reverts an external write, so no confirmation friction.
+      if (req.method === 'POST' && path === '/api/permissions/undo') {
+        const j = b as { target?: unknown; keyId?: unknown } | undefined;
+        const target = j?.target;
+        if (target === 'control') {
+          const was = room.control();
+          if (was !== 0) {
+            room.setControl(0);
+            room.logPermission({ perm: 'control', action: 'undo', from: `${CONTROL_WORDS[was]} (level ${was})`, to: `${CONTROL_WORDS[0]} (level 0)`, risk: 'normal', confirmed: 'none', source: 'undo' });
+            log('control-set', { level: 0 });
+          }
+          json(res, 200, { undone: 'control', control: room.control(), permissions: permissionsView() }); return;
+        }
+        if (target === 'self_name') {
+          if (room.selfName()) {
+            room.setSelfName(false);
+            room.logPermission({ perm: 'self_name', action: 'undo', from: 'allowed', to: 'off', risk: 'normal', confirmed: 'none', source: 'undo' });
+            log('self-names-off');
+          }
+          json(res, 200, { undone: 'self_name', selfName: room.selfName(), permissions: permissionsView() }); return;
+        }
+        if (target === 'legacy_key') {
+          if (keys.legacyAllowed()) {
+            keys.setLegacy(false);
+            for (const w of [...waiters]) if (w.slot === 'legacy') w.drop();
+            room.logPermission({ perm: 'legacy_key', action: 'undo', from: 'allowed (unverified)', to: 'off', risk: 'high', confirmed: 'none', source: 'undo' });
+            log('old-key-off'); tell('ais', ais());
+          }
+          json(res, 200, { undone: 'legacy_key', ais: ais(), permissions: permissionsView() }); return;
+        }
+        if (target === 'ai_pause') {
+          if (!room.paused()) {
+            room.setPaused(true);
+            room.logPermission({ perm: 'ai_pause', action: 'undo', from: 'open', to: 'paused', risk: 'normal', confirmed: 'none', source: 'undo' });
+            log('ai-paused');
+          }
+          json(res, 200, { undone: 'ai_pause', paused: room.paused(), permissions: permissionsView() }); return;
+        }
+        if (target === 'ai_revoke') {
+          if (typeof j?.keyId !== 'string' || !KEY_ID.test(j.keyId)) { json(res, 400, { error: 'send keyId (16 hex characters)' }); return; }
+          const gone = revokeConnection(j.keyId);
+          if (!gone) { json(res, 404, { error: 'no such connection' }); return; }
+          room.logPermission({ perm: 'ai_revoke', action: 'undo', from: `connected (${gone.name})`, to: 'revoked', risk: 'normal', confirmed: 'none', source: 'undo', detail: gone.name });
+          tell('ais', ais());
+          json(res, 200, { undone: 'ai_revoke', revoked: gone.id, ais: ais(), permissions: permissionsView() }); return;
+        }
+        if (target === 'claude_desktop_config') {
+          const writes = room.externalWrites();
+          if (!writes.length) { json(res, 409, { error: 'Haus has not written Claude Desktop\'s settings file, so there is nothing to undo.' }); return; }
+          const results = writes.map(w => undoClaudeDesktop(w.file, w.backup, w.created));
+          const bad = results.find(r => !r.ok);
+          if (bad) { json(res, 409, { error: bad.error, results }); return; }
+          room.clearExternalWrites();
+          // Also revoke any Claude Desktop keys so a running Claude Desktop loses access immediately (M1).
+          const revokedIds: string[] = [];
+          for (const k of keys.list().filter(x => x.kind === 'claude-desktop')) {
+            const gone = revokeConnection(k.id);
+            if (gone) revokedIds.push(gone.id);
+          }
+          if (revokedIds.length) tell('ais', ais());
+          room.logPermission({ perm: 'claude_desktop_config', action: 'undo', from: 'written', to: revokedIds.length ? 'reverted & key revoked' : 'reverted', risk: 'high', confirmed: 'none', source: 'undo', detail: writes.map(w => tidy(w.file)).join(', ') });
+          log('claude-desktop-undone', { files: results.length, revokedKeys: revokedIds.length });
+          json(res, 200, { undone: 'claude_desktop_config', results, revokedKeys: revokedIds, ais: ais(), permissions: permissionsView() }); return;
+        }
+        if (target === 'all_safe') {
+          const changed: string[] = [];
+          if (room.control() !== 0) { const was = room.control(); room.setControl(0); changed.push(`level ${was} -> 0`); log('control-set', { level: 0 }); }
+          if (room.selfName()) { room.setSelfName(false); changed.push('self-naming off'); log('self-names-off'); }
+          if (keys.legacyAllowed()) { keys.setLegacy(false); for (const w of [...waiters]) if (w.slot === 'legacy') w.drop(); changed.push('legacy key off'); log('old-key-off'); tell('ais', ais()); }
+          if (changed.length) room.logPermission({ perm: 'control', action: 'undo', from: changed.join('; '), to: 'all defaults OFF (level 0, no auto-sign, no self-naming, no legacy key)', risk: 'normal', confirmed: 'none', source: 'undo' });
+          json(res, 200, { undone: 'all_safe', changed, control: room.control(), selfName: room.selfName(), ais: ais(), permissions: permissionsView() }); return;
+        }
+        json(res, 400, { error: 'target is control, self_name, legacy_key, ai_pause, ai_revoke, claude_desktop_config, or all_safe' }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -560,19 +673,37 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         answer(res, r, r === 'no such question' ? 404 : typeof r === 'string' && r.startsWith('already ') ? 409 : 400); return;
       }
       if (req.method === 'POST' && path === '/api/pause') {
-        const j = b as { paused?: unknown } | undefined;
+        const j = b as { paused?: unknown; source?: unknown } | undefined;
         if (!j || typeof j.paused !== 'boolean') { json(res, 400, { error: 'say paused: true or false' }); return; }
+        const was = room.paused();
         room.setPaused(j.paused); log(j.paused ? 'ai-paused' : 'ai-resumed');
+        if (was !== j.paused) room.logPermission({ perm: 'ai_pause', action: j.paused ? 'revoke' : 'grant', from: was ? 'paused' : 'open', to: j.paused ? 'paused' : 'open', risk: 'normal', confirmed: 'single', source: j.source === 'permissions' ? 'permissions' : 'room' });
         json(res, 200, { paused: room.paused() }); return;
       }
       // How freely your AIs may act: 0 ask me first ... 4 full freedom (everything but the vault). Yours alone to
       // set: no AI route reaches this, and a setup suggestion that names a level changes nothing until you approve it.
+      // Safe-by-default (v0.2.12): raising level requires confirm: true; level 3+ requires doubleConfirm: true as well.
       if (req.method === 'POST' && path === '/api/control') {
-        const j = b as { level?: unknown } | undefined;
+        const j = b as { level?: unknown; confirm?: unknown; doubleConfirm?: unknown; source?: unknown } | undefined;
+        const was = room.control();
+        if (j && Number.isInteger(j.level) && (j.level as number) > was && (j.level as number) <= CONTROL.max) {
+          const lvl = j.level as number;
+          if (lvl >= 3 && (j.confirm !== true || j.doubleConfirm !== true)) {
+            json(res, 400, { error: `Setting level ${lvl} ("${CONTROL_WORDS[lvl]}") requires double confirmation (confirm: true and doubleConfirm: true).`, needsDoubleConfirm: true }); return;
+          }
+          if (lvl >= 1 && j.confirm !== true) {
+            json(res, 400, { error: `Raising AI freedom to level ${lvl} ("${CONTROL_WORDS[lvl]}") requires confirmation (confirm: true).`, needsConfirm: true }); return;
+          }
+        }
         const r = j ? room.setControl(j.level) : 'send JSON';
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
         log('control-set', { level: r });
-        json(res, 200, { control: r, words: CONTROL_WORDS[r] }); return;
+        if (was !== r) {
+          const src = j?.source === 'first_run' || j?.source === 'permissions' || j?.source === 'room' ? j.source : 'connect';
+          room.logPermission({ perm: 'control', action: r > was ? 'grant' : 'revoke', from: `${CONTROL_WORDS[was]} (level ${was})`, to: `${CONTROL_WORDS[r]} (level ${r})`,
+            risk: r >= 3 ? 'high' : 'normal', confirmed: r <= was ? 'none' : r >= 3 ? 'double' : 'single', source: src });
+        }
+        json(res, 200, { control: r, words: CONTROL_WORDS[r], permissions: permissionsView() }); return;
       }
       // May your AIs choose their own names (each once)?
       // The routing table: the person reads it and changes it; Haus only suggests (route.ts).
@@ -590,10 +721,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         log('taint-cleared', {}); json(res, 200, { taints: room.taints() }); return;
       }
       if (req.method === 'POST' && path === '/api/selfname') {
-        const j = b as { allow?: unknown } | undefined;
+        const j = b as { allow?: unknown; confirm?: unknown; source?: unknown } | undefined;
         if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
+        const was = room.selfName();
+        if (j.allow && !was && j.confirm !== true) { json(res, 400, { error: 'Letting AIs name themselves requires confirmation (confirm: true).', needsConfirm: true }); return; }
         room.setSelfName(j.allow); log(j.allow ? 'self-names-allowed' : 'self-names-off');
-        json(res, 200, { selfName: room.selfName() }); return;
+        if (was !== j.allow) {
+          const src = j.source === 'first_run' || j.source === 'permissions' ? j.source : 'connect';
+          room.logPermission({ perm: 'self_name', action: j.allow ? 'grant' : 'revoke', from: was ? 'allowed' : 'off', to: j.allow ? 'allowed' : 'off', risk: 'normal', confirmed: j.allow ? 'single' : 'none', source: src });
+        }
+        json(res, 200, { selfName: room.selfName(), permissions: permissionsView() }); return;
       }
       // "I've read this" on a model's card, and the level you limit that model to, if you choose to (null: no limit of
       // its own). Yours alone: an AI has no route to it. A connection already made from that card follows the limit.
@@ -638,10 +775,27 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       // Your answer to your AI's setup suggestion. Approving applies its look and control level.
       if (req.method === 'POST' && path === '/api/setup') {
-        const j = b as { approve?: unknown } | undefined;
+        const j = b as { approve?: unknown; id?: unknown; reason?: unknown; confirm?: unknown; doubleConfirm?: unknown } | undefined;
         if (!j || typeof j.approve !== 'boolean') { json(res, 400, { error: 'say approve: true or false' }); return; }
-        const r = room.decideSetup(j.approve, (j as { id?: unknown }).id, (j as { reason?: unknown }).reason);
-        if (typeof r !== 'string') { tell('setup', r); if (j.approve) tell('look', look()); log(j.approve ? 'setup-approved' : 'setup-declined'); }
+        const was = room.control(), pending = room.setup();
+        if (j.approve && pending && pending.state === 'waiting' && j.id === pending.id && pending.control > was) {
+          if (pending.control >= 3 && (j.confirm !== true || j.doubleConfirm !== true)) {
+            json(res, 400, { error: `Approving a setup with level ${pending.control} ("${CONTROL_WORDS[pending.control]}") requires double confirmation (confirm: true and doubleConfirm: true).`, needsDoubleConfirm: true }); return;
+          }
+          if (pending.control >= 1 && j.confirm !== true) {
+            json(res, 400, { error: `Approving a setup that raises AI freedom to level ${pending.control} requires confirmation (confirm: true).`, needsConfirm: true }); return;
+          }
+        }
+        const r = room.decideSetup(j.approve, j.id, j.reason);
+        if (typeof r !== 'string') {
+          tell('setup', r);
+          if (j.approve) {
+            tell('look', look());
+            room.logPermission({ perm: 'setup_proposal', action: 'grant', from: `${CONTROL_WORDS[was]} (level ${was})`, to: `${CONTROL_WORDS[r.control]} (level ${r.control})`,
+              risk: r.control >= 3 ? 'high' : 'normal', confirmed: r.control <= was ? 'none' : r.control >= 3 ? 'double' : 'single', source: 'setup_proposal', detail: `by ${r.by}` });
+          }
+          log(j.approve ? 'setup-approved' : 'setup-declined');
+        }
         answer(res, r, 409); return;
       }
       // The look chosen on the setup page, carried into the room. It passes the same gate as every look change.
@@ -653,7 +807,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { look: l }); return;
       }
       // Your Connect actions. Each makes (or reuses) the key of that one connection; only this door can.
-      const made = (m: { key: AiKey; made: boolean }) => { if (m.made) { log('key-made', { kind: m.key.kind, id: m.key.id }); tell('ais', ais()); } return m.key; };
+      const made = (m: { key: AiKey; made: boolean }, src: 'connect' | 'first_run' = 'connect') => {
+        if (m.made) {
+          log('key-made', { kind: m.key.kind, id: m.key.id });
+          room.logPermission({ perm: 'ai_connect', action: 'grant', from: 'not connected', to: `connected (${m.key.name})`, risk: 'normal', confirmed: 'single', source: src, detail: m.key.kind });
+          tell('ais', ais());
+        }
+        return m.key;
+      };
       // A Connect action that names the model card it comes from (the page always does): refused until you have read
       // that card. The connection then remembers its card and takes the limit you chose on it, if you chose one.
       // Round 11 (Low e): a Connect action that names no card is held to the card of its kind (Claude's for the two
@@ -668,17 +829,28 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (typeof r !== 'string') tell('ais', ais());
         return typeof r === 'string' ? k : r;
       };
-      // Writes the one entry mcpServers.haus into Claude Desktop's settings. Nothing in the request decides what is written.
+      // Writes the one entry mcpServers.haus into Claude Desktop's settings (outside Haus's data folder).
+      // Safe-by-default (v0.2.12): requires double confirmation because it writes files outside Haus's data folder.
       if (req.method === 'POST' && path === '/api/connect/claude-desktop') {
-        const unread = cardOf((b as { model?: unknown } | undefined)?.model, 'claude-desktop');
+        const j = b as { model?: unknown; confirm?: unknown; doubleConfirm?: unknown; source?: unknown } | undefined;
+        const unread = cardOf(j?.model, 'claude-desktop');
         if (unread) { json(res, 409, { error: unread }); return; }
+        if (j?.confirm !== true || j?.doubleConfirm !== true) {
+          json(res, 400, { error: 'Writing Claude Desktop\'s settings file outside Haus\'s data folder requires double confirmation (confirm: true and doubleConfirm: true).', needsDoubleConfirm: true, targets: (opts.claudeConfigs ?? claudeDesktopConfigs()).map(tidy) }); return;
+        }
         const m = keys.mint('claude-desktop');
         if (typeof m === 'string') { json(res, 409, { error: m }); return; }
-        const entry = connectInfo(opts.exePath, fromCard(made(m), (b as { model?: unknown } | undefined)?.model).key).desktop.mcpServers.haus;
+        const entry = connectInfo(opts.exePath, fromCard(made(m, j.source === 'first_run' ? 'first_run' : 'connect'), j.model).key).desktop.mcpServers.haus;
         const results = (opts.claudeConfigs ?? claudeDesktopConfigs()).map(f => addToClaudeDesktop(f, entry));
         const bad = results.find(r => !r.ok);
+        const written = results.filter(r => r.ok && !r.unchanged) as { ok: true; file: string; created: boolean; unchanged: boolean; backup?: string }[];
+        if (written.length) {
+          const now = Date.now();
+          room.recordExternalWrites(written.map(w => ({ file: w.file, ...(w.backup ? { backup: w.backup } : {}), created: w.created, at: now })));
+          room.logPermission({ perm: 'claude_desktop_config', action: 'grant', from: 'not written', to: 'written mcpServers.haus', risk: 'high', confirmed: 'double', source: j.source === 'first_run' ? 'first_run' : 'connect', detail: written.map(w => tidy(w.file)).join(', ') });
+        }
         log('connect-claude-desktop', { ok: !bad, files: results.length, created: results.some(r => r.ok && r.created) });
-        json(res, bad ? 409 : 200, bad ? { error: bad.error, file: bad.file, results } : { ok: true, results }); return;
+        json(res, bad ? 409 : 200, bad ? { error: bad.error, file: bad.file, results } : { ok: true, results, permissions: permissionsView() }); return;
       }
       // What to paste or run for one connection: Claude Desktop by hand, Claude Code, Gemini, or another AI app you name.
       // The answer holds that connection's key, so it is given only here, to you, when you ask for it.
@@ -698,10 +870,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { revoke?: unknown; rename?: unknown; limit?: unknown } | undefined;
         // Limit this one AI's freedom level (0 to 3), or lift the limit (null). Optional for any AI; yours alone to set.
         if (j && j.limit !== undefined) {
+          const prev = keys.byId(kid[1])?.cap;
           const r = keys.setCap(kid[1], j.limit);
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
+          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: 'connect', detail: r.name });
           log('ai-limit-set', { id: r.id, limit: r.cap ?? -1 }); tell('ais', ais());
-          json(res, 200, { limited: r.id, limit: r.cap ?? null, ais: ais() }); return;
+          json(res, 200, { limited: r.id, limit: r.cap ?? null, ais: ais(), permissions: permissionsView() }); return;
         }
         // Rename a connection: yours alone to do once an AI has a name. Everything kept under the old name follows.
         if (j && typeof j.rename === 'string') {
@@ -711,22 +885,28 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           json(res, 200, { renamed: r.key.id, name: r.key.name, formerly: r.old, ais: ais() }); return;
         }
         if (!j || j.revoke !== true) { json(res, 400, { error: 'say revoke: true, rename: the new name, or limit: a level from 0 to 3 (null for none)' }); return; }
-        const gone = keys.revoke(kid[1]);
+        const gone = revokeConnection(kid[1]);
         if (!gone) { json(res, 404, { error: 'no such connection' }); return; }
-        statuses.delete(gone.name);
-        for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
-        used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
-        log('key-revoked', { kind: gone.kind, id: gone.id }); tell('ais', ais());
-        json(res, 200, { revoked: gone.id, ais: ais() }); return;
+        room.logPermission({ perm: 'ai_revoke', action: 'revoke', from: `connected (${gone.name})`, to: 'revoked', risk: 'normal', confirmed: 'double', source: 'connect', detail: gone.name });
+        tell('ais', ais());
+        json(res, 200, { revoked: gone.id, ais: ais(), permissions: permissionsView() }); return;
       }
-      // The old shared key (connections made before v0.2.00's keys): allowed as "unverified", or turned off.
+      // The old shared key (connections made before v0.2.00's keys): OFF by default; turning it on requires double confirmation.
       if (req.method === 'POST' && path === '/api/legacy') {
-        const j = b as { allow?: unknown } | undefined;
+        const j = b as { allow?: unknown; confirm?: unknown; doubleConfirm?: unknown; source?: unknown } | undefined;
         if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
+        const was = keys.legacyAllowed();
+        if (j.allow && !was && (j.confirm !== true || j.doubleConfirm !== true)) {
+          json(res, 400, { error: 'Allowing the old unverified shared key requires double confirmation (confirm: true and doubleConfirm: true).', needsDoubleConfirm: true }); return;
+        }
         keys.setLegacy(j.allow);
         if (!j.allow) for (const w of [...waiters]) if (w.slot === 'legacy') w.drop();
+        if (was !== j.allow) {
+          const src = j.source === 'first_run' || j.source === 'permissions' ? j.source : 'connect';
+          room.logPermission({ perm: 'legacy_key', action: j.allow ? 'grant' : 'revoke', from: was ? 'allowed (unverified)' : 'off', to: j.allow ? 'allowed (unverified)' : 'off', risk: 'high', confirmed: j.allow ? 'double' : 'none', source: src });
+        }
         log(j.allow ? 'old-key-allowed' : 'old-key-off'); tell('ais', ais());
-        json(res, 200, { ais: ais() }); return;
+        json(res, 200, { ais: ais(), permissions: permissionsView() }); return;
       }
       // The board, from your side: add a task, or change one (close it, reopen it, hand it to someone).
       if (req.method === 'POST' && path === '/api/tasks') {

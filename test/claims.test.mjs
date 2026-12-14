@@ -80,7 +80,7 @@ test('claim: nothing from a setup suggestion applies before the person approves 
   const swapped = (await ai('POST', '/ai/setup', { look: { name: 'Other' }, control: 3, why: 'x' })).json;
   assert.equal((await me('POST', '/api/setup', { approve: true, id: s.id })).status, 409);
   assert.deepEqual([(await me('GET', '/api/room')).json.look, home.room.control()], [null, 0]);
-  assert.equal((await me('POST', '/api/setup', { approve: true, id: swapped.id })).status, 200);
+  assert.equal((await me('POST', '/api/setup', { approve: true, id: swapped.id, confirm: true, doubleConfirm: true })).status, 200);
   const after_ = (await me('GET', '/api/room')).json;
   assert.equal(after_.look.name, 'Other'); assert.equal(after_.control, 3, 'only now');
 });
@@ -105,7 +105,7 @@ test('claim: no AI route signs, approves, pauses, resumes, quits, changes the lo
     }
   }
   assert.ok(tried > 170);
-  assert.deepEqual(home.keys.list().map(k => k.name), ['Claude'], 'no AI made itself a second connection or revoked one'); assert.equal(home.keys.legacyAllowed(), true);
+  assert.deepEqual(home.keys.list().map(k => k.name), ['Claude'], 'no AI made itself a second connection or revoked one'); assert.equal(home.keys.legacyAllowed(), false);
   assert.equal(home.room.plan(plan.id).state, 'waiting', 'not signed');
   assert.equal(home.room.setup().state, 'waiting', 'not approved'); assert.equal(home.room.setup().id, setup.id);
   assert.equal(home.room.paused(), false, 'not paused'); assert.equal(quits, 0, 'not quit');
