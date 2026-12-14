@@ -385,11 +385,13 @@ export interface AnthropicSseState {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  stopReason: string | null;
+  thinkingBlocks: number;
   error: string | null;
 }
 
 export function createAnthropicSseState(): AnthropicSseState {
-  return { buffer: '', text: '', inputTokens: 0, outputTokens: 0, error: null };
+  return { buffer: '', text: '', inputTokens: 0, outputTokens: 0, stopReason: null, thinkingBlocks: 0, error: null };
 }
 
 /** Feeds a UTF-8 SSE chunk from Anthropic's Messages streaming API into `state`, invoking `onDelta` per text delta. */
@@ -410,6 +412,9 @@ export function feedAnthropicSse(state: AnthropicSseState, chunk: string, onDelt
       if (typeof u?.input_tokens === 'number' && Number.isFinite(u.input_tokens) && u.input_tokens > 0) {
         state.inputTokens = Math.floor(u.input_tokens);
       }
+    } else if (type === 'content_block_start') {
+      const cb = ev.content_block as { type?: unknown } | undefined;
+      if (cb?.type === 'thinking') state.thinkingBlocks++;
     } else if (type === 'content_block_delta') {
       const d = ev.delta as { type?: unknown; text?: unknown } | undefined;
       if (d?.type === 'text_delta' && typeof d.text === 'string' && d.text.length > 0) {
@@ -422,6 +427,8 @@ export function feedAnthropicSse(state: AnthropicSseState, chunk: string, onDelt
         }
       }
     } else if (type === 'message_delta') {
+      const d = ev.delta as { stop_reason?: unknown } | undefined;
+      if (typeof d?.stop_reason === 'string' && d.stop_reason) state.stopReason = d.stop_reason;
       const u = ev.usage as { output_tokens?: unknown } | undefined;
       if (typeof u?.output_tokens === 'number' && Number.isFinite(u.output_tokens) && u.output_tokens > 0) {
         state.outputTokens = Math.floor(u.output_tokens);
@@ -568,7 +575,12 @@ export class ClaudeApi {
       }
       const usage = { input_tokens: state.inputTokens, output_tokens: state.outputTokens };
       const u = computeUsageCents(usage, model.price);
-      return { status: r.status, body: { content: [{ type: 'text', text: state.text }], usage }, costCents: u.costCents || undefined };
+      const content = state.text ? [{ type: 'text', text: state.text }] : (state.thinkingBlocks > 0 ? [{ type: 'thinking', thinking: '' }] : []);
+      return {
+        status: r.status,
+        body: { content, usage, ...(state.stopReason ? { stop_reason: state.stopReason } : {}), ...(state.thinkingBlocks > 0 ? { thinking_blocks: state.thinkingBlocks } : {}) },
+        costCents: u.costCents || undefined,
+      };
     }
     const text = await readBoundedText(r, CLAUDE_API_LIMITS.maxResponseBytes);
     let parsed: unknown = null;
@@ -685,6 +697,7 @@ export class ClaudeApi {
     const ac = new AbortController();
     const spentBefore = this.#broker.spentToday('r', 'home', now);
 
+    let recordedUsage: { inputTokens: number; outputTokens: number; costCents: number } | null = null;
     this.#inFlight = true;
     this.#activeModel = modelAtCall;
     this.#activeAbort = ac;
@@ -692,6 +705,7 @@ export class ClaudeApi {
     this.#lastError = null;
     try {
       const res = await this.#broker.call('claude', req, { member: 'you', room: 'home' }, now);
+      recordedUsage = computeUsageCents((res.body as { usage?: unknown } | undefined)?.usage, modelAtCall.price);
       if (res.status < 200 || res.status >= 300) {
         const err = friendlyApiError(res.status, res.body);
         this.#lastError = err;
@@ -699,28 +713,21 @@ export class ClaudeApi {
       }
       const text = extractReplyText(res.body);
       if (!text) {
+        const bodyObj = (res.body && typeof res.body === 'object' ? res.body : null) as { stop_reason?: unknown; thinking_blocks?: unknown; content?: unknown } | null;
+        const hasThinking = (typeof bodyObj?.thinking_blocks === 'number' && bodyObj.thinking_blocks > 0)
+          || (Array.isArray(bodyObj?.content) && bodyObj.content.some(b => b && typeof b === 'object' && (b as { type?: unknown }).type === 'thinking'));
+        if (bodyObj?.stop_reason === 'max_tokens') {
+          const err = hasThinking
+            ? `Claude spent all ${req.maxOutputTokens} output tokens on internal thinking before writing a reply. Raise max output tokens (e.g. 2048) or switch to Haiku for short replies.`
+            : `Claude hit the ${req.maxOutputTokens}-token output limit before producing a reply. Raise max output tokens and try again.`;
+          this.#lastError = err;
+          return { error: err, status: 422 };
+        }
         const err = 'Anthropic returned an empty reply.';
         this.#lastError = err;
         return { error: err, status: 502 };
       }
-      const usage = computeUsageCents((res.body as { usage?: unknown } | undefined)?.usage, modelAtCall.price);
-      const spentAfter = this.#broker.spentToday('r', 'home', now);
-      const chargedCents = Math.max(0, spentAfter - spentBefore);
-      this.#calls.push({
-        model: modelAtCall.id,
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        totalTokens: usage.inputTokens + usage.outputTokens,
-        costCents: usage.costCents,
-        chargedCents,
-        at: now,
-      });
-      // Keep only the last 24h (and cap at MAX_CALL_HISTORY) so memory stays bounded.
-      const cutoff = now - DAY_MS;
-      while (this.#calls.length > MAX_CALL_HISTORY || (this.#calls.length > 0 && this.#calls[0].at < cutoff)) {
-        this.#calls.shift();
-      }
-      return { text, model: modelAtCall.id, usage, included: prompt.included };
+      return { text, model: modelAtCall.id, usage: recordedUsage, included: prompt.included };
     } catch (e: unknown) {
       if (ac.signal.aborted) {
         const err = 'Claude API reply cancelled.';
@@ -742,6 +749,25 @@ export class ClaudeApi {
       this.#lastError = err;
       return { error: err, status: 502 };
     } finally {
+      const spentAfter = this.#broker.spentToday('r', 'home', now);
+      const chargedCents = Math.max(0, spentAfter - spentBefore);
+      const u = recordedUsage ?? { inputTokens: 0, outputTokens: 0, costCents: 0 };
+      if (u.inputTokens > 0 || u.outputTokens > 0 || chargedCents > 0) {
+        this.#calls.push({
+          model: modelAtCall.id,
+          inputTokens: u.inputTokens,
+          outputTokens: u.outputTokens,
+          totalTokens: u.inputTokens + u.outputTokens,
+          costCents: u.costCents,
+          chargedCents,
+          at: now,
+        });
+        // Keep only the last 24h (and cap at MAX_CALL_HISTORY) so memory stays bounded.
+        const cutoff = now - DAY_MS;
+        while (this.#calls.length > MAX_CALL_HISTORY || (this.#calls.length > 0 && this.#calls[0].at < cutoff)) {
+          this.#calls.shift();
+        }
+      }
       this.#inFlight = false;
       this.#activeModel = null;
       this.#activeAbort = null;

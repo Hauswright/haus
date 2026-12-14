@@ -606,3 +606,47 @@ test('SSE stream delivery completes cleanly for active browser tabs even if anot
   }
 });
 
+test('thinking-only max_tokens exhaustion records token usage in meter and returns actionable 422 instead of 502', async () => {
+  // 1. SSE parser tracks thinking blocks and stop_reason even with zero text_delta chunks
+  const sseState = createAnthropicSseState();
+  const sse = [
+    'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":450}}}\n\n',
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"deep reasoning..."}}\n\n',
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":512}}\n\n',
+  ].join('');
+  feedAnthropicSse(sseState, sse);
+  assert.equal(sseState.thinkingBlocks, 1);
+  assert.equal(sseState.stopReason, 'max_tokens');
+  assert.equal(sseState.text, '');
+  assert.equal(sseState.inputTokens, 450);
+  assert.equal(sseState.outputTokens, 512);
+
+  // 2. ClaudeApi.reply() returns 422 with clear guidance AND records the spent tokens/cents in the meter
+  const now = Date.now();
+  const api = new ClaudeApi({
+    apiKey: SECRET_KEY,
+    enabled: true,
+    maxOutputTokens: 512,
+    send: async () => ({
+      status: 200,
+      body: {
+        content: [{ type: 'thinking', thinking: 'reasoning...' }],
+        stop_reason: 'max_tokens',
+        usage: { input_tokens: 450, output_tokens: 512 },
+      },
+    }),
+  });
+  const res = await api.reply([{ id: 1, who: 'you', ai: false, text: 'complex question', at: now }], 'Hauswright', now);
+  assert.ok('error' in res, 'thinking-only reply must fail cleanly');
+  assert.equal(res.status, 422, 'should return handled 422, not 502');
+  assert.match(res.error, /512 output tokens on internal thinking/i);
+  assert.ok(!res.error.includes(SECRET_KEY));
+  const st = api.status(now);
+  assert.equal(st.tokens.callsToday, 1, 'thinking-exhausted call must still be metered');
+  assert.equal(st.tokens.todayInput, 450);
+  assert.equal(st.tokens.todayOutput, 512);
+  assert.equal(st.tokens.todayTotal, 962);
+  assert.ok(st.spentTodayCents >= 1, 'KeyBroker non-refunding spend stays intact');
+});
+
