@@ -3,6 +3,7 @@
   "version": "0.2.16",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "description": "Haus: a Home on your own computer where you and your own AIs talk. No dependencies at run time.",
   "scripts": {
     "build": "npx tsc -p .",

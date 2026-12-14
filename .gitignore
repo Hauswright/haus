@@ -3,3 +3,5 @@ dist/
 build/.joined-check.mjs
 build/exe/
 build/release/
+.env
+.env.*

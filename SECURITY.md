@@ -1,0 +1,50 @@
+# Security Policy
+
+## Supported Versions
+
+| Version | Supported |
+| --- | --- |
+| `v0.2.15` (`master`) | Yes |
+| `< 0.2.15` | No |
+
+---
+
+## Reporting a Vulnerability (Private Only)
+
+**Please do not open public GitHub Issues or Pull Requests for security vulnerabilities.**
+
+Use **GitHub Private Vulnerability Reporting** on this repository (`Security` tab → **Report a vulnerability**). Include:
+1. Affected file(s), route(s), or commit SHA.
+2. Minimal reproduction steps or proof-of-concept.
+3. Impact assessment (what boundary is crossed).
+
+**Response target:** We aim to acknowledge reports within **72 hours** and coordinate a tested fix (with a named attack regression test) before public disclosure.
+
+---
+
+## Safe Harbor
+
+Good-faith security research conducted against your own local instance of Haus (or a test instance you own) in accordance with this policy is welcomed and appreciated. Never test against third-party instances you do not own.
+
+---
+
+## Explicit Boundaries & Known Scope
+
+Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
+
+- **Local single-user desktop boundary (default `127.0.0.1:4317` without `--remote`):** By design, opening `http://127.0.0.1:4317/` locally mints the browser session cookie without a passphrase. Any unrestricted process running under the **same OS user account** already shares that user's OS privileges (including `%APPDATA%\Haus` / `~/.haus`). For passphrase gating on localhost or multi-user hosts, run `--remote`.
+- **Untrusted local OS / EOL OS kernels:** Haus cannot patch underlying OS vulnerabilities (such as unpatched Windows 10 kernels without Microsoft ESU). Never expose a Windows 10 desktop directly to the public internet; host Remote Mode on a patched Linux VPS behind TLS (see `docs/VPS.md`).
+- **Visual/audio identity cues:** Masks, key-derived callsigns, crests, spin direction, and chimes are **human-glance tamper cues only**. Server authorization relies strictly on cryptographic keys and tokens, never display strings or visuals.
+
+---
+
+## Verifying Releases
+
+Every Windows release ships with `SHA256.txt` for `Haus-v0.2.15-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
+
+```powershell
+Get-FileHash .\Haus-v0.2.15-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Haus.exe -Algorithm SHA256
+```
+
+You can also inspect the source and build locally with `npm ci && npm test && npm run build:exe`.
