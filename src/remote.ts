@@ -227,9 +227,11 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
   /** Revokes all OAuth access tokens, refresh tokens, and pending codes bound to a single revoked AI key. */
   revokeForKey(keyId: string): number {
     let n = 0;
-    for (const [t, rec] of this.#tokens) if (rec.keyId === keyId) { this.#tokens.delete(t); n++; }
-    for (const [r, rec] of this.#refresh) if (rec.keyId === keyId) { this.#refresh.delete(r); n++; }
-    for (const c of this.#clients.values()) if (c.keyId === keyId) delete c.keyId;
+    const clientIds = new Set<string>();
+    for (const c of this.#clients.values()) if (c.keyId === keyId) { clientIds.add(c.id); delete c.keyId; }
+    for (const [t, rec] of this.#tokens) if (rec.keyId === keyId) { clientIds.add(rec.clientId); this.#tokens.delete(t); n++; }
+    for (const [r, rec] of this.#refresh) if (rec.keyId === keyId) { clientIds.add(rec.clientId); this.#refresh.delete(r); n++; }
+    for (const [code, rec] of this.#codes) if (clientIds.has(rec.clientId)) this.#codes.delete(code);
     return n;
   }
 
@@ -311,13 +313,14 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     return { client, redirectUri: uri, challenge, state: (q.get('state') ?? '').slice(0, 200) };
   }
 
-  consentPage(q: URLSearchParams, csrf: string): { status: number; html: string } {
+  consentPage(q: URLSearchParams, csrf: string): { status: number; html: string; redirectOrigin?: string } {
     const v = this.validateAuthorize(q);
     if (typeof v === 'string') return { status: 400, html: `<!doctype html><meta charset="utf-8"><p>${escHtml(v)}</p>` };
+    const redirectOrigin = new URL(v.redirectUri).origin;
     const html = `<!doctype html><meta charset="utf-8"><title>Connect to Haus</title>
 <body style="font-family:system-ui;max-width:460px;margin:40px auto;padding:20px">
 <h2>Connect ${escHtml(v.client.name)} to Haus?</h2>
-<p style="font-size:13px;color:#555">Self-reported client name (unverified). Verify the redirect URI below before approving:</p>
+<p style="font-size:13px;color:#555">Self-reported client name (unverified). Only approve if <strong>you</strong> just clicked Connect, and verify the redirect URI below:</p>
 <p>Redirect: <code>${escHtml(v.redirectUri)}</code></p>
 <p>Access token lifetime: <strong>15 minutes max</strong> (rotating refresh token revoked on Kill Switch).</p>
 <form method="POST" action="/oauth/authorize">
@@ -332,7 +335,7 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
 <div style="margin-top:16px"><button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button></div>
 </form></body>`;
-    return { status: 200, html };
+    return { status: 200, html, redirectOrigin };
   }
 
   approveAuthorize(params: URLSearchParams): { redirect: string } | { error: string; status: number } {
@@ -398,16 +401,17 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
 
     const client = this.#clients.get(rec.clientId);
     if (!client) return { status: 400, body: { error: 'invalid_grant' } };
-    // Reuse the client's existing bound key across re-auth so identity, notes, and taint never reset (H4).
-    let keyId = client.keyId && keys.byId(client.keyId) ? client.keyId : undefined;
+    // Reuse the client's existing bound key (or existing named key after restart) so identity, notes, and taint never reset (H4/M4).
+    const byName = keys.byName(rec.aiName);
+    let keyId = (client.keyId && keys.byId(client.keyId) ? client.keyId : undefined) ?? (byName?.kind === 'other' ? byName.id : undefined);
     let mintedKey = false;
     if (!keyId) {
       const minted = keys.mint('other', rec.aiName);
       if (typeof minted === 'string') return { status: 400, body: { error: 'invalid_grant', error_description: minted } };
       keyId = minted.key.id;
-      client.keyId = keyId;
       mintedKey = true;
     }
+    client.keyId = keyId;
     return { status: 200, body: this.#issueTokenPair(keyId, rec.clientId), mintedKey };
   }
 

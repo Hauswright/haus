@@ -428,13 +428,21 @@ test('security regression (Opus PR #3 H1–H4, M2–M5): blocks backslash/non-AS
     });
     assert.equal(replay.status, 400);
 
-    // Kill switch revokes both access and refresh tokens!
+    // Kill switch revokes both access and refresh tokens AND blocks /oauth/token while paused (423)
+    const consentCheck = await rawReq(port, { path: `/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: cid, redirect_uri: claudeCb, code_challenge: challenge, code_challenge_method: 'S256' })}`, host: publicHost, headers: { cookie: cookieB } });
+    assert.match(String(consentCheck.headers['content-security-policy']), /form-action 'self' https:\/\/claude\.ai/, 'consent CSP must allow validated OAuth callback origin for CSP3 redirect');
     await rawReq(port, { method: 'POST', path: '/api/pause', host: publicHost, headers: { cookie: cookieB, origin: publicUrl, 'x-haus-csrf': csrfB, 'content-type': 'application/json' }, body: JSON.stringify({ paused: true }) });
     const refAfterKill = await rawReq(port, {
       method: 'POST', path: '/oauth/token', host: publicHost, headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t3.refresh_token, client_id: cid }).toString(),
     });
-    assert.equal(refAfterKill.status, 400, 'Kill Switch must revoke refresh tokens too');
+    assert.equal(refAfterKill.status, 423, 'paused Haus must refuse /oauth/token');
+    await rawReq(port, { method: 'POST', path: '/api/pause', host: publicHost, headers: { cookie: cookieB, origin: publicUrl, 'x-haus-csrf': csrfB, 'content-type': 'application/json' }, body: JSON.stringify({ paused: false }) });
+    const refAfterUnpause = await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost, headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t3.refresh_token, client_id: cid }).toString(),
+    });
+    assert.equal(refAfterUnpause.status, 400, 'Kill Switch must permanently revoke refresh tokens even after unpause');
   } finally {
     await h.close();
     rmSync(dir, { recursive: true, force: true });

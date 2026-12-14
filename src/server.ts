@@ -207,7 +207,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const host = String(req.headers.host ?? '');
     const peerLoopback = isLoopbackIp(req.socket.remoteAddress);
-    const hasForwarded = !!(req.headers['x-forwarded-for'] || req.headers['x-forwarded-host']);
+    const hasForwarded = !!(req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'] || req.headers.forwarded || req.headers['x-real-ip'] || req.headers['cf-connecting-ip']);
     const isLocalHost = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
     if (!hosts.includes(host)) { res.writeHead(421, base).end('wrong host'); return; }
     if (remote && isLocalHost && (!peerLoopback || hasForwarded)) { res.writeHead(421, base).end('wrong host'); return; }
@@ -268,7 +268,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         if (req.method === 'GET') {
           const p = remote.consentPage(url.searchParams, cur.csrf);
-          res.writeHead(p.status, { ...base, ...REMOTE_HTML_HEADERS }).end(p.html); return;
+          // CSP3 browsers enforce form-action on 302 redirects after form submit; include the validated OAuth callback origin.
+          const consentCsp = p.redirectOrigin
+            ? `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${p.redirectOrigin}; frame-ancestors 'none'`
+            : REMOTE_HTML_HEADERS['Content-Security-Policy'];
+          res.writeHead(p.status, { ...base, ...REMOTE_HTML_HEADERS, 'Content-Security-Policy': consentCsp }).end(p.html); return;
         }
         if (req.method === 'POST') {
           if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
@@ -282,6 +286,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/oauth/token') {
         if (req.headers.origin !== undefined && !origins.includes(String(req.headers.origin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
         const params = await readFormOrJson(req);
         if (!params) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
         const r = remote.exchangeToken(params, keys);
