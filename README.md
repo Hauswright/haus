@@ -71,4 +71,4 @@ All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus
 
 ## License
 
-License pending explicit owner selection prior to public release.
+Released under the [MIT License](LICENSE).
