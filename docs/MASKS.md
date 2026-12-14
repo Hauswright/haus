@@ -6,21 +6,21 @@
 
 1. **Identity comes from the cryptographic key, never the mask.** Software never accepts identity from an image; the mask is a visual cue for humans.
 2. **Haus owns Shape & Verdicts; the AI owns only Light.**
-   - Every mask carries a SHA-256 cryptographic seal from `(ownerKeyId, aiKeyId)`:
+   - Every mask carries a SHA-256 cryptographic seal derived from canonical key fingerprints `(ownerKeyId, aiKeyId)` (callers must pass canonical key IDs/fingerprints, never free-form user labels):
      - **8 Owner Glyphs** (48 bits) — identical across every AI vouched by the same person.
      - **12 AI Glyphs** (72 bits) — unique to that AI's signing key.
      - Drawn from a **64-glyph 3×3 grid alphabet** where every glyph is connected (4–7 strokes) and **every pair of glyphs differs by ≥ 5 strokes** (stronger than the ≥ 4 spec; exhaustively checked across all 2,016 pairs in `test/masks.test.mjs`).
    - **Orange (`#f97316`) belongs ONLY to the single Write Mark:**
-     - `filled` = may write · `outline` = read-only (tainted or unsure) · `dark` = paused or revoked.
-     - `renderMaskView` always returns a plain-word `label` alongside the SVG so Haus always states permission and verdict in words.
+     - `filled` = may write · `outline` = read-only (`!canWrite`, tainted, or `key_changed`) · `dark` = paused or revoked.
+     - `renderMaskView` always returns a plain-word `label` matching actual enforced write permissions alongside the SVG.
    - **Haus Verdicts override every style:**
      - `new_to_you`: dashed outer ring.
-     - `key_changed`: mask splits vertically and offsets halves off-center with a red divider.
+     - `key_changed`: mask splits vertically and offsets halves off-center with a red divider (always forced to read-only outline).
      - `revoked`: jagged red crack across the mask, all light and patina stripped immediately.
 3. **Cool-Spectrum Emotive States Only:**
    - Teammate emotive lights & micro-sigils (`ready`, `thinking`, `listening`, `deepwork`, `unsure`, `idea`, `waiting`, `shipped`) are strictly cool-spectrum (`#22d3ee`..`#818cf8`) — never orange, never red, never touching the key glyphs.
 4. **Zero Identity Drift & Zero Farming:**
-   - `freezeMask()` validates against closed allowlists and stamps an immutable `recipeHash` (`verifyFrozenMask()` detects any tamper/drift).
+   - `freezeMask()` validates against closed allowlists and stamps an unkeyed `recipeHash` (`verifyFrozenMask()` strictly verifies canonical fields and catches accidental drift; cryptographic authenticity is enforced by the owner-key signature / storage layer in v0.2.15+).
    - `computePatina()` computes Living Patina (`0..1`: `fresh` → `seasoned` → `heirloom`) strictly from human-approved / confirmed Haus log facts (`approvedTasks`, `cleanReviews`, `helpedOthers`, `activeWeeks`). Raw chat messages earn nothing; `activeWeeks` prevents day-1 grinding; `revoked` strips patina to `0` immediately.
 
 ## 2. Onboarding Depth (Zero Friction, Unlimited Care)

@@ -141,4 +141,52 @@ test('Crew Deliberation helper assigns distinct zero-overlap silhouettes across 
   const vals = Object.values(assigned);
   assert.equal(new Set(vals).size, 4, 'all 4 pooled AIs must get distinct silhouettes');
   for (const v of vals) assert.ok(ARCHETYPES.includes(v));
+
+  // M3: All 13 archetypes render 13 genuinely distinct SVG silhouettes
+  const silhouettes = new Set(ARCHETYPES.map(a => {
+    const m = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_antigravity01', archetype: a });
+    return renderMaskView(m, { canWrite: true, size: 36 }).svg.replace(/data-haus-mask="[^"]+"/, '');
+  }));
+  assert.equal(silhouettes.size, ARCHETYPES.length, 'all 13 archetypes must render distinct silhouettes');
+
+  // M4: >13 proposals, duplicate aiKeyId, and __proto__ are rejected cleanly
+  assert.throws(() => assignDistinctArchetypes(Array.from({ length: 14 }, (_, i) => ({ aiKeyId: `ai_${i}` }))));
+  assert.throws(() => assignDistinctArchetypes([{ aiKeyId: 'ai_dup' }, { aiKeyId: 'ai_dup' }]));
+  assert.throws(() => assignDistinctArchetypes([{ aiKeyId: '__proto__' }]));
+});
+
+test('security regression (Opus PR #4 H1/H2/H3/M5): blocks non-canonical XSS masks, prototype palette lookup, key_changed write mark, and array type confusion', () => {
+  const valid = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_antigravity01', archetype: 'kintsugi', material: 'obsidian' });
+  assert.equal(typeof valid, 'object');
+
+  // H1: Non-canonical archetype/material/extra-key carrying valid default recipeHash MUST fail verifyFrozenMask
+  const xssAttempt = { ...valid, archetype: '"><script>alert(1)</script>' };
+  assert.equal(verifyFrozenMask(xssAttempt), false, 'XSS archetype with matching default hash must fail verifyFrozenMask');
+  assert.equal(verifyFrozenMask({ ...valid, material: 'constructor' }), false, 'prototype material must fail verifyFrozenMask');
+  assert.equal(verifyFrozenMask({ ...valid, extra: 'injected' }), false, 'unknown fields must fail verifyFrozenMask');
+  assert.equal(verifyFrozenMask({ ...valid, allowUnsure: 'yes' }), false, 'non-boolean allowUnsure must fail verifyFrozenMask');
+
+  // H1 defense-in-depth: even if an unverified tampered mask reaches renderMaskView, zero XSS or undefined fill escapes
+  const safeRendered = renderMaskView(xssAttempt, { canWrite: true, size: NaN });
+  assert.ok(!safeRendered.svg.includes('<script'), 'renderMaskView must never emit unescaped archetype');
+  assert.match(safeRendered.svg, /width="160"/, 'NaN size falls back safely to 160');
+  const protoRendered = renderMaskView({ ...valid, material: 'constructor' }, { canWrite: true });
+  assert.ok(!protoRendered.svg.includes('undefined'), 'Object.hasOwn must block prototype palette lookup');
+
+  // H2: key_changed with canWrite: true MUST NEVER render filled orange write mark
+  const kcWrite = renderMaskView(valid, { canWrite: true, verdict: 'key_changed' });
+  assert.equal(kcWrite.writeMode, 'outline', 'key_changed must force outline writeMode even when canWrite:true');
+  assert.ok(!kcWrite.svg.includes(`fill="${WRITE_ORANGE}"`), 'key_changed must never emit filled orange');
+
+  // H3: Array type confusion cannot bypass ownerKeyId === aiKeyId check
+  assert.equal(typeof freezeMask({ ownerKeyId: ['samekey1234'], aiKeyId: 'samekey1234' }), 'string');
+  assert.equal(typeof freezeMask({ ownerKeyId: 'SameKey1234', aiKeyId: 'samekey1234' }), 'string');
+
+  // M5 & Low: unsure emotive does not claim read-only when canWrite:true; revoked strips dash
+  const unsureWrite = renderMaskView(valid, { canWrite: true, emotive: 'unsure' });
+  assert.equal(unsureWrite.writeMode, 'filled');
+  assert.equal(unsureWrite.label, 'Unsure — may write');
+  const revUnsure = renderMaskView(valid, { canWrite: true, verdict: 'revoked', emotive: 'unsure' });
+  assert.ok(!revUnsure.svg.includes('stroke-dasharray="6 4"'), 'revoked mask must strip emotive dash');
+  assert.deepEqual(computePatina(undefined), { level: 0, tier: 'fresh' });
 });

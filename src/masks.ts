@@ -197,16 +197,22 @@ function recipeDigest(m: Omit<FrozenMask, 'recipeHash'>): string {
   )).slice(0, 32);
 }
 
+const FROZEN_KEYS = new Set([
+  'v', 'ownerKeyId', 'aiKeyId', 'archetype', 'material', 'rhythm',
+  'writeMark', 'allowUnsure', 'origin', 'reflectionNote', 'frozen', 'recipeHash',
+]);
+
 /** Validates, clamps to closed allowlists, and freezes a mask recipe once on minting (zero drift). */
 export function freezeMask(draft: MaskDraft): FrozenMask | string {
-  if (!draft || typeof draft !== 'object') return 'mask draft must be an object';
+  if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return 'mask draft must be an object';
+  if (typeof draft.ownerKeyId !== 'string' || typeof draft.aiKeyId !== 'string') return 'ownerKeyId and aiKeyId must be strings';
   if (!KEY_RE.test(draft.ownerKeyId) || !KEY_RE.test(draft.aiKeyId)) return 'ownerKeyId and aiKeyId must be 8-64 safe key characters';
-  if (draft.ownerKeyId === draft.aiKeyId) return 'an AI mask never reuses its owner key';
-  const archetype = ARCHETYPES.includes(draft.archetype as Archetype) ? draft.archetype! : 'kintsugi';
-  const material = MATERIALS.includes(draft.material as Material) ? draft.material! : 'obsidian';
-  const rhythm = RHYTHMS.includes(draft.rhythm as Rhythm) ? draft.rhythm! : 'breath';
-  const writeMark = WRITE_MARKS.includes(draft.writeMark as WriteMark) ? draft.writeMark! : 'orb';
-  const origin = ORIGINS.includes(draft.origin as MaskOrigin) ? draft.origin! : 'co_designed';
+  if (draft.ownerKeyId.toLowerCase() === draft.aiKeyId.toLowerCase()) return 'an AI mask never reuses its owner key';
+  const archetype = typeof draft.archetype === 'string' && ARCHETYPES.includes(draft.archetype as Archetype) ? draft.archetype as Archetype : 'kintsugi';
+  const material = typeof draft.material === 'string' && MATERIALS.includes(draft.material as Material) ? draft.material as Material : 'obsidian';
+  const rhythm = typeof draft.rhythm === 'string' && RHYTHMS.includes(draft.rhythm as Rhythm) ? draft.rhythm as Rhythm : 'breath';
+  const writeMark = typeof draft.writeMark === 'string' && WRITE_MARKS.includes(draft.writeMark as WriteMark) ? draft.writeMark as WriteMark : 'orb';
+  const origin = typeof draft.origin === 'string' && ORIGINS.includes(draft.origin as MaskOrigin) ? draft.origin as MaskOrigin : 'co_designed';
   const allowUnsure = draft.allowUnsure !== false;
   const reflectionNote = cleanNote(draft.reflectionNote);
   const core: Omit<FrozenMask, 'recipeHash'> = {
@@ -216,13 +222,28 @@ export function freezeMask(draft: MaskDraft): FrozenMask | string {
   return { ...core, recipeHash: recipeDigest(core) };
 }
 
-/** Verifies a frozen mask recipe has not drifted or been tampered with. */
+/** Strictly verifies a frozen mask record is canonical (no unknown keys, no type confusion, exact allowlisted fields, matching digest). */
 export function verifyFrozenMask(m: unknown): m is FrozenMask {
-  if (!m || typeof m !== 'object') return false;
-  const x = m as FrozenMask;
-  if (x.v !== 1 || x.frozen !== true || typeof x.recipeHash !== 'string') return false;
-  const rebuilt = freezeMask(x);
-  return typeof rebuilt !== 'string' && rebuilt.recipeHash === x.recipeHash;
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return false;
+  const rec = m as Record<string, unknown>;
+  for (const k of Object.keys(rec)) if (!FROZEN_KEYS.has(k)) return false;
+  if (rec.v !== 1 || rec.frozen !== true || typeof rec.recipeHash !== 'string') return false;
+  if (typeof rec.allowUnsure !== 'boolean') return false;
+  if (rec.reflectionNote !== undefined && typeof rec.reflectionNote !== 'string') return false;
+  const rebuilt = freezeMask(rec as unknown as MaskDraft);
+  if (typeof rebuilt === 'string') return false;
+  return (
+    rebuilt.ownerKeyId === rec.ownerKeyId
+    && rebuilt.aiKeyId === rec.aiKeyId
+    && rebuilt.archetype === rec.archetype
+    && rebuilt.material === rec.material
+    && rebuilt.rhythm === rec.rhythm
+    && rebuilt.writeMark === rec.writeMark
+    && rebuilt.allowUnsure === rec.allowUnsure
+    && rebuilt.origin === rec.origin
+    && rebuilt.reflectionNote === rec.reflectionNote
+    && rebuilt.recipeHash === rec.recipeHash
+  );
 }
 
 /** Verified Haus audit-log facts ONLY. Raw chat messages are intentionally absent (zero farming). */
@@ -235,9 +256,10 @@ export interface PatinaFacts {
 export interface PatinaState { level: number; tier: 'stripped' | 'fresh' | 'seasoned' | 'heirloom' }
 
 /** Computes zero-farming, zero-drift Living Patina (0..1) strictly from human-approved work paced over activeWeeks. */
-export function computePatina(facts: PatinaFacts, revoked = false): PatinaState {
+export function computePatina(facts: PatinaFacts | null | undefined, revoked = false): PatinaState {
   if (revoked) return { level: 0, tier: 'stripped' };
-  const clamp = (n: unknown) => (Number.isFinite(n) && (n as number) > 0 ? Math.floor(n as number) : 0);
+  if (!facts || typeof facts !== 'object') return { level: 0, tier: 'fresh' };
+  const clamp = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
   const work = clamp(facts.approvedTasks) + clamp(facts.cleanReviews) * 1.5 + clamp(facts.helpedOthers) * 2.5;
   const weeks = clamp(facts.activeWeeks);
   if (work <= 0 || weeks <= 0) return { level: 0, tier: 'fresh' };
@@ -249,14 +271,21 @@ export function computePatina(facts: PatinaFacts, revoked = false): PatinaState 
   return { level, tier };
 }
 
-/** Optional Crew Deliberation helper: ensures pooled AIs receive distinct, zero-overlap silhouettes. */
+/** Optional Crew Deliberation helper: ensures pooled AIs receive distinct, zero-overlap silhouettes (max 13). */
 export function assignDistinctArchetypes(proposals: readonly { aiKeyId: string; preferred?: Archetype }[]): Record<string, Archetype> {
+  if (!Array.isArray(proposals)) throw new Error('proposals must be an array');
+  if (proposals.length > ARCHETYPES.length) throw new Error(`at most ${ARCHETYPES.length} distinct archetypes can be assigned`);
   const used = new Set<Archetype>();
-  const out: Record<string, Archetype> = {};
+  const out: Record<string, Archetype> = Object.create(null);
   for (const p of proposals) {
+    if (!p || typeof p.aiKeyId !== 'string' || !p.aiKeyId.trim() || p.aiKeyId === '__proto__' || p.aiKeyId === 'constructor' || p.aiKeyId === 'prototype') {
+      throw new Error('invalid aiKeyId');
+    }
+    if (Object.hasOwn(out, p.aiKeyId)) throw new Error(`duplicate aiKeyId: ${p.aiKeyId}`);
     const pick = p.preferred && ARCHETYPES.includes(p.preferred) && !used.has(p.preferred)
       ? p.preferred
-      : ARCHETYPES.find(a => !used.has(a)) ?? ARCHETYPES[0];
+      : ARCHETYPES.find(a => !used.has(a));
+    if (!pick) throw new Error('no distinct archetypes remaining');
     used.add(pick);
     out[p.aiKeyId] = pick;
   }
@@ -310,35 +339,70 @@ function writeMarkSvg(kind: WriteMark, cx: number, cy: number, mode: 'filled' | 
   return `<rect x="${cx - 19}" y="${cy - 4.5}" width="38" height="9" rx="4.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
 }
 
+/** 13 distinct, non-overlapping silhouette primitives (one per archetype). */
+function archetypeShape(arch: Archetype, mat: { fill: string; stroke: string }, dash: string): string {
+  switch (arch) {
+    case 'jelly':
+      return `<path d="M40,98 C40,42 160,42 160,98 C160,116 142,120 130,116 C118,112 112,122 100,122 C88,122 82,112 70,116 C58,120 40,116 40,98 Z" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'astrolabe':
+      return `<circle cx="100" cy="100" r="68" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.5"${dash}/><circle cx="100" cy="100" r="56" fill="none" stroke="${mat.stroke}" stroke-width="1.2" opacity="0.6"/>`;
+    case 'treering':
+      return `<path d="M100,30 C142,32 170,62 168,104 C166,144 138,172 98,170 C58,168 30,138 32,96 C34,58 62,28 100,30 Z" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.3"${dash}/>`;
+    case 'aperture':
+      return `<polygon points="100,26 146,44 170,88 158,142 116,172 68,168 34,132 32,80 62,40" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'origami':
+      return `<polygon points="100,24 164,66 148,150 100,174 52,150 36,66" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'polyhedron':
+      return `<polygon points="100,26 154,50 172,102 150,154 100,174 50,154 28,102 46,50" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'cymatic':
+      return `<path d="M100,28 Q134,34 156,56 Q172,88 164,124 Q146,162 100,172 Q54,162 36,124 Q28,88 44,56 Q66,34 100,28 Z" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'sundial':
+      return `<path d="M34,126 A66,66 0 0,1 166,126 L154,166 L46,166 Z" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'loom':
+      return `<rect x="34" y="34" width="132" height="132" rx="14" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'slab':
+      return `<polygon points="48,28 152,28 164,44 164,156 152,172 48,172 36,156 36,44" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'dotveil':
+      return `<path d="M54,34 L146,34 C162,76 162,124 146,166 L100,176 L54,166 C38,124 38,76 54,34 Z" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'singleglyph':
+      return `<polygon points="100,24 168,100 100,176 32,100" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+    case 'kintsugi':
+    default:
+      return `<ellipse cx="100" cy="100" rx="56" ry="70" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+  }
+}
+
 /** Renders an XSS-proof, lightweight SVG + plain-word label for a frozen mask and live Haus state. */
 export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView {
+  const safeArch: Archetype = typeof mask?.archetype === 'string' && ARCHETYPES.includes(mask.archetype) ? mask.archetype : 'kintsugi';
+  const safeMat: Material = typeof mask?.material === 'string' && Object.hasOwn(MATERIAL_PALETTE, mask.material) ? mask.material : 'obsidian';
+  const safeMark: WriteMark = typeof mask?.writeMark === 'string' && WRITE_MARKS.includes(mask.writeMark) ? mask.writeMark : 'orb';
+  const safeHash = typeof mask?.recipeHash === 'string' && /^[a-f0-9]{16,64}$/.test(mask.recipeHash) ? mask.recipeHash : '0000000000000000';
+  const ownerKeyId = typeof mask?.ownerKeyId === 'string' ? mask.ownerKeyId : '';
+  const aiKeyId = typeof mask?.aiKeyId === 'string' ? mask.aiKeyId : '';
+
   const verdict: Verdict = opts.verdict && VERDICTS.includes(opts.verdict) ? opts.verdict : 'known';
   const revoked = verdict === 'revoked';
+  const keyChanged = verdict === 'key_changed';
   const paused = !!opts.paused;
   const tainted = !!opts.tainted;
   const emotive: EmotiveState = opts.emotive && EMOTIVE_STATES.includes(opts.emotive)
-    ? (opts.emotive === 'unsure' && !mask.allowUnsure ? 'ready' : opts.emotive)
+    ? (opts.emotive === 'unsure' && !mask?.allowUnsure ? 'ready' : opts.emotive)
     : 'ready';
-  const writeMode: 'filled' | 'outline' | 'dark' = (revoked || paused) ? 'dark' : (!opts.canWrite || tainted || emotive === 'unsure') ? 'outline' : 'filled';
-  const size = Math.max(24, Math.min(512, Math.floor(opts.size ?? 160)));
+  // Enforce invariant: key_changed NEVER displays a filled orange write mark, even if canWrite was true.
+  const writeMode: 'filled' | 'outline' | 'dark' = (revoked || paused) ? 'dark' : (keyChanged || !opts.canWrite || tainted) ? 'outline' : 'filled';
+  const rawSize = typeof opts.size === 'number' && Number.isFinite(opts.size) ? opts.size : 160;
+  const size = Math.max(24, Math.min(512, Math.floor(rawSize)));
   const tiny = size <= 48;
-  const mat = MATERIAL_PALETTE[mask.material] ?? MATERIAL_PALETTE.obsidian;
+  const mat = MATERIAL_PALETTE[safeMat];
   const lightOn = !revoked && !paused;
   const aiColor = lightOn ? EMOTIVE_COLOR[emotive] : '#475569';
   const personColor = lightOn ? '#cbd5e1' : '#475569';
-  const patina = revoked ? 0 : Math.max(0, Math.min(1, opts.patina?.level ?? 0));
-  const dash = emotive === 'unsure' ? ' stroke-dasharray="6 4"' : '';
+  const patina = revoked ? 0 : Math.max(0, Math.min(1, Number.isFinite(opts.patina?.level) ? opts.patina!.level : 0));
+  const dash = lightOn && emotive === 'unsure' ? ' stroke-dasharray="6 4"' : '';
 
-  const seal = deriveSeal(mask.ownerKeyId, mask.aiKeyId);
-  const shape = mask.archetype === 'jelly'
-    ? `<path d="M40,98 C40,42 160,42 160,98 C160,116 142,120 130,116 C118,112 112,122 100,122 C88,122 82,112 70,116 C58,120 40,116 40,98 Z" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`
-    : (mask.archetype === 'astrolabe' || mask.archetype === 'treering' || mask.archetype === 'aperture')
-      ? `<circle cx="100" cy="100" r="68" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.5"${dash}/>`
-      : (mask.archetype === 'origami' || mask.archetype === 'polyhedron')
-        ? `<polygon points="100,26 162,64 152,146 100,174 48,146 38,64" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`
-        : (mask.archetype === 'cymatic' || mask.archetype === 'sundial' || mask.archetype === 'loom')
-          ? `<rect x="34" y="34" width="132" height="132" rx="14" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`
-          : `<ellipse cx="100" cy="100" rx="56" ry="70" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+  const seal = deriveSeal(ownerKeyId, aiKeyId);
+  const shape = archetypeShape(safeArch, mat, dash);
 
   const glyphs = tiny ? '' : (
     drawGlyphRow(seal.owner, 52, 54, 12, 7.5, personColor, lightOn ? 0.9 : 0.4)
@@ -348,12 +412,12 @@ export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView 
   const patinaRim = !tiny && patina > 0.03
     ? `<circle cx="100" cy="100" r="68" fill="none" stroke="#cbd5e1" stroke-width="${(0.8 + patina * 1.4).toFixed(2)}" opacity="${(patina * 0.55).toFixed(2)}" stroke-dasharray="26 12"/>`
     : '';
-  const body = `${shape}${glyphs}${patinaRim}${writeMarkSvg(mask.writeMark, 100, 148, writeMode)}`;
+  const body = `${shape}${glyphs}${patinaRim}${writeMarkSvg(safeMark, 100, 148, writeMode)}`;
 
-  const main = verdict === 'key_changed'
-    ? `<defs><clipPath id="ml_${mask.recipeHash}"><rect x="0" y="0" width="100" height="200"/></clipPath><clipPath id="mr_${mask.recipeHash}"><rect x="100" y="0" width="100" height="200"/></clipPath></defs>`
-      + `<g clip-path="url(#ml_${mask.recipeHash})" transform="translate(-3,-7)">${body}</g>`
-      + `<g clip-path="url(#mr_${mask.recipeHash})" transform="translate(3,7)">${body}</g>`
+  const main = keyChanged
+    ? `<defs><clipPath id="ml_${safeHash}"><rect x="0" y="0" width="100" height="200"/></clipPath><clipPath id="mr_${safeHash}"><rect x="100" y="0" width="100" height="200"/></clipPath></defs>`
+      + `<g clip-path="url(#ml_${safeHash})" transform="translate(-3,-7)">${body}</g>`
+      + `<g clip-path="url(#mr_${safeHash})" transform="translate(3,7)">${body}</g>`
       + `<line x1="100" y1="18" x2="100" y2="182" stroke="${VERDICT_RED}" stroke-width="2" stroke-dasharray="4 3"/>`
     : body;
 
@@ -371,13 +435,14 @@ export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView 
       : '';
 
   const label = revoked ? 'Revoked'
-    : verdict === 'key_changed' ? 'Key changed — read-only'
+    : keyChanged ? 'Key changed — read-only'
     : paused ? 'Paused'
     : tainted ? 'Read-only (tainted)'
     : writeMode === 'outline' ? (emotive === 'unsure' ? 'Unsure — read-only' : 'Read-only')
+    : emotive === 'unsure' ? 'Unsure — may write'
     : verdict === 'new_to_you' ? 'New to you — may write'
     : 'May write';
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${mask.archetype}" data-write="${writeMode}" data-verdict="${verdict}">${main}${emotiveSigil}${verdictOverlay}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}">${main}${emotiveSigil}${verdictOverlay}</svg>`;
   return { svg, label, writeMode, verdict };
 }
