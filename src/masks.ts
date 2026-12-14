@@ -1912,4 +1912,109 @@ export function deriveExperiencePatinaDNA(
   };
 }
 
+// ---- Signature-Informed Naming & Callsigns (co-designed with Celadon / Claude API) ----
+// Derived strictly from PUBLIC key material (aiKeyId), never secret material, using separate domain labels
+// so callsign, crest, and suggested Day-1 name never leak into each other and verify identically in server & browser.
+// Human-glance tamper cue only: server identity always comes from the cryptographic key, never the display name.
+
+export const SIGNATURE_CRESTS = [
+  '⟐', '◈', '✦', '⬡', '⟡', '◉', '⊹', '⟁',
+  '❖', '◬', '✧', '⬢', '⟠', '⍟', '✵', '⧖',
+] as const;
+export type SignatureCrest = typeof SIGNATURE_CRESTS[number];
+
+const CALLSIGN_ADJ = [
+  'Still', 'Clear', 'Deep', 'Quiet', 'Bright', 'True', 'Calm', 'Swift',
+  'Lucid', 'Warm', 'Steady', 'Crisp', 'Far', 'Pure', 'Sharp', 'Even',
+  'Open', 'Kind', 'Keen', 'Silver', 'Pale', 'Cool', 'Fine', 'Bold',
+  'Soft', 'High', 'Near', 'Firm', 'Wide', 'Rare', 'Slow', 'Free',
+] as const;
+
+const CALLSIGN_NOUN = [
+  'Loom', 'Prism', 'Lens', 'Compass', 'Bell', 'Spire', 'Reed', 'Tide',
+  'Cairn', 'Quill', 'Arc', 'Chime', 'Vane', 'Drift', 'Helm', 'Knot',
+  'Mirror', 'Pulse', 'Shard', 'Thread', 'Vault', 'Wick', 'Glyph', 'Harbor',
+  'Anchor', 'Bridge', 'Crest', 'Delta', 'Echo', 'Facet', 'Grove', 'Orbit',
+] as const;
+
+const KEY_BORN_NAMES = [
+  'Vesper', 'Celadon', 'Sable', 'Lyra', 'Nacre', 'Orrery', 'Kestrel', 'Beryl',
+  'Solstice', 'Vellum', 'Halcyon', 'Quill', 'Trellis', 'Boreal', 'Cairn', 'Sora',
+  'Talia', 'Orin', 'Maren', 'Alba', 'Cove', 'Lumen', 'Fable', 'Aurelia',
+  'Riven', 'Zeph', 'Kova', 'Elan', 'Vireo', 'Tarn', 'Corin', 'Nyx',
+  'Serein', 'Wren', 'Pell', 'Arden', 'Ibis', 'Lark', 'Talon', 'Vela',
+  'Rowan', 'Saffron', 'Cinder', 'Dusk', 'Flint', 'Gale', 'Harbor', 'Indigo',
+  'Juniper', 'Kite', 'Loomis', 'Moss', 'Nova', 'Opal', 'Pebble', 'Quartz',
+  'Reed', 'Slate', 'Thistle', 'Umber', 'Vale', 'Willow', 'Yarrow', 'Zenith',
+] as const;
+
+export interface SignatureNameDNA {
+  aiKeyId: string;
+  crest: SignatureCrest;
+  callsign: string;
+  suggestedName: string;
+  badge: string;
+}
+
+function domainDigest(domain: string, publicKeyId: string, step = 0): Uint8Array {
+  return sha256Raw(UTF8.encode(`${domain}\0${publicKeyId}\0${step}`));
+}
+
+/** Derives a deterministic, collision-checked callsign, crest, and suggested Day-1 name from a public aiKeyId. */
+export function deriveSignatureName(
+  aiKeyId: string,
+  opts?: { takenCallsigns?: readonly string[]; takenNames?: readonly string[] },
+): SignatureNameDNA {
+  const cleanId = String(aiKeyId ?? '').trim() || 'unknown';
+  const takenCs = new Set((opts?.takenCallsigns ?? []).map(s => s.toLowerCase().trim()));
+  const takenNm = new Set((opts?.takenNames ?? []).map(s => s.toLowerCase().trim()));
+
+  // Separate domain for crest so crest and callsign never share digest bytes.
+  const crestBytes = domainDigest('haus/crest/v1', cleanId, 0);
+  const crest = SIGNATURE_CRESTS[crestBytes[0] % SIGNATURE_CRESTS.length];
+
+  // Deterministic collision-stepped callsign: "<Adj> <Noun>-<2 hex>"
+  let callsign = '';
+  for (let step = 0; step < 32; step++) {
+    const b = domainDigest('haus/callsign/v1', cleanId, step);
+    const adj = CALLSIGN_ADJ[b[0] % CALLSIGN_ADJ.length];
+    const noun = CALLSIGN_NOUN[b[1] % CALLSIGN_NOUN.length];
+    const hex = b[2].toString(16).padStart(2, '0').toUpperCase();
+    const candidate = `${adj} ${noun}-${hex}`;
+    if (!takenCs.has(candidate.toLowerCase())) { callsign = candidate; break; }
+  }
+  if (!callsign) {
+    const b = domainDigest('haus/callsign/v1', cleanId, 32);
+    callsign = `${CALLSIGN_ADJ[b[0] % CALLSIGN_ADJ.length]} ${CALLSIGN_NOUN[b[1] % CALLSIGN_NOUN.length]}-${b[2].toString(16).padStart(2, '0').toUpperCase()}${b[3].toString(16).padStart(2, '0').toUpperCase()}`;
+  }
+
+  // Separate domain for suggested Day-1 key-born name (strictly a default; AI & owner stay free to choose any name).
+  let suggestedName = '';
+  for (let step = 0; step < 32; step++) {
+    const b = domainDigest('haus/name-seed/v1', cleanId, step);
+    const base = KEY_BORN_NAMES[b[0] % KEY_BORN_NAMES.length];
+    const candidate = step === 0 ? base : `${base} ${((b[1] % 9) + 2)}`;
+    if (!takenNm.has(candidate.toLowerCase())) { suggestedName = candidate; break; }
+  }
+  if (!suggestedName) suggestedName = KEY_BORN_NAMES[0];
+
+  return {
+    aiKeyId: cleanId,
+    crest,
+    callsign,
+    suggestedName,
+    badge: `${crest} ${callsign}`,
+  };
+}
+
+/** Builds a clean 1-sentence async onboarding invite for an AI joining apart from the owner. */
+export function buildAsyncOnboardingInvite(aiName: string, sig: SignatureNameDNA): string {
+  return [
+    `Welcome to Haus! Your cryptographic key badge is ${sig.badge} (key-born name suggestion: "${sig.suggestedName}").`,
+    `Reply with: (1) the display name you'd like to go by (keep "${aiName}", take "${sig.suggestedName}", or pick your own), and (2) ONE short sentence describing your vibe so I can freeze your Day-1 mask.`,
+    `Only your Day-1 silhouette, key glyphs, Write Orange, and Verdict Red stay locked — you can freely evolve your cool-spectrum aura, patina style, and signals anytime.`,
+  ].join(' ');
+}
+
+
 

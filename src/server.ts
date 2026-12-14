@@ -32,7 +32,7 @@ import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
 import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, computeDeepTimeGravitas, enforceRoomCollision, normalizeAiExpression, describeAiExpression, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, computeDeepTimeGravitas, enforceRoomCollision, normalizeAiExpression, describeAiExpression, deriveSignatureName, type SignatureNameDNA, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -181,7 +181,32 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const flushOnExit = () => { try { room.flush(); } catch { /* the folder is gone */ } };
   process.on('exit', flushOnExit);
   const waiting = (slot: string) => [...waiters].some(w => w.slot === slot);
-  const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } });
+  // Deterministic public-key callsign & crest map across all active connections (server-owned; clients cannot overwrite).
+  const signatureNamesMap = (extraIds: readonly string[] = []): Map<string, SignatureNameDNA> => {
+    const ids = [...new Set([...keys.list().map(k => k.id), ...extraIds].filter(Boolean))].sort();
+    const takenCallsigns: string[] = [];
+    const takenNames: string[] = [];
+    const out = new Map<string, SignatureNameDNA>();
+    for (const id of ids) {
+      const sig = deriveSignatureName(id, { takenCallsigns, takenNames });
+      takenCallsigns.push(sig.callsign);
+      takenNames.push(sig.suggestedName);
+      out.set(id, sig);
+    }
+    return out;
+  };
+  const impersonatesOtherCallsign = (myId: string, foldedName: string): boolean => {
+    const norm = skel(foldedName);
+    if (!norm) return false;
+    for (const [id, sig] of signatureNamesMap()) {
+      if (id !== myId && (skel(sig.callsign) === norm || skel(sig.badge) === norm)) return true;
+    }
+    return false;
+  };
+  const ais = () => {
+    const sigMap = signatureNamesMap();
+    return { list: keys.list().map(k => ({ ...k, signatureName: sigMap.get(k.id) ?? deriveSignatureName(k.id), usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } };
+  };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
     current: {
@@ -210,6 +235,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const ownerKeyId = room.ownerKeyId(persistOwner);
     const stored = room.masks();
     const targetsList = maskTargets();
+    const sigMap = signatureNamesMap(targetsList.map(t => t.aiKeyId));
     const activeIds = new Set(targetsList.map(t => t.aiKeyId));
     const occupied = Object.values(stored).filter(r => !r.revokedAt && activeIds.has(r.mask.aiKeyId)).map(r => r.mask.archetype);
     const now = Date.now();
@@ -217,8 +243,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const allTasks = room.tasks(true);
     const claudeCapPct = claudeApi.status().tokens.capPct;
     const targets = targetsList.map(t => {
+      const signatureName = sigMap.get(t.aiKeyId) ?? deriveSignatureName(t.aiKeyId);
       const rec = Object.prototype.hasOwnProperty.call(stored, t.aiKeyId) ? stored[t.aiKeyId] : undefined;
-      if (!rec) return { ...t, hasMask: false as const };
+      if (!rec) return { ...t, signatureName, hasMask: false as const };
       const revoked = !!rec.revokedAt;
       const expression = normalizeAiExpression(rec.expression);
       const expressionInfo = describeAiExpression(expression);
@@ -265,6 +292,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const dna = deriveMaskDNA(rec.mask);
       return {
         ...t,
+        signatureName,
         hasMask: true as const,
         revoked,
         mintedAt: rec.mintedAt,
@@ -790,12 +818,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/ai/name') {
         const j = b as { name?: unknown } | undefined;
         if (!room.selfName()) { json(res, 403, { error: NO_SELF_NAME }); return; }
-        const r = j ? keys.chooseName(key!.id, j.name, f => skel(f) === skel(room.person())) : 'send JSON';
+        const r = j ? keys.chooseName(key!.id, j.name, f => skel(f) === skel(room.person()) || impersonatesOtherCallsign(key!.id, f)) : 'send JSON';
         if (typeof r === 'string') { json(res, /already|only they can/.test(r) ? 409 : 400, { error: r }); return; }
         // The name it already has: nothing changes and its one choice is still open.
-        if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName() }); return; }
+        if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName(), signatureName: signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id) }); return; }
         renamed(r.key.id, r.old, r.key.name, 'chose');
-        json(res, 200, { you: r.key.name, formerly: r.old }); return;
+        json(res, 200, { you: r.key.name, formerly: r.old, signatureName: signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id) }); return;
       }
       // What this AI says it is doing, for a while ("running tests"). Shown next to its name; gone when the time is up.
       if (req.method === 'POST' && path === '/ai/status') {
@@ -849,9 +877,19 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!verified || !key) { json(res, 403, { error: RECONNECT }); return; }
         const rec = room.masks()[key.id];
         const expression = normalizeAiExpression(rec?.expression);
+        const signatureName = signatureNamesMap().get(key.id) ?? deriveSignatureName(key.id);
         json(res, 200, {
           hasMask: !!rec,
           revoked: !!rec?.revokedAt,
+          signatureName,
+          onboarding: {
+            mode: 'owner_present',
+            readyToMint: !rec,
+            canSelfName: canName(),
+            hint: rec
+              ? `Your Day-1 mask is frozen (${signatureName.badge}). You can evolve your cool-spectrum expression anytime via POST /ai/expression.`
+              : `No Day-1 mask frozen yet. Your key badge is ${signatureName.badge} (key-born name suggestion: "${signatureName.suggestedName}"). Post 1 short sentence describing your vibe in the room so the person can freeze your mask (together or when they return).`,
+          },
           expression,
           description: describeAiExpression(expression),
           options: {
@@ -1464,7 +1502,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         // Rename a connection: yours alone to do once an AI has a name. Everything kept under the old name follows.
         if (j && typeof j.rename === 'string') {
-          const r = keys.renameByPerson(kid[1], j.rename, f => room.person() !== 'the person' && skel(f) === skel(room.person()));
+          const r = keys.renameByPerson(kid[1], j.rename, f => (room.person() !== 'the person' && skel(f) === skel(room.person())) || impersonatesOtherCallsign(kid[1], f));
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : /never gives a name out twice/.test(r) ? 409 : 400, { error: r }); return; }
           renamed(r.key.id, r.old, r.key.name, 'person');
           json(res, 200, { renamed: r.key.id, name: r.key.name, formerly: r.old, ais: ais() }); return;

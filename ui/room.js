@@ -1,6 +1,6 @@
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
-import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression, composeMaskFromWords } from '/masks.js';
+import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression, composeMaskFromWords, deriveSignatureName, buildAsyncOnboardingInvite } from '/masks.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -1080,13 +1080,21 @@ function drawAis(a) {
       }
       catch (e) { $('#ais-said').textContent = e.message; drawAis(aisNow); }
     });
+    const sig = k.signatureName ?? deriveSignatureName(k.id);
     // Rename: yours alone. The line stays open while the list is drawn again (an AI checking in redraws it).
     if (renaming.id === k.id) {
       const input = el('input', { type: 'text', id: 'rename-name', maxlength: '40', autocomplete: 'off', value: renaming.value, 'aria-label': `New name for ${k.name}` });
       input.value = renaming.value;
       input.addEventListener('input', () => { renaming.value = input.value; });
+      const seedBtn = el('button', {
+        type: 'button',
+        class: 'ghost small',
+        text: `Use key-born: ${sig.suggestedName}`,
+        title: `Derived from this key's public fingerprint (${sig.badge})`,
+        on: { click: () => { input.value = sig.suggestedName; renaming.value = sig.suggestedName; input.focus(); } },
+      });
       const form = el('form', { class: 'add conn', 'data-id': k.id }, face(k.id), input,
-        el('button', { type: 'submit', class: 'ghost small', text: 'Save name' }), el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { renaming = { id: '', value: '' }; drawAis(aisNow); } } }));
+        el('button', { type: 'submit', class: 'ghost small', text: 'Save name' }), seedBtn, el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { renaming = { id: '', value: '' }; drawAis(aisNow); } } }));
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         try { const r = await api(`/api/keys/${k.id}`, { rename: input.value }); renaming = { id: '', value: '' }; $('#ais-said').textContent = ''; drawAis(r.ais); }
@@ -1106,6 +1114,7 @@ function drawAis(a) {
     const names = (k.was ?? []).map(w => `${w.name} until ${when(w.at)} (${w.by === 'ai' ? 'it chose a new name itself' : 'you renamed it'})`).join('; ');
     return el('p', { class: 'conn', 'data-id': k.id },
       face(k.id), el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
+      el('span', { class: 'tag', title: `Key-derived tamper cue (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
       formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
       el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''} ` }), limit, el('span', { text: ' ' }), rename, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
@@ -1487,8 +1496,9 @@ function drawMasks() {
   const roster = $('#masks-roster'), ownerLine = $('#masks-owner-line'), forge = $('#masks-forge');
   if (!roster || !ownerLine) return;
   if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading masks…' })); return; }
-  ownerLine.textContent = `${masksNow.ownerKeyId} · generates the 8 shared owner glyphs on every AI in your crew.`;
   const targets = masksNow.targets ?? [];
+  const hasUnminted = targets.some(t => !t.hasMask);
+  ownerLine.textContent = `${masksNow.ownerKeyId} · generates the 8 shared owner glyphs on every AI in your crew.${hasUnminted ? ' Onboard together (Mint mask now) or apart (Copy async invite and paste into your AI\'s chat).' : ''}`;
   if (!targets.length) {
     roster.replaceChildren(el('div', { class: 'mask-card' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
@@ -1498,19 +1508,40 @@ function drawMasks() {
     return;
   }
   roster.replaceChildren(...targets.map(t => {
+    const sig = t.signatureName ?? deriveSignatureName(t.aiKeyId);
     const writeHint = t.canWrite ? 'can act (orange write mark)' : 'read-only (outline write mark)';
     if (!t.hasMask) {
+      const inviteBtn = el('button', {
+        type: 'button',
+        class: 'ghost small',
+        text: 'Copy async invite',
+        title: 'Copy a 1-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
+        on: {
+          click: async () => {
+            const msg = buildAsyncOnboardingInvite(t.name, sig);
+            try {
+              await navigator.clipboard.writeText(msg);
+              inviteBtn.textContent = 'Invite copied!';
+              setTimeout(() => { inviteBtn.textContent = 'Copy async invite'; }, 2200);
+            } catch {
+              inviteBtn.textContent = 'Copy failed';
+            }
+          },
+        },
+      });
       return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
         el('div', { class: 'mask-card-head' },
-          el('div', { class: 'mask-stage unminted', text: 'Unminted' }),
+          el('div', { class: 'mask-stage unminted', text: sig.crest }),
           el('div', { class: 'mask-meta' },
             el('span', { class: 'mask-name', text: t.name }),
             el('div', { class: 'mask-tags' },
               el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? 'connected' : 'off' }),
+              el('span', { class: 'tag', title: `Key-derived callsign (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
               el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind })),
-            el('span', { class: 'hint', text: `No frozen mask yet · ${writeHint}.` }))),
+            el('span', { class: 'hint', text: `No frozen mask yet · key-born suggestion: ${sig.suggestedName} · ${writeHint}.` }))),
         el('div', { class: 'mask-actions' },
-          el('button', { type: 'button', class: 'solid small', text: `Mint mask for ${t.name}`, on: { click: () => openMintForge(t) } })));
+          el('button', { type: 'button', class: 'solid small', text: `Mint together (${t.name})`, on: { click: () => openMintForge(t) } }),
+          inviteBtn));
     }
     const stage = el('div', { class: 'mask-stage' });
     const xpStamp = t.experience?.stamp ?? 'xp:fresh:n0';
@@ -1550,6 +1581,7 @@ function drawMasks() {
           el('span', { class: 'mask-name', text: t.name }),
           el('div', { class: 'mask-tags' },
             el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }),
+            el('span', { class: 'tag', title: `Key-derived callsign (cannot be spoofed by display name)`, text: sig.badge }),
             el('span', { class: 'tag', text: prettyWord(t.mask.archetype) }),
             el('span', { class: 'tag', text: prettyWord(t.mask.material) }),
             t.experience?.tampered
@@ -1580,7 +1612,8 @@ function openMintForge(target) {
   const forge = $('#masks-forge'), body = $('#masks-forge-body'), title = $('#masks-forge-title');
   if (!forge || !body || !masksNow?.catalog) return;
   mintTargetId = target.aiKeyId;
-  title.textContent = `Mint & freeze mask for ${target.name}`;
+  const sig = target.signatureName ?? deriveSignatureName(target.aiKeyId);
+  title.textContent = `Mint & freeze mask for ${target.name} (${sig.badge})`;
   const cat = masksNow.catalog;
   const occupiedNow = () => new Set(masksNow?.occupiedArchetypes ?? []);
   const makeSel = (id, label, items, initial, fmt = prettyWord) => {

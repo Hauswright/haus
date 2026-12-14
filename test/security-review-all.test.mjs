@@ -383,3 +383,81 @@ test('attack (Windows 10 EOL hardening): System32 full-path pinning blocks CWD/U
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('signature-informed naming & Together/Apart onboarding: deterministic public-key callsign, collision stepping, anti-impersonation guard, and idempotent AI onboarding status', async () => {
+  const { deriveSignatureName, buildAsyncOnboardingInvite } = await import('../dist/masks.js');
+
+  // 1. Determinism & domain separation
+  const s1a = deriveSignatureName('29819c2307f96af2');
+  const s1b = deriveSignatureName('29819c2307f96af2');
+  assert.deepEqual(s1a, s1b, 'same public aiKeyId must always derive the exact same signatureName');
+  assert.match(s1a.callsign, /^[A-Z][a-z]+ [A-Z][a-z]+-[0-9A-F]{2}$/);
+  assert.ok(s1a.badge.startsWith(s1a.crest + ' '));
+
+  // 2. Deterministic collision stepping
+  const stepped = deriveSignatureName('29819c2307f96af2', { takenCallsigns: [s1a.callsign], takenNames: [s1a.suggestedName] });
+  assert.notEqual(stepped.callsign, s1a.callsign, 'colliding callsign must deterministically step');
+  assert.notEqual(stepped.suggestedName, s1a.suggestedName, 'colliding key-born name must deterministically step');
+
+  // 3. Async onboarding invite includes key badge & key-born suggestion
+  const inv = buildAsyncOnboardingInvite('Gemini Web', s1a);
+  assert.ok(inv.includes(s1a.badge) && inv.includes(s1a.suggestedName));
+
+  // 4. Live server: anti-impersonation guard + idempotent GET /ai/expression onboarding status
+  const dir = mkdtempSync(join(tmpdir(), 'haus-sig-naming-'));
+  const port = nextPort++;
+  const srv = await startServer({ port, dir });
+  try {
+    const home = await rawReq(port, { path: '/' });
+    const cookie = String(home.headers['set-cookie']).split(';')[0];
+    const m1 = srv.keys.mint('other', 'Alpha');
+    const m2 = srv.keys.mint('other', 'Beta');
+    assert.equal(typeof m1, 'object');
+    assert.equal(typeof m2, 'object');
+    const k1 = m1.key;
+    const k2 = m2.key;
+    srv.room.setSelfName(true);
+
+    // Fetch server-assigned signature names
+    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie } })).text);
+    const t1 = masksRes.targets.find(t => t.aiKeyId === k1.id);
+    const t2 = masksRes.targets.find(t => t.aiKeyId === k2.id);
+    assert.ok(t1?.signatureName?.callsign && t2?.signatureName?.callsign);
+    assert.notEqual(t1.signatureName.callsign, t2.signatureName.callsign);
+
+    // Attack: Beta tries to self-name as Alpha's cryptographic callsign -> 400 refused
+    const spoofSelf = await rawReq(port, {
+      method: 'POST', path: '/ai/name',
+      headers: { authorization: `Bearer ${k2.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: t1.signatureName.callsign }),
+    });
+    assert.equal(spoofSelf.status, 400, 'AI must not impersonate another AI callsign');
+
+    // Attack: person rename also refuses Alpha's callsign on Beta
+    const spoofPerson = await rawReq(port, {
+      method: 'POST', path: `/api/keys/${k2.id}`,
+      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ rename: t1.signatureName.callsign }),
+    });
+    assert.equal(spoofPerson.status, 400, 'rename must not assign another AI callsign');
+
+    // Solo/Apart onboarding: GET /ai/expression returns readyToMint=true + key-born badge before minting,
+    // and readyToMint=false + identical badge after minting (idempotent, never re-rolls callsign).
+    const preExpr = JSON.parse((await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${k1.key}` } })).text);
+    assert.equal(preExpr.onboarding.readyToMint, true);
+    assert.equal(preExpr.signatureName.callsign, t1.signatureName.callsign);
+
+    const mintRes = await rawReq(port, {
+      method: 'POST', path: '/api/masks/mint',
+      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ aiKeyId: k1.id, archetype: 'astrolabe', material: 'titanium', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed' }),
+    });
+    assert.equal(mintRes.status, 200);
+    const postExpr = JSON.parse((await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${k1.key}` } })).text);
+    assert.equal(postExpr.onboarding.readyToMint, false);
+    assert.equal(postExpr.signatureName.callsign, t1.signatureName.callsign, 'minting must never re-roll signatureName');
+  } finally {
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
