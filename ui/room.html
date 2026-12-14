@@ -21,6 +21,7 @@
       <button type="button" class="tab" data-tab="permissions" aria-pressed="false" id="permissions-tab">Permissions</button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
       <a class="tab link" href="/setup">Change the look</a>
+      <button type="button" class="tab" id="top-quit" hidden title="Stop Haus.exe completely on this computer">Quit Haus</button>
     </nav>
   </header>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
@@ -233,7 +234,8 @@
     <h1>Help and data</h1>
     <section class="way">
       <h2>Your data stays here</h2>
-      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
+      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files, does not auto-start with Windows, and sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
+      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> &amp; <code>ai-token</code> (local security seals), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
       <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
     </section>
     <section class="way" id="friction-part">

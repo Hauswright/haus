@@ -55,7 +55,7 @@ function open(target: string) {
   const tryWay = (i: number) => {
     if (i >= ways.length) { log('open-failed', { what: /^http/.test(target) ? 'browser' : 'file' }); return; }
     try {
-      const child = spawn(ways[i][0], ways[i][1], { stdio: 'ignore', detached: true, windowsHide: true });
+      const child = spawn(ways[i][0], ways[i][1], { stdio: 'ignore', detached: true });
       child.on('error', () => tryWay(i + 1));
       child.unref();
     } catch { tryWay(i + 1); }

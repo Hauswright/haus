@@ -461,6 +461,7 @@ function fill(j) {
   handoffsList = j.handoffs ?? [];
   drawBoard(); drawNotes(); drawHandoffs();
   $('#quit').hidden = !j.canQuit;
+  const tq = $('#top-quit'); if (tq) tq.hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); calm(); loaded = true;
@@ -1241,6 +1242,19 @@ $('#quit').addEventListener('click', async () => {
   try { await api('/api/quit', {}); hasQuit(); } catch (e) { $('#quit-said').textContent = e.message; }
   b.disabled = false;
 });
+let topQuitArmed = false, topQuitTimer = 0;
+$('#top-quit')?.addEventListener('click', async () => {
+  const b = $('#top-quit'); if (!b) return;
+  if (!topQuitArmed) {
+    topQuitArmed = true; b.textContent = 'Confirm quit?';
+    clearTimeout(topQuitTimer);
+    topQuitTimer = setTimeout(() => { topQuitArmed = false; b.textContent = 'Quit Haus'; }, 4000);
+    return;
+  }
+  clearTimeout(topQuitTimer); topQuitArmed = false; b.disabled = true; b.textContent = 'Quitting…';
+  try { await api('/api/quit', {}); hasQuit(); } catch { b.textContent = 'Quit Haus'; }
+  b.disabled = false;
+});
 
 show(location.hash.slice(1), false);
 load().then((ok) => { if (ok) listen(); else reconnect(); });
@@ -1380,6 +1394,10 @@ function drawFirstRun(force = false) {
       el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Files outside Haus\'s data folder: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Haus only reads and writes its own folder unless you explicitly approve an external config write.' }))),
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside / network access & old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
+    el('div', { class: 'perm-row' },
+      el('div', { class: 'perm-meta' },
+        el('span', { class: 'perm-name', text: 'Exact files & how to stop: ' }),
+        el('span', { class: 'hint', text: `Saves only to ${$('#data-dir')?.textContent || 'your Haus data folder'} (room.json, ai-keys.json, patina-secret, ai-token, haus.log). Never auto-starts with Windows. Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
       el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),
