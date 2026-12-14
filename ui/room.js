@@ -590,7 +590,7 @@ async function setLevel(level, opts = {}) {
   try {
     const r = await api('/api/control', { level, ...opts });
     control = r.control;
-    if (r.permissions) { permsNow = r.permissions; drawFirstRun(); drawPermissions(); }
+    if (r.permissions) { permsNow = r.permissions; drawFirstRun(true); drawPermissions(); }
     said.className = 'said'; said.textContent = `Set: ${CONTROL[control]}.`;
   } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
   armLevel = null; armStep = 0; drawLevels(); calm();
@@ -914,7 +914,7 @@ function drawAis(a) {
     el('span', { text: old.allowed
       ? `The old shared key is ON. Haus can't tell apps on it apart, so it shows them as "(unverified)" and lets them read and post only.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} `
       : old.denied
-        ? `The old shared key is OFF by default, so ${old.denied.who} was blocked (${when(old.denied.at)}). Reconnect it above for its own key, or turn the old shared key back on here: `
+        ? `The old shared key is OFF by default, so an app calling itself "${old.denied.who}" was blocked (${when(old.denied.at)}). Reconnect it above for its own key, or turn the old shared key back on here: `
         : 'The old shared key is OFF by default: only the keyed connections listed here reach Haus. ' }), flip), legacyConfirm);
 }
 

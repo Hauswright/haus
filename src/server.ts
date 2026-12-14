@@ -223,8 +223,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const key = keys.find(bearer);
       if (!key && !(bearer && same(bearer, token))) { send(res, 401, { error: 'not connected' }); return; }
       if (!key && !keys.legacyAllowed()) {
-        lastLegacyDenied = { who: legacyName(req.headers['x-haus-ai']), at: Date.now() };
-        tell('ais', ais());
+        const now = Date.now(), who = legacyName(req.headers['x-haus-ai']);
+        const shouldTell = !lastLegacyDenied || lastLegacyDenied.who !== who || now - lastLegacyDenied.at >= 5000;
+        lastLegacyDenied = { who, at: now };
+        if (shouldTell) tell('ais', ais());
         send(res, 401, { error: LEGACY_OFF }); return;
       }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
