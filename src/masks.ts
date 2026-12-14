@@ -1,0 +1,383 @@
+// Haus Masks — visual identity, cool-spectrum emotive light, and log-driven Living Patina.
+// Browser-safe (zero Node imports), pure and deterministic like theme.ts, play.ts, duet.ts, mood.ts.
+//
+// Security invariants (enforced by construction):
+//   1. Identity comes from the cryptographic key, never the mask. The mask is a visual cue only.
+//   2. Haus owns Shape & Verdicts; the AI owns only Light (inside its carving + outer cool-spectrum micro-sigils).
+//   3. Orange (#f97316) belongs ONLY to the single Write Mark (filled = may write, outline = read-only, dark = paused/revoked).
+//   4. Every mask carries a SHA-256 seal: 8 owner-key glyphs (shared across one owner's AIs) + 12 AI-key glyphs,
+//      drawn from a 64-glyph 3x3 grid alphabet where any two glyphs differ by >= 5 strokes (stronger than the >= 4 spec).
+//   5. Zero identity drift & zero farming: base recipe freezes on Day 1 (verified by recipeHash); Living Patina
+//      grows ONLY from human-approved / confirmed Haus log facts paced by activeWeeks, and strips to 0 on revoke.
+
+export const ARCHETYPES = [
+  'kintsugi', 'astrolabe', 'jelly', 'origami', 'treering', 'aperture', 'sundial', 'loom', 'cymatic', 'polyhedron',
+  'slab', 'dotveil', 'singleglyph',
+] as const;
+export type Archetype = typeof ARCHETYPES[number];
+
+export const MATERIALS = ['obsidian', 'cedar', 'glass', 'gunmetal', 'porcelain', 'titanium'] as const;
+export type Material = typeof MATERIALS[number];
+
+export const RHYTHMS = ['breath', 'sweep', 'liquid', 'twinkle', 'still'] as const;
+export type Rhythm = typeof RHYTHMS[number];
+
+export const WRITE_MARKS = ['orb', 'wax', 'diamond', 'tab', 'bar'] as const;
+export type WriteMark = typeof WRITE_MARKS[number];
+
+export const ORIGINS = ['co_designed', 'true_reflection', 'crew_deliberation'] as const;
+export type MaskOrigin = typeof ORIGINS[number];
+
+export const VERDICTS = ['known', 'new_to_you', 'key_changed', 'revoked'] as const;
+export type Verdict = typeof VERDICTS[number];
+
+/** Cool-spectrum AI emotive states ONLY — never orange (write mark), never red (Haus verdict). */
+export const EMOTIVE_STATES = ['ready', 'thinking', 'listening', 'deepwork', 'unsure', 'idea', 'waiting', 'shipped'] as const;
+export type EmotiveState = typeof EMOTIVE_STATES[number];
+
+export const WRITE_ORANGE = '#f97316' as const;
+export const VERDICT_RED = '#ef4444' as const;
+
+export const EMOTIVE_COLOR: Record<EmotiveState, string> = {
+  ready: '#22d3ee', thinking: '#22d3ee', listening: '#7dd3fc', deepwork: '#38bdf8',
+  unsure: '#bae6fd', idea: '#a5b4fc', waiting: '#93c5fd', shipped: '#818cf8',
+};
+
+const MATERIAL_PALETTE: Record<Material, { fill: string; fill2: string; stroke: string }> = {
+  obsidian: { fill: '#141925', fill2: '#1c2434', stroke: '#475569' },
+  cedar: { fill: '#1d1713', fill2: '#2a2019', stroke: '#6b5544' },
+  glass: { fill: '#11202e', fill2: '#183145', stroke: '#38637d' },
+  gunmetal: { fill: '#191c22', fill2: '#262b34', stroke: '#64748b' },
+  porcelain: { fill: '#121318', fill2: '#1b1d26', stroke: '#525263' },
+  titanium: { fill: '#1b212a', fill2: '#28313e', stroke: '#718299' },
+};
+
+// 3x3 dot grid (vertices 0..8) with 16 strokes: 12 orthogonal + 4 center-to-corner diagonals.
+export const GRID_EDGES: readonly [number, number][] = [
+  [0, 1], [1, 2], [3, 4], [4, 5], [6, 7], [7, 8],
+  [0, 3], [1, 4], [2, 5], [3, 6], [4, 7], [5, 8],
+  [0, 4], [2, 4], [6, 4], [8, 4],
+];
+
+// 64 connected 3x3 glyphs (4..7 strokes each), exhaustively verified to have pairwise Hamming distance >= 5 strokes.
+export const GLYPH_BITS: readonly number[] = [
+  79, 572, 627, 902, 969, 1171, 1197, 1310, 1748, 2218, 2412, 3363, 3189, 3928, 5209, 5344,
+  5637, 6409, 6594, 6796, 7728, 9254, 9541, 9608, 10544, 16566, 18024, 18585, 19210, 19468, 33208, 34949,
+  35604, 4826, 11075, 16699, 16860, 19184, 33251, 36166, 12423, 13136, 15370, 22146, 24769, 25106, 27012, 36907,
+  36980, 39488, 41164, 42520, 44192, 49733, 49800, 50224, 21827, 37553, 38030, 40336, 41218, 41828, 43534, 28700,
+];
+
+export function strokeCount(bits: number): number { let c = 0, x = bits >>> 0; while (x) { c += x & 1; x >>>= 1; } return c; }
+export function glyphDistance(a: number, b: number): number { return strokeCount(GLYPH_BITS[a & 63] ^ GLYPH_BITS[b & 63]); }
+
+/** Converts glyph index 0..63 into a compact SVG path in a 2x2 unit box. */
+export function glyphPath(index: number): string {
+  const bits = GLYPH_BITS[index & 63];
+  const parts: string[] = [];
+  for (let i = 0; i < 16; i++) {
+    if (!(bits & (1 << i))) continue;
+    const [u, v] = GRID_EDGES[i];
+    parts.push(`M${u % 3},${Math.floor(u / 3)}L${v % 3},${Math.floor(v / 3)}`);
+  }
+  return parts.join('');
+}
+
+// Compact zero-dependency SHA-256 (FIPS 180-4) so cryptographic seal derivation works identically in Node and browser.
+const K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+
+export function sha256Bytes(input: string): Uint8Array {
+  const bytes = new TextEncoder().encode(input);
+  const len = bytes.length, bitLen = len * 8;
+  const padded = new Uint8Array(((len + 9 + 63) & ~63));
+  padded.set(bytes);
+  padded[len] = 0x80;
+  const dv = new DataView(padded.buffer);
+  dv.setUint32(padded.length - 8, Math.floor(bitLen / 0x100000000), false);
+  dv.setUint32(padded.length - 4, bitLen >>> 0, false);
+  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+  let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  for (let off = 0; off < padded.length; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  const out = new Uint8Array(32);
+  const ov = new DataView(out.buffer);
+  [h0, h1, h2, h3, h4, h5, h6, h7].forEach((v, i) => ov.setUint32(i * 4, v, false));
+  return out;
+}
+
+const bytesToHex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+
+function unpack6Bit(bytes: Uint8Array, count: number): number[] {
+  const out: number[] = [];
+  let acc = 0, bits = 0, i = 0;
+  while (out.length < count) {
+    acc = (acc << 8) | bytes[i++ % bytes.length];
+    bits += 8;
+    while (bits >= 6 && out.length < count) {
+      bits -= 6;
+      out.push((acc >>> bits) & 63);
+    }
+  }
+  return out;
+}
+
+/** Cryptographic seal: 8 owner glyphs (48 bits, shared across an owner's crew) + 12 AI glyphs (72 bits). */
+export function deriveSeal(ownerKeyId: string, aiKeyId: string): { owner: number[]; ai: number[] } {
+  return {
+    owner: unpack6Bit(sha256Bytes(`haus-mask-owner:${ownerKeyId}`), 8),
+    ai: unpack6Bit(sha256Bytes(`haus-mask-ai:${aiKeyId}`), 12),
+  };
+}
+
+export interface MaskDraft {
+  ownerKeyId: string;
+  aiKeyId: string;
+  archetype?: Archetype;
+  material?: Material;
+  rhythm?: Rhythm;
+  writeMark?: WriteMark;
+  allowUnsure?: boolean;
+  origin?: MaskOrigin;
+  reflectionNote?: string;
+}
+
+export interface FrozenMask {
+  v: 1;
+  ownerKeyId: string;
+  aiKeyId: string;
+  archetype: Archetype;
+  material: Material;
+  rhythm: Rhythm;
+  writeMark: WriteMark;
+  allowUnsure: boolean;
+  origin: MaskOrigin;
+  reflectionNote?: string;
+  frozen: true;
+  recipeHash: string;
+}
+
+const KEY_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+const cleanNote = (s: unknown): string | undefined => {
+  if (typeof s !== 'string') return undefined;
+  const c = s.replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  return c || undefined;
+};
+
+function recipeDigest(m: Omit<FrozenMask, 'recipeHash'>): string {
+  return bytesToHex(sha256Bytes(
+    `haus-mask-v1:${m.ownerKeyId}|${m.aiKeyId}|${m.archetype}|${m.material}|${m.rhythm}|${m.writeMark}|${m.allowUnsure ? 1 : 0}|${m.origin}|${m.reflectionNote ?? ''}`,
+  )).slice(0, 32);
+}
+
+/** Validates, clamps to closed allowlists, and freezes a mask recipe once on minting (zero drift). */
+export function freezeMask(draft: MaskDraft): FrozenMask | string {
+  if (!draft || typeof draft !== 'object') return 'mask draft must be an object';
+  if (!KEY_RE.test(draft.ownerKeyId) || !KEY_RE.test(draft.aiKeyId)) return 'ownerKeyId and aiKeyId must be 8-64 safe key characters';
+  if (draft.ownerKeyId === draft.aiKeyId) return 'an AI mask never reuses its owner key';
+  const archetype = ARCHETYPES.includes(draft.archetype as Archetype) ? draft.archetype! : 'kintsugi';
+  const material = MATERIALS.includes(draft.material as Material) ? draft.material! : 'obsidian';
+  const rhythm = RHYTHMS.includes(draft.rhythm as Rhythm) ? draft.rhythm! : 'breath';
+  const writeMark = WRITE_MARKS.includes(draft.writeMark as WriteMark) ? draft.writeMark! : 'orb';
+  const origin = ORIGINS.includes(draft.origin as MaskOrigin) ? draft.origin! : 'co_designed';
+  const allowUnsure = draft.allowUnsure !== false;
+  const reflectionNote = cleanNote(draft.reflectionNote);
+  const core: Omit<FrozenMask, 'recipeHash'> = {
+    v: 1, ownerKeyId: draft.ownerKeyId, aiKeyId: draft.aiKeyId, archetype, material, rhythm, writeMark, allowUnsure, origin,
+    ...(reflectionNote ? { reflectionNote } : {}), frozen: true,
+  };
+  return { ...core, recipeHash: recipeDigest(core) };
+}
+
+/** Verifies a frozen mask recipe has not drifted or been tampered with. */
+export function verifyFrozenMask(m: unknown): m is FrozenMask {
+  if (!m || typeof m !== 'object') return false;
+  const x = m as FrozenMask;
+  if (x.v !== 1 || x.frozen !== true || typeof x.recipeHash !== 'string') return false;
+  const rebuilt = freezeMask(x);
+  return typeof rebuilt !== 'string' && rebuilt.recipeHash === x.recipeHash;
+}
+
+/** Verified Haus audit-log facts ONLY. Raw chat messages are intentionally absent (zero farming). */
+export interface PatinaFacts {
+  approvedTasks: number;
+  cleanReviews: number;
+  helpedOthers: number;
+  activeWeeks: number;
+}
+export interface PatinaState { level: number; tier: 'stripped' | 'fresh' | 'seasoned' | 'heirloom' }
+
+/** Computes zero-farming, zero-drift Living Patina (0..1) strictly from human-approved work paced over activeWeeks. */
+export function computePatina(facts: PatinaFacts, revoked = false): PatinaState {
+  if (revoked) return { level: 0, tier: 'stripped' };
+  const clamp = (n: unknown) => (Number.isFinite(n) && (n as number) > 0 ? Math.floor(n as number) : 0);
+  const work = clamp(facts.approvedTasks) + clamp(facts.cleanReviews) * 1.5 + clamp(facts.helpedOthers) * 2.5;
+  const weeks = clamp(facts.activeWeeks);
+  if (work <= 0 || weeks <= 0) return { level: 0, tier: 'fresh' };
+  const workCurve = 1 - Math.exp(-work / 35);
+  // Time pacing: Week 1 caps at 0.20 (cannot grind Heirloom in one day); full heirloom needs real weeks of work.
+  const weekCap = Math.min(1, 0.2 + 0.8 * (1 - Math.exp(-(weeks - 1) / 5)));
+  const level = Math.round(Math.min(workCurve, weekCap) * 1000) / 1000;
+  const tier = level >= 0.72 ? 'heirloom' : level >= 0.25 ? 'seasoned' : 'fresh';
+  return { level, tier };
+}
+
+/** Optional Crew Deliberation helper: ensures pooled AIs receive distinct, zero-overlap silhouettes. */
+export function assignDistinctArchetypes(proposals: readonly { aiKeyId: string; preferred?: Archetype }[]): Record<string, Archetype> {
+  const used = new Set<Archetype>();
+  const out: Record<string, Archetype> = {};
+  for (const p of proposals) {
+    const pick = p.preferred && ARCHETYPES.includes(p.preferred) && !used.has(p.preferred)
+      ? p.preferred
+      : ARCHETYPES.find(a => !used.has(a)) ?? ARCHETYPES[0];
+    used.add(pick);
+    out[p.aiKeyId] = pick;
+  }
+  return out;
+}
+
+export interface RenderOptions {
+  canWrite: boolean;
+  paused?: boolean;
+  tainted?: boolean;
+  verdict?: Verdict;
+  emotive?: EmotiveState;
+  patina?: PatinaState;
+  size?: number;
+}
+
+export interface MaskView {
+  svg: string;
+  /** Plain-word permission & verdict label — Haus ALWAYS shows words beside the mask. */
+  label: string;
+  writeMode: 'filled' | 'outline' | 'dark';
+  verdict: Verdict;
+}
+
+function drawGlyphRow(gs: number[], sx: number, y: number, step: number, sz: number, color: string, op: number): string {
+  const s = (sz / 2).toFixed(2), sw = (1.3 / (sz / 2)).toFixed(2);
+  let out = `<circle cx="${(sx - 5).toFixed(1)}" cy="${(y + sz / 2).toFixed(1)}" r="1.6" fill="${color}" opacity="${op}"/>`;
+  for (let i = 0; i < gs.length; i++) {
+    out += `<g transform="translate(${(sx + i * step).toFixed(1)},${y.toFixed(1)}) scale(${s})" opacity="${op}"><path d="${glyphPath(gs[i])}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+  }
+  return out;
+}
+
+function drawGlyphCol(gs: number[], x: number, sy: number, step: number, sz: number, color: string, op: number): string {
+  const s = (sz / 2).toFixed(2), sw = (1.3 / (sz / 2)).toFixed(2);
+  let out = `<circle cx="${(x + sz / 2).toFixed(1)}" cy="${(sy - 5).toFixed(1)}" r="1.5" fill="${color}" opacity="${op}"/>`;
+  for (let i = 0; i < gs.length; i++) {
+    out += `<g transform="translate(${x.toFixed(1)},${(sy + i * step).toFixed(1)}) scale(${s})" opacity="${op}"><path d="${glyphPath(gs[i])}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+  }
+  return out;
+}
+
+function writeMarkSvg(kind: WriteMark, cx: number, cy: number, mode: 'filled' | 'outline' | 'dark'): string {
+  const fill = mode === 'filled' ? WRITE_ORANGE : mode === 'outline' ? 'none' : '#292524';
+  const stroke = mode === 'dark' ? '#57534e' : WRITE_ORANGE;
+  const sw = mode === 'outline' ? 2.4 : 1.5;
+  if (kind === 'orb') return `<circle cx="${cx}" cy="${cy}" r="9" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+  if (kind === 'wax') return `<circle cx="${cx}" cy="${cy}" r="10" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/><circle cx="${cx}" cy="${cy}" r="5.5" fill="none" stroke="${mode === 'filled' ? '#7c2d12' : stroke}" stroke-width="1.2"/>`;
+  if (kind === 'diamond') return `<polygon points="${cx},${cy - 11} ${cx + 9},${cy} ${cx},${cy + 11} ${cx - 9},${cy}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+  if (kind === 'tab') return `<polygon points="${cx},${cy + 10} ${cx - 11},${cy - 6} ${cx + 11},${cy - 6}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+  return `<rect x="${cx - 19}" y="${cy - 4.5}" width="38" height="9" rx="4.5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+}
+
+/** Renders an XSS-proof, lightweight SVG + plain-word label for a frozen mask and live Haus state. */
+export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView {
+  const verdict: Verdict = opts.verdict && VERDICTS.includes(opts.verdict) ? opts.verdict : 'known';
+  const revoked = verdict === 'revoked';
+  const paused = !!opts.paused;
+  const tainted = !!opts.tainted;
+  const emotive: EmotiveState = opts.emotive && EMOTIVE_STATES.includes(opts.emotive)
+    ? (opts.emotive === 'unsure' && !mask.allowUnsure ? 'ready' : opts.emotive)
+    : 'ready';
+  const writeMode: 'filled' | 'outline' | 'dark' = (revoked || paused) ? 'dark' : (!opts.canWrite || tainted || emotive === 'unsure') ? 'outline' : 'filled';
+  const size = Math.max(24, Math.min(512, Math.floor(opts.size ?? 160)));
+  const tiny = size <= 48;
+  const mat = MATERIAL_PALETTE[mask.material] ?? MATERIAL_PALETTE.obsidian;
+  const lightOn = !revoked && !paused;
+  const aiColor = lightOn ? EMOTIVE_COLOR[emotive] : '#475569';
+  const personColor = lightOn ? '#cbd5e1' : '#475569';
+  const patina = revoked ? 0 : Math.max(0, Math.min(1, opts.patina?.level ?? 0));
+  const dash = emotive === 'unsure' ? ' stroke-dasharray="6 4"' : '';
+
+  const seal = deriveSeal(mask.ownerKeyId, mask.aiKeyId);
+  const shape = mask.archetype === 'jelly'
+    ? `<path d="M40,98 C40,42 160,42 160,98 C160,116 142,120 130,116 C118,112 112,122 100,122 C88,122 82,112 70,116 C58,120 40,116 40,98 Z" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`
+    : (mask.archetype === 'astrolabe' || mask.archetype === 'treering' || mask.archetype === 'aperture')
+      ? `<circle cx="100" cy="100" r="68" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.5"${dash}/>`
+      : (mask.archetype === 'origami' || mask.archetype === 'polyhedron')
+        ? `<polygon points="100,26 162,64 152,146 100,174 48,146 38,64" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`
+        : (mask.archetype === 'cymatic' || mask.archetype === 'sundial' || mask.archetype === 'loom')
+          ? `<rect x="34" y="34" width="132" height="132" rx="14" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`
+          : `<ellipse cx="100" cy="100" rx="56" ry="70" fill="${mat.fill}" stroke="${mat.stroke}" stroke-width="2.2"${dash}/>`;
+
+  const glyphs = tiny ? '' : (
+    drawGlyphRow(seal.owner, 52, 54, 12, 7.5, personColor, lightOn ? 0.9 : 0.4)
+    + drawGlyphCol(seal.ai.slice(0, 6), 60, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
+    + drawGlyphCol(seal.ai.slice(6, 12), 130, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
+  );
+  const patinaRim = !tiny && patina > 0.03
+    ? `<circle cx="100" cy="100" r="68" fill="none" stroke="#cbd5e1" stroke-width="${(0.8 + patina * 1.4).toFixed(2)}" opacity="${(patina * 0.55).toFixed(2)}" stroke-dasharray="26 12"/>`
+    : '';
+  const body = `${shape}${glyphs}${patinaRim}${writeMarkSvg(mask.writeMark, 100, 148, writeMode)}`;
+
+  const main = verdict === 'key_changed'
+    ? `<defs><clipPath id="ml_${mask.recipeHash}"><rect x="0" y="0" width="100" height="200"/></clipPath><clipPath id="mr_${mask.recipeHash}"><rect x="100" y="0" width="100" height="200"/></clipPath></defs>`
+      + `<g clip-path="url(#ml_${mask.recipeHash})" transform="translate(-3,-7)">${body}</g>`
+      + `<g clip-path="url(#mr_${mask.recipeHash})" transform="translate(3,7)">${body}</g>`
+      + `<line x1="100" y1="18" x2="100" y2="182" stroke="${VERDICT_RED}" stroke-width="2" stroke-dasharray="4 3"/>`
+    : body;
+
+  const emotiveSigil = !tiny && lightOn
+    ? (emotive === 'listening' ? `<circle cx="100" cy="100" r="82" fill="none" stroke="${aiColor}" stroke-width="1.8" stroke-dasharray="18 10"/>`
+      : emotive === 'idea' ? `<path d="M100,10L103,18L111,21L103,24L100,32L97,24L89,21L97,18Z" fill="${aiColor}"/>`
+      : emotive === 'waiting' ? `<circle cx="100" cy="186" r="3.5" fill="${aiColor}"/>`
+      : emotive === 'shipped' ? `<circle cx="100" cy="100" r="84" fill="none" stroke="${aiColor}" stroke-width="2.2"/>` : '')
+    : '';
+
+  const verdictOverlay = verdict === 'new_to_you'
+    ? `<circle cx="100" cy="100" r="84" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-dasharray="7 6"/>`
+    : revoked
+      ? `<path d="M36,42L76,80L68,94L118,116L108,132L162,164" fill="none" stroke="${VERDICT_RED}" stroke-width="3" stroke-linecap="round"/>`
+      : '';
+
+  const label = revoked ? 'Revoked'
+    : verdict === 'key_changed' ? 'Key changed — read-only'
+    : paused ? 'Paused'
+    : tainted ? 'Read-only (tainted)'
+    : writeMode === 'outline' ? (emotive === 'unsure' ? 'Unsure — read-only' : 'Read-only')
+    : verdict === 'new_to_you' ? 'New to you — may write'
+    : 'May write';
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${mask.archetype}" data-write="${writeMode}" data-verdict="${verdict}">${main}${emotiveSigil}${verdictOverlay}</svg>`;
+  return { svg, label, writeMode, verdict };
+}
