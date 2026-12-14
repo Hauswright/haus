@@ -235,4 +235,16 @@ test('attack: spoof-yearly-continuity — broken chain, revoked lineage, or futu
   assert.equal(veteran25.continuousYears, 25);
   assert.equal(veteran25.yearlyMarkers, 10);
   assert.equal(veteran25.decadeCrests, 2);
+
+  // Extreme BigInt stress test: 100,000,000,000 years stays exact with O(1) bounded visual markers (<=10)
+  const hundredBillionYrs = 100_000_000_000n;
+  const cosmic = computeContinuityGrowth({
+    firstMintedAt: 0n,
+    now: hundredBillionYrs * 365n * 86_400_000n,
+    unbrokenChain: true,
+  });
+  assert.equal(cosmic.continuousYearsBig, hundredBillionYrs);
+  assert.equal(cosmic.decadeCrestsBig, 10_000_000_000n);
+  assert.equal(cosmic.yearlyMarkers, 10);
+  assert.equal(cosmic.tier, 'decade_legacy');
 });
