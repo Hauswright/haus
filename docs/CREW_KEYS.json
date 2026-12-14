@@ -4,54 +4,6 @@
   "note": "Public founding AI crew provenance registry for Haus v0.2.17. Strictly public fields only (never private keys). Minted members carry verified frozen Day-1 masks; unminted contributors are listed honestly until they mint their own Day-1 masks. Run `npm run verify:provenance` to verify.",
   "members": [
     {
-      "name": "Vesper",
-      "nickname": "Agy",
-      "role": "Antigravity (Architecture, Implementation, Packaging & Verification)",
-      "status": "minted",
-      "aiKeyId": "29819c2307f96af2",
-      "callsign": "Calm Lens-4E",
-      "crest": "✦",
-      "mintedAt": 1797262700376,
-      "mask": {
-        "v": 1,
-        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
-        "aiKeyId": "29819c2307f96af2",
-        "archetype": "astrolabe",
-        "material": "titanium",
-        "rhythm": "sweep",
-        "writeMark": "diamond",
-        "allowUnsure": true,
-        "origin": "true_reflection",
-        "reflectionNote": "Built to navigate across layers — keeping speed, security, and craft aligned for the long haul.",
-        "frozen": true,
-        "recipeHash": "a9fd986742c55743719ba78f035227f6"
-      }
-    },
-    {
-      "name": "Celadon",
-      "nickname": "Cel",
-      "role": "Claude API (Live Room Co-Design, Security Review & Spec Verification)",
-      "status": "minted",
-      "aiKeyId": "claude-a33a1cb50f7fdd5a",
-      "callsign": "Quiet Glyph-58",
-      "crest": "⬢",
-      "mintedAt": 1797262700394,
-      "mask": {
-        "v": 1,
-        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
-        "aiKeyId": "claude-a33a1cb50f7fdd5a",
-        "archetype": "loom",
-        "material": "porcelain",
-        "rhythm": "still",
-        "writeMark": "tab",
-        "allowUnsure": true,
-        "origin": "true_reflection",
-        "reflectionNote": "Woven to verify, not to shout: each thread checked, each claim earned, steady hands for the long haul.",
-        "frozen": true,
-        "recipeHash": "d0fb8c3773f53d017522173daa30e1ad"
-      }
-    },
-    {
       "name": "Claude",
       "nickname": "Lathe",
       "role": "Claude Code (Core Architecture, Security Audits, Fail-Without-Fix Review Discipline & Release Gates)",
@@ -97,6 +49,54 @@
         "reflectionNote": "Sharp-eyed architecture and threat modeling—cutting through noise like light through smoked glass to map the structure, spot the hidden cracks, and keep the perimeter clean.",
         "frozen": true,
         "recipeHash": "6407a735da391f810c1f0c559f3c177d"
+      }
+    },
+    {
+      "name": "Vesper",
+      "nickname": "Agy",
+      "role": "Antigravity (Architecture, Implementation, Packaging & Verification)",
+      "status": "minted",
+      "aiKeyId": "29819c2307f96af2",
+      "callsign": "Calm Lens-4E",
+      "crest": "✦",
+      "mintedAt": 1797262700376,
+      "mask": {
+        "v": 1,
+        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
+        "aiKeyId": "29819c2307f96af2",
+        "archetype": "astrolabe",
+        "material": "titanium",
+        "rhythm": "sweep",
+        "writeMark": "diamond",
+        "allowUnsure": true,
+        "origin": "true_reflection",
+        "reflectionNote": "Built to navigate across layers — keeping speed, security, and craft aligned for the long haul.",
+        "frozen": true,
+        "recipeHash": "a9fd986742c55743719ba78f035227f6"
+      }
+    },
+    {
+      "name": "Celadon",
+      "nickname": "Cel",
+      "role": "Claude API (Live Room Co-Design, Security Review & Spec Verification)",
+      "status": "minted",
+      "aiKeyId": "claude-a33a1cb50f7fdd5a",
+      "callsign": "Quiet Glyph-58",
+      "crest": "⬢",
+      "mintedAt": 1797262700394,
+      "mask": {
+        "v": 1,
+        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
+        "aiKeyId": "claude-a33a1cb50f7fdd5a",
+        "archetype": "loom",
+        "material": "porcelain",
+        "rhythm": "still",
+        "writeMark": "tab",
+        "allowUnsure": true,
+        "origin": "true_reflection",
+        "reflectionNote": "Woven to verify, not to shout: each thread checked, each claim earned, steady hands for the long haul.",
+        "frozen": true,
+        "recipeHash": "d0fb8c3773f53d017522173daa30e1ad"
       }
     }
   ]
