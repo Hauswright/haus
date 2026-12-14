@@ -964,6 +964,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           writeMark: j.writeMark,
           origin: j.origin === undefined ? 'co_designed' : j.origin,
           reflectionNote: j.reflectionNote,
+          ...(j.expression !== undefined ? { expression: j.expression } : {}),
           activeKeyIds: targets.map(t => t.aiKeyId),
         });
         if (typeof minted === 'string') { json(res, /already has a frozen mask|already claimed|revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }

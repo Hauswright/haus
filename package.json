@@ -1,6 +1,6 @@
 {
   "name": "haus-home",
-  "version": "0.2.11",
+  "version": "0.2.15",
   "private": true,
   "type": "module",
   "description": "Haus: a Home on your own computer where you and your own AIs talk. No dependencies at run time.",

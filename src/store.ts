@@ -1380,7 +1380,7 @@ export class Room {
     return JSON.parse(JSON.stringify(m[aiKeyId]));
   }
   /** Owner mints and freezes a mask for one connected AI key. Immutable once minted; room silhouette collision is enforced. */
-  mintMask(input: { aiKeyId: string; aiName: string; archetype: unknown; material: unknown; rhythm: unknown; writeMark: unknown; origin: unknown; reflectionNote?: unknown; activeKeyIds?: readonly string[] }): StoredMask | string {
+  mintMask(input: { aiKeyId: string; aiName: string; archetype: unknown; material: unknown; rhythm: unknown; writeMark: unknown; origin: unknown; reflectionNote?: unknown; expression?: unknown; activeKeyIds?: readonly string[] }): StoredMask | string {
     if (!/^[a-z0-9_-]{8,64}$/i.test(input.aiKeyId)) return 'aiKeyId must be 8..64 letters, digits, _ or -';
     if (typeof input.archetype !== 'string' || !ARCHETYPES.includes(input.archetype as Archetype)) return `archetype must be one of: ${ARCHETYPES.join(', ')}`;
     if (typeof input.material !== 'string' || !MATERIALS.includes(input.material as Material)) return `material must be one of: ${MATERIALS.join(', ')}`;
@@ -1393,6 +1393,12 @@ export class Room {
       const trimmed = input.reflectionNote.replace(/\s+/g, ' ').trim();
       if (Array.from(trimmed).length > 200) return 'reflectionNote must be 200 characters at most';
       if (trimmed) reflectionNote = trimmed;
+    }
+    let expression: AiExpression | undefined;
+    if (input.expression !== undefined && input.expression !== null) {
+      const checkedExpr = validateAiExpression(input.expression);
+      if (typeof checkedExpr === 'string') return checkedExpr;
+      expression = checkedExpr;
     }
     const all = this.#s.masks ?? (this.#s.masks = {});
     if (Object.prototype.hasOwnProperty.call(all, input.aiKeyId)) {
@@ -1428,7 +1434,7 @@ export class Room {
       ...(reflectionNote ? { reflectionNote } : {}),
     });
     if (typeof frozen === 'string') return frozen;
-    const rec: StoredMask = { mask: frozen, aiName: name(input.aiName), mintedAt: Date.now() };
+    const rec: StoredMask = { mask: frozen, aiName: name(input.aiName), mintedAt: Date.now(), ...(expression ? { expression } : {}) };
     all[input.aiKeyId] = rec;
     this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'unminted', to: `${frozen.archetype} / ${frozen.material} (${rec.aiName})`, risk: 'normal', confirmed: 'double', source: 'masks', detail: `${input.aiKeyId} · ${frozen.origin}` });
     this.#save();
