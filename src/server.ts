@@ -32,7 +32,7 @@ import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
 import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, enforceRoomCollision, normalizeAiExpression, describeAiExpression, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, computeDeepTimeGravitas, enforceRoomCollision, normalizeAiExpression, describeAiExpression, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -208,10 +208,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const rec = Object.prototype.hasOwnProperty.call(stored, t.aiKeyId) ? stored[t.aiKeyId] : undefined;
       if (!rec) return { ...t, hasMask: false as const };
       const revoked = !!rec.revokedAt;
-      const exp = room.verifyMaskExperience(t.aiKeyId);
-      const tampered = !!exp?.check.tampered;
       const expression = normalizeAiExpression(rec.expression);
       const expressionInfo = describeAiExpression(expression);
+      const growth = computeContinuityGrowth({ firstMintedAt: rec.mintedAt, now, unbrokenChain: !revoked, revoked, preferredStyle: expression.markerStyle });
+      const exp = room.verifyMaskExperience(t.aiKeyId, growth.continuousYearsBig);
+      const tampered = !!exp?.check.tampered;
+      const gravitas = computeDeepTimeGravitas(exp?.check.totalCountBig ?? '0', growth.continuousYearsBig);
       // Real live telemetry value (0..1) for the AI's chosen peripheral signalChannel.
       const pendingHandoffs = allHandoffs.filter(h => !h.verifiedAt && (h.key === t.aiKeyId || (h.to && fold(h.to) === fold(t.name)))).length;
       const activeTasks = allTasks.filter(tk => tk.status === 'doing' && tk.ownerKey === t.aiKeyId).length;
@@ -224,19 +226,21 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             : (t.connected ? 0.65 : 0.25);
       // Patina integrity failure strips patina ONLY (never bricks key identity verdict or write capability: Opus HIGH #2/#3).
       const patina = tampered ? { level: 0, tier: 'stripped' as const } : computePatina(exp?.check.patinaFacts, revoked);
-      const verdict = revoked ? 'revoked' : 'known';
-      const view = renderMaskView(rec.mask, {
+      const verdict: 'revoked' | 'known' = revoked ? 'revoked' : 'known';
+      const renderBase = {
         authenticatedOwnerKeyId: ownerKeyId,
         authenticatedAiKeyId: t.aiKeyId,
         verdict,
         canWrite: t.canWrite && !revoked,
-        emotive: t.connected ? 'ready' : 'waiting',
+        emotive: (t.connected ? 'ready' : 'waiting') as 'ready' | 'waiting',
         patina,
         experiencePatina: tampered ? undefined : exp?.dna,
         expression,
         signalLevel,
         size: 76,
-      });
+      };
+      const view = renderMaskView(rec.mask, { ...renderBase, perspective: 'living' });
+      const originView = renderMaskView(rec.mask, { ...renderBase, perspective: 'origin_echo' });
       const mini = renderMaskView(rec.mask, {
         authenticatedOwnerKeyId: ownerKeyId,
         authenticatedAiKeyId: t.aiKeyId,
@@ -247,7 +251,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         size: 24,
       });
       const dna = deriveMaskDNA(rec.mask);
-      const growth = computeContinuityGrowth({ firstMintedAt: rec.mintedAt, now, unbrokenChain: !revoked, revoked, preferredStyle: expression.markerStyle });
       return {
         ...t,
         hasMask: true as const,
@@ -255,20 +258,27 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         mintedAt: rec.mintedAt,
         mask: rec.mask,
         view,
+        originView,
         miniSvg: mini.svg,
         dna,
         traceStamp: formatTraceStamp(dna, 0),
         patina,
+        gravitas,
         expression,
         expressionInfo,
         experience: exp ? {
           valid: exp.check.valid,
           tampered: exp.check.tampered,
           verifiedCount: exp.check.verifiedCount,
+          totalCountBig: exp.check.totalCountBig,
           activeWeeks: exp.check.activeWeeks,
+          activeWeeksBig: exp.check.activeWeeksBig,
+          epochsFolded: exp.check.epochsFolded,
           stamp: exp.dna.experienceStamp,
           hueDeg: exp.dna.hueDeg,
           chimeOvertoneRatio: exp.dna.chimeOvertoneRatio,
+          gravitasDepth: exp.dna.gravitasDepth,
+          gravitasTier: exp.dna.gravitasTier,
           counts: exp.check.counts,
         } : null,
         growth: { ...growth, continuousYearsBig: String(growth.continuousYearsBig), decadeCrestsBig: String(growth.decadeCrestsBig) },

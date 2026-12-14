@@ -457,6 +457,8 @@ export function describeAiExpression(expr: Partial<AiExpression> | undefined): {
   return { summary, patinaLabel, signalLabel, choreoLabel, markerLabel };
 }
 
+export type MaskPerspective = 'living' | 'origin_echo';
+
 export interface RenderOptions {
   canWrite: boolean;
   paused?: boolean;
@@ -470,6 +472,8 @@ export interface RenderOptions {
   expression?: Partial<AiExpression>;
   /** Optional normalized live telemetry value (0..1) for the AI's chosen signalChannel. */
   signalLevel?: number;
+  /** Visual perspective: 'living' shows full accumulated gravitas & signals; 'origin_echo' ghosts outer layers so the Day-1 core is instantly recognizable at any age. */
+  perspective?: MaskPerspective;
   size?: number;
   /** Optional server-authenticated key IDs; when supplied, seal derives from these and any mismatch forces key_changed. */
   authenticatedOwnerKeyId?: string;
@@ -591,11 +595,13 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     + drawGlyphCol(seal.ai.slice(6, 12), 130, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
   );
   const expr = normalizeAiExpression(opts.expression ?? DEFAULT_AI_EXPRESSION);
+  const perspective: MaskPerspective = opts.perspective === 'origin_echo' ? 'origin_echo' : 'living';
+  const originEcho = perspective === 'origin_echo';
   const sigLevel = Number.isFinite(opts.signalLevel) ? Math.max(0, Math.min(1, opts.signalLevel!)) : 0.45;
   const xp = !tiny && !revoked && opts.experiencePatina && !opts.experiencePatina.tampered && opts.experiencePatina.veins.length > 0
     ? opts.experiencePatina
     : null;
-  const patinaRim = !tiny && (patina > 0.03 || xp)
+  const patinaRimRaw = !tiny && (patina > 0.03 || xp)
     ? (() => {
         const strokeCol = xp ? xp.veinColor : '#cbd5e1';
         const phase = xp ? xp.ringPhaseDeg : 0;
@@ -603,6 +609,10 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
         const rim = `<circle cx="100" cy="100" r="68" fill="none" stroke="${strokeCol}" stroke-width="${(0.8 + level * 1.4).toFixed(2)}" opacity="${(0.22 + level * 0.45).toFixed(2)}" stroke-dasharray="26 12" transform="rotate(${phase} 100 100)"/>`;
         if (!xp) return rim;
         const op = (0.35 + level * 0.45).toFixed(2);
+        // Strictly O(1) subtle Deep-Time gravitas resonance filigree (1 hairline primitive at depth >= 3)
+        const gravitasFiligree = (xp.gravitasDepth ?? 0) >= 3
+          ? `<circle cx="100" cy="100" r="62.5" fill="none" stroke="${xp.veinColor}" stroke-width="0.9" stroke-dasharray="3 9" opacity="${Math.min(0.75, 0.25 + (xp.gravitasDepth ?? 0) * 0.05).toFixed(2)}" transform="rotate(${xp.filigreePhaseDeg ?? 0} 100 100)"/>`
+          : '';
         let detail = '';
         if (expr.patinaStyle === 'rings') {
           detail = xp.veins.map((v, idx) => {
@@ -666,9 +676,10 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
             return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${xp.veinColor}" stroke-width="1.15" stroke-linecap="round" opacity="${op}"/>`;
           }).join('');
         }
-        return `${rim}${detail}`;
+        return `${rim}${gravitasFiligree}${detail}`;
       })()
     : '';
+  const patinaRim = patinaRimRaw && originEcho ? `<g opacity="0.16">${patinaRimRaw}</g>` : patinaRimRaw;
   const body = `${shape}${glyphs}${patinaRim}${writeMarkSvg(safeMark, 100, 148, writeMode)}`;
 
   const main = keyChanged
@@ -686,7 +697,7 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     : '';
 
   // AI-chosen creative peripheral signal channel (r=74..78, cool-spectrum ONLY, strictly inside neutral new_to_you double ring r=86/91).
-  const signalOverlay = !tiny && lightOn && !keyChanged && expr.signalChannel !== 'none'
+  const signalOverlayRaw = !tiny && lightOn && !keyChanged && expr.signalChannel !== 'none'
     ? (() => {
         const sigColor = '#7dd3fc';
         if (expr.signalChannel === 'context_arc') {
@@ -726,6 +737,7 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
         }).join('');
       })()
     : '';
+  const signalOverlay = signalOverlayRaw && originEcho ? `<g opacity="0.16">${signalOverlayRaw}</g>` : signalOverlayRaw;
 
   // Haus verdict overlay uses disjoint neutral double ring (r=86/90) for new_to_you so AI emotive light cannot mimic it.
   const verdictOverlay = verdict === 'new_to_you'
@@ -745,7 +757,7 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
     : permLabel;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}" data-patina-style="${expr.patinaStyle}" data-signal="${expr.signalChannel}">${main}${emotiveSigil}${signalOverlay}${verdictOverlay}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}" data-patina-style="${expr.patinaStyle}" data-signal="${expr.signalChannel}" data-perspective="${perspective}">${main}${emotiveSigil}${signalOverlay}${verdictOverlay}</svg>`;
   return { svg, label, writeMode, verdict };
 }
 
@@ -1158,6 +1170,41 @@ export interface ExperienceCounts {
   peer_help: number;
 }
 
+export const EXPERIENCE_TAIL_MAX = 64;
+export const EXPERIENCE_FOLD_BATCH = 32;
+
+export type GravitasTier = 'fresh' | 'seasoned' | 'heirloom' | 'centurion' | 'millennial' | 'aeonic' | 'deep_time';
+
+export interface DeepTimeGravitas {
+  tier: GravitasTier;
+  /** Logarithmic depth 0..10 (strictly O(1) bounded for visual filigree regardless of 10B-year scale). */
+  depth: number;
+  label: string;
+}
+
+export interface ExperienceCountsBig {
+  plan_signed: string;
+  task_approved: string;
+  review_clean: string;
+  handoff_verified: string;
+  peer_help: string;
+}
+
+/** O(1) keyed HMAC checkpoint summarizing all folded past epochs (BigInt decimal strings; zero lag even at 10B+ years). */
+export interface ExperienceCheckpoint {
+  v: 1;
+  epochsFolded: string;
+  lastSeq: string;
+  lastDayBucket: string;
+  /** Monotonic week index (dayBucket / 7n) of the last folded event; prevents activeWeeks double-counting across folds. */
+  lastWeekBucket: string;
+  totalCount: string;
+  activeWeeks: string;
+  counts: ExperienceCountsBig;
+  headDigest: string;
+  checkpointMac: string;
+}
+
 export interface ExperienceChainVerification {
   valid: boolean;
   tampered: boolean;
@@ -1165,6 +1212,11 @@ export interface ExperienceChainVerification {
   reason?: string;
   verifiedCount: number;
   activeWeeks: number;
+  /** Exact overflow-free BigInt totals (decimal strings for JSON safety across 10B+ years). */
+  totalCountBig: string;
+  activeWeeksBig: string;
+  epochsFolded: string;
+  lastSeqBig: string;
   headDigest: string;
   counts: ExperienceCounts;
   patinaFacts: PatinaFacts;
@@ -1181,6 +1233,7 @@ export interface ExperiencePatinaDNA {
   tampered: boolean;
   revoked: boolean;
   verifiedCount: number;
+  totalCountBig: string;
   experienceStamp: string;
   /** Enforced cool-spectrum hue (175..285 deg); structurally impossible to emit orange (#f97316) or red (#ef4444). */
   hueDeg: number;
@@ -1189,9 +1242,47 @@ export interface ExperiencePatinaDNA {
   veins: PatinaVein[];
   /** Unique harmonic overtone multiplier (1.00..1.45) shaped by lived experience. */
   chimeOvertoneRatio: number;
+  /** Logarithmic Deep-Time gravitas depth (0..10) & subtle filigree phase (strictly O(1) bounded). */
+  gravitasDepth: number;
+  gravitasTier: GravitasTier;
+  filigreePhaseDeg: number;
 }
 
 const EVENT_ID_RE = /^[a-zA-Z0-9._:-]{1,80}$/;
+/** Strict non-negative BigInt decimal string validator (blocks signs, spaces, leading zeros, and multi-KB DoS strings). */
+const BIGINT_DEC_RE = /^(0|[1-9][0-9]{0,24})$/;
+const HEX64_RE = /^[a-f0-9]{64}$/;
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+const clampSafeNum = (b: bigint): number => (b <= 0n ? 0 : b > MAX_SAFE_BIG ? Number.MAX_SAFE_INTEGER : Number(b));
+
+export function parseSafeBigInt(v: unknown): bigint | null {
+  if (typeof v === 'bigint') return v >= 0n && v.toString().length <= 25 ? v : null;
+  if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null;
+  if (typeof v === 'string' && BIGINT_DEC_RE.test(v)) return BigInt(v);
+  return null;
+}
+
+function bitLengthBig(n: bigint): number {
+  if (n <= 0n) return 0;
+  return n.toString(2).length;
+}
+
+/** Computes logarithmic O(1) Deep-Time Gravitas across arbitrary BigInt milestone counts & continuous years (10,000y to 10B+ years). */
+export function computeDeepTimeGravitas(totalCount: bigint | string | number, continuousYears: bigint | string | number = 0n): DeepTimeGravitas {
+  const c = parseSafeBigInt(totalCount) ?? 0n;
+  const y = parseSafeBigInt(continuousYears) ?? 0n;
+  if (c === 0n && y === 0n) return { tier: 'fresh', depth: 0, label: 'Fresh' };
+  const logCount = c > 0n ? Math.floor(bitLengthBig(c) / 3) : 0; // ~log8(count): 8->1, 64->2, 512->3 ... 10^9->10
+  const logYears = y >= 1_000_000_000n ? 10 : y >= 10_000n ? 7 : y >= 1_000n ? 5 : y >= 100n ? 4 : y >= 10n ? 3 : y >= 1n ? 2 : 0;
+  const depth = Math.max(1, Math.min(10, Math.max(logCount, logYears)));
+  if (y >= 1_000_000_000n || c >= 1_000_000_000n) return { tier: 'deep_time', depth: 10, label: 'Deep Time (1B+)' };
+  if (y >= 10_000n || c >= 10_000_000n) return { tier: 'aeonic', depth: Math.max(7, depth), label: 'Aeonic (10,000y+)' };
+  if (y >= 1_000n || c >= 100_000n) return { tier: 'millennial', depth: Math.max(5, depth), label: 'Millennial (1,000y+)' };
+  if (y >= 100n || c >= 5_000n) return { tier: 'centurion', depth: Math.max(4, depth), label: 'Centurion (100y+)' };
+  if (y >= 10n || c >= 250n) return { tier: 'heirloom', depth: Math.max(3, depth), label: 'Heirloom' };
+  if (c >= 5n || y >= 1n) return { tier: 'seasoned', depth: Math.max(2, depth), label: 'Seasoned' };
+  return { tier: 'fresh', depth: 1, label: 'Fresh' };
+}
 
 function constantTimeEqHex(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -1222,6 +1313,156 @@ export function experienceGenesisDigest(
   );
 }
 
+/** Domain-separated HMAC-SHA256 authenticating an O(1) folded ExperienceCheckpoint (bound to mask identity + schema v1). */
+export function checkpointMacHex(
+  maskKey: Uint8Array,
+  mask: Pick<FrozenMask, 'ownerKeyId' | 'aiKeyId' | 'recipeHash'>,
+  ckpt: Omit<ExperienceCheckpoint, 'checkpointMac'>,
+): string {
+  return hmacSha256Hex(
+    maskKey,
+    encodeLenPrefixed(
+      'haus-exp-ckpt-v1',
+      mask.ownerKeyId,
+      mask.aiKeyId,
+      mask.recipeHash,
+      ckpt.epochsFolded,
+      ckpt.lastSeq,
+      ckpt.lastDayBucket,
+      ckpt.lastWeekBucket,
+      ckpt.totalCount,
+      ckpt.activeWeeks,
+      ckpt.counts.plan_signed,
+      ckpt.counts.task_approved,
+      ckpt.counts.review_clean,
+      ckpt.counts.handoff_verified,
+      ckpt.counts.peer_help,
+      ckpt.headDigest,
+    ),
+  );
+}
+
+/** Verifies an O(1) ExperienceCheckpoint against per-mask HMAC key, strict BigInt syntax, and optional monotonic rollback floor. */
+export function verifyExperienceCheckpoint(
+  mask: FrozenMask,
+  ckpt: ExperienceCheckpoint | null | undefined,
+  homeSecret: string | Uint8Array,
+  minSeq?: bigint,
+): {
+  ok: true;
+  epochsFolded: bigint;
+  lastSeq: bigint;
+  lastDayBucket: bigint;
+  lastWeekBucket: bigint;
+  totalCount: bigint;
+  activeWeeks: bigint;
+  counts: Record<ExperienceKind, bigint>;
+  headDigest: string;
+} | { ok: false; reason: string } {
+  const secretLen = typeof homeSecret === 'string' ? UTF8.encode(homeSecret).length : homeSecret.length;
+  if (!verifyFrozenMask(mask) || secretLen < 32) return { ok: false, reason: 'invalid mask or secret' };
+  if (!ckpt || typeof ckpt !== 'object' || ckpt.v !== 1) return { ok: false, reason: 'malformed checkpoint' };
+  const epochsFolded = parseSafeBigInt(ckpt.epochsFolded);
+  const lastSeq = parseSafeBigInt(ckpt.lastSeq);
+  const lastDayBucket = parseSafeBigInt(ckpt.lastDayBucket);
+  const lastWeekBucket = parseSafeBigInt(ckpt.lastWeekBucket);
+  const totalCount = parseSafeBigInt(ckpt.totalCount);
+  const activeWeeks = parseSafeBigInt(ckpt.activeWeeks);
+  if (epochsFolded === null || epochsFolded < 1n || lastSeq === null || lastSeq < 1n || lastDayBucket === null || lastWeekBucket === null || totalCount === null || activeWeeks === null) {
+    return { ok: false, reason: 'invalid checkpoint BigInt field' };
+  }
+  if (lastWeekBucket !== lastDayBucket / 7n) return { ok: false, reason: 'checkpoint week/day mismatch' };
+  if (minSeq !== undefined && lastSeq < minSeq) return { ok: false, reason: 'checkpoint rollback detected' };
+  if (!ckpt.counts || typeof ckpt.counts !== 'object') return { ok: false, reason: 'missing checkpoint counts' };
+  const counts: Record<ExperienceKind, bigint> = { plan_signed: 0n, task_approved: 0n, review_clean: 0n, handoff_verified: 0n, peer_help: 0n };
+  let sum = 0n;
+  for (const k of EXPERIENCE_KINDS) {
+    const v = parseSafeBigInt(ckpt.counts[k]);
+    if (v === null) return { ok: false, reason: `invalid checkpoint count for ${k}` };
+    counts[k] = v;
+    sum += v;
+  }
+  if (sum !== totalCount || totalCount !== lastSeq) return { ok: false, reason: 'checkpoint count sum mismatch' };
+  if (typeof ckpt.headDigest !== 'string' || !HEX64_RE.test(ckpt.headDigest)) return { ok: false, reason: 'invalid checkpoint headDigest' };
+  if (typeof ckpt.checkpointMac !== 'string' || !HEX64_RE.test(ckpt.checkpointMac)) return { ok: false, reason: 'invalid checkpointMac' };
+
+  const maskKey = deriveMaskPatinaKey(homeSecret, mask);
+  const expectedMac = checkpointMacHex(maskKey, mask, {
+    v: 1,
+    epochsFolded: ckpt.epochsFolded,
+    lastSeq: ckpt.lastSeq,
+    lastDayBucket: ckpt.lastDayBucket,
+    lastWeekBucket: ckpt.lastWeekBucket,
+    totalCount: ckpt.totalCount,
+    activeWeeks: ckpt.activeWeeks,
+    counts: ckpt.counts,
+    headDigest: ckpt.headDigest,
+  });
+  if (!constantTimeEqHex(ckpt.checkpointMac, expectedMac)) return { ok: false, reason: 'forged or tampered checkpointMac' };
+  return { ok: true, epochsFolded, lastSeq, lastDayBucket, lastWeekBucket, totalCount, activeWeeks, counts, headDigest: ckpt.headDigest };
+}
+
+/** Atomically folds the oldest verified links into a keyed O(1) ExperienceCheckpoint (zero activeWeeks double-counting). */
+export function foldExperienceCheckpoint(params: {
+  homeSecret: string | Uint8Array;
+  mask: FrozenMask;
+  prevCheckpoint?: ExperienceCheckpoint | null;
+  links: readonly ExperienceLink[];
+  foldCount?: number;
+}): { checkpoint: ExperienceCheckpoint; remainingLinks: ExperienceLink[] } | string {
+  const n = params.foldCount ?? EXPERIENCE_FOLD_BATCH;
+  if (!Number.isInteger(n) || n < 1 || n > params.links.length) return 'invalid foldCount';
+  const toFold = params.links.slice(0, n);
+  const check = verifyExperienceChain(params.mask, toFold, params.homeSecret, false, params.prevCheckpoint ?? null);
+  if (!check.valid || check.tampered) return check.reason || 'cannot fold invalid chain';
+
+  const maskKey = deriveMaskPatinaKey(params.homeSecret, params.mask);
+  let epochsFolded = 0n;
+  let lastWeek = -1n;
+  let activeWeeks = 0n;
+  const counts: Record<ExperienceKind, bigint> = { plan_signed: 0n, task_approved: 0n, review_clean: 0n, handoff_verified: 0n, peer_help: 0n };
+  if (params.prevCheckpoint) {
+    const vc = verifyExperienceCheckpoint(params.mask, params.prevCheckpoint, params.homeSecret);
+    if (!vc.ok) return vc.reason;
+    epochsFolded = vc.epochsFolded;
+    lastWeek = vc.lastWeekBucket;
+    activeWeeks = vc.activeWeeks;
+    for (const k of EXPERIENCE_KINDS) counts[k] = vc.counts[k];
+  }
+  let lastSeq = 0n;
+  let lastDay = 0n;
+  let headDigest = '';
+  for (const l of toFold) {
+    const d = BigInt(l.dayBucket);
+    const w = d / 7n;
+    if (w > lastWeek) { activeWeeks += 1n; lastWeek = w; }
+    counts[l.kind] += 1n;
+    lastSeq = BigInt(l.seq);
+    lastDay = d;
+    headDigest = l.digest;
+  }
+  const totalCount = lastSeq;
+  const body: Omit<ExperienceCheckpoint, 'checkpointMac'> = {
+    v: 1,
+    epochsFolded: (epochsFolded + 1n).toString(),
+    lastSeq: lastSeq.toString(),
+    lastDayBucket: lastDay.toString(),
+    lastWeekBucket: (lastDay / 7n).toString(),
+    totalCount: totalCount.toString(),
+    activeWeeks: activeWeeks.toString(),
+    counts: {
+      plan_signed: counts.plan_signed.toString(),
+      task_approved: counts.task_approved.toString(),
+      review_clean: counts.review_clean.toString(),
+      handoff_verified: counts.handoff_verified.toString(),
+      peer_help: counts.peer_help.toString(),
+    },
+    headDigest,
+  };
+  const checkpoint: ExperienceCheckpoint = { ...body, checkpointMac: checkpointMacHex(maskKey, params.mask, body) };
+  return { checkpoint, remainingLinks: params.links.slice(n) };
+}
+
 /** Keyed MAC over event context metadata so low-entropy event descriptions cannot be brute-forced offline. */
 export function computeContextMac(
   maskKey: Uint8Array,
@@ -1235,11 +1476,12 @@ export function computeContextMac(
   ).slice(0, 32);
 }
 
-/** Appends one verified server-clock experience link onto an AI mask's keyed HMAC chain. */
+/** Appends one verified server-clock experience link onto an AI mask's keyed HMAC chain (supports O(1) folded checkpoints). */
 export function appendExperienceLink(params: {
   homeSecret: string | Uint8Array;
   mask: FrozenMask;
   prevLinks: readonly ExperienceLink[];
+  checkpoint?: ExperienceCheckpoint | null;
   kind: ExperienceKind;
   eventId: string;
   dayBucket: number;
@@ -1251,13 +1493,26 @@ export function appendExperienceLink(params: {
   if (!EXPERIENCE_KINDS.includes(params.kind)) return 'unknown experience kind';
   if (!EVENT_ID_RE.test(params.eventId)) return 'invalid eventId';
   if (!Number.isInteger(params.dayBucket) || params.dayBucket < 0) return 'dayBucket must be a non-negative integer';
-  const prev = params.prevLinks[params.prevLinks.length - 1];
-  if (prev && params.dayBucket < prev.dayBucket) return 'dayBucket cannot move backwards';
   if (params.prevLinks.some(l => l.eventId === params.eventId)) return 'duplicate eventId (replay blocked)';
 
   const maskKey = deriveMaskPatinaKey(params.homeSecret, params.mask);
-  const prevDigest = prev ? prev.digest : experienceGenesisDigest(maskKey, params.mask);
-  const seq = prev ? prev.seq + 1 : 1;
+  let baseDigest = experienceGenesisDigest(maskKey, params.mask);
+  let baseSeq = 0;
+  let baseDay = -1;
+  if (params.checkpoint) {
+    const vc = verifyExperienceCheckpoint(params.mask, params.checkpoint, params.homeSecret);
+    if (!vc.ok) return vc.reason;
+    if (vc.lastSeq >= MAX_SAFE_BIG) return 'sequence exceeds safe link integer; fold via checkpoint directly';
+    baseDigest = vc.headDigest;
+    baseSeq = Number(vc.lastSeq);
+    baseDay = Number(vc.lastDayBucket);
+  }
+  const prev = params.prevLinks[params.prevLinks.length - 1];
+  const minDay = prev ? prev.dayBucket : baseDay;
+  if (params.dayBucket < minDay) return 'dayBucket cannot move backwards';
+
+  const prevDigest = prev ? prev.digest : baseDigest;
+  const seq = prev ? prev.seq + 1 : baseSeq + 1;
   const contextMac = computeContextMac(maskKey, params.kind, params.eventId, params.contextSummary);
   const digest = hmacSha256Hex(
     maskKey,
@@ -1266,94 +1521,137 @@ export function appendExperienceLink(params: {
   return { seq, kind: params.kind, eventId: params.eventId, dayBucket: params.dayBucket, contextMac, prevDigest, digest };
 }
 
-/** Strictly verifies every link of an AI's keyed experience chain; any forgery, replay, or reorder fails closed. */
+/** Strictly verifies an AI's keyed experience chain (+ optional O(1) folded checkpoint); any forgery, replay, rollback, or reorder fails closed. */
 export function verifyExperienceChain(
   mask: FrozenMask,
   links: readonly ExperienceLink[] | null | undefined,
   homeSecret: string | Uint8Array,
   revoked = false,
+  checkpoint?: ExperienceCheckpoint | null,
+  minSeq?: bigint,
 ): ExperienceChainVerification {
   const emptyCounts = (): ExperienceCounts => ({ plan_signed: 0, task_approved: 0, review_clean: 0, handoff_verified: 0, peer_help: 0 });
   const zeroFacts: PatinaFacts = { approvedTasks: 0, cleanReviews: 0, helpedOthers: 0, activeWeeks: 0 };
+  const fail = (reason: string, head = ''): ExperienceChainVerification => ({
+    valid: false, tampered: true, revoked: false, reason,
+    verifiedCount: 0, activeWeeks: 0, totalCountBig: '0', activeWeeksBig: '0', epochsFolded: '0', lastSeqBig: '0',
+    headDigest: head, counts: emptyCounts(), patinaFacts: zeroFacts,
+  });
   const secretLen = typeof homeSecret === 'string' ? UTF8.encode(homeSecret).length : homeSecret.length;
-  if (!verifyFrozenMask(mask) || secretLen < 32) {
-    return { valid: false, tampered: true, revoked, reason: 'invalid mask or secret', verifiedCount: 0, activeWeeks: 0, headDigest: '', counts: emptyCounts(), patinaFacts: zeroFacts };
-  }
+  if (!verifyFrozenMask(mask) || secretLen < 32) return fail('invalid mask or secret');
   const maskKey = deriveMaskPatinaKey(homeSecret, mask);
   const genesis = experienceGenesisDigest(maskKey, mask);
   if (revoked) {
-    return { valid: true, tampered: false, revoked: true, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    return {
+      valid: true, tampered: false, revoked: true,
+      verifiedCount: 0, activeWeeks: 0, totalCountBig: '0', activeWeeksBig: '0', epochsFolded: '0', lastSeqBig: '0',
+      headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts,
+    };
   }
-  const list = Array.isArray(links) ? links : [];
+
   let expectedPrev = genesis;
-  let lastDay = -1;
+  let lastSeqBig = 0n;
+  let lastDayBig = -1n;
+  let lastWeekBig = -1n;
+  let totalCountBig = 0n;
+  let activeWeeksBig = 0n;
+  let epochsFoldedBig = 0n;
+  const countsBig: Record<ExperienceKind, bigint> = { plan_signed: 0n, task_approved: 0n, review_clean: 0n, handoff_verified: 0n, peer_help: 0n };
+
+  if (checkpoint) {
+    const vc = verifyExperienceCheckpoint(mask, checkpoint, homeSecret);
+    if (!vc.ok) return fail(vc.reason, genesis);
+    expectedPrev = vc.headDigest;
+    lastSeqBig = vc.lastSeq;
+    lastDayBig = vc.lastDayBucket;
+    lastWeekBig = vc.lastWeekBucket;
+    totalCountBig = vc.totalCount;
+    activeWeeksBig = vc.activeWeeks;
+    epochsFoldedBig = vc.epochsFolded;
+    for (const k of EXPERIENCE_KINDS) countsBig[k] = vc.counts[k];
+  }
+
+  const list = Array.isArray(links) ? links : [];
   const seenIds = new Set<string>();
-  const weeks = new Set<number>();
-  const counts = emptyCounts();
 
   for (let i = 0; i < list.length; i++) {
     const l = list[i];
-    if (!l || typeof l !== 'object') {
-      return { valid: false, tampered: true, revoked: false, reason: `malformed link at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
-    }
-    if (l.seq !== i + 1) {
-      return { valid: false, tampered: true, revoked: false, reason: `non-sequential seq at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
-    }
+    if (!l || typeof l !== 'object') return fail(`malformed link at ${i}`, genesis);
+    const seqBig = parseSafeBigInt(l.seq);
+    if (seqBig === null || seqBig !== lastSeqBig + 1n) return fail(`non-sequential seq at ${i}`, genesis);
     if (!EXPERIENCE_KINDS.includes(l.kind) || typeof l.eventId !== 'string' || !EVENT_ID_RE.test(l.eventId)) {
-      return { valid: false, tampered: true, revoked: false, reason: `invalid kind or eventId at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+      return fail(`invalid kind or eventId at ${i}`, genesis);
     }
-    if (seenIds.has(l.eventId)) {
-      return { valid: false, tampered: true, revoked: false, reason: `replayed eventId at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
-    }
-    if (!Number.isInteger(l.dayBucket) || l.dayBucket < lastDay) {
-      return { valid: false, tampered: true, revoked: false, reason: `non-monotonic dayBucket at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
-    }
-    if (typeof l.contextMac !== 'string' || !/^[a-f0-9]{32}$/.test(l.contextMac)) {
-      return { valid: false, tampered: true, revoked: false, reason: `invalid contextMac at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
-    }
-    if (typeof l.prevDigest !== 'string' || !constantTimeEqHex(l.prevDigest, expectedPrev)) {
-      return { valid: false, tampered: true, revoked: false, reason: `broken chain prevDigest at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
-    }
+    if (seenIds.has(l.eventId)) return fail(`replayed eventId at ${i}`, genesis);
+    const dayBig = parseSafeBigInt(l.dayBucket);
+    if (dayBig === null || dayBig < lastDayBig) return fail(`non-monotonic dayBucket at ${i}`, genesis);
+    if (typeof l.contextMac !== 'string' || !/^[a-f0-9]{32}$/.test(l.contextMac)) return fail(`invalid contextMac at ${i}`, genesis);
+    if (typeof l.prevDigest !== 'string' || !constantTimeEqHex(l.prevDigest, expectedPrev)) return fail(`broken chain prevDigest at ${i}`, genesis);
     const expectedDigest = hmacSha256Hex(
       maskKey,
-      encodeLenPrefixed('haus-exp-link-v1', expectedPrev, String(l.seq), l.kind, l.eventId, String(l.dayBucket), l.contextMac),
+      encodeLenPrefixed('haus-exp-link-v1', expectedPrev, seqBig.toString(), l.kind, l.eventId, dayBig.toString(), l.contextMac),
     );
-    if (typeof l.digest !== 'string' || !constantTimeEqHex(l.digest, expectedDigest)) {
-      return { valid: false, tampered: true, revoked: false, reason: `forged or tampered digest at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
-    }
+    if (typeof l.digest !== 'string' || !constantTimeEqHex(l.digest, expectedDigest)) return fail(`forged or tampered digest at ${i}`, genesis);
     seenIds.add(l.eventId);
-    lastDay = l.dayBucket;
-    weeks.add(Math.floor(l.dayBucket / 7));
-    counts[l.kind as ExperienceKind]++;
+    lastSeqBig = seqBig;
+    lastDayBig = dayBig;
+    const weekBig = dayBig / 7n;
+    if (weekBig > lastWeekBig) { activeWeeksBig += 1n; lastWeekBig = weekBig; }
+    countsBig[l.kind as ExperienceKind] += 1n;
+    totalCountBig += 1n;
     expectedPrev = expectedDigest;
   }
 
-  const activeWeeks = weeks.size;
+  if (minSeq !== undefined && lastSeqBig < minSeq) return fail('chain rollback detected', genesis);
+
+  const counts: ExperienceCounts = {
+    plan_signed: clampSafeNum(countsBig.plan_signed),
+    task_approved: clampSafeNum(countsBig.task_approved),
+    review_clean: clampSafeNum(countsBig.review_clean),
+    handoff_verified: clampSafeNum(countsBig.handoff_verified),
+    peer_help: clampSafeNum(countsBig.peer_help),
+  };
+  const verifiedCount = clampSafeNum(totalCountBig);
+  const activeWeeks = clampSafeNum(activeWeeksBig);
   const patinaFacts: PatinaFacts = {
-    approvedTasks: counts.task_approved + counts.plan_signed,
-    cleanReviews: counts.review_clean + counts.handoff_verified,
-    helpedOthers: counts.peer_help,
+    approvedTasks: clampSafeNum(countsBig.task_approved + countsBig.plan_signed),
+    cleanReviews: clampSafeNum(countsBig.review_clean + countsBig.handoff_verified),
+    helpedOthers: clampSafeNum(countsBig.peer_help),
     activeWeeks,
   };
-  return { valid: true, tampered: false, revoked: false, verifiedCount: list.length, activeWeeks, headDigest: expectedPrev, counts, patinaFacts };
+  return {
+    valid: true, tampered: false, revoked: false,
+    verifiedCount, activeWeeks,
+    totalCountBig: totalCountBig.toString(),
+    activeWeeksBig: activeWeeksBig.toString(),
+    epochsFolded: epochsFoldedBig.toString(),
+    lastSeqBig: lastSeqBig.toString(),
+    headDigest: expectedPrev, counts, patinaFacts,
+  };
 }
 
-/** Derives unique, cool-spectrum-only visual aging traits from the verified ExperienceChain head digest (HKDF domain separation). */
+/** Derives unique, O(1)-bounded cool-spectrum visual aging & Deep-Time Gravitas traits from the verified chain head digest. */
 export function deriveExperiencePatinaDNA(
   mask: Pick<FrozenMask, 'recipeHash' | 'aiKeyId'>,
   check: ExperienceChainVerification,
+  continuousYears: bigint | string | number = 0n,
 ): ExperiencePatinaDNA {
-  if (!check.valid || check.tampered || check.revoked || check.verifiedCount <= 0) {
+  const totalBig = parseSafeBigInt(check.totalCountBig ?? check.verifiedCount) ?? 0n;
+  if (!check.valid || check.tampered || check.revoked || totalBig <= 0n) {
     return {
       tampered: check.tampered,
       revoked: check.revoked,
       verifiedCount: 0,
+      totalCountBig: '0',
       experienceStamp: check.tampered ? 'xp:tampered' : check.revoked ? 'xp:stripped' : 'xp:fresh:n0',
       hueDeg: 205,
       veinColor: 'hsl(205, 50%, 68%)',
       ringPhaseDeg: 0,
       veins: [],
       chimeOvertoneRatio: 1.0,
+      gravitasDepth: 0,
+      gravitasTier: 'fresh',
+      filigreePhaseDeg: 0,
     };
   }
   // HKDF-style domain-separated expansion from the verified chain head digest (never leaks homeSecret).
@@ -1367,9 +1665,11 @@ export function deriveExperiencePatinaDNA(
   const lightPct = 60 + (hueBytes[3] % 18); // 60..77%
   const veinColor = `hsl(${hueDeg}, ${satPct}%, ${lightPct}%)`;
   const ringPhaseDeg = ((hueBytes[4] << 8) | hueBytes[5]) % 360;
+  const filigreePhaseDeg = ((hueBytes[6] << 8) | hueBytes[7]) % 360;
 
-  // Bounded O(1) count of unique veins (1..6) that grow richer with verified experience without cluttering glyphs.
-  const veinCount = Math.min(6, Math.max(1, Math.ceil(Math.log2(check.verifiedCount + 1))));
+  // Bounded O(1) count of unique veins (1..6) that grow richer with verified experience without ever lagging at 10B years.
+  const gravitas = computeDeepTimeGravitas(totalBig, continuousYears);
+  const veinCount = Math.min(6, Math.max(1, bitLengthBig(totalBig)));
   const veins: PatinaVein[] = [];
   for (let i = 0; i < veinCount; i++) {
     const o = i * 4;
@@ -1386,12 +1686,17 @@ export function deriveExperiencePatinaDNA(
     tampered: false,
     revoked: false,
     verifiedCount: check.verifiedCount,
-    experienceStamp: `xp:${check.headDigest.slice(0, 12)}:n${check.verifiedCount}`,
+    totalCountBig: totalBig.toString(),
+    experienceStamp: `xp:${check.headDigest.slice(0, 12)}:n${totalBig.toString()}`,
     hueDeg,
     veinColor,
     ringPhaseDeg,
     veins,
     chimeOvertoneRatio,
+    gravitasDepth: gravitas.depth,
+    gravitasTier: gravitas.tier,
+    filigreePhaseDeg,
   };
 }
+
 

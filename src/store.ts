@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, type VaultCat, type Held, type Verdict } from './vault.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, parseSafeBigInt, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
   maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50,
@@ -110,7 +110,7 @@ export interface PermissionEvent { id: string; at: number; perm: PermKind; actio
   risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks'; detail?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
 /** Owner-minted frozen AI mask persisted in room.json (v0.2.15). Immutable once minted; revocation leaves a tombstone. */
-export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experience?: ExperienceLink[]; expression?: AiExpression }
+export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experienceCheckpoint?: ExperienceCheckpoint; experience?: ExperienceLink[]; expression?: AiExpression }
 export const HANDOFF_STATES = ['ready_for_review', 'in_progress', 'blocked', 'shipped'] as const;
 export type HandoffState = typeof HANDOFF_STATES[number];
 export const HANDOFF_VERIFICATIONS = ['passed', 'partial', 'unverified'] as const;
@@ -275,7 +275,8 @@ export class Room {
   levelFor(ai: string): number { const cap = this.#caps(name(ai)); return Number.isInteger(cap) ? Math.max(0, Math.min(this.control(), cap as number)) : this.control(); }
   #dir: string;
   #patinaSecretCache: string | null = null;
-  #expCache = new Map<string, { len: number; head: string; revoked: boolean; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
+  #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
+  #maxExpSeq = new Map<string, bigint>();
   constructor(dir = dataDir()) {
     this.#dir = dir;
     this.#file = join(dir, 'room.json');
@@ -1458,46 +1459,79 @@ export class Room {
     if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir);
     return this.#patinaSecretCache;
   }
-  /** Appends one server-verified milestone to an active AI mask's keyed ExperienceChain (never accepts client counts). */
+  /** Appends one server-verified milestone to an active AI mask's keyed ExperienceChain, atomically folding old epochs into an O(1) checkpoint. */
   recordExperience(aiKeyId: string, kind: ExperienceKind, eventId: string, contextSummary: string): ExperienceLink | null {
     const all = this.#s.masks;
     if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;
     const rec = all[aiKeyId];
     if (rec.revokedAt) return null;
+    const secret = this.patinaSecret();
     const prev = rec.experience ?? [];
-    if (prev.length >= STORE.maxExperienceLinks) return null;
     const dayBucket = Math.floor(Date.now() / 86_400_000);
     const link = appendExperienceLink({
-      homeSecret: this.patinaSecret(),
+      homeSecret: secret,
       mask: rec.mask,
       prevLinks: prev,
+      checkpoint: rec.experienceCheckpoint ?? null,
       kind,
       eventId,
       dayBucket,
       contextSummary: plain(contextSummary, 240),
     });
     if (typeof link === 'string') return null;
-    rec.experience = [...prev, link];
+    let nextLinks = [...prev, link];
+    let nextCheckpoint = rec.experienceCheckpoint;
+    // Atomic O(1) epoch folding: keep tail bounded (<=64 links) forever — zero lag even at 10,000 or 10B+ years.
+    if (nextLinks.length >= EXPERIENCE_TAIL_MAX) {
+      const folded = foldExperienceCheckpoint({
+        homeSecret: secret,
+        mask: rec.mask,
+        prevCheckpoint: nextCheckpoint ?? null,
+        links: nextLinks,
+        foldCount: EXPERIENCE_FOLD_BATCH,
+      });
+      if (typeof folded !== 'string') {
+        nextCheckpoint = folded.checkpoint;
+        nextLinks = folded.remainingLinks;
+      }
+    }
+    rec.experienceCheckpoint = nextCheckpoint;
+    rec.experience = nextLinks;
+    const seqBig = parseSafeBigInt(link.seq);
+    if (seqBig !== null) {
+      const prevMax = this.#maxExpSeq.get(aiKeyId) ?? 0n;
+      if (seqBig > prevMax) this.#maxExpSeq.set(aiKeyId, seqBig);
+    }
     this.#expCache.delete(aiKeyId);
     this.#save();
     this.#emit({ kind: 'masks', data: this.masks() });
     return { ...link };
   }
-  /** Verifies an AI mask's keyed ExperienceChain (cached in memory per head digest) and derives unique ExperiencePatinaDNA. */
-  verifyMaskExperience(aiKeyId: string): { check: ExperienceChainVerification; dna: ExperiencePatinaDNA } | null {
+  /** Verifies an AI mask's O(1) checkpoint + recent tail (cached in memory; rollback-guarded) and derives unique ExperiencePatinaDNA. */
+  verifyMaskExperience(aiKeyId: string, continuousYears: bigint | number = 0n): { check: ExperienceChainVerification; dna: ExperiencePatinaDNA } | null {
     const all = this.#s.masks;
     if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;
     const rec = all[aiKeyId];
     const links = rec.experience ?? [];
+    const ckpt = rec.experienceCheckpoint ?? null;
+    const ckptHead = ckpt ? `${ckpt.epochsFolded}:${ckpt.headDigest}` : '';
     const head = links.length ? String(links[links.length - 1]?.digest ?? '') : '';
     const revoked = !!rec.revokedAt;
+    const yearsKey = String(continuousYears);
     const hit = this.#expCache.get(aiKeyId);
-    if (hit && hit.len === links.length && hit.head === head && hit.revoked === revoked) {
+    if (hit && hit.ckptHead === ckptHead && hit.len === links.length && hit.head === head && hit.revoked === revoked && hit.years === yearsKey) {
       return { check: hit.check, dna: hit.dna };
     }
-    const check = verifyExperienceChain(rec.mask, links, this.patinaSecret(), revoked);
-    const dna = deriveExperiencePatinaDNA(rec.mask, check);
-    this.#expCache.set(aiKeyId, { len: links.length, head, revoked, check, dna });
+    const minSeq = this.#maxExpSeq.get(aiKeyId);
+    const check = verifyExperienceChain(rec.mask, links, this.patinaSecret(), revoked, ckpt, minSeq);
+    if (check.valid && !check.tampered && !check.revoked) {
+      const seenSeq = parseSafeBigInt(check.lastSeqBig);
+      if (seenSeq !== null && (minSeq === undefined || seenSeq > minSeq)) {
+        this.#maxExpSeq.set(aiKeyId, seenSeq);
+      }
+    }
+    const dna = deriveExperiencePatinaDNA(rec.mask, check, continuousYears);
+    this.#expCache.set(aiKeyId, { ckptHead, len: links.length, head, revoked, years: yearsKey, check, dna });
     return { check, dna };
   }
   /** Lets a verified AI evolve how its own living patina & peripheral signals appear (strict allowlists; never alters frozen recipeHash). */

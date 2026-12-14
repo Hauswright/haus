@@ -1517,9 +1517,32 @@ function drawMasks() {
     const expr = t.expression ?? { patinaStyle: 'veins', signalChannel: 'none', choreography: 'auto', markerStyle: 'rings' };
     const exprInfo = t.expressionInfo ?? describeAiExpression(expr);
     const exprKey = `${expr.patinaStyle}:${expr.signalChannel}:${expr.choreography}:${expr.markerStyle}`;
-    const img = maskImg(t.view?.svg, `${t.name} key mask: ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}:${xpStamp}:${exprKey}`);
-    if (img) stage.append(img);
-    const xpCount = t.experience?.verifiedCount ?? 0;
+    let showOrigin = false;
+    const drawStage = () => {
+      const svgSrc = showOrigin && t.originView?.svg ? t.originView.svg : t.view?.svg;
+      const modeTag = showOrigin ? 'origin' : 'living';
+      const img = maskImg(svgSrc, `${t.name} key mask (${modeTag}): ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${modeTag}:${t.view?.verdict}:${t.traceStamp}:${xpStamp}:${exprKey}`);
+      stage.replaceChildren(...(img ? [img] : []));
+    };
+    drawStage();
+    const xpCount = t.experience?.totalCountBig ?? String(t.experience?.verifiedCount ?? 0);
+    const gravLabel = t.gravitas?.label ?? prettyWord(t.patina?.tier ?? 'fresh');
+    const perspBtn = t.originView?.svg
+      ? el('button', {
+          type: 'button',
+          class: 'ghost small',
+          text: 'Perspective: Living',
+          title: 'Shift perspective to reveal the frozen Day-1 core behind accumulated patina and signals',
+          on: {
+            click: () => {
+              showOrigin = !showOrigin;
+              perspBtn.textContent = showOrigin ? 'Perspective: Origin Core' : 'Perspective: Living';
+              perspBtn.setAttribute('aria-pressed', String(showOrigin));
+              drawStage();
+            },
+          },
+        })
+      : null;
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
       el('div', { class: 'mask-card-head' },
         stage,
@@ -1531,8 +1554,9 @@ function drawMasks() {
             el('span', { class: 'tag', text: prettyWord(t.mask.material) }),
             t.experience?.tampered
               ? el('span', { class: 'tag risk-high', text: 'Patina unverified (stripped)' })
-              : el('span', { class: 'tag', text: `Patina: ${prettyWord(t.patina?.tier ?? 'fresh')}` })),
+              : el('span', { class: 'tag', text: `Gravitas: ${gravLabel}` })),
           el('span', { class: 'mask-trace', text: `${t.traceStamp} · ${xpStamp} · ${xpCount} verified · Yr ${t.growth?.continuousYearsBig ?? '0'}` }))),
+      perspBtn ? el('div', { class: 'mask-actions' }, perspBtn) : null,
       el('details', { class: 'mask-expr' },
         el('summary', { text: `AI expression · ${exprInfo.summary}` }),
         el('p', { class: 'hint', text: exprInfo.patinaLabel }),
