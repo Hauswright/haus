@@ -189,4 +189,16 @@ test('security regression (Opus PR #4 H1/H2/H3/M5): blocks non-canonical XSS mas
   const revUnsure = renderMaskView(valid, { canWrite: true, verdict: 'revoked', emotive: 'unsure' });
   assert.ok(!revUnsure.svg.includes('stroke-dasharray="6 4"'), 'revoked mask must strip emotive dash');
   assert.deepEqual(computePatina(undefined), { level: 0, tier: 'fresh' });
+
+  // Re-check HIGH #1: cleanNote with a space on the 200th char MUST round-trip through verifyFrozenMask === true
+  const spaceAt200 = 'a'.repeat(199) + ' ' + 'b'.repeat(20);
+  const frozenLong = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_antigravity01', reflectionNote: spaceAt200 });
+  assert.equal(typeof frozenLong, 'object');
+  assert.equal(verifyFrozenMask(frozenLong), true, 'cleanNote must be idempotent when char 200 is whitespace');
+  // Re-check M1 & M4: authenticatedAiKeyId mismatch forces key_changed, and new_to_you composes with read-only
+  const mismatch = renderMaskView(valid, { canWrite: true, authenticatedAiKeyId: 'ai_real_other_99' });
+  assert.equal(mismatch.verdict, 'key_changed');
+  assert.equal(mismatch.writeMode, 'outline');
+  const newRO = renderMaskView(valid, { canWrite: false, verdict: 'new_to_you' });
+  assert.equal(newRO.label, 'New to you — read-only');
 });

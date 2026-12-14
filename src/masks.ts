@@ -187,7 +187,8 @@ export interface FrozenMask {
 const KEY_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 const cleanNote = (s: unknown): string | undefined => {
   if (typeof s !== 'string') return undefined;
-  const c = s.replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const collapsed = s.replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/\s+/g, ' ').trim();
+  const c = Array.from(collapsed).slice(0, 200).join('').trim();
   return c || undefined;
 };
 
@@ -300,6 +301,9 @@ export interface RenderOptions {
   emotive?: EmotiveState;
   patina?: PatinaState;
   size?: number;
+  /** Optional server-authenticated key IDs; when supplied, seal derives from these and any mismatch forces key_changed. */
+  authenticatedOwnerKeyId?: string;
+  authenticatedAiKeyId?: string;
 }
 
 export interface MaskView {
@@ -373,15 +377,22 @@ function archetypeShape(arch: Archetype, mat: { fill: string; stroke: string }, 
 }
 
 /** Renders an XSS-proof, lightweight SVG + plain-word label for a frozen mask and live Haus state. */
-export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView {
+export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskView {
+  const opts: RenderOptions = rawOpts && typeof rawOpts === 'object' ? rawOpts : { canWrite: false };
   const safeArch: Archetype = typeof mask?.archetype === 'string' && ARCHETYPES.includes(mask.archetype) ? mask.archetype : 'kintsugi';
   const safeMat: Material = typeof mask?.material === 'string' && Object.hasOwn(MATERIAL_PALETTE, mask.material) ? mask.material : 'obsidian';
   const safeMark: WriteMark = typeof mask?.writeMark === 'string' && WRITE_MARKS.includes(mask.writeMark) ? mask.writeMark : 'orb';
   const safeHash = typeof mask?.recipeHash === 'string' && /^[a-f0-9]{16,64}$/.test(mask.recipeHash) ? mask.recipeHash : '0000000000000000';
-  const ownerKeyId = typeof mask?.ownerKeyId === 'string' ? mask.ownerKeyId : '';
-  const aiKeyId = typeof mask?.aiKeyId === 'string' ? mask.aiKeyId : '';
+  const recOwner = typeof mask?.ownerKeyId === 'string' ? mask.ownerKeyId : '';
+  const recAi = typeof mask?.aiKeyId === 'string' ? mask.aiKeyId : '';
+  const authOwner = typeof opts.authenticatedOwnerKeyId === 'string' ? opts.authenticatedOwnerKeyId : undefined;
+  const authAi = typeof opts.authenticatedAiKeyId === 'string' ? opts.authenticatedAiKeyId : undefined;
+  const keyMismatch = (authOwner !== undefined && authOwner !== recOwner) || (authAi !== undefined && authAi !== recAi);
+  const ownerKeyId = authOwner ?? recOwner;
+  const aiKeyId = authAi ?? recAi;
 
-  const verdict: Verdict = opts.verdict && VERDICTS.includes(opts.verdict) ? opts.verdict : 'known';
+  const baseVerdict: Verdict = opts.verdict && VERDICTS.includes(opts.verdict) ? opts.verdict : 'known';
+  const verdict: Verdict = baseVerdict === 'revoked' ? 'revoked' : keyMismatch ? 'key_changed' : baseVerdict;
   const revoked = verdict === 'revoked';
   const keyChanged = verdict === 'key_changed';
   const paused = !!opts.paused;
@@ -422,27 +433,30 @@ export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView 
     : body;
 
   const emotiveSigil = !tiny && lightOn
-    ? (emotive === 'listening' ? `<circle cx="100" cy="100" r="82" fill="none" stroke="${aiColor}" stroke-width="1.8" stroke-dasharray="18 10"/>`
+    ? (emotive === 'listening' ? `<circle cx="100" cy="100" r="78" fill="none" stroke="${aiColor}" stroke-width="1.8" stroke-dasharray="14 10"/>`
       : emotive === 'idea' ? `<path d="M100,10L103,18L111,21L103,24L100,32L97,24L89,21L97,18Z" fill="${aiColor}"/>`
       : emotive === 'waiting' ? `<circle cx="100" cy="186" r="3.5" fill="${aiColor}"/>`
-      : emotive === 'shipped' ? `<circle cx="100" cy="100" r="84" fill="none" stroke="${aiColor}" stroke-width="2.2"/>` : '')
+      : emotive === 'shipped' ? `<circle cx="100" cy="100" r="78" fill="none" stroke="${aiColor}" stroke-width="2.2"/>` : '')
     : '';
 
+  // Haus verdict overlay uses disjoint neutral double ring (r=86/90) for new_to_you so AI emotive light cannot mimic it.
   const verdictOverlay = verdict === 'new_to_you'
-    ? `<circle cx="100" cy="100" r="84" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-dasharray="7 6"/>`
+    ? `<circle cx="100" cy="100" r="86" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="8 6"/><circle cx="100" cy="100" r="91" fill="none" stroke="#94a3b8" stroke-width="1"/>`
     : revoked
       ? `<path d="M36,42L76,80L68,94L118,116L108,132L162,164" fill="none" stroke="${VERDICT_RED}" stroke-width="3" stroke-linecap="round"/>`
       : '';
 
+  const permLabel = tainted ? 'Read-only (tainted)'
+    : writeMode === 'outline' ? (emotive === 'unsure' ? 'Unsure — read-only' : 'Read-only')
+    : emotive === 'unsure' ? 'Unsure — may write'
+    : 'May write';
+
   const label = revoked ? 'Revoked'
     : keyChanged ? 'Key changed — read-only'
     : paused ? 'Paused'
-    : tainted ? 'Read-only (tainted)'
-    : writeMode === 'outline' ? (emotive === 'unsure' ? 'Unsure — read-only' : 'Read-only')
-    : emotive === 'unsure' ? 'Unsure — may write'
-    : verdict === 'new_to_you' ? 'New to you — may write'
-    : 'May write';
+    : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
+    : permLabel;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}">${main}${emotiveSigil}${verdictOverlay}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}">${main}${emotiveSigil}${verdictOverlay}</svg>`;
   return { svg, label, writeMode, verdict };
 }
