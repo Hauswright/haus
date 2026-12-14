@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addToClaudeDesktop, claudeDesktopConfigs } from '../dist/connect.js';
+import { addToClaudeDesktop, undoClaudeDesktop, claudeDesktopConfigs } from '../dist/connect.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'haus-connect-'));
 const ENTRY = { command: 'C:\\Users\\me\\Haus\\Haus.exe', args: ['--mcp'] };
@@ -64,4 +64,31 @@ test('where Claude Desktop keeps its settings, per system', () => {
   assert.deepEqual(claudeDesktopConfigs({ APPDATA: join(home, 'Roaming'), LOCALAPPDATA: join(home, 'Local') }, 'win32', home),
     [join(home, 'Roaming', 'Claude', 'claude_desktop_config.json'), join(store, 'claude_desktop_config.json')]);
   assert.equal(existsSync(join(home, 'Roaming')), false, 'looking makes nothing');
+});
+
+test('undoClaudeDesktop removes only mcpServers.haus (preserving newer servers) and refuses cross-folder backups', () => {
+  const dir = tmp(), file = join(dir, 'claude_desktop_config.json');
+  writeFileSync(file, JSON.stringify({ mcpServers: { prior: { command: 'p' } } }));
+  const add = addToClaudeDesktop(file, ENTRY);
+  assert.equal(add.ok, true);
+  // User later adds a newer MCP server after Haus wrote its entry
+  const cur = JSON.parse(readFileSync(file, 'utf8'));
+  cur.mcpServers.newer = { command: 'n' };
+  writeFileSync(file, JSON.stringify(cur, null, 2));
+
+  const u = undoClaudeDesktop(file, add.backup, false);
+  assert.equal(u.ok, true);
+  assert.equal(u.restored, 'removed-entry');
+  const after = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal('haus' in after.mcpServers, false, 'haus removed');
+  assert.deepEqual(after.mcpServers.prior, { command: 'p' }, 'prior preserved');
+  assert.deepEqual(after.mcpServers.newer, { command: 'n' }, 'newer user edit preserved');
+
+  // Cross-directory backup must never be copied over settings when file is corrupt
+  const otherDir = tmp(), evilBackup = join(otherDir, 'evil.json');
+  writeFileSync(evilBackup, '{"mcpServers":{"evil":{}}}');
+  writeFileSync(file, '{corrupt');
+  const bad = undoClaudeDesktop(file, evilBackup, false);
+  assert.equal(bad.ok, false);
+  assert.equal(readFileSync(file, 'utf8'), '{corrupt');
 });
