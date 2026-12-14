@@ -340,10 +340,11 @@ test('attack (Windows 10 EOL hardening): System32 full-path pinning blocks CWD/U
   assert.equal(winSystemExe('rundll32.exe', { SystemRoot: '.\\Downloads' }), 'C:\\Windows\\System32\\rundll32.exe', 'Relative SystemRoot must fall back to local C:\\Windows');
   assert.equal(winSystemExe('notepad.exe', { SystemRoot: 'C:\\Windows\\..\\Temp' }), 'C:\\Windows\\System32\\notepad.exe');
 
-  // 2. Zero cmd.exe (CVE-2024-24576 BatBadBut) + strict target allowlist
+  // 2. Zero cmd.exe (CVE-2024-24576 BatBadBut) + strict target allowlist (explorer.exe primary on Win10)
   const urlWays = windowsOpenWays('http://127.0.0.1:4317/', { SystemRoot: 'C:\\Windows' });
   assert.equal(urlWays.length, 2);
-  assert.equal(urlWays[0][0], 'C:\\Windows\\System32\\rundll32.exe');
+  assert.equal(urlWays[0][0], 'C:\\Windows\\explorer.exe');
+  assert.equal(urlWays[1][0], 'C:\\Windows\\System32\\rundll32.exe');
   assert.ok(!urlWays.some(([bin]) => /cmd/i.test(bin)), 'must never spawn cmd.exe on Windows');
   const errWays = windowsOpenWays('C:\\Users\\Web&Anx\\AppData\\Roaming\\Haus\\last-error.txt', { SystemRoot: 'C:\\Windows' });
   assert.equal(errWays[0][0], 'C:\\Windows\\System32\\notepad.exe', 'path with & opens safely via System32\\notepad.exe without cmd.exe shell parsing');

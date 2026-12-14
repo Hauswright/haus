@@ -461,8 +461,10 @@ function fill(j) {
   handoffsList = j.handoffs ?? [];
   drawBoard(); drawNotes(); drawHandoffs();
   $('#quit').hidden = !j.canQuit;
+  const tq = $('#top-quit'); if (tq) tq.hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
+  const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
   drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
@@ -1241,6 +1243,19 @@ $('#quit').addEventListener('click', async () => {
   try { await api('/api/quit', {}); hasQuit(); } catch (e) { $('#quit-said').textContent = e.message; }
   b.disabled = false;
 });
+let topQuitArmed = false, topQuitTimer = 0;
+$('#top-quit')?.addEventListener('click', async () => {
+  const b = $('#top-quit'); if (!b) return;
+  if (!topQuitArmed) {
+    topQuitArmed = true; b.textContent = 'Confirm quit?';
+    clearTimeout(topQuitTimer);
+    topQuitTimer = setTimeout(() => { topQuitArmed = false; b.textContent = 'Quit Haus'; }, 4000);
+    return;
+  }
+  clearTimeout(topQuitTimer); topQuitArmed = false; b.disabled = true; b.textContent = 'Quitting…';
+  try { await api('/api/quit', {}); hasQuit(); } catch { b.textContent = 'Quit Haus'; }
+  b.disabled = false;
+});
 
 show(location.hash.slice(1), false);
 load().then((ok) => { if (ok) listen(); else reconnect(); });
@@ -1380,6 +1395,10 @@ function drawFirstRun(force = false) {
       el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Files outside Haus\'s data folder: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Haus only reads and writes its own folder unless you explicitly approve an external config write.' }))),
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside / network access & old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
+    el('div', { class: 'perm-row' },
+      el('div', { class: 'perm-meta' },
+        el('span', { class: 'perm-name', text: 'Exact files & how to stop: ' }),
+        el('span', { class: 'hint', text: `Saves only to ${$('#data-dir')?.textContent || 'your Haus data folder'} (room.json, ai-keys.json, patina-secret, ai-token, haus.log). Never auto-starts with Windows. Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
       el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),
@@ -1489,7 +1508,7 @@ function refreshMasks() {
     api('/api/masks').then(m => { masksNow = m; drawMasks(); drawHere(); }).catch(() => {});
   }, 80);
 }
-const ORIGIN_LABELS = { co_designed: 'Co-designed together', true_reflection: 'True reflection (AI self-picked)', crew_deliberation: 'Crew deliberation' };
+const ORIGIN_LABELS = { co_designed: 'Co-designed together', true_reflection: 'True reflection (AI picked)', crew_deliberation: 'Crew deliberation' };
 const prettyWord = (s) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
 function drawMasks() {
@@ -1662,7 +1681,7 @@ function openMintForge(target) {
 
   const hueIn = el('input', { id: 'mint-hue', type: 'range', min: '175', max: '285', step: '1', value: String(initialComposed.expression.customHueDeg ?? 210) });
   const hueVal = el('span', { class: 'mask-range-val', text: `${hueIn.value}°` });
-  const hueWrap = el('label', {}, el('span', { text: 'Cool aura hue (175°–285°, never orange/red)' }), el('div', { class: 'mask-range-row' }, hueIn, hueVal));
+  const hueWrap = el('label', {}, el('span', { text: 'Cool aura hue (175°–285°)' }), el('div', { class: 'mask-range-row' }, hueIn, hueVal));
 
   const symIn = el('input', { id: 'mint-symmetry', type: 'range', min: '3', max: '12', step: '1', value: String(initialComposed.expression.symmetry ?? 6) });
   const symVal = el('span', { class: 'mask-range-val', text: `${symIn.value}-fold` });

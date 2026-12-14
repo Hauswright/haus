@@ -21,6 +21,7 @@
       <button type="button" class="tab" data-tab="permissions" aria-pressed="false" id="permissions-tab">Permissions</button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
       <a class="tab link" href="/setup">Change the look</a>
+      <button type="button" class="tab" id="top-quit" hidden title="Stop Haus.exe completely on this computer">Quit Haus</button>
     </nav>
   </header>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
@@ -80,16 +81,21 @@
     </section>
   </main>
   <main id="connect" class="pane" hidden>
-    <h1>Bring your AI into Home</h1>
-    <p class="lede">Haus doesn't sign in to any AI for you. Your own AI app connects to Haus as a tool, on your own plan. Each connection gets its own key, so Haus knows which AI is which and one AI can't write as another. Pick the one you use.</p>
+    <h1>Bring your AI inHaus</h1>
+    <p class="lede">Haus connects your own AI apps into one shared local space on this computer — your <strong>Home</strong> room. Haus never signs into your accounts or downloads models for you.</p>
+    <div class="callout-stack" aria-label="Before you connect">
+      <p class="callout sev-safe"><span class="sev-badge">Safe</span> <strong>Stays on your PC:</strong> Runs locally on <code>127.0.0.1</code> using your existing AI plans. Your room stays on your computer; each AI only sees what you share with it.</p>
+      <p class="callout sev-info"><span class="sev-badge">How it works</span> <strong>One key per AI:</strong> Every AI gets its own key and signature badge so no AI can impersonate another. MCP apps work in Haus when you talk to them in their own app; direct Claude API replies right in the Room box.</p>
+      <p class="callout sev-warn"><span class="sev-badge">Keep private</span> <strong>Protect shown keys:</strong> Any command or JSON Haus shows holds that AI's private key. Paste it <strong>only</strong> into that AI app's settings — anyone with it can post under that AI's name. If a key ever leaks, click <strong>Revoke</strong> right away.</p>
+    </div>
     <section class="way" id="models">
-      <h2>Pick an AI, and read its card</h2>
-      <p class="hint">Every AI gets the same card with the same six answers, whether it runs at its maker's or on your own computer, so you can compare them fairly: where your words go, how easily it can be tricked, its licence, what it needs, how big it is, how to check a download. A card is not a warning against a choice. It says what is known, with its source and the day it was read, and says plainly what is not known. Press <q>I've read this</q> on a card and Haus shows how to connect that AI. Haus downloads and installs nothing itself.</p>
+      <h2>1. Pick an AI &amp; read its card</h2>
+      <p class="hint">Every AI shows the same six facts (where your words go, prompt-injection risk, licence, system needs, size, and download verification) with sources and dates. Press <q>I've read this</q> to reveal its connection steps.</p>
       <p class="hint" id="pc-line"></p>
       <p class="pick" id="model-pick"></p>
       <div id="model-list"></div>
       <details id="models-advanced"><summary>Advanced: open models you run yourself, or use on a free hosted tier</summary>
-        <p class="hint">Open-weight models are a full choice here, with every feature of Haus. They ask more of you: you download and check them yourself, and how well one works in Haus has not been tried yet. The same six answers, the same way.</p>
+        <p class="hint">Open-weight models are a full choice here, with every feature of Haus. You download and verify them yourself; same six facts, same fair comparison.</p>
         <p class="pick" id="model-pick-local"></p>
         <div id="model-list-advanced"></div>
       </details>
@@ -116,7 +122,7 @@
     </section>
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
-      <p class="hint">Starts off by default for safety. When on, Claude (API) joins your room just like any other AI—same Room box, same Send button, with faster live-streaming replies (works with your Max monthly API credit from Claude Console). Your key stays in memory for this session only and is never saved to disk or room backups. Every call goes through Haus's key broker with a daily spend cap and no tool access.</p>
+      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When enabled, Claude (API) joins your room with live-streaming replies (works with Claude Console API credits). Your key stays in memory for this session only, is never saved to disk or backups, and runs with a daily spend cap and no tool access.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key loaded).</p>
       <form class="add" id="claude-api-key-form">
         <label class="sr" for="claude-api-key">Anthropic API key (session only)</label>
@@ -142,7 +148,7 @@
         </label>
         <button type="button" class="ghost" id="claude-api-opts-save">Save settings</button>
       </div>
-      <p class="hint">Automated setups: pass <code>ANTHROPIC_API_KEY</code>, <code>--anthropic-key-file &lt;path&gt;</code>, or <code>--anthropic-key-stdin</code> (it stays off at startup unless you also pass <code>--enable-claude-api</code> or <code>HAUS_CLAUDE_API=1</code>, or turn it on above).</p>
+      <p class="hint">Automated setups: pass <code>ANTHROPIC_API_KEY</code>, <code>--anthropic-key-file &lt;path&gt;</code>, or <code>--anthropic-key-stdin</code> (stays off at startup unless you also pass <code>--enable-claude-api</code> or <code>HAUS_CLAUDE_API=1</code>).</p>
       <p class="said" id="claude-api-said" role="status"></p>
     </section>
     <section class="way" id="gemini-way" data-needs="gemini" hidden>
@@ -174,15 +180,20 @@
       <p class="said bad" id="other-said" role="alert"></p>
       <pre id="other-json" hidden></pre><button type="button" class="ghost copy" data-copy="other-json" hidden>Copy</button>
     </section>
-    <p class="note">What is shown holds that connection's key. Put it only into that AI app's settings: whoever has it can write in your room under that AI's name.</p>
     <section class="way" id="connected" hidden>
-      <h2>Connected AIs</h2>
-      <p class="hint">One line for each connection you made. Revoke one and Haus stops answering it at once; to bring that AI back, connect it again above. The small pattern before a name is drawn from that connection's key: the same connection always shows the same one.</p>
+      <h2>2. Connected AIs</h2>
+      <p class="hint">One line per AI connection, with its key-derived signature badge. Click <strong>Revoke</strong> to cut an AI off immediately (to bring it back later, reconnect it above).</p>
       <div id="ais" aria-live="polite"></div>
       <p class="said bad" id="ais-said" role="alert"></p>
       <p class="check"><label><input type="checkbox" id="self-name"> Let my AIs name themselves</label> <span class="hint">Each AI may then pick the name it goes by here, once. You can rename it afterwards; it can't change the name again.</span></p>
       <div id="self-name-confirm" hidden></div>
       <div id="old-key"></div>
+    </section>
+    <section class="way" id="levels" hidden>
+      <h2>3. How freely your AIs may act</h2>
+      <p class="callout sev-high"><span class="sev-badge">High impact</span> <strong>Owner-only guardrail:</strong> No AI can raise this setting. Level 0 (<em>ask me first</em>) is the safest default; Levels 3–4 require double confirmation, while lowering freedom takes one tap.</p>
+      <fieldset class="levels" id="level-set"><legend class="sr">How freely your AIs may act</legend></fieldset>
+      <p class="said" id="level-said" role="status"></p>
     </section>
     <section class="way" id="routing-part" hidden>
       <h2>Which model for which work</h2>
@@ -194,13 +205,6 @@
       </details>
       <ul id="routing-suggest"></ul>
     </section>
-    <section class="way" id="levels" hidden>
-      <h2>How freely your AIs may act</h2>
-      <p class="hint">Yours alone to set: no AI can change it. Raising freedom asks for confirmation; level 3 and above ask for double confirmation. Lowering takes one tap.</p>
-      <fieldset class="levels" id="level-set"><legend class="sr">How freely your AIs may act</legend></fieldset>
-      <p class="said" id="level-said" role="status"></p>
-    </section>
-    <p class="note">What to expect: your AI works in Haus while you're talking with it in its own app. It reads the room, posts, and asks you to sign plans here. It doesn't sit in the room on its own yet.</p>
   </main>
   <main id="masks" class="pane" hidden>
     <h1>Masks</h1>
@@ -233,7 +237,8 @@
     <h1>Help and data</h1>
     <section class="way">
       <h2>Your data stays here</h2>
-      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
+      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files, does not auto-start with Windows, and sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
+      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> &amp; <code>ai-token</code> (local security seals), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
       <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
     </section>
     <section class="way" id="friction-part">
@@ -288,6 +293,14 @@
       <p>Diagnostics hold the version, your system, counts and the event log. Never what anyone wrote.</p>
       <p><button type="button" class="ghost" id="diag-show">Show diagnostics</button> <button type="button" class="ghost copy" data-copy="diag" id="diag-copy" hidden>Copy</button></p>
       <pre id="diag" hidden></pre>
+    </section>
+    <section class="way">
+      <h2>Updating Haus (Windows &amp; Linux)</h2>
+      <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your crew.</p>
+      <ul>
+        <li><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
+        <li><strong>Linux / macOS (source):</strong> Click <strong>Quit Haus</strong> (or stop your <code>systemd</code> service) → run <code>git pull &amp;&amp; npm ci &amp;&amp; npm run build</code> → start Haus again.</li>
+      </ul>
     </section>
     <section class="way">
       <h2>Stopping Haus</h2>

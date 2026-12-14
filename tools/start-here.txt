@@ -4,17 +4,31 @@ Haus {VERSION}  -  start here
 Haus is a room on your own computer where you and your own AI talk and work.
 It runs only on this PC. It has no account and sends nothing anywhere.
 
-FIRST RUN
-1. Unzip the folder anywhere you like (Desktop or Documents is fine).
+FIRST RUN (nothing hidden, nothing auto-starts)
+1. Unzip into its own folder (e.g. C:\Users\<you>\Haus — avoid running
+   straight out of Downloads\). Optional: verify integrity in PowerShell:
+     Get-FileHash .\Haus.exe -Algorithm SHA256
 2. Double-click Haus.exe.
-3. Windows shows a blue "Windows protected your PC" box, because this
-   test build is not code-signed. Click "More info", then "Run anyway".
-4. Your browser opens your Home at http://127.0.0.1:4317/
-   There is no Haus window: Haus runs quietly until you quit it (see
-   HOW TO STOP). If no browser opens after a few seconds, type that
-   address into your browser yourself.
-5. In Home, open the "Connect your AI" tab.
-6. Read Claude's card (it is open) and press "I've read this". Every
+3. Windows may show a blue "Windows protected your PC" box because this
+   open-source build is not Microsoft code-signed yet. Click "More info",
+   then "Run anyway".
+4. Your browser opens Home right away at http://127.0.0.1:4317/
+   If your browser doesn't pop forward after a few seconds, type
+   http://127.0.0.1:4317/ into your browser address bar.
+5. EXACT FILES HAUS WRITES (everything stays in one folder on your PC):
+     %APPDATA%\Haus\room.json       - room chat, tasks, plans & masks
+     %APPDATA%\Haus\ai-keys.json    - individual keys for connected AIs
+     %APPDATA%\Haus\patina-secret   - local seal for patina verification
+     %APPDATA%\Haus\ai-token        - local loopback identity seal
+     %APPDATA%\Haus\haus.log        - plain activity log (never secrets)
+     %APPDATA%\Haus\last-error.txt  - only written if startup fails
+   Haus does NOT install in Program Files, does NOT auto-start with
+   Windows, and stops completely when you click "Quit Haus" in the top bar.
+   (Pro / Quiet mode: run `Haus.exe --no-open` to start quietly in the
+   background without opening a browser tab — open http://127.0.0.1:4317/
+   whenever you're ready.)
+6. In Home, open the "Connect your AI" tab.
+7. Read Claude's card (it is open) and press "I've read this". Every
    AI has the same card; the ways to connect one show after it.
 7. Click "Add Haus to Claude Desktop".
 8. Quit Claude Desktop fully (right-click its icon in the tray by the
@@ -167,6 +181,18 @@ GOOD TO KNOW
   "(unverified)": it can read and post, not keep notes or work the
   board, and it will ask you to reconnect it. When every AI is
   connected again, "Turn the old key off" under Connected AIs.
+
+UPDATING HAUS (your room, keys, and frozen masks stay safe)
+- Windows 10 / 11:
+    1. Click "Quit Haus" in the top bar of Home (wait 2 seconds).
+    2. Download the new Haus-vX.Y.Z-win-x64.zip and verify its SHA-256.
+    3. Unzip over your existing Haus folder (replacing Haus.exe and
+       haus-mcp.exe). Your data in %APPDATA%\Haus is untouched.
+    4. Double-click Haus.exe to resume right where you left off.
+- Linux / macOS (from source):
+    1. Click "Quit Haus" (or run: systemctl --user stop haus).
+    2. In your haus repo folder: git pull && npm ci && npm run build
+    3. Start Haus again. Your data in ~/.haus is untouched.
 
 WHERE YOUR DATA LIVES
 - In the folder  %APPDATA%\Haus  (paste that into the address bar of a
