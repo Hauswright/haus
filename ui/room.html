@@ -49,7 +49,6 @@
       <label class="sr" for="say">Message the room</label>
       <textarea id="say" rows="2" maxlength="8000" placeholder="Message the room. Your AI reads it when it checks Haus."></textarea>
       <button type="submit" class="solid" id="send">Send</button>
-      <button type="button" class="ghost" id="ask-claude-api" hidden>Ask Claude API</button>
     </form>
     <p class="said bad" id="say-note" role="alert"></p>
   </main>
@@ -106,7 +105,7 @@
     </section>
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
-      <p class="hint">Starts off by default for safety. Use an Anthropic API key (including your Max monthly API credit from Claude Console) to talk to Claude right inside this room. Your key stays in memory for this session only and is never saved to disk or room backups. Every call goes through Haus's key broker with a daily spend cap and no tool access.</p>
+      <p class="hint">Starts off by default for safety. When on, Claude (API) joins your room just like any other AI—same Room box, same Send button, with faster live-streaming replies (works with your Max monthly API credit from Claude Console). Your key stays in memory for this session only and is never saved to disk or room backups. Every call goes through Haus's key broker with a daily spend cap and no tool access.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key loaded).</p>
       <form class="add" id="claude-api-key-form">
         <label class="sr" for="claude-api-key">Anthropic API key (session only)</label>

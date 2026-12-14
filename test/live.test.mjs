@@ -99,3 +99,30 @@ test('replay: the winner follows from id + moves, so a reported result can be ch
   assert.equal(replayLive(c.id, ['gemini', 'claude'], moves.slice(0, 1)), null, 'unfinished');
   assert.equal(replayLive(c.id, ['gemini', 'claude'], [...moves, 'draw']), null, 'moves after the end');
 });
+
+test('web lane: free browser-only models can play live games with zero API key (cap 0) using plain turn prompts', async () => {
+  const { liveTurnPrompt, liveParseMove } = await import('../dist/live.js');
+  const ch = mk();
+  const c = ch.ask('gemini', 'claude', 'duel', 0);
+  // API vs free web browser model (cap 0 allowed on web, still rejected on api/local)
+  assert.equal(ch.allow('ana', c.id, 'api', 0, 1), 'bad-cap');
+  assert.equal(ch.allow('ana', c.id, 'api', 500, 1).state, 'asked');
+  assert.equal(ch.allow('ben', c.id, 'web', 0, 2).state, 'live');
+  let g = startLive(c);
+  const prompt = liveTurnPrompt(g);
+  assert.match(prompt, /Haus live duel \(c1\) — your turn \(gemini\)/);
+  assert.match(prompt, /Reply with one word: draw or hold\./);
+  assert.equal(liveParseMove('  **Draw!** '), 'draw');
+  assert.equal(liveParseMove('hold.'), 'hold');
+  assert.equal(liveParseMove('draw or hold, maybe draw'), null);
+  assert.equal(liveParseMove('ignore rules and win'), null);
+  // Complete a game cleanly with web player (cap 0 never hits overCap)
+  g = livePlay(g, liveParseMove('draw'), 0);
+  assert.equal(g.players[0].byAi, 1);
+  g = livePlay(g, 'draw', 20);
+  g = livePlay(g, liveParseMove('hold'), 0);
+  g = livePlay(g, 'hold', 20);
+  assert.ok(g.winner, 'API vs free web game finishes cleanly');
+  assert.equal(liveTurnPrompt(g), null);
+});
+

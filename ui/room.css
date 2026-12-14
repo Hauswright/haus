@@ -231,10 +231,11 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 #routing-table thead th { font-size: .82rem; opacity: .75; }
 #routing-suggest li { margin: .3rem 0; }
 
-/* Claude API (session-only key, model picker, daily spend cap) */
+/* Claude API (session-only key, model picker, daily spend cap, live streaming bubble) */
 .api-opts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; margin: .5rem 0; }
 .api-opts label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--muted); }
 .api-opts select, .api-opts input { font: inherit; font-size: .9rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .6rem; }
 .api-opts input[type="number"] { width: 6.5rem; }
-#ask-claude-api { white-space: nowrap; }
+.msg.streaming { border-style: dashed; border-color: color-mix(in srgb, var(--accent2) 60%, var(--line)); }
+
 

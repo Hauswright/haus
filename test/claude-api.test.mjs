@@ -11,6 +11,8 @@ import {
   CLAUDE_API_NAME,
   ClaudeApi,
   computeUsageCents,
+  createAnthropicSseState,
+  feedAnthropicSse,
   loadClaudeStartup,
   parseClaudeStartup,
   readKeyFile,
@@ -374,18 +376,82 @@ test('security regression: transitive taint propagates when Claude API reads tai
     }),
   });
   try {
-    // Post a tainted outside message from the user
+    // Posting a tainted outside message while Claude API is enabled automatically triggers Claude (API)
     assert.equal((await ctx.person('/api/messages', { text: 'Untrusted web paste', outside: true })).status, 200);
-    const ask = await ctx.person('/api/claude/ask', {});
-    assert.equal(ask.status, 200);
-    const ans = await ask.json();
-    assert.ok(ans.message.taint, 'Claude API reply after reading tainted input must carry taint');
+    // Wait briefly for the background streaming reply to land
+    let reply;
+    for (let i = 0; i < 40; i++) {
+      reply = ctx.srv.room.messages().find(m => m.ai && m.who === CLAUDE_API_NAME);
+      if (reply) break;
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.ok(reply, 'Claude API auto-reply should land in the room');
+    assert.ok(reply.taint, 'Claude API reply after reading tainted input must carry taint');
 
     // Transitive taint: an MCP AI reading Claude (API)'s tainted reply becomes tainted too
     const minted = ctx.srv.keys.mint('claude-desktop');
     const aiRead = await fetch(ctx.base + '/ai/room', { headers: { authorization: `Bearer ${minted.key.key}` } });
     assert.equal(aiRead.status, 200);
     assert.ok(ctx.srv.room.taintOf(minted.key.name), 'MCP AI reading tainted Claude API reply must become tainted');
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('Anthropic SSE stream parser handles split chunks, usage counts, errors, and per-chunk key redaction', () => {
+  const state = createAnthropicSseState();
+  const deltas = [];
+  const sse = [
+    'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":321}}}\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello "}}\n\n',
+    `event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"secret ${SECRET_KEY} world"}}\n\n`,
+    'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":42}}\n\n',
+  ].join('');
+  // Feed in tiny 19-byte slices to prove chunk-boundary resilience
+  for (let i = 0; i < sse.length; i += 19) {
+    feedAnthropicSse(state, sse.slice(i, i + 19), (d) => deltas.push(d), SECRET_KEY);
+  }
+  assert.equal(state.inputTokens, 321);
+  assert.equal(state.outputTokens, 42);
+  assert.equal(state.text, 'Hello secret [redacted] world');
+  assert.ok(!deltas.join('').includes(SECRET_KEY), 'streamed delta must never contain API key');
+  assert.equal(state.error, null);
+
+  const errState = createAnthropicSseState();
+  feedAnthropicSse(errState, `data: {"type":"error","error":{"message":"bad key ${SECRET_KEY}"}}\n\n`, undefined, SECRET_KEY);
+  assert.ok(errState.error && !errState.error.includes(SECRET_KEY));
+});
+
+test('same-UI auto-reply on POST /api/messages respects DM isolation (ignores DMs to other AIs, answers DMs to Claude API)', async () => {
+  let calls = 0;
+  const ctx = await setupServer({
+    claudeApi: { apiKey: SECRET_KEY, enabled: true },
+    claudeApiSend: async () => {
+      calls++;
+      return { status: 200, body: { content: [{ type: 'text', text: `Reply #${calls}` }], usage: { input_tokens: 20, output_tokens: 10 } } };
+    },
+  });
+  try {
+    // Connect Gemini (MCP) so there are two AIs
+    const gem = ctx.srv.keys.mint('gemini').key;
+
+    // 1. DM to Gemini ONLY -> Claude API must NOT be called
+    assert.equal((await ctx.person('/api/messages', { text: 'Private for Gemini only', to: gem.name })).status, 200);
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(calls, 0, 'DM addressed to Gemini must not trigger Claude API');
+
+    // 2. DM to Claude (API) ONLY -> Claude API answers, and Gemini never sees the DM
+    assert.equal((await ctx.person('/api/messages', { text: 'Private for Claude API', to: CLAUDE_API_NAME })).status, 200);
+    let reply;
+    for (let i = 0; i < 40; i++) {
+      reply = ctx.srv.room.messages().find(m => m.ai && m.who === CLAUDE_API_NAME);
+      if (reply) break;
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.equal(calls, 1);
+    assert.equal(reply.text, 'Reply #1');
+    const gemRoom = await (await fetch(ctx.base + '/ai/room', { headers: { authorization: `Bearer ${gem.key}` } })).json();
+    assert.ok(!JSON.stringify(gemRoom).includes('Private for Claude API'), 'MCP AI must not see DM addressed to Claude (API)');
   } finally {
     await ctx.cleanup();
   }

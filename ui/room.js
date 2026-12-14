@@ -368,6 +368,7 @@ function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
   shown.add(m.id); byId.set(m.id, m);
   $('#welcome')?.remove();
+  if (m.ai && m.who === 'Claude (API)') $('#claude-stream')?.remove();
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
   // A line Haus wrote because you decided something: small, in the middle, so you see what your AIs were told.
   if (m.sys) {
@@ -501,6 +502,7 @@ function listen() {
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', drawAis);
   on('claudeApi', drawClaudeApi);
+  on('claudeStream', drawClaudeStream);
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
   on('quit', hasQuit);
@@ -539,23 +541,13 @@ function appear(node, on, words) {
   if (on && !was && loaded && words) announce(words);
 }
 function calm() {
-  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled), anyAi = list.length > 0 || !!lastAi || apiOn, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
+  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled), totalAis = list.length + (apiOn ? 1 : 0), anyAi = totalAis > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
   appear($('#board-tab'), all.length > 0 || notes.size > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
   appear($('#bar'), anyAi || paused || active || control > 0);
   $('#presence').hidden = !lastAi;
   $('#pause').hidden = !(anyAi || paused);
-  appear($('#here'), list.length > 0, 'Above the room: who is here.');
-  appear($('#to'), list.length > 1, 'Next to the message box you can now choose one AI to write to alone.');
-  const askBtn = $('#ask-claude-api');
-  if (askBtn) {
-    appear(askBtn, apiOn, 'Ask Claude API is now available next to the message box.');
-    askBtn.disabled = paused || !!claudeApi?.inFlight;
-    askBtn.textContent = claudeApi?.inFlight ? 'Thinking…' : 'Ask Claude API';
-    if (claudeApi) {
-      const m = (claudeApi.models ?? []).find(x => x.id === claudeApi.model);
-      askBtn.title = `${m?.label ?? claudeApi.model} · $${(claudeApi.spentTodayCents / 100).toFixed(2)} / $${(claudeApi.dailyCapCents / 100).toFixed(2)} today`;
-    }
-  }
+  appear($('#here'), totalAis > 0, 'Above the room: who is here.');
+  appear($('#to'), totalAis > 1, 'Next to the message box you can now choose one AI to write to alone.');
   $('#connect-nudge').hidden = anyAi;
   appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || aisNow?.legacy?.allowed === false);
   appear($('#levels'), list.length > 0 || control > 0);
@@ -685,6 +677,12 @@ function drawHere() {
   me.textContent = personName === 'the person' ? 'You (set the name your AIs see)' : `You: ${personName}`;
   me.setAttribute('aria-expanded', String(!$('#me-form').hidden));
   let soonest = 0;
+  const apiChip = claudeApi?.configured && claudeApi?.enabled
+    ? el('span', { class: `chip ai${!paused ? ' on' : ''}`, 'data-ai': 'Claude (API)' },
+        el('span', { class: 'dot', 'aria-hidden': 'true' }),
+        el('span', { class: 'nm', text: 'Claude (API)' }),
+        el('span', { class: 'hint seen', text: paused ? ' paused' : claudeApi.inFlight ? ' replying…' : ' ready' }))
+    : null;
   box.replaceChildren(me, ...list.map(k => {
     const on = !paused && (k.waiting || (k.usedAt && now - k.usedAt < ONLINE_MS)), st = k.status && k.status.until > now ? k.status : null;
     if (st && (!soonest || st.until < soonest)) soonest = st.until;
@@ -694,7 +692,7 @@ function drawHere() {
       was ? el('span', { class: 'hint was', text: ` formerly ${was.name}` }) : null,
       el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
       st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
-  }));
+  }), ...(apiChip ? [apiChip] : []));
   // A status is taken off the chip when its time is up, and "here" fades by itself.
   clearTimeout(hereTimer);
   hereTimer = setTimeout(drawHere, soonest ? Math.min(HERE_REDRAW_MS, Math.max(500, soonest - now + 200)) : HERE_REDRAW_MS);
@@ -786,6 +784,34 @@ $('#other-form').addEventListener('submit', async (e) => {
 // ---- direct Claude API (starts OFF by default; session-only or automated env/file/stdin key) ----
 let claudeApi = null;
 const API_SOURCE_LABEL = { env: 'from ANTHROPIC_API_KEY', file: 'from key file', stdin: 'from stdin', session: 'session key in memory', none: '' };
+function syncToOptions() {
+  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled);
+  const names = [...list.map(k => k.name), ...(apiOn ? ['Claude (API)'] : [])];
+  const to = $('#to'), was = to.value;
+  to.replaceChildren(el('option', { value: '', text: 'To everyone' }), ...names.map(n => el('option', { value: n, text: `Only ${n}` })));
+  to.value = names.includes(was) ? was : '';
+  if (to.value !== was) to.dispatchEvent(new Event('change'));
+}
+function drawClaudeStream(d) {
+  if (!d) return;
+  if (d.done) {
+    $('#claude-stream')?.remove();
+    if (d.error && !d.aborted) $('#say-note').textContent = d.error;
+    return;
+  }
+  $('#welcome')?.remove();
+  const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
+  let art = $('#claude-stream');
+  if (!art) {
+    art = el('article', { class: 'msg streaming', id: 'claude-stream', 'aria-live': 'polite' },
+      el('b', {}, el('span', { text: d.who || 'Claude (API)' }), el('span', { class: 'tag', text: 'AI' })),
+      el('p', { text: 'Thinking…' }));
+    thread.append(art);
+  }
+  const p = art.querySelector('p');
+  if (p) p.textContent = d.text ? d.text : 'Thinking…';
+  if (near) window.scrollTo(0, document.documentElement.scrollHeight);
+}
 function drawClaudeApi(st) {
   if (!st) return;
   claudeApi = st;
@@ -816,12 +842,12 @@ function drawClaudeApi(st) {
     const lim = (st.dailyCapCents / 100).toFixed(2);
     const src = API_SOURCE_LABEL[st.source] || st.source;
     status.textContent = st.configured && st.enabled
-      ? `On (${src}) · ${m?.label ?? st.model} · Today's spend: $${spent} / $${lim} cap${st.inFlight ? ' · thinking…' : ''}`
+      ? `On (${src}) · ${m?.label ?? st.model} · Today's spend: $${spent} / $${lim} cap${st.inFlight ? ' · replying…' : ''}`
       : st.configured
         ? `Off (key ready ${src} — starts off by default for safety) · Today's spend: $${spent} / $${lim} cap.`
         : `Off (no key loaded). Today's spend: $${spent} / $${lim} cap.`;
   }
-  calm();
+  syncToOptions(); drawHere(); calm();
 }
 $('#claude-api-key-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -833,7 +859,7 @@ $('#claude-api-key-form')?.addEventListener('submit', async (e) => {
     const st = await api('/api/claude/config', { apiKey });
     input.value = '';
     drawClaudeApi(st);
-    said.textContent = 'Key active for this session only (never saved to disk). You can now use "Ask Claude API" in the Room tab.';
+    said.textContent = 'Key active for this session only (never saved to disk). Just message the Room as usual and Claude (API) will stream replies live.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }
@@ -846,7 +872,7 @@ $('#claude-api-toggle')?.addEventListener('click', async () => {
   try {
     const st = await api('/api/claude/config', { enabled: !claudeApi.enabled });
     drawClaudeApi(st);
-    said.textContent = st.enabled ? 'Claude API is now on for this session.' : 'Claude API is now off. Your key stays staged in memory until you clear it or close Haus.';
+    said.textContent = st.enabled ? 'Claude API is now on for this session. Message the Room as usual for live-streaming replies.' : 'Claude API is now off. Your key stays staged in memory until you clear it or close Haus.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }
@@ -880,25 +906,6 @@ $('#claude-api-opts-save')?.addEventListener('click', async () => {
   }
   btn.disabled = false;
 });
-$('#ask-claude-api')?.addEventListener('click', async () => {
-  const askBtn = $('#ask-claude-api'), send = $('#send'), note = $('#say-note');
-  if (paused || !claudeApi?.configured || !claudeApi?.enabled || claudeApi?.inFlight) return;
-  const prompt = say.value.trim();
-  const re = replyTo ? replyTo.id : undefined;
-  askBtn.disabled = true; send.disabled = true; note.textContent = '';
-  askBtn.textContent = 'Thinking…';
-  try {
-    const j = await api('/api/claude/ask', { ...(prompt ? { prompt } : {}), ...(re !== undefined ? { reply_to: re } : {}) });
-    if (j.userMessage) { addMessage(j.userMessage, true); say.value = ''; setReply(null); }
-    if (j.message) addMessage(j.message, true);
-    if (j.claudeApi) drawClaudeApi(j.claudeApi);
-  } catch (err) {
-    if (err.data?.userMessage) { addMessage(err.data.userMessage, true); say.value = ''; setReply(null); }
-    if (err.data?.claudeApi) drawClaudeApi(err.data.claudeApi);
-    note.textContent = err.status ? err.message : 'Haus isn\'t answering, so Claude API could not be called.';
-  }
-  send.disabled = false; calm(); say.focus();
-});
 
 // ---- the connections you made: who is who, and Revoke ----
 const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code', gemini: 'Gemini', other: 'another AI app' };
@@ -915,10 +922,7 @@ function drawAis(a) {
   aisNow = a;
   const box = $('#ais'), list = a.list ?? [];
   // Who a message can be for: everyone, or one connected AI alone.
-  const to = $('#to'), was = to.value;
-  to.replaceChildren(el('option', { value: '', text: 'To everyone' }), ...list.map(k => el('option', { value: k.name, text: `Only ${k.name}` })));
-  to.value = list.some(k => k.name === was) ? was : '';
-  if (to.value !== was) to.dispatchEvent(new Event('change'));
+  syncToOptions();
   drawHere(); calm();
   const typing = document.activeElement?.id === 'rename-name';
   box.replaceChildren(...(list.length ? list.map(k => {

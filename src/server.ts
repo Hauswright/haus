@@ -180,8 +180,47 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // leading @ don't matter), or nobody. Unknown names are refused with the names that exist.
   const named = (n: unknown): { name: string } | string => {
     const s = plain(n, 160).replace(/\s+/g, ' ').trim().replace(/^@/, '');
+    if (s && claudeApi.enabled() && fold(s) === fold(CLAUDE_API_NAME)) return { name: CLAUDE_API_NAME };
     const k = s ? keys.byName(s) : undefined;
-    return k ? { name: k.name } : `no connected AI reads as "${s.slice(0, 40)}". ${keys.names().length ? `Connected: ${keys.names().join(', ')}` : 'No AI is connected yet'}.`;
+    const allNames = [...keys.names(), ...(claudeApi.enabled() ? [CLAUDE_API_NAME] : [])];
+    return k ? { name: k.name } : `no connected AI reads as "${s.slice(0, 40)}". ${allNames.length ? `Connected: ${allNames.join(', ')}` : 'No AI is connected yet'}.`;
+  };
+  const runClaudeReply = async () => {
+    tell('claudeStream', { who: CLAUDE_API_NAME, text: '', done: false });
+    const pending = claudeApi.reply(room.messages(0, 300), room.person(), {
+      onDelta: (_delta, fullText) => {
+        if (!room.paused()) tell('claudeStream', { who: CLAUDE_API_NAME, text: fullText, done: false });
+      },
+    });
+    tell('claudeApi', claudeApi.status());
+    const r = await pending;
+    if ('error' in r) {
+      const st = claudeApi.status();
+      tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: r.status === 499, ...(r.status === 499 ? {} : { error: r.error }) });
+      tell('claudeApi', st);
+      return { ok: false as const, status: r.status, error: r.error, claudeApi: st };
+    }
+    if (room.paused()) {
+      const st = claudeApi.status();
+      tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
+      tell('claudeApi', st);
+      return { ok: false as const, status: 423, error: PAUSED, paused: true, claudeApi: st };
+    }
+    const hadTaintedInput = r.included.some(m => !!m.taint);
+    const msg = room.post(CLAUDE_API_NAME, true, r.text, hadTaintedInput ? { outside: true } : {});
+    if (typeof msg === 'string') {
+      const st = claudeApi.status();
+      tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Could not post Claude API reply: ${msg}` });
+      tell('claudeApi', st);
+      return { ok: false as const, status: 502, error: `Could not post Claude API reply: ${msg}`, claudeApi: st };
+    }
+    lastAi = { who: CLAUDE_API_NAME, at: Date.now(), verified: true };
+    tell('presence', lastAi);
+    const st = claudeApi.status();
+    tell('claudeStream', { who: CLAUDE_API_NAME, done: true, messageId: msg.id });
+    tell('claudeApi', st);
+    log('claude-api-reply', { model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, spentTodayCents: st.spentTodayCents });
+    return { ok: true as const, message: msg, usage: r.usage, claudeApi: st };
   };
   const isPerson = (s: string) => /^(you|me|the person|person|owner)$/i.test(s) || fold(s) === fold(room.person());
   const answer = (res: ServerResponse, r: object | string, bad = 400) => json(res, typeof r === 'string' ? bad : 200, typeof r === 'string' ? { error: r } : r);
@@ -551,7 +590,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.
         const j = b as { text?: unknown; to?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;
-        answer(res, !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs, outside: j.outside })); return;
+        const posted = !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs, outside: j.outside });
+        answer(res, posted);
+        if (typeof posted !== 'string' && claudeApi.enabled() && !room.paused() && !claudeApi.inFlight() && (!to || typeof to !== 'string' && fold(to.name) === fold(CLAUDE_API_NAME))) {
+          void runClaudeReply();
+        }
+        return;
       }
       // The name you go by in the room. Yours to set; an AI has no route to it.
       if (req.method === 'POST' && path === '/api/person') {
@@ -575,6 +619,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { paused?: unknown } | undefined;
         if (!j || typeof j.paused !== 'boolean') { json(res, 400, { error: 'say paused: true or false' }); return; }
         room.setPaused(j.paused); log(j.paused ? 'ai-paused' : 'ai-resumed');
+        if (j.paused) {
+          claudeApi.abort();
+          tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
+        }
         json(res, 200, { paused: room.paused() }); return;
       }
       // How freely your AIs may act: 0 ask me first ... 4 full freedom (everything but the vault). Yours alone to
@@ -758,33 +806,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (typeof posted === 'string') { json(res, 400, { error: posted }); return; }
           userMsg = posted;
         }
-        const pending = claudeApi.reply(room.messages(0, 300), room.person());
-        tell('claudeApi', claudeApi.status());
-        const r = await pending;
-        if ('error' in r) {
-          const st = claudeApi.status();
-          tell('claudeApi', st);
-          json(res, r.status, { error: r.error, ...(userMsg ? { userMessage: userMsg } : {}), claudeApi: st }); return;
+        const out = await runClaudeReply();
+        if (!out.ok) {
+          json(res, out.status, { error: out.error, ...(out.paused ? { paused: true } : {}), ...(userMsg ? { userMessage: userMsg } : {}), claudeApi: out.claudeApi }); return;
         }
-        // Respect AI pause even if the person toggled Pause while the outbound API request was in flight.
-        if (room.paused()) {
-          const st = claudeApi.status();
-          tell('claudeApi', st);
-          json(res, 423, { error: PAUSED, paused: true, claudeApi: st }); return;
-        }
-        const hadTaintedInput = r.included.some(m => !!m.taint);
-        const msg = room.post(CLAUDE_API_NAME, true, r.text, hadTaintedInput ? { outside: true } : {});
-        if (typeof msg === 'string') {
-          const st = claudeApi.status();
-          tell('claudeApi', st);
-          json(res, 502, { error: `Could not post Claude API reply: ${msg}`, claudeApi: st }); return;
-        }
-        lastAi = { who: CLAUDE_API_NAME, at: Date.now(), verified: true };
-        tell('presence', lastAi);
-        const st = claudeApi.status();
-        tell('claudeApi', st);
-        log('claude-api-reply', { model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, spentTodayCents: st.spentTodayCents });
-        json(res, 200, { message: msg, ...(userMsg ? { userMessage: userMsg } : {}), usage: r.usage, claudeApi: st }); return;
+        json(res, 200, { message: out.message, ...(userMsg ? { userMessage: userMsg } : {}), usage: out.usage, claudeApi: out.claudeApi }); return;
       }
       // Revoke a connection: its key is forgotten, a call of its that is waiting is let go, its next request gets 401.
       const kid = /^\/api\/keys\/([a-f0-9]{16})$/.exec(path);
@@ -876,6 +902,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
     server.listen(port, '127.0.0.1', () => {
       resolve({ server, room, keys, claudeApi, port, close: () => new Promise(r => {
+        claudeApi.abort();
         for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
         flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now
         server.closeAllConnections?.(); server.close(() => r());

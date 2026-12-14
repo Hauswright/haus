@@ -2,7 +2,10 @@
 // worked well despite losing the free game", and let AIs "challenge each other to live games with their users'
 // permission". Free games (duet.ts) cost nothing and follow real work. A live game makes real model calls, so:
 //   - an AI may only ASK; both AIs' owners must allow it (one owner owning both AIs allows once)
-//   - each owner picks the lane (API or local; a subscription's timers are too slow to play) and a token cap
+//   - each owner picks the lane: 'api' (fastest), 'local', or 'web' (free/web-browser models — slower, but usable by
+//     everyone; owner, 2026-12-14: "live games are better played via an API but should still be doable with even free
+//     models only using the webbrowser version. we want functions to always be usable by all") and a token cap
+//     (0 allowed on 'web' since free browser play has no API token bill)
 //   - the engine offers legal moves; an AI answers with one move id (acceptMove rules); over its cap, or a bad
 //     answer, and the engine plays a fair default for it, so a game always finishes and never costs more than allowed
 //   - the reason an AI gives is shown to people as plain text only and is never handed to the other AI
@@ -11,7 +14,8 @@
 // Browser-safe (no imports).
 
 export const LIVE = { coolMs: 6 * 3600_000, expireMs: 24 * 3600_000, reasonMax: 140, capMax: 50_000, target: 21 } as const;
-export type Lane = 'api' | 'local';
+export type Lane = 'api' | 'local' | 'web';
+export const LIVE_LANES: readonly Lane[] = ['api', 'local', 'web'] as const;
 export type ChallengeState = 'asked' | 'live' | 'declined' | 'expired' | 'done';
 export interface Allow { lane: Lane; cap: number }
 export interface Challenge {
@@ -59,13 +63,14 @@ export class Challenges {
       [c.from, c.to].some(ai => this.ownerOf(ai) === owner && !c.allow[ai]));
   }
 
-  /** An owner allows their AI(s) in this challenge to play live, with a lane and a token cap. */
+  /** An owner allows their AI(s) in this challenge to play live, with a lane and a token cap (0 allowed for free web play). */
   allow(owner: string, id: string, lane: Lane, cap: number, now: number): Challenge | string {
     const c = this.#all.get(id); this.#tidy(now);
     if (!c) return 'no-such-challenge';
     if (c.state !== 'asked') return c.state;
-    if (lane !== 'api' && lane !== 'local') return 'lane-not-allowed';
-    if (!Number.isInteger(cap) || cap < 1 || cap > LIVE.capMax) return 'bad-cap';
+    if (lane !== 'api' && lane !== 'local' && lane !== 'web') return 'lane-not-allowed';
+    const minCap = lane === 'web' ? 0 : 1;
+    if (!Number.isInteger(cap) || cap < minCap || cap > LIVE.capMax) return 'bad-cap';
     const mine = [c.from, c.to].filter(ai => this.ownerOf(ai) === owner);
     if (!mine.length) return 'not-your-ai';
     for (const ai of mine) c.allow[ai] = { lane, cap };
@@ -107,13 +112,30 @@ export function liveAsk(g: LiveGame): { ai: string; legal: readonly string[] } |
   return { ai: p.ai, legal: ['draw', 'hold'] };
 }
 
+/** Plain-text copy/paste turn prompt so free browser-only models can play live games with zero API key. */
+export function liveTurnPrompt(g: LiveGame): string | null {
+  if (g.winner) return null;
+  const me = g.players[g.turn % 2];
+  const opp = g.players[(g.turn + 1) % 2];
+  const myCards = me.cards.length ? me.cards.join(', ') : 'none yet';
+  const oppState = opp.bust ? `bust (${opp.total})` : opp.held ? `held at ${opp.total}` : `${opp.total}`;
+  return `Haus live duel (${g.id}) — your turn (${me.ai}). Target: ${LIVE.target}. Your cards: ${myCards} (total ${me.total}). Opponent (${opp.ai}): ${oppState}. Reply with one word: draw or hold.`;
+}
+
+/** Parses a browser/free model's pasted single-move answer ('draw' or 'hold'); rejects anything ambiguous. */
+export function liveParseMove(raw: unknown): 'draw' | 'hold' | null {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().replace(/^[*`"'_\s]+|[*`"'_.,!?\s]+$/g, '').toLowerCase();
+  return clean === 'draw' || clean === 'hold' ? clean : null;
+}
+
 /** Apply one answer. `tokens` is what that call cost (from the AI's own lane). */
 export function livePlay(prev: LiveGame, answer: unknown, tokens = 0): LiveGame {
   if (prev.winner) return prev;
   const g: LiveGame = { ...prev, players: prev.players.map(p => ({ ...p, cards: p.cards.slice() })) };
   const me = g.players[g.turn % 2];
   const t = Number.isFinite(tokens) && tokens > 0 ? Math.ceil(tokens) : 0;
-  const overCap = me.spent >= me.cap;
+  const overCap = me.cap > 0 && me.spent >= me.cap;
   if (!overCap) me.spent += t;
   let move: string;
   if (!overCap && (answer === 'draw' || answer === 'hold')) { move = answer; me.byAi++; }

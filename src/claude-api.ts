@@ -11,7 +11,7 @@
 //   - Model IDs and base prices verified against Anthropic's Models Overview (platform.claude.com/docs/en/models/overview,
 //     read 2026-12-13).
 import { readFileSync, statSync } from 'node:fs';
-import { KeyBroker, type Price, type Request, type Send } from './broker.js';
+import { KeyBroker, redact, type Price, type Request, type Send } from './broker.js';
 import { fold, STORE, type Message } from './store.js';
 
 export const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages';
@@ -352,6 +352,60 @@ function friendlyApiError(status: number, body: unknown): string {
   return raw ? `Anthropic API error (${status}): ${raw}` : `Anthropic API returned HTTP ${status}.`;
 }
 
+export interface AnthropicSseState {
+  buffer: string;
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  error: string | null;
+}
+
+export function createAnthropicSseState(): AnthropicSseState {
+  return { buffer: '', text: '', inputTokens: 0, outputTokens: 0, error: null };
+}
+
+/** Feeds a UTF-8 SSE chunk from Anthropic's Messages streaming API into `state`, invoking `onDelta` per text delta. */
+export function feedAnthropicSse(state: AnthropicSseState, chunk: string, onDelta?: (delta: string, fullText: string) => void, keyToRedact = ''): void {
+  state.buffer += chunk;
+  const lines = state.buffer.split(/\r?\n/);
+  state.buffer = lines.pop() ?? '';
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) continue;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') continue;
+    let ev: Record<string, unknown>;
+    try { ev = JSON.parse(data) as Record<string, unknown>; } catch { continue; }
+    const type = ev.type;
+    if (type === 'message_start') {
+      const u = ((ev.message as { usage?: { input_tokens?: unknown } } | undefined)?.usage);
+      if (typeof u?.input_tokens === 'number' && Number.isFinite(u.input_tokens) && u.input_tokens > 0) {
+        state.inputTokens = Math.floor(u.input_tokens);
+      }
+    } else if (type === 'content_block_delta') {
+      const d = ev.delta as { type?: unknown; text?: unknown } | undefined;
+      if (d?.type === 'text_delta' && typeof d.text === 'string' && d.text.length > 0) {
+        const safe = keyToRedact ? String(redact(d.text, keyToRedact)) : d.text;
+        const roomLeft = STORE.maxText - state.text.length;
+        if (roomLeft > 0) {
+          const piece = safe.slice(0, roomLeft);
+          state.text += piece;
+          if (onDelta && piece) onDelta(piece, state.text);
+        }
+      }
+    } else if (type === 'message_delta') {
+      const u = ev.usage as { output_tokens?: unknown } | undefined;
+      if (typeof u?.output_tokens === 'number' && Number.isFinite(u.output_tokens) && u.output_tokens > 0) {
+        state.outputTokens = Math.floor(u.output_tokens);
+      }
+    } else if (type === 'error') {
+      const m = (ev.error as { message?: unknown } | undefined)?.message;
+      const rawErr = typeof m === 'string' ? m.slice(0, 200) : 'Anthropic stream error';
+      state.error = keyToRedact ? String(redact(rawErr, keyToRedact)) : rawErr;
+    }
+  }
+}
+
 export class ClaudeApi {
   #broker: KeyBroker;
   #source: KeySource = 'none';
@@ -361,6 +415,8 @@ export class ClaudeApi {
   #maxOutputTokens: number = CLAUDE_API_LIMITS.defaultOutputTokens;
   #inFlight = false;
   #activeModel: ClaudeModelSpec | null = null;
+  #activeAbort: AbortController | null = null;
+  #activeOnDelta: ((delta: string, fullText: string) => void) | null = null;
   #lastError: string | null = null;
   #sendOverride?: Send;
 
@@ -384,12 +440,22 @@ export class ClaudeApi {
 
   async #dispatch(provider: 'claude' | 'gemini', body: Record<string, unknown>, authHeader: Record<string, string>) {
     const model = this.#activeModel ?? this.#model;
-    const payload = { model: model.id, ...body };
+    const onDelta = this.#activeOnDelta;
+    const apiKey = authHeader['x-api-key'] ?? '';
     if (this.#sendOverride) {
+      const payload = { model: model.id, ...body };
       const res = await this.#sendOverride(provider, payload, authHeader);
+      if (onDelta && res.status >= 200 && res.status < 300) {
+        const rawText = extractReplyText(res.body);
+        const safeText = apiKey ? String(redact(rawText, apiKey)) : rawText;
+        if (safeText) onDelta(safeText, safeText);
+      }
       const u = computeUsageCents((res?.body as { usage?: unknown } | undefined)?.usage, model.price);
       return { status: res.status, body: res.body, costCents: res.costCents ?? (u.costCents || undefined) };
     }
+    const payload = { model: model.id, stream: true, ...body };
+    const timeoutSignal = AbortSignal.timeout(CLAUDE_API_LIMITS.timeoutMs);
+    const signal = this.#activeAbort ? AbortSignal.any([this.#activeAbort.signal, timeoutSignal]) : timeoutSignal;
     const r = await fetch(CLAUDE_API_URL, {
       method: 'POST',
       headers: {
@@ -399,8 +465,38 @@ export class ClaudeApi {
       },
       body: JSON.stringify(payload),
       redirect: 'error',
-      signal: AbortSignal.timeout(CLAUDE_API_LIMITS.timeoutMs),
+      signal,
     });
+    const ct = String(r.headers.get('content-type') ?? '');
+    if (r.ok && ct.includes('text/event-stream') && r.body) {
+      const state = createAnthropicSseState();
+      const reader = r.body.getReader();
+      const dec = new TextDecoder('utf-8');
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > CLAUDE_API_LIMITS.maxResponseBytes) {
+            await reader.cancel().catch(() => {});
+            throw new Error('Anthropic response exceeded size limit');
+          }
+          feedAnthropicSse(state, dec.decode(value, { stream: true }), onDelta ?? undefined, apiKey);
+        }
+        const tail = dec.decode();
+        if (tail) feedAnthropicSse(state, tail, onDelta ?? undefined, apiKey);
+        if (state.buffer.trim()) feedAnthropicSse(state, '\n', onDelta ?? undefined, apiKey);
+      } finally {
+        reader.releaseLock();
+      }
+      if (state.error) {
+        return { status: 502, body: { error: { message: state.error } } };
+      }
+      const usage = { input_tokens: state.inputTokens, output_tokens: state.outputTokens };
+      const u = computeUsageCents(usage, model.price);
+      return { status: r.status, body: { content: [{ type: 'text', text: state.text }], usage }, costCents: u.costCents || undefined };
+    }
     const text = await readBoundedText(r, CLAUDE_API_LIMITS.maxResponseBytes);
     let parsed: unknown = null;
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = { error: { message: text.slice(0, 200) } }; }
@@ -412,6 +508,14 @@ export class ClaudeApi {
   enabled(): boolean { return this.#enabled && this.#broker.hasKey('claude'); }
   inFlight(): boolean { return this.#inFlight; }
   model(): ClaudeModelSpec { return this.#model; }
+
+  /** Cancels any active outbound Claude API stream immediately (e.g. on Pause, Turn off, or Clear key). */
+  abort(): void {
+    if (this.#activeAbort) {
+      this.#activeAbort.abort();
+      this.#activeAbort = null;
+    }
+  }
 
   setKey(raw: unknown, source: Exclude<KeySource, 'none'> = 'session'): string | null {
     const k = validateApiKey(raw);
@@ -426,10 +530,12 @@ export class ClaudeApi {
     if (typeof on !== 'boolean') return 'enabled must be true or false';
     if (on && !this.#broker.hasKey('claude')) return 'Set an Anthropic API key before turning Claude API on.';
     this.#enabled = on;
+    if (!on) this.abort();
     return null;
   }
 
   clearKey(): void {
+    this.abort();
     this.#broker.clearKey('claude');
     this.#source = 'none';
     this.#enabled = false;
@@ -487,7 +593,13 @@ export class ClaudeApi {
 
   toJSON() { return this.status(); }
 
-  async reply(allMessages: readonly Message[], personName: string, now = Date.now()): Promise<ClaudeReplyResult | { error: string; status: number }> {
+  async reply(
+    allMessages: readonly Message[],
+    personName: string,
+    opts?: number | { now?: number; onDelta?: (delta: string, fullText: string) => void },
+  ): Promise<ClaudeReplyResult | { error: string; status: number }> {
+    const now = typeof opts === 'number' ? opts : (opts?.now ?? Date.now());
+    const onDelta = typeof opts === 'object' && opts?.onDelta ? opts.onDelta : null;
     if (!this.#broker.hasKey('claude')) return { error: 'Set a Claude API key on the Connect tab first.', status: 409 };
     if (!this.#enabled) return { error: 'Claude API is turned off. Turn it on under Connect your AI when you want to use it.', status: 409 };
     if (this.#inFlight) return { error: 'Claude API is already answering a message. Wait a moment.', status: 429 };
@@ -495,9 +607,12 @@ export class ClaudeApi {
     const prompt = buildRoomPrompt(allMessages, personName);
     const req: Request = { system: prompt.system, messages: prompt.messages, maxOutputTokens: this.#maxOutputTokens };
     const modelAtCall = this.#model;
+    const ac = new AbortController();
 
     this.#inFlight = true;
     this.#activeModel = modelAtCall;
+    this.#activeAbort = ac;
+    this.#activeOnDelta = onDelta;
     this.#lastError = null;
     try {
       const res = await this.#broker.call('claude', req, { member: 'you', room: 'home' }, now);
@@ -515,6 +630,11 @@ export class ClaudeApi {
       const usage = computeUsageCents((res.body as { usage?: unknown } | undefined)?.usage, modelAtCall.price);
       return { text, model: modelAtCall.id, usage, included: prompt.included };
     } catch (e: unknown) {
+      if (ac.signal.aborted) {
+        const err = 'Claude API reply cancelled.';
+        this.#lastError = err;
+        return { error: err, status: 499 };
+      }
       const msg = String((e as Error)?.message ?? e);
       if (/daily cap reached/.test(msg)) {
         const err = `Daily Claude API spend cap reached ($${(this.#dailyCapCents / 100).toFixed(2)}). Raise the cap on the Connect tab or wait until tomorrow.`;
@@ -532,6 +652,8 @@ export class ClaudeApi {
     } finally {
       this.#inFlight = false;
       this.#activeModel = null;
+      this.#activeAbort = null;
+      this.#activeOnDelta = null;
     }
   }
 }
