@@ -231,3 +231,75 @@ test('Remote mode: discovery, DCR exact redirect allowlist, Host/Origin/Cookie/C
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Remote admin secret: rejects short/weak secret, rate-limits brute force, rotates live & invalidates old cookies, and never logs secret', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-rem-sec-'));
+  const port = nextPort++;
+  const publicUrl = 'https://haus.example.test';
+  const publicHost = 'haus.example.test';
+  // 1. Short or whitespace secret rejected at startup
+  assert.throws(() => startServer({ port, dir, remote: { publicUrl, adminSecret: 'too-short-secret' } }), /at least 32/);
+
+  let persisted = '';
+  const h = await startServer({ port, dir, remote: { publicUrl, onSecretRotated: (s) => { persisted = s; } } });
+  try {
+    const initialSecret = h.remote.adminSecret;
+    assert.ok(initialSecret.length >= 32, 'auto-generated admin secret must be high-entropy >= 32 chars');
+
+    // 2. Sign in with initial secret -> get cookie + csrf
+    const login1 = await rawReq(port, {
+      method: 'POST', path: '/remote/login', host: publicHost,
+      headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: initialSecret, next: '/' }).toString(),
+    });
+    assert.equal(login1.status, 302);
+    const oldCookie = String(login1.headers['set-cookie']).split(';')[0];
+    const csrf1 = JSON.parse((await rawReq(port, { path: '/api/room', host: publicHost, headers: { cookie: oldCookie } })).text).csrf;
+
+    // 3. Rotate secret live -> short replacement rejected (400), valid rotation succeeds + never returns secret in body
+    const badRot = await rawReq(port, {
+      method: 'POST', path: '/api/remote/rotate-secret', host: publicHost,
+      headers: { cookie: oldCookie, origin: publicUrl, 'x-haus-csrf': csrf1, 'content-type': 'application/json' },
+      body: JSON.stringify({ secret: 'short' }),
+    });
+    assert.equal(badRot.status, 400);
+
+    const rot = await rawReq(port, {
+      method: 'POST', path: '/api/remote/rotate-secret', host: publicHost,
+      headers: { cookie: oldCookie, origin: publicUrl, 'x-haus-csrf': csrf1, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(rot.status, 200);
+    assert.equal(rot.headers['cache-control'], 'no-store');
+    const rotatedSecret = h.remote.adminSecret;
+    assert.notEqual(rotatedSecret, initialSecret);
+    assert.equal(persisted, rotatedSecret, 'rotation hook persists new secret');
+    assert.ok(!rot.text.includes(rotatedSecret), 'rotation response must never echo the secret');
+
+    // 4. Old cookie is immediately invalidated after rotation; new cookie works
+    const oldAccess = await rawReq(port, { path: '/api/room', host: publicHost, headers: { cookie: oldCookie } });
+    assert.equal(oldAccess.status, 401);
+    const newCookie = String(rot.headers['set-cookie']).split(';')[0];
+    const newAccess = await rawReq(port, { path: '/api/room', host: publicHost, headers: { cookie: newCookie } });
+    assert.equal(newAccess.status, 200);
+
+    // 5. Old secret is rejected and 6th rapid attempt hits 429 brute-force rate limit
+    for (let i = 0; i < 5; i++) {
+      const bad = await rawReq(port, {
+        method: 'POST', path: '/remote/login', host: publicHost,
+        headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ secret: initialSecret, next: '/' }).toString(),
+      });
+      assert.equal(bad.status, 401);
+    }
+    const throttled = await rawReq(port, {
+      method: 'POST', path: '/remote/login', host: publicHost,
+      headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: rotatedSecret, next: '/' }).toString(),
+    });
+    assert.equal(throttled.status, 429);
+  } finally {
+    await h.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

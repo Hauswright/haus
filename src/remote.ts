@@ -16,9 +16,21 @@ export interface RemoteOptions {
   bind?: string;
   /** Optional extra exact redirect URIs added to the default Claude/Gemini allowlist. */
   redirectAllowlist?: string[];
-  /** Human admin sign-in secret for Remote Mode (auto-generated high-entropy secret if omitted). */
+  /** Human admin sign-in secret for Remote Mode (>= 32 chars; auto-generated 256-bit secret if omitted). */
   adminSecret?: string;
+  /** Optional persistence hook invoked whenever the admin secret is rotated (never logged). */
+  onSecretRotated?: (nextSecret: string) => void;
 }
+
+export const MIN_ADMIN_SECRET_LEN = 32;
+export const generateAdminSecret = (): string => randomBytes(32).toString('base64url');
+const validateAdminSecret = (raw: string): string => {
+  const s = raw.trim();
+  if (s.length < MIN_ADMIN_SECRET_LEN || /\s/.test(s)) {
+    throw new Error(`adminSecret must be at least ${MIN_ADMIN_SECRET_LEN} non-whitespace characters`);
+  }
+  return s;
+};
 
 export const DEFAULT_REDIRECT_ALLOWLIST: readonly string[] = [
   'https://claude.ai/api/mcp/auth_callback',
@@ -70,7 +82,8 @@ export class RemoteGate {
   readonly publicHost: string;
   readonly secureCookie: boolean;
   readonly allowlist: Set<string>;
-  readonly adminSecret: string;
+  #adminSecret: string;
+  #onSecretRotated?: (nextSecret: string) => void;
   #clients = new Map<string, Client>();
   #codes = new Map<string, AuthCode>();
   #tokens = new Map<string, AccessToken>();
@@ -90,7 +103,19 @@ export class RemoteGate {
     this.publicHost = u.host;
     this.secureCookie = u.protocol === 'https:';
     this.allowlist = new Set([...DEFAULT_REDIRECT_ALLOWLIST, ...(opts.redirectAllowlist ?? [])]);
-    this.adminSecret = opts.adminSecret?.trim() || randomBytes(24).toString('hex');
+    this.#adminSecret = opts.adminSecret !== undefined ? validateAdminSecret(opts.adminSecret) : generateAdminSecret();
+    this.#onSecretRotated = opts.onSecretRotated;
+  }
+
+  get adminSecret(): string { return this.#adminSecret; }
+
+  /** Rotates the human admin secret immediately (validates >= 32 chars if supplied; generates 256-bit secret otherwise). */
+  rotateAdminSecret(nextSecret?: string): string {
+    const fresh = nextSecret !== undefined ? validateAdminSecret(nextSecret) : generateAdminSecret();
+    this.#adminSecret = fresh;
+    this.#loginHits = [];
+    this.#onSecretRotated?.(fresh);
+    return fresh;
   }
 
   #allowRate(bucket: number[], limit: number, windowMs = 60_000): boolean {
@@ -104,7 +129,7 @@ export class RemoteGate {
   /** Verifies the human admin passphrase with constant-time compare + brute-force rate limit (5/min). */
   verifyAdmin(secret: string): 'ok' | 'bad' | 'rate_limited' {
     if (!this.#allowRate(this.#loginHits, 5)) return 'rate_limited';
-    return secret && same(secret, this.adminSecret) ? 'ok' : 'bad';
+    return secret && same(secret, this.#adminSecret) ? 'ok' : 'bad';
   }
 
   loginPage(nextPath: string, error?: string): string {

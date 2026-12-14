@@ -114,8 +114,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const token = aiToken(opts.dir);                               // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(opts.dir);
   const remote = opts.remote ? new RemoteGate(opts.remote) : null;
-  const session = randomBytes(24).toString('hex');
-  const csrf = randomBytes(24).toString('hex');
+  let session = randomBytes(24).toString('hex');
+  let csrf = randomBytes(24).toString('hex');
+  const freshBrowserSession = () => { session = randomBytes(24).toString('hex'); csrf = randomBytes(24).toString('hex'); };
   room.setNames(() => keys.names());
   room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
   room.setIds(n => keys.refOf(n));                               // the key behind a name: what the room keeps is tied to it (round 11, H1)
@@ -216,6 +217,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!same(cookie(req, 'haus'), session)) { json(res, 401, { error: 'not signed in' }, NO_STORE); return; }
         if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
         if (!same(String(req.headers['x-haus-csrf'] ?? ''), csrf)) { json(res, 403, { error: 'wrong csrf token' }, NO_STORE); return; }
+        freshBrowserSession();
+        log('remote-logout', {});
         res.writeHead(200, { ...base, ...NO_STORE, 'Content-Type': 'application/json', 'Set-Cookie': `haus=; HttpOnly; SameSite=Lax${remote.secureCookie ? '; Secure' : ''}; Path=/; Max-Age=0` }).end(JSON.stringify({ ok: true })); return;
       }
       if (req.method === 'GET' && path === '/.well-known/oauth-protected-resource') { json(res, 200, remote.protectedResourceMeta()); return; }
@@ -668,6 +671,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const revoked = j.paused && remote ? remote.revokeAll() : 0;
         log(j.paused ? 'ai-paused' : 'ai-resumed', revoked ? { oauthRevoked: revoked } : {});
         json(res, 200, { paused: room.paused() }); return;
+      }
+      if (remote && req.method === 'POST' && path === '/api/remote/rotate-secret') {
+        const j = (b && typeof b === 'object' ? b : {}) as { secret?: unknown };
+        if (j.secret !== undefined && typeof j.secret !== 'string') { json(res, 400, { error: 'secret must be a string' }, NO_STORE); return; }
+        try { remote.rotateAdminSecret(j.secret); } catch (e: any) { json(res, 400, { error: String(e?.message ?? e) }, NO_STORE); return; }
+        freshBrowserSession();
+        log('remote-secret-rotated', {});
+        const nextCookie = `haus=${session}; HttpOnly; SameSite=Lax${remote.secureCookie ? '; Secure' : ''}; Path=/`;
+        json(res, 200, { ok: true, rotated: true, csrf }, { ...NO_STORE, 'Set-Cookie': nextCookie }); return;
       }
       // How freely your AIs may act: 0 ask me first ... 4 full freedom (everything but the vault). Yours alone to
       // set: no AI route reaches this, and a setup suggestion that names a level changes nothing until you approve it.
