@@ -281,7 +281,7 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 @media (max-width: 640px) { .mask-forge-layout { grid-template-columns: 1fr; } }
 .mask-preview-box { border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem; background: var(--bg); display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; }
 .mask-preview-stage { width: 108px; height: 108px; display: flex; align-items: center; justify-content: center; }
-.mask-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem; }
+.mask-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); gap: .6rem; }
 .mask-controls label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--muted); }
 .mask-controls select, .mask-controls input { font: inherit; font-size: .9rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .55rem; }
 .mask-controls .full { grid-column: 1 / -1; }

@@ -1,5 +1,6 @@
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
+import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision } from '/masks.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -739,7 +740,7 @@ function show(name, push = true) {
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
   for (const b of document.querySelectorAll('.tab[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === name));
   if (name === 'board' && loaded) retire('board');
-  if (name === 'masks') refreshMasks();
+  if (name === 'masks') { if (masksNow) drawMasks(); else refreshMasks(); }
   if (name === 'permissions') refreshPermissions();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
@@ -1560,29 +1561,49 @@ function openMintForge(target) {
     origin: orig.sel.value,
     reflectionNote: noteIn.value.trim(),
   });
-  let previewReq = 0;
-  const updatePreview = async () => {
-    const seq = ++previewReq;
-    try {
-      const r = await api('/api/masks/preview', draftBody());
-      if (seq !== previewReq) return;
-      const img = maskImg(r.view?.svg, `${target.name} mask preview`, 96);
-      stage.replaceChildren(...(img ? [img] : []));
-      traceEl.textContent = `${r.traceStamp} · 8 owner + 12 AI glyphs`;
-      if (r.collision && !r.collision.ok) {
-        colEl.textContent = r.collision.suggestedArchetype ? `${r.collision.reason} (try ${prettyWord(r.collision.suggestedArchetype)})` : r.collision.reason;
-        mintBtn.disabled = true;
-      } else {
-        colEl.textContent = '';
-        mintBtn.disabled = false;
-      }
-    } catch (e) {
-      if (seq !== previewReq) return;
-      colEl.textContent = e.message;
+  const updatePreview = () => {
+    const body = draftBody();
+    const draft = freezeMask({
+      ownerKeyId: masksNow.ownerKeyId,
+      aiKeyId: body.aiKeyId,
+      archetype: body.archetype,
+      material: body.material,
+      rhythm: body.rhythm,
+      writeMark: body.writeMark,
+      origin: body.origin,
+      ...(body.reflectionNote ? { reflectionNote: body.reflectionNote } : {}),
+    });
+    if (typeof draft === 'string') {
+      colEl.textContent = draft;
       mintBtn.disabled = true;
+      return;
+    }
+    const activeMasks = (masksNow.targets ?? [])
+      .filter(t => t.hasMask && !t.revoked && t.aiKeyId !== target.aiKeyId && t.mask)
+      .map(t => t.mask);
+    const collision = enforceRoomCollision({ aiKeyId: target.aiKeyId, archetype: draft.archetype }, activeMasks);
+    const view = renderMaskView(draft, {
+      authenticatedOwnerKeyId: masksNow.ownerKeyId,
+      authenticatedAiKeyId: target.aiKeyId,
+      verdict: 'new_to_you',
+      canWrite: !!target.canWrite,
+      emotive: 'ready',
+      size: 96,
+    });
+    const dna = deriveMaskDNA(draft);
+    const img = maskImg(view.svg, `${target.name} mask preview`, 96);
+    stage.replaceChildren(...(img ? [img] : []));
+    traceEl.textContent = `${formatTraceStamp(dna, 0)} · 8 owner + 12 AI glyphs`;
+    if (!collision.ok) {
+      colEl.textContent = collision.suggestedArchetype ? `${collision.reason} (try ${prettyWord(collision.suggestedArchetype)})` : collision.reason;
+      mintBtn.disabled = true;
+    } else {
+      colEl.textContent = '';
+      mintBtn.disabled = false;
     }
   };
   for (const s of [arch.sel, mat.sel, rhy.sel, mark.sel, orig.sel]) s.addEventListener('change', updatePreview);
+  noteIn.addEventListener('input', updatePreview);
   mintBtn.addEventListener('click', async () => {
     mintBtn.disabled = true; statusEl.className = 'said'; statusEl.textContent = 'Freezing mask…';
     try {

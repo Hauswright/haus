@@ -65,7 +65,7 @@ export const ASSETS: Record<string, string> = {
   '/': 'ui/room.html', '/room.css': 'ui/room.css', '/room.js': 'ui/room.js', '/icon.svg': 'ui/icon.svg',
   '/setup': 'ui/index.html', '/app.css': 'ui/app.css', '/app.js': 'ui/app.js',
   '/theme.js': 'dist/theme.js', '/mood.js': 'dist/mood.js', '/packs.js': 'dist/packs.js', '/play.js': 'dist/play.js',
-  '/chime.js': 'dist/chime.js', '/duet.js': 'dist/duet.js', '/models.js': 'ui/models.js',
+  '/chime.js': 'dist/chime.js', '/duet.js': 'dist/duet.js', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js',
 };
 
 let sea: { isSea(): boolean; getAsset(n: string, enc: string): string } | null = null;
