@@ -381,3 +381,209 @@ export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${mask.archetype}" data-write="${writeMode}" data-verdict="${verdict}">${main}${emotiveSigil}${verdictOverlay}</svg>`;
   return { svg, label, writeMode, verdict };
 }
+
+// ---- v0.2.15: Automated Verification, Signed Design DNA, 30-Day Continuity Vouchers & Room Collision Guard ----
+
+export const MAX_CERT_MS = 30 * 86_400_000;
+
+export type FloatProfile = 'organic_breath' | 'orbital_tick' | 'monumental_hover' | 'harmonic_drift' | 'zero_g_arc';
+export type FilamentStyle = 'ribbon_wake' | 'hairline_seam' | 'calibrated_beam' | 'harmonic_wave' | 'split_phase';
+export type TokenShape = 'totem' | 'coin' | 'keystone' | 'prism' | 'relic';
+
+/** Strictly cool-spectrum DNA filament colors — never orange (#f97316) or verdict red (#ef4444). */
+const DNA_COOL_PALETTE = ['#22d3ee', '#38bdf8', '#7dd3fc', '#818cf8', '#8fd19e'] as const;
+
+export interface MaskDesignDNA {
+  lineageId: string;
+  floatProfile: FloatProfile;
+  filamentStyle: FilamentStyle;
+  filamentColor: (typeof DNA_COOL_PALETTE)[number];
+  tokenShape: TokenShape;
+  chimeProfile: { baseHz: number; ratio: number; decayMs: number };
+  dnaHash: string;
+}
+
+const DNA_BY_ARCHETYPE: Record<Archetype, { floatProfile: FloatProfile; filamentStyle: FilamentStyle; tokenShape: TokenShape }> = {
+  jelly: { floatProfile: 'organic_breath', filamentStyle: 'ribbon_wake', tokenShape: 'totem' },
+  treering: { floatProfile: 'organic_breath', filamentStyle: 'hairline_seam', tokenShape: 'coin' },
+  kintsugi: { floatProfile: 'harmonic_drift', filamentStyle: 'hairline_seam', tokenShape: 'coin' },
+  astrolabe: { floatProfile: 'orbital_tick', filamentStyle: 'calibrated_beam', tokenShape: 'coin' },
+  aperture: { floatProfile: 'orbital_tick', filamentStyle: 'calibrated_beam', tokenShape: 'coin' },
+  sundial: { floatProfile: 'orbital_tick', filamentStyle: 'calibrated_beam', tokenShape: 'keystone' },
+  loom: { floatProfile: 'harmonic_drift', filamentStyle: 'hairline_seam', tokenShape: 'keystone' },
+  origami: { floatProfile: 'zero_g_arc', filamentStyle: 'split_phase', tokenShape: 'prism' },
+  polyhedron: { floatProfile: 'zero_g_arc', filamentStyle: 'split_phase', tokenShape: 'prism' },
+  cymatic: { floatProfile: 'harmonic_drift', filamentStyle: 'harmonic_wave', tokenShape: 'relic' },
+  slab: { floatProfile: 'monumental_hover', filamentStyle: 'calibrated_beam', tokenShape: 'keystone' },
+  dotveil: { floatProfile: 'harmonic_drift', filamentStyle: 'harmonic_wave', tokenShape: 'relic' },
+  singleglyph: { floatProfile: 'monumental_hover', filamentStyle: 'split_phase', tokenShape: 'relic' },
+};
+
+/** Derives deterministic, signed downstream Design DNA from a frozen Day-1 mask (zero mutable state). */
+export function deriveMaskDNA(mask: FrozenMask): MaskDesignDNA {
+  const lineageId = bytesToHex(sha256Bytes(`haus-mask-lineage:${mask.ownerKeyId}|${mask.aiKeyId}|${mask.recipeHash}`)).slice(0, 24);
+  const seed = sha256Bytes(`haus-mask-dna-seed:${lineageId}|${mask.archetype}|${mask.material}|${mask.rhythm}`);
+  const spec = DNA_BY_ARCHETYPE[mask.archetype] ?? DNA_BY_ARCHETYPE.kintsugi;
+  const filamentColor = DNA_COOL_PALETTE[seed[0] % DNA_COOL_PALETTE.length];
+  const baseHz = 330 + (seed[1] % 7) * 55;
+  const ratio = [1.25, 1.333, 1.5, 1.667][seed[2] % 4];
+  const decayMs = 110 + (seed[3] % 5) * 20;
+  const dnaHash = bytesToHex(sha256Bytes(
+    `haus-mask-dna-v1:${lineageId}|${spec.floatProfile}|${spec.filamentStyle}|${filamentColor}|${spec.tokenShape}|${baseHz}|${ratio}|${decayMs}`,
+  )).slice(0, 32);
+  return {
+    lineageId,
+    floatProfile: spec.floatProfile,
+    filamentStyle: spec.filamentStyle,
+    filamentColor,
+    tokenShape: spec.tokenShape,
+    chimeProfile: { baseHz, ratio, decayMs },
+    dnaHash,
+  };
+}
+
+/** Compact deterministic audit-log trace stamp for automated cross-room tracking. */
+export function formatTraceStamp(dna: Pick<MaskDesignDNA, 'lineageId' | 'dnaHash'>, generation = 0): string {
+  const g = Number.isInteger(generation) && generation >= 0 ? generation : 0;
+  return `m:${dna.lineageId.slice(0, 8)}:g${g}:${dna.dnaHash.slice(0, 8)}`;
+}
+
+/** Owner-signed 30-day key rotation voucher keeping the free-floating avatar trackable while rotating aiKeyId. */
+export interface ContinuityVoucher {
+  v: 1;
+  lineageId: string;
+  ownerKeyId: string;
+  prevAiKeyId: string;
+  nextAiKeyId: string;
+  recipeHash: string;
+  generation: number;
+  issuedAt: number;
+  expiresAt: number;
+  ownerSig: string;
+}
+
+/** Canonical string signed by the human owner's key for a ContinuityVoucher. */
+export function voucherSigningPayload(v: Omit<ContinuityVoucher, 'ownerSig'>): string {
+  return `haus-mask-continuity-v1:${v.lineageId}|${v.ownerKeyId}|${v.prevAiKeyId}|${v.nextAiKeyId}|${v.recipeHash}|${v.generation}|${v.issuedAt}|${v.expiresAt}`;
+}
+
+export interface ContinuityCheckOptions {
+  verifyOwnerSig: (ownerKeyId: string, payload: string, sig: string) => boolean;
+  revokedLineages?: ReadonlySet<string>;
+  expectedAiKeyId?: string;
+  now?: number;
+}
+
+export type ContinuityResult =
+  | { ok: true; verdict: 'known'; lineageId: string; activeAiKeyId: string; generation: number; dna: MaskDesignDNA; traceStamp: string }
+  | { ok: false; verdict: 'key_changed' | 'revoked'; reason: string };
+
+export const MAX_CONTINUITY_HOPS = 64;
+const CLOCK_SKEW_MS = 60_000;
+
+/** Verifies an unbroken owner-signed 30-day ContinuityVoucher chain from a frozen Day-1 mask. Fails closed. */
+export function verifyContinuityChain(
+  rootMask: FrozenMask,
+  vouchers: readonly ContinuityVoucher[],
+  opts: ContinuityCheckOptions,
+): ContinuityResult {
+  if (!verifyFrozenMask(rootMask)) return { ok: false, verdict: 'key_changed', reason: 'invalid or tampered root mask' };
+  const dna = deriveMaskDNA(rootMask);
+  if (opts.revokedLineages?.has(dna.lineageId)) return { ok: false, verdict: 'revoked', reason: 'lineage permanently retired' };
+  if (!Array.isArray(vouchers) || vouchers.length > MAX_CONTINUITY_HOPS) {
+    return { ok: false, verdict: 'key_changed', reason: 'continuity chain too long or malformed' };
+  }
+  const now = opts.now ?? Date.now();
+  const seenKeys = new Set<string>([rootMask.aiKeyId]);
+  let currentKey = rootMask.aiKeyId;
+  let lastIssuedAt = 0;
+  let gen = 0;
+
+  for (const v of vouchers) {
+    if (!v || typeof v !== 'object' || v.v !== 1) return { ok: false, verdict: 'key_changed', reason: 'malformed continuity voucher' };
+    if (v.lineageId !== dna.lineageId || v.ownerKeyId !== rootMask.ownerKeyId || v.recipeHash !== rootMask.recipeHash) {
+      return { ok: false, verdict: 'key_changed', reason: 'voucher lineage or owner mismatch' };
+    }
+    if (v.generation !== gen + 1) return { ok: false, verdict: 'key_changed', reason: 'non-sequential voucher generation' };
+    if (v.prevAiKeyId !== currentKey) return { ok: false, verdict: 'key_changed', reason: 'broken key chain' };
+    if (!KEY_RE.test(v.nextAiKeyId) || v.nextAiKeyId === rootMask.ownerKeyId || seenKeys.has(v.nextAiKeyId)) {
+      return { ok: false, verdict: 'key_changed', reason: 'invalid or replayed nextAiKeyId' };
+    }
+    if (!Number.isFinite(v.issuedAt) || !Number.isFinite(v.expiresAt) || v.expiresAt <= v.issuedAt) {
+      return { ok: false, verdict: 'key_changed', reason: 'invalid voucher timestamps' };
+    }
+    if (v.expiresAt - v.issuedAt > MAX_CERT_MS) return { ok: false, verdict: 'key_changed', reason: 'voucher exceeds 30-day max lifetime' };
+    if (v.issuedAt < lastIssuedAt) return { ok: false, verdict: 'key_changed', reason: 'backdated continuity voucher' };
+    if (v.issuedAt > now + CLOCK_SKEW_MS) return { ok: false, verdict: 'key_changed', reason: 'future-dated continuity voucher' };
+    if (now > v.expiresAt) return { ok: false, verdict: 'key_changed', reason: 'expired continuity voucher' };
+    if (typeof v.ownerSig !== 'string' || !v.ownerSig || !opts.verifyOwnerSig(rootMask.ownerKeyId, voucherSigningPayload(v), v.ownerSig)) {
+      return { ok: false, verdict: 'key_changed', reason: 'invalid owner signature' };
+    }
+    seenKeys.add(v.nextAiKeyId);
+    currentKey = v.nextAiKeyId;
+    lastIssuedAt = v.issuedAt;
+    gen = v.generation;
+  }
+
+  if (opts.expectedAiKeyId !== undefined && opts.expectedAiKeyId !== currentKey) {
+    return { ok: false, verdict: 'key_changed', reason: 'unsigned key swap' };
+  }
+  return { ok: true, verdict: 'known', lineageId: dna.lineageId, activeAiKeyId: currentKey, generation: gen, dna, traceStamp: formatTraceStamp(dna, gen) };
+}
+
+export interface MaskEnvelope {
+  mask: FrozenMask;
+  dna: MaskDesignDNA;
+  vouchers?: readonly ContinuityVoucher[];
+}
+
+/** Fail-closed automated verifier for mask integrity, Design DNA consistency, and optional 30-day continuity. */
+export function verifyMaskEnvelope(envelope: unknown, opts?: ContinuityCheckOptions): ContinuityResult {
+  if (!envelope || typeof envelope !== 'object') return { ok: false, verdict: 'key_changed', reason: 'missing envelope' };
+  const e = envelope as MaskEnvelope;
+  if (!verifyFrozenMask(e.mask)) return { ok: false, verdict: 'key_changed', reason: 'tampered frozen mask' };
+  const expected = deriveMaskDNA(e.mask);
+  const d = e.dna;
+  if (
+    !d || typeof d !== 'object'
+    || d.lineageId !== expected.lineageId
+    || d.dnaHash !== expected.dnaHash
+    || d.floatProfile !== expected.floatProfile
+    || d.filamentStyle !== expected.filamentStyle
+    || d.filamentColor !== expected.filamentColor
+    || d.tokenShape !== expected.tokenShape
+    || d.chimeProfile?.baseHz !== expected.chimeProfile.baseHz
+    || d.chimeProfile?.ratio !== expected.chimeProfile.ratio
+    || d.chimeProfile?.decayMs !== expected.chimeProfile.decayMs
+  ) {
+    return { ok: false, verdict: 'key_changed', reason: 'design DNA tamper or drift detected' };
+  }
+  if (opts) return verifyContinuityChain(e.mask, e.vouchers ?? [], opts);
+  if (e.vouchers && e.vouchers.length > 0) {
+    return { ok: false, verdict: 'key_changed', reason: 'continuity verifier required when vouchers are present' };
+  }
+  return { ok: true, verdict: 'known', lineageId: expected.lineageId, activeAiKeyId: e.mask.aiKeyId, generation: 0, dna: expected, traceStamp: formatTraceStamp(expected, 0) };
+}
+
+export interface RoomCollisionCheck {
+  collides: boolean;
+  collidingAiKeyIds: string[];
+  suggestedArchetype?: Archetype;
+}
+
+/** Prevents 36px silhouette collisions among active AIs in the same room and suggests an unused archetype. */
+export function checkRoomCollision(
+  candidate: Pick<FrozenMask, 'aiKeyId' | 'archetype'>,
+  activeMasks: readonly Pick<FrozenMask, 'aiKeyId' | 'archetype'>[],
+): RoomCollisionCheck {
+  const used = new Set<Archetype>();
+  const collidingAiKeyIds: string[] = [];
+  for (const m of activeMasks) {
+    if (m.aiKeyId === candidate.aiKeyId) continue;
+    used.add(m.archetype);
+    if (m.archetype === candidate.archetype) collidingAiKeyIds.push(m.aiKeyId);
+  }
+  if (!collidingAiKeyIds.length) return { collides: false, collidingAiKeyIds: [] };
+  const suggestedArchetype = ARCHETYPES.find(a => !used.has(a) && a !== candidate.archetype);
+  return { collides: true, collidingAiKeyIds, ...(suggestedArchetype ? { suggestedArchetype } : {}) };
+}
