@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# Haus Remote Mode VPS installer for Ubuntu 24.04 (Hostinger KVM / any clean Ubuntu VPS).
+# Sets up: Node.js 22, non-root `haus` user, hardened systemd service (--remote --trust-proxy 127.0.0.1),
+# Caddy automatic HTTPS reverse proxy (with SSE flush_interval -1), and UFW firewall (22/80/443 only).
+#
+# Usage:
+#   bash tools/install-vps.sh --print-only haus.example.com   # preview systemd + Caddy config (writes nothing)
+#   sudo bash tools/install-vps.sh --install haus.example.com # install & start live on Ubuntu 24.04 VPS
+set -euo pipefail
+
+APP_DIR="${HAUS_APP_DIR:-/opt/haus}"
+DATA_DIR="${HAUS_DATA_DIR:-/var/lib/haus}"
+HAUS_PORT="${HAUS_PORT:-4317}"
+HAUS_USER="${HAUS_USER:-haus}"
+REPO_URL="${HAUS_REPO_URL:-https://github.com/hauswright/haus.git}"
+
+usage() {
+  cat <<'EOF'
+Haus VPS Installer (Ubuntu 24.04 + Caddy HTTPS + systemd + UFW)
+
+Usage:
+  bash tools/install-vps.sh --print-only <domain>
+  sudo bash tools/install-vps.sh --install <domain>
+
+Example:
+  bash tools/install-vps.sh --print-only haus.mydomain.com
+  sudo bash tools/install-vps.sh --install haus.mydomain.com
+
+Environment overrides (optional):
+  HAUS_REPO_URL   Git URL to clone (default: https://github.com/hauswright/haus.git)
+  HAUS_APP_DIR    Install directory (default: /opt/haus)
+  HAUS_DATA_DIR   0700 data directory (default: /var/lib/haus)
+  HAUS_PORT       Local loopback port behind Caddy (default: 4317)
+EOF
+}
+
+validate_domain() {
+  local d="$1"
+  if [[ -z "$d" || ${#d} -gt 253 ]]; then
+    echo "error: domain must be 1..253 characters" >&2
+    exit 1
+  fi
+  if [[ ! "$d" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]; then
+    echo "error: domain must be a clean lowercase hostname like haus.example.com (no https://, paths, or spaces)" >&2
+    exit 1
+  fi
+}
+
+validate_port() {
+  local p="$1"
+  if [[ ! "$p" =~ ^[0-9]+$ ]] || (( p < 1024 || p > 65535 )); then
+    echo "error: HAUS_PORT must be an integer between 1024 and 65535" >&2
+    exit 1
+  fi
+}
+
+render_systemd() {
+  local domain="$1"
+  cat <<EOF
+[Unit]
+Description=Haus Remote Mode (127.0.0.1 loopback behind Caddy TLS)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=$HAUS_USER
+Group=$HAUS_USER
+WorkingDirectory=$APP_DIR
+Environment="HAUS_HOME=$DATA_DIR"
+Environment="HAUS_PORT=$HAUS_PORT"
+Environment="HAUS_PUBLIC_URL=https://$domain"
+Environment="HAUS_TRUST_PROXY=127.0.0.1"
+ExecStart=/usr/bin/node $APP_DIR/dist/main.js --no-open --remote --public-url https://$domain --trust-proxy 127.0.0.1
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=$DATA_DIR
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+render_caddyfile() {
+  local domain="$1"
+  cat <<EOF
+$domain {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:$HAUS_PORT {
+    flush_interval -1
+    header_up Host {host}
+    header_up X-Forwarded-For {remote_host}
+    header_up X-Forwarded-Proto {scheme}
+  }
+}
+EOF
+}
+
+install_vps() {
+  local domain="$1"
+  if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    echo "error: run --install with sudo (root required for systemd, Caddy, and UFW)" >&2
+    exit 1
+  fi
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -y
+  apt-get install -y ca-certificates curl gnupg git ufw debian-keyring debian-archive-keyring apt-transport-https
+
+  # 1. Node.js 22+
+  if ! command -v node >/dev/null 2>&1 || ! node -e 'const [M,m]=process.versions.node.split(".").map(Number); process.exit(M>22||(M===22&&m>=5)?0:1)'; then
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    apt-get install -y nodejs
+  fi
+
+  # 2. Caddy (automatic HTTPS via Let's Encrypt)
+  if ! command -v caddy >/dev/null 2>&1; then
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+    apt-get update -y
+    apt-get install -y caddy
+  fi
+
+  # 3. Dedicated non-root haus user & 0700 data directory
+  if ! id -u "$HAUS_USER" >/dev/null 2>&1; then
+    useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin "$HAUS_USER"
+  fi
+  install -d -m 0700 -o "$HAUS_USER" -g "$HAUS_USER" "$DATA_DIR"
+
+  # 4. Clone or update Haus repo & build
+  if [[ -d "$APP_DIR/.git" ]]; then
+    git -C "$APP_DIR" fetch --all --prune
+    git -C "$APP_DIR" checkout master
+    git -C "$APP_DIR" pull --ff-only origin master
+  elif [[ -f "$APP_DIR/package.json" ]]; then
+    echo "Using existing Haus directory at $APP_DIR"
+  else
+    git clone "$REPO_URL" "$APP_DIR"
+  fi
+  (cd "$APP_DIR" && npm ci && npm run build)
+  chown -R "$HAUS_USER:$HAUS_USER" "$APP_DIR"
+
+  # 5. systemd service + Caddyfile
+  render_systemd "$domain" > /etc/systemd/system/haus-remote.service
+  render_caddyfile "$domain" > /etc/caddy/Caddyfile
+  caddy validate --config /etc/caddy/Caddyfile
+
+  # 6. Firewall: SSH (22) + HTTP (80 for ACME) + HTTPS (443) ONLY; port 4317 stays loopback-only
+  ufw allow 22/tcp
+  ufw allow 80/tcp
+  ufw allow 443/tcp
+  ufw default deny incoming
+  ufw default allow outgoing
+  ufw --force enable
+
+  # 7. Start services
+  systemctl daemon-reload
+  systemctl enable --now haus-remote.service
+  systemctl enable --now caddy.service
+  systemctl reload caddy.service
+
+  for _ in $(seq 1 20); do
+    [[ -f "$DATA_DIR/remote-admin-secret" ]] && break
+    sleep 0.5
+  done
+
+  echo ""
+  echo "============================================================"
+  echo "Haus Remote Mode is LIVE at:  https://$domain/"
+  echo "OAuth MCP endpoint:           https://$domain/mcp"
+  echo "============================================================"
+  echo "View your admin sign-in passphrase (0600, never logged):"
+  echo "  sudo cat $DATA_DIR/remote-admin-secret"
+  echo ""
+  echo "Optional: to add your Anthropic API key for Claude (API) in the room,"
+  echo "create a systemd drop-in: sudo systemctl edit haus-remote.service"
+  echo "and add Environment=\"ANTHROPIC_API_KEY=...\" under [Service]."
+}
+
+MODE="${1:---help}"
+DOMAIN="${2:-}"
+case "$MODE" in
+  --print-only)
+    validate_domain "$DOMAIN"
+    validate_port "$HAUS_PORT"
+    echo "# ---- /etc/systemd/system/haus-remote.service ----"
+    render_systemd "$DOMAIN"
+    echo ""
+    echo "# ---- /etc/caddy/Caddyfile ----"
+    render_caddyfile "$DOMAIN"
+    ;;
+  --install)
+    validate_domain "$DOMAIN"
+    validate_port "$HAUS_PORT"
+    install_vps "$DOMAIN"
+    ;;
+  *)
+    usage
+    exit 0
+    ;;
+esac

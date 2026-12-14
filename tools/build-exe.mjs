@@ -391,10 +391,12 @@ async function selfTest(exe) {
     if (early.isError !== true || !/not signed yet/.test(v3.early) || !v3.heard.includes(`Haus: The person signed plan ${pid} by Claude.`) || !/step 1 of 2 is done\. 1 of 2 done\./.test(v3.stepped)
       || !v3.answer.includes(`Haus: The person answered question ${qid} from Claude: option 1.`) || !/Answer: Yes/.test(v3.answer) || !/^\(they stayed quiet\)/.test(v3.quiet)
       || !/Hello from the built Haus\./.test(v3.found) || !/^status set, 1m left: checking the build/.test(v3.status)) throw new Error(`v0.2.10 check failed: ${JSON.stringify(v3)}`);
-    // v0.2.10, the proactive part, in the built program: under full freedom a normal plan is signed for the person and a
-    // vault plan is not; a draft from talk goes on the board; back at ask me first the next plan waits; no self-name
-    // unless the person allows it; the first read of the session was the catch-up
-    await person('/api/control', { level: 4 });
+    // v0.2.12+ safe-by-default: raising to level 4 requires double confirmation; under full freedom a normal plan is
+    // signed for the person and a vault plan is not; a draft from talk goes on the board; back at ask me first the next
+    // plan waits; no self-name unless the person allows it; the first read of the session was the catch-up
+    const unconfirmed4 = await person('/api/control', { level: 4 });
+    if (unconfirmed4.status !== 400) throw new Error(`level 4 without double-confirm should return 400, got ${unconfirmed4.status}`);
+    await person('/api/control', { level: 4, confirm: true, doubleConfirm: true });
     const free = await use('haus_propose_plan', { title: 'Tidy the board', steps: ['group the tasks'] });
     const held = await use('haus_propose_plan', { title: 'Renew the hosting', steps: ['pay the invoice'] });
     const line = await (await person('/api/messages', { text: 'We need a checklist for the build.' })).json();
@@ -434,7 +436,20 @@ async function selfTest(exe) {
       || seen.messages[0]?.text !== 'Hello from the built Haus.' || seen.ai?.who !== 'Claude'
       || !/added task 1 \[doing\] Check the built Haus \(owner: you\)/.test(added.content[0].text) || seen.tasks[0]?.owner !== 'Claude'
       || !/^saved/.test(wrote.content[0].text) || !/Built and run\./.test(notes.content[0].text) || seen.notes[0]?.ai !== 'Claude') throw new Error(`MCP check failed: ${JSON.stringify({ init, tools, posted, read, added, wrote, notes })}`);
-    // the same program started with NO key (a connection made before round 10): unverified, reads and posts, keeps no notes
+    // Safe-by-default (v0.2.12+): old shared key starts OFF; explicitly enabling it (double-confirm) lets a keyless start post as unverified but never write notes.
+    const oldBlocked = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env, HAUS_AI_KEY: '' }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+    const oldBlockedAns = new Map(); let oldBlockedId = 0;
+    createInterface({ input: oldBlocked.stdout }).on('line', l => { const m = JSON.parse(l); oldBlockedAns.get(m.id)?.(m); });
+    const askBlocked = (method, params) => new Promise((resolve, reject) => {
+      const n = ++oldBlockedId; const t = setTimeout(() => reject(new Error(`the blocked keyless tool gave no answer to ${method}`)), 15000);
+      oldBlockedAns.set(n, m => { clearTimeout(t); resolve(m.result ?? m); });
+      oldBlocked.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+    });
+    await askBlocked('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '0' } });
+    const blockedPost = await askBlocked('tools/call', { name: 'haus_post', arguments: { text: 'Blocked while legacy OFF.' } });
+    oldBlocked.stdin.end();
+    if (blockedPost.isError !== true) throw new Error(`keyless start must fail closed while legacy key is OFF: ${JSON.stringify(blockedPost)}`);
+    await person('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
     const old = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env, HAUS_AI_KEY: '' }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
     const oldAnswers = new Map(); let oldId = 0;
     createInterface({ input: old.stdout }).on('line', l => { const m = JSON.parse(l); oldAnswers.get(m.id)?.(m); });
@@ -447,6 +462,7 @@ async function selfTest(exe) {
     const oldPost = await askOld('tools/call', { name: 'haus_post', arguments: { text: 'From an old connection.' } });
     const oldNotes = await askOld('tools/call', { name: 'haus_notes_write', arguments: { text: 'Overwritten?' } });
     old.stdin.end();
+    await person('/api/legacy', { allow: false });
     const after = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
     if (!/^posted #\d+ as Claude \(unverified\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/reconnect you/.test(oldNotes.content[0].text)
       || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.' || after.messages.at(-1)?.who !== 'Claude (unverified)') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
