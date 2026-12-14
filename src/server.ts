@@ -183,19 +183,19 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     },
     log: room.permissionsLog(100),
   });
-  const CLAUDE_API_MASK_KEY = 'claude-api-session';
   const maskTargets = () => {
     const out: { aiKeyId: string; name: string; kind: string; connected: boolean; canWrite: boolean }[] = keys.list().map(k => ({
       aiKeyId: k.id, name: k.name, kind: k.kind, connected: true, canWrite: !room.paused() && room.levelFor(k.name) >= CONTROL.actAndTell,
     }));
     const apiSt = claudeApi.status();
-    if (apiSt.configured || room.maskFor(CLAUDE_API_MASK_KEY)) {
-      out.push({ aiKeyId: CLAUDE_API_MASK_KEY, name: CLAUDE_API_NAME, kind: 'claude-api', connected: apiSt.configured && apiSt.enabled, canWrite: false });
+    const apiFp = claudeApi.keyFingerprint();
+    if (apiFp && apiSt.configured) {
+      out.push({ aiKeyId: apiFp, name: CLAUDE_API_NAME, kind: 'claude-api', connected: apiSt.enabled, canWrite: false });
     }
     return out;
   };
-  const masksView = () => {
-    const ownerKeyId = room.ownerKeyId(false);
+  const masksView = (persistOwner = false) => {
+    const ownerKeyId = room.ownerKeyId(persistOwner);
     const stored = room.masks();
     const targetsList = maskTargets();
     const activeIds = new Set(targetsList.map(t => t.aiKeyId));
@@ -242,16 +242,18 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         growth: { ...growth, continuousYearsBig: String(growth.continuousYearsBig), decadeCrestsBig: String(growth.decadeCrestsBig) },
       };
     });
-    const byName: Record<string, { aiKeyId: string; miniSvg: string; verdict: string; label: string; archetype: string; traceStamp: string }> = {};
+    // Keyed strictly by cryptographic aiKeyId (NEVER display name) so renames or reused names can never inherit another AI's mask.
+    const byKey: Record<string, { aiKeyId: string; miniSvg: string; verdict: string; label: string; archetype: string; traceStamp: string }> = {};
     for (const t of targets) {
-      if (t.hasMask) byName[t.name] = { aiKeyId: t.aiKeyId, miniSvg: t.miniSvg, verdict: t.view.verdict, label: t.view.label, archetype: t.mask.archetype, traceStamp: t.traceStamp };
+      if (t.hasMask) byKey[t.aiKeyId] = { aiKeyId: t.aiKeyId, miniSvg: t.miniSvg, verdict: t.view.verdict, label: t.view.label, archetype: t.mask.archetype, traceStamp: t.traceStamp };
     }
     return {
       ownerKeyId,
+      claudeApiKeyId: claudeApi.keyFingerprint(),
       occupiedArchetypes: occupied,
       catalog: { archetypes: ARCHETYPES, materials: MATERIALS, rhythms: RHYTHMS, writeMarks: WRITE_MARKS, origins: ORIGINS },
       targets,
-      byName,
+      byKey,
     };
   };
   const tell = (kind: string, data: unknown) => {
@@ -325,7 +327,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       return { ok: false as const, status: 423, error: PAUSED, paused: true, claudeApi: st };
     }
     const hadTaintedInput = r.included.some(m => !!m.taint);
-    const msg = room.post(CLAUDE_API_NAME, true, r.text, hadTaintedInput ? { outside: true } : {});
+    const apiFp = claudeApi.keyFingerprint() ?? undefined;
+    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
     if (typeof msg === 'string') {
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Could not post Claude API reply: ${msg}` });
@@ -813,7 +816,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
       }
       // Owner-only Mask Minting & live preview (v0.2.15, browser-only: no AI route reaches these).
-      if (req.method === 'GET' && path === '/api/masks') { json(res, 200, masksView()); return; }
+      if (req.method === 'GET' && path === '/api/masks') { json(res, 200, masksView(true)); return; }
       if (req.method === 'POST' && path === '/api/masks/preview') {
         const j = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
         const aiKeyId = typeof j.aiKeyId === 'string' ? j.aiKeyId.trim() : '';
@@ -825,7 +828,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (typeof j.writeMark !== 'string' || !WRITE_MARKS.includes(j.writeMark as WriteMark)) { json(res, 400, { error: 'invalid writeMark' }); return; }
         const origin = j.origin === undefined ? 'co_designed' : j.origin;
         if (typeof origin !== 'string' || !ORIGINS.includes(origin as MaskOrigin)) { json(res, 400, { error: 'invalid origin' }); return; }
-        const ownerKeyId = room.ownerKeyId(false);
+        let reflectionNote: string | undefined;
+        if (j.reflectionNote !== undefined && j.reflectionNote !== null && j.reflectionNote !== '') {
+          if (typeof j.reflectionNote !== 'string') { json(res, 400, { error: 'reflectionNote must be text' }); return; }
+          const trimmed = j.reflectionNote.replace(/\s+/g, ' ').trim();
+          if (Array.from(trimmed).length > 200) { json(res, 400, { error: 'reflectionNote must be 200 characters at most' }); return; }
+          if (trimmed) reflectionNote = trimmed;
+        }
+        const ownerKeyId = room.ownerKeyId(true);
         const draft = freezeMask({
           ownerKeyId,
           aiKeyId: target.aiKeyId,
@@ -834,7 +844,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           rhythm: j.rhythm as Rhythm,
           writeMark: j.writeMark as WriteMark,
           origin: origin as MaskOrigin,
-          ...(typeof j.reflectionNote === 'string' && j.reflectionNote.trim() ? { reflectionNote: j.reflectionNote } : {}),
+          ...(reflectionNote ? { reflectionNote } : {}),
         });
         if (typeof draft === 'string') { json(res, 400, { error: draft }); return; }
         const activeIds = new Set(maskTargets().map(t => t.aiKeyId));
@@ -848,7 +858,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           verdict: 'new_to_you',
           canWrite: target.canWrite,
           emotive: 'ready',
-          size: 96,
+          size: 140,
         });
         const dna = deriveMaskDNA(draft);
         json(res, 200, { ok: true, view, dna, traceStamp: formatTraceStamp(dna, 0), collision }); return;
@@ -867,7 +877,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           rhythm: j.rhythm,
           writeMark: j.writeMark,
           origin: j.origin === undefined ? 'co_designed' : j.origin,
-          ...(typeof j.reflectionNote === 'string' && j.reflectionNote.trim() ? { reflectionNote: j.reflectionNote } : {}),
+          reflectionNote: j.reflectionNote,
           activeKeyIds: targets.map(t => t.aiKeyId),
         });
         if (typeof minted === 'string') { json(res, /already has a frozen mask|already claimed|revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
@@ -1265,6 +1275,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const cfgErr = claudeApi.configure({ model: j.model, dailyCapCents: j.dailyCapCents, maxOutputTokens: j.maxOutputTokens });
           if (cfgErr) { json(res, /wait for the current/.test(cfgErr) ? 409 : 400, { error: cfgErr }); return; }
         }
+        const prevFp = claudeApi.keyFingerprint();
         if (j.apiKey !== undefined) {
           const keyErr = claudeApi.setKey(j.apiKey, 'session');
           if (keyErr) { json(res, 400, { error: keyErr }); return; }
@@ -1275,6 +1286,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         } else if (j.enabled !== undefined) {
           const enErr = claudeApi.setEnabled(j.enabled);
           if (enErr) { json(res, 400, { error: enErr }); return; }
+        }
+        if (prevFp && prevFp !== claudeApi.keyFingerprint()) {
+          room.revokeMask(prevFp);
+          tell('masks', masksView());
         }
         const st = claudeApi.status();
         log('claude-api-config', { configured: st.configured, enabled: st.enabled, source: st.source, model: st.model, dailyCapCents: st.dailyCapCents });

@@ -277,10 +277,10 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .mask-meta .mask-name { font-weight: 600; font-size: 1rem; }
 .mask-tags { display: flex; flex-wrap: wrap; gap: .3rem; }
 .mask-trace { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; color: var(--muted); }
-.mask-forge-layout { display: grid; grid-template-columns: minmax(11rem, 14rem) 1fr; gap: 1rem; align-items: start; margin-top: .6rem; }
+.mask-forge-layout { display: grid; grid-template-columns: minmax(13rem, 16rem) 1fr; gap: 1rem; align-items: start; margin-top: .6rem; }
 @media (max-width: 640px) { .mask-forge-layout { grid-template-columns: 1fr; } }
 .mask-preview-box { border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem; background: var(--bg); display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; }
-.mask-preview-stage { width: 108px; height: 108px; display: flex; align-items: center; justify-content: center; }
+.mask-preview-stage { width: 148px; height: 148px; display: flex; align-items: center; justify-content: center; }
 .mask-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); gap: .6rem; }
 .mask-controls label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--muted); }
 .mask-controls select, .mask-controls input { font: inherit; font-size: .9rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .55rem; }

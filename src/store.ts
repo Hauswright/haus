@@ -34,6 +34,7 @@ export type SysKind = 'plan' | 'setup' | 'task' | 'ask' | 'drafts' | 'control' |
 // `to`: a message from the person to one AI only; no other AI is given it. `re`: the message it answers.
 export interface Message { id: number; who: Who; ai: boolean; text: string; at: number; plan?: string; ask?: string; drafts?: string;
   to?: string; re?: number; refs?: Ref[]; sys?: SysKind; for?: string; about?: { by: string; text: string };
+  /** the key id of the verified AI that posted this message (binds mask strictly to key, never name) */ key?: string;
   /** the key ids behind `to` and `for` (round 11, H1): a later connection under the same name is not that AI */ toKey?: string; forKey?: string;
   /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
   /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string }
@@ -132,7 +133,7 @@ export interface Taint { ai: string; key?: string; why: string; at: number }
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown }
+export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -305,11 +306,13 @@ export class Room {
             externalWrites: Array.isArray(j.externalWrites) ? j.externalWrites.filter((w: ExternalConfigWrite) => w && typeof w.file === 'string' && Number.isFinite(w.at)).slice(-16) : [],
             ownerKeyId: typeof j.ownerKeyId === 'string' && /^owner-[a-f0-9]{16,64}$/.test(j.ownerKeyId) ? j.ownerKeyId : undefined,
             masks: {} };
-          if (j.masks && typeof j.masks === 'object' && !Array.isArray(j.masks)) {
+          if (this.#s.ownerKeyId && j.masks && typeof j.masks === 'object' && !Array.isArray(j.masks)) {
             const loadedMasks: Record<string, StoredMask> = {};
-            for (const [kid, rec] of Object.entries(j.masks as Record<string, StoredMask>).slice(0, STORE.maxMasks)) {
-              if (!/^[a-z0-9_-]{4,64}$/i.test(kid) || !rec || typeof rec !== 'object' || !verifyFrozenMask(rec.mask) || rec.mask.aiKeyId !== kid) continue;
-              loadedMasks[kid] = { mask: rec.mask, aiName: plain(rec.aiName, 40) || 'AI', mintedAt: Number.isFinite(rec.mintedAt) ? rec.mintedAt : Date.now(), ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}) };
+            const expectedOwner = this.#s.ownerKeyId;
+            for (const [kid, rec] of Object.entries(j.masks as Record<string, StoredMask>).slice(0, STORE.maxMasks * 4)) {
+              if (!/^[a-z0-9_-]{8,64}$/i.test(kid) || !rec || typeof rec !== 'object' || !verifyFrozenMask(rec.mask)) continue;
+              if (rec.mask.aiKeyId !== kid || rec.mask.ownerKeyId !== expectedOwner || !Number.isFinite(rec.mintedAt) || rec.mintedAt <= 0) continue;
+              loadedMasks[kid] = { mask: rec.mask, aiName: plain(rec.aiName, 40) || 'AI', mintedAt: rec.mintedAt, ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}) };
             }
             this.#s.masks = loadedMasks;
           }
@@ -378,7 +381,8 @@ export class Room {
       : ai && more.unverified === true ? 'came from a connection Haus can\'t tell apart (the old shared key)'
       : ai ? this.taintOf(by) && `${by} had read tainted text` : undefined;
     if (ai && more.outside === true) this.taint(by, 'you marked a post of yours as drawing on outside content');
-    const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
+    const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
+    const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
       ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}) };
     this.#push(m);
     return m;
@@ -1337,20 +1341,37 @@ export class Room {
     return JSON.parse(JSON.stringify(m[aiKeyId]));
   }
   /** Owner mints and freezes a mask for one connected AI key. Immutable once minted; room silhouette collision is enforced. */
-  mintMask(input: { aiKeyId: string; aiName: string; archetype: unknown; material: unknown; rhythm: unknown; writeMark: unknown; origin: unknown; reflectionNote?: string; activeKeyIds?: readonly string[] }): StoredMask | string {
+  mintMask(input: { aiKeyId: string; aiName: string; archetype: unknown; material: unknown; rhythm: unknown; writeMark: unknown; origin: unknown; reflectionNote?: unknown; activeKeyIds?: readonly string[] }): StoredMask | string {
     if (!/^[a-z0-9_-]{8,64}$/i.test(input.aiKeyId)) return 'aiKeyId must be 8..64 letters, digits, _ or -';
     if (typeof input.archetype !== 'string' || !ARCHETYPES.includes(input.archetype as Archetype)) return `archetype must be one of: ${ARCHETYPES.join(', ')}`;
     if (typeof input.material !== 'string' || !MATERIALS.includes(input.material as Material)) return `material must be one of: ${MATERIALS.join(', ')}`;
     if (typeof input.rhythm !== 'string' || !RHYTHMS.includes(input.rhythm as Rhythm)) return `rhythm must be one of: ${RHYTHMS.join(', ')}`;
     if (typeof input.writeMark !== 'string' || !WRITE_MARKS.includes(input.writeMark as WriteMark)) return `writeMark must be one of: ${WRITE_MARKS.join(', ')}`;
     if (typeof input.origin !== 'string' || !ORIGINS.includes(input.origin as MaskOrigin)) return `origin must be one of: ${ORIGINS.join(', ')}`;
+    let reflectionNote: string | undefined;
+    if (input.reflectionNote !== undefined && input.reflectionNote !== null && input.reflectionNote !== '') {
+      if (typeof input.reflectionNote !== 'string') return 'reflectionNote must be text';
+      const trimmed = input.reflectionNote.replace(/\s+/g, ' ').trim();
+      if (Array.from(trimmed).length > 200) return 'reflectionNote must be 200 characters at most';
+      if (trimmed) reflectionNote = trimmed;
+    }
     const all = this.#s.masks ?? (this.#s.masks = {});
     if (Object.prototype.hasOwnProperty.call(all, input.aiKeyId)) {
       const existing = all[input.aiKeyId];
       if (existing.revokedAt) return 'this AI key was revoked; reconnect with a fresh key to mint a new mask';
       return 'this AI already has a frozen mask; masks are immutable once minted';
     }
-    if (Object.keys(all).length >= STORE.maxMasks) return `at most ${STORE.maxMasks} masks can be stored in one Home`;
+    const activeCount = Object.values(all).filter(r => !r.revokedAt).length;
+    if (activeCount >= STORE.maxMasks) return `at most ${STORE.maxMasks} active masks can be stored in one Home`;
+    // Keep tombstone history bounded so key rotation never permanently locks out minting (Opus HIGH #2).
+    const maxTotal = STORE.maxMasks * 4;
+    if (Object.keys(all).length >= maxTotal) {
+      const tombstones = Object.entries(all).filter(([, r]) => !!r.revokedAt).sort((a, b) => (a[1].revokedAt ?? 0) - (b[1].revokedAt ?? 0));
+      for (const [oldKey] of tombstones) {
+        if (Object.keys(all).length < maxTotal) break;
+        delete all[oldKey];
+      }
+    }
     const activeSet = input.activeKeyIds ? new Set(input.activeKeyIds) : null;
     const activeMasks = Object.values(all)
       .filter(r => !r.revokedAt && (!activeSet || activeSet.has(r.mask.aiKeyId)))
@@ -1365,12 +1386,12 @@ export class Room {
       rhythm: input.rhythm as Rhythm,
       writeMark: input.writeMark as WriteMark,
       origin: input.origin as MaskOrigin,
-      ...(input.reflectionNote ? { reflectionNote: input.reflectionNote } : {}),
+      ...(reflectionNote ? { reflectionNote } : {}),
     });
     if (typeof frozen === 'string') return frozen;
     const rec: StoredMask = { mask: frozen, aiName: name(input.aiName), mintedAt: Date.now() };
     all[input.aiKeyId] = rec;
-    this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'unminted', to: `${frozen.archetype} / ${frozen.material} (${rec.aiName})`, risk: 'normal', confirmed: 'single', source: 'masks', detail: `${input.aiKeyId} · ${frozen.origin}` });
+    this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'unminted', to: `${frozen.archetype} / ${frozen.material} (${rec.aiName})`, risk: 'normal', confirmed: 'double', source: 'masks', detail: `${input.aiKeyId} · ${frozen.origin}` });
     this.#save();
     this.#emit({ kind: 'masks', data: this.masks() });
     return JSON.parse(JSON.stringify(rec));

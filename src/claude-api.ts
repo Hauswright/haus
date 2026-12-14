@@ -11,6 +11,7 @@
 //   - Model IDs and base prices verified against Anthropic's Models Overview (platform.claude.com/docs/en/models/overview,
 //     read 2026-12-13).
 import { readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { KeyBroker, redact, type Price, type Request, type Send } from './broker.js';
 import { fold, STORE, type Message } from './store.js';
 
@@ -502,6 +503,7 @@ export class ClaudeApi {
   #activeOnDelta: ((delta: string, fullText: string) => void) | null = null;
   #calls: ClaudeCallUsage[] = [];
   #lastError: string | null = null;
+  #keyFp: string | null = null;
   #sendOverride?: Send;
 
   constructor(opts: ClaudeApiOptions = {}) {
@@ -516,6 +518,7 @@ export class ClaudeApi {
     const validPreload = validateApiKey(opts.apiKey ?? opts.envKey);
     if (validPreload) {
       this.#broker.setKey('claude', validPreload);
+      this.#keyFp = `claude-${createHash('sha256').update(`haus-claude-api-v1:${validPreload}`).digest('hex').slice(0, 16)}`;
       this.#source = opts.source ?? 'env';
       // Safe by default: preloaded keys stay OFF unless explicitly opted in.
       this.#enabled = opts.enabled === true;
@@ -597,6 +600,8 @@ export class ClaudeApi {
   enabled(): boolean { return this.#enabled && this.#broker.hasKey('claude'); }
   inFlight(): boolean { return this.#inFlight; }
   model(): ClaudeModelSpec { return this.#model; }
+  /** Non-secret deterministic key fingerprint for binding Masks to the active API credential. */
+  keyFingerprint(): string | null { return this.#broker.hasKey('claude') ? this.#keyFp : null; }
 
   /** Cancels any active outbound Claude API stream immediately (e.g. on Pause, Turn off, or Clear key). */
   abort(): void {
@@ -610,6 +615,7 @@ export class ClaudeApi {
     const k = validateApiKey(raw);
     if (!k) return 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.';
     this.#broker.setKey('claude', k);
+    this.#keyFp = `claude-${createHash('sha256').update(`haus-claude-api-v1:${k}`).digest('hex').slice(0, 16)}`;
     this.#source = source;
     this.#lastError = null;
     return null;
@@ -626,6 +632,7 @@ export class ClaudeApi {
   clearKey(): void {
     this.abort();
     this.#broker.clearKey('claude');
+    this.#keyFp = null;
     this.#source = 'none';
     this.#enabled = false;
     this.#lastError = null;

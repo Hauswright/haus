@@ -382,7 +382,7 @@ function addMessage(m, mine = false) {
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
   else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
-  else art.append(...[el('b', {}, m.ai ? miniMaskNode(m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
+  else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
     quoteOf(m), ...rich(m.text), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
@@ -706,7 +706,7 @@ function drawHere() {
   const apiChip = claudeApi?.configured && claudeApi?.enabled
     ? el('span', { class: `chip ai${!paused ? ' on' : ''}`, 'data-ai': 'Claude (API)' },
         el('span', { class: 'dot', 'aria-hidden': 'true' }),
-        miniMaskNode('Claude (API)'),
+        miniMaskByKey(masksNow?.claudeApiKeyId, 'Claude (API)'),
         el('span', { class: 'nm', text: 'Claude (API)' }),
         el('span', { class: 'hint seen', text: paused ? ' paused' : claudeApi.inFlight ? ' replying…' : ' ready' }))
     : null;
@@ -715,7 +715,7 @@ function drawHere() {
     if (st && (!soonest || st.until < soonest)) soonest = st.until;
     const was = formerly(k);
     return el('span', { class: `chip ai${on ? ' on' : ''}`, 'data-ai': k.name },
-      el('span', { class: 'dot', 'aria-hidden': 'true' }), miniMaskNode(k.name) ?? face(k.id), el('span', { class: 'nm', text: k.name }),
+      el('span', { class: 'dot', 'aria-hidden': 'true' }), miniMaskByKey(k.id, k.name) ?? face(k.id), el('span', { class: 'nm', text: k.name }),
       was ? el('span', { class: 'hint was', text: ` formerly ${was.name}` }) : null,
       el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
       st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
@@ -1434,7 +1434,7 @@ function drawPermissions() {
 }
 $('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
 
-// ---- v0.2.15: Masks tab & Owner Mask Minting studio (browser-sandboxed SVG Blob <img>, zero markup parsing) ----
+// ---- v0.2.15: Masks tab & Owner Mask Minting studio (browser-sandboxed SVG Blob <img>, key-bound only) ----
 let masksNow = null;
 let mintTargetId = null;
 let masksRefreshTimer = 0;
@@ -1444,24 +1444,23 @@ function maskImg(markup, alt, px, cacheKey = '') {
   let url = cacheKey ? maskBlobUrls.get(cacheKey) : '';
   if (!url) {
     url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
-    if (cacheKey) {
-      if (maskBlobUrls.size > 120) {
-        const first = maskBlobUrls.keys().next().value;
-        if (first) { URL.revokeObjectURL(maskBlobUrls.get(first)); maskBlobUrls.delete(first); }
-      }
-      maskBlobUrls.set(cacheKey, url);
-    }
+    if (cacheKey) maskBlobUrls.set(cacheKey, url);
   }
-  const img = el('img', { src: url, alt: alt || 'Verified AI mask', width: String(px), height: String(px), class: 'mask-img' });
-  if (!cacheKey) img.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+  const img = el('img', { src: url, alt: alt || 'AI key mask', width: String(px), height: String(px), class: 'mask-img' });
+  if (!cacheKey) {
+    const cleanup = () => URL.revokeObjectURL(url);
+    img.addEventListener('load', cleanup, { once: true });
+    img.addEventListener('error', cleanup, { once: true });
+  }
   return img;
 }
-function miniMaskNode(aiName) {
-  const m = masksNow?.byName?.[aiName];
+function miniMaskByKey(aiKeyId, aiName) {
+  if (!aiKeyId) return null;
+  const m = masksNow?.byKey?.[aiKeyId];
   if (!m?.miniSvg) return null;
-  const img = maskImg(m.miniSvg, `${aiName} mask (${m.label})`, 20, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
+  const img = maskImg(m.miniSvg, `${aiName || 'AI'} key mask (${m.archetype}, ${m.label})`, 20, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
   if (!img) return null;
-  return el('span', { class: 'mini-mask', title: `${aiName} · ${m.label} (${m.archetype} · ${m.traceStamp})` }, img);
+  return el('span', { class: 'mini-mask', title: `${aiName || 'AI'} · ${m.label} (${m.archetype} · ${m.traceStamp})` }, img);
 }
 function refreshMasks() {
   clearTimeout(masksRefreshTimer);
@@ -1476,17 +1475,18 @@ function drawMasks() {
   const roster = $('#masks-roster'), ownerLine = $('#masks-owner-line'), forge = $('#masks-forge');
   if (!roster || !ownerLine) return;
   if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading masks…' })); return; }
-  ownerLine.textContent = `Home owner seal: ${masksNow.ownerKeyId} (the 8 owner glyphs shared across every AI in your crew).`;
+  ownerLine.textContent = `${masksNow.ownerKeyId} · generates the 8 shared owner glyphs on every AI in your crew.`;
   const targets = masksNow.targets ?? [];
   if (!targets.length) {
     roster.replaceChildren(el('div', { class: 'mask-card' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
-      el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to mint its verified mask here.' }),
+      el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to mint its key-bound mask here.' }),
       el('button', { type: 'button', class: 'solid', text: 'Open Connect your AI', on: { click: () => show('connect') } })));
     if (forge) forge.hidden = true;
     return;
   }
   roster.replaceChildren(...targets.map(t => {
+    const writeHint = t.canWrite ? 'can act (orange write mark filled)' : 'read-only in room (write mark stays outline)';
     if (!t.hasMask) {
       return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
         el('div', { class: 'mask-card-head' },
@@ -1496,12 +1496,12 @@ function drawMasks() {
             el('div', { class: 'mask-tags' },
               el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? 'connected' : 'off' }),
               el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind })),
-            el('span', { class: 'hint', text: 'No frozen mask yet. Only you can mint it.' }))),
+            el('span', { class: 'hint', text: `No frozen mask yet (${writeHint}).` }))),
         el('div', { class: 'mask-actions' },
           el('button', { type: 'button', class: 'solid small', text: `Mint mask for ${t.name}`, on: { click: () => openMintForge(t) } })));
     }
     const stage = el('div', { class: 'mask-stage' });
-    const img = maskImg(t.view?.svg, `${t.name} verified mask`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}`);
+    const img = maskImg(t.view?.svg, `${t.name} key mask: ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}`);
     if (img) stage.append(img);
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
       el('div', { class: 'mask-card-head' },
@@ -1528,12 +1528,12 @@ function openMintForge(target) {
   mintTargetId = target.aiKeyId;
   title.textContent = `Mint & freeze mask for ${target.name}`;
   const cat = masksNow.catalog;
-  const occupied = new Set(masksNow.occupiedArchetypes ?? []);
-  const firstFree = cat.archetypes.find(a => !occupied.has(a)) ?? cat.archetypes[0];
+  const occupiedNow = () => new Set(masksNow?.occupiedArchetypes ?? []);
+  const firstFree = cat.archetypes.find(a => !occupiedNow().has(a)) ?? cat.archetypes[0];
   const makeSel = (id, label, items, initial, fmt = prettyWord) => {
     const sel = el('select', { id });
     for (const v of items) {
-      const taken = id === 'mint-archetype' && occupied.has(v);
+      const taken = id === 'mint-archetype' && occupiedNow().has(v);
       sel.append(el('option', { value: v, text: taken ? `${fmt(v)} (in use)` : fmt(v) }));
     }
     sel.value = initial;
@@ -1546,9 +1546,10 @@ function openMintForge(target) {
   const orig = makeSel('mint-origin', 'Origin', cat.origins, 'co_designed', v => ORIGIN_LABELS[v] ?? prettyWord(v));
   const noteIn = el('input', { id: 'mint-note', type: 'text', maxlength: '200', placeholder: 'Optional reflection note (frozen with the mask)' });
   const stage = el('div', { class: 'mask-preview-stage' });
-  const traceEl = el('span', { class: 'mask-trace', text: 'Computing seal…' });
-  const colEl = el('p', { class: 'said bad', role: 'alert' });
+  const traceEl = el('span', { class: 'mask-trace', 'aria-live': 'polite', text: 'Preparing preview…' });
+  const colEl = el('p', { class: 'said bad', 'aria-live': 'polite' });
   const statusEl = el('p', { class: 'said', role: 'status' });
+  const confirmBox = el('div', { class: 'confirm-box', id: 'mint-confirm-box', hidden: true });
   const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint & freeze for ${target.name}` });
   const cancelBtn = el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
 
@@ -1561,7 +1562,14 @@ function openMintForge(target) {
     origin: orig.sel.value,
     reflectionNote: noteIn.value.trim(),
   });
+  const hideConfirm = () => { confirmBox.hidden = true; confirmBox.replaceChildren(); };
   const updatePreview = () => {
+    hideConfirm();
+    const occ = occupiedNow();
+    for (const opt of arch.sel.options) {
+      const base = prettyWord(opt.value);
+      opt.textContent = occ.has(opt.value) ? `${base} (in use)` : base;
+    }
     const body = draftBody();
     const draft = freezeMask({
       ownerKeyId: masksNow.ownerKeyId,
@@ -1588,12 +1596,13 @@ function openMintForge(target) {
       verdict: 'new_to_you',
       canWrite: !!target.canWrite,
       emotive: 'ready',
-      size: 96,
+      size: 140,
     });
     const dna = deriveMaskDNA(draft);
-    const img = maskImg(view.svg, `${target.name} mask preview`, 96);
+    const alt = `${target.name} mask preview: ${prettyWord(draft.archetype)}, ${prettyWord(draft.material)}, ${prettyWord(draft.writeMark)} write mark`;
+    const img = maskImg(view.svg, alt, 140);
     stage.replaceChildren(...(img ? [img] : []));
-    traceEl.textContent = `${formatTraceStamp(dna, 0)} · 8 owner + 12 AI glyphs`;
+    traceEl.textContent = `${formatTraceStamp(dna, 0)} · 8 owner + 12 key glyphs`;
     if (!collision.ok) {
       colEl.textContent = collision.suggestedArchetype ? `${collision.reason} (try ${prettyWord(collision.suggestedArchetype)})` : collision.reason;
       mintBtn.disabled = true;
@@ -1604,8 +1613,9 @@ function openMintForge(target) {
   };
   for (const s of [arch.sel, mat.sel, rhy.sel, mark.sel, orig.sel]) s.addEventListener('change', updatePreview);
   noteIn.addEventListener('input', updatePreview);
-  mintBtn.addEventListener('click', async () => {
-    mintBtn.disabled = true; statusEl.className = 'said'; statusEl.textContent = 'Freezing mask…';
+
+  const commitMint = async () => {
+    mintBtn.disabled = true; hideConfirm(); statusEl.className = 'said'; statusEl.textContent = 'Freezing mask…';
     try {
       const r = await api('/api/masks/mint', draftBody());
       masksNow = r.masks;
@@ -1616,6 +1626,17 @@ function openMintForge(target) {
       statusEl.className = 'said bad'; statusEl.textContent = e.message;
       mintBtn.disabled = false;
     }
+  };
+  // Two-step confirmation for permanent, irreversible mask freezing (Opus MEDIUM #5).
+  mintBtn.addEventListener('click', () => {
+    const d = draftBody();
+    const summary = `${prettyWord(d.archetype)} · ${prettyWord(d.material)} · ${prettyWord(d.rhythm)} · ${prettyWord(d.writeMark)} mark · ${ORIGIN_LABELS[d.origin] ?? prettyWord(d.origin)}`;
+    confirmBox.replaceChildren(
+      el('p', { text: `Freeze this mask permanently for ${target.name}? (${summary}). Once frozen, it cannot be edited without revoking the key.` }),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'solid small', id: 'mint-confirm-yes', text: 'Confirm — freeze mask', on: { click: commitMint } }),
+        el('button', { type: 'button', class: 'ghost small', text: 'Back', on: { click: hideConfirm } })));
+    confirmBox.hidden = false;
   });
 
   body.replaceChildren(
@@ -1623,14 +1644,15 @@ function openMintForge(target) {
       el('div', { class: 'mask-preview-box' },
         stage,
         traceEl,
-        el('p', { class: 'hint', text: 'Free-floating cryptographic seal. Immutable once frozen.' })),
+        el('p', { class: 'hint', text: 'Visual identity bound to this AI\'s key. Permanent once frozen.' })),
       el('div', {},
         el('div', { class: 'mask-controls' },
           arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap,
           el('label', { class: 'full' }, el('span', { text: 'Reflection note (optional, <=200 chars)' }), noteIn)),
         colEl,
+        confirmBox,
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
   forge.hidden = false;
   forge.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  void updatePreview();
+  updatePreview();
 }
