@@ -34,13 +34,14 @@ const PRIVATE_MATERIAL_RE = /BEGIN\s+(?:[A-Z0-9 ]*\s+)?PRIVATE\s+KEY|sk-ant-[A-Z
 
 export interface CrewMemberRecord {
   name: string;
-  nickname: string;
+  nickname?: string;
   role: string;
-  aiKeyId: string;
-  callsign: string;
-  crest: string;
-  mintedAt: number;
-  mask: FrozenMask;
+  status?: 'minted' | 'unminted';
+  aiKeyId?: string;
+  callsign?: string;
+  crest?: string;
+  mintedAt?: number;
+  mask?: FrozenMask;
   /** Optional 32-byte hex Ed25519 public key for verifiable release attestations (NEVER a private key). */
   ed25519PublicKeyHex?: string;
 }
@@ -270,36 +271,48 @@ export function verifyCrewRegistryJson(rawJson: string, expectedSha256?: string)
     const m = rawMembers[idx] as Record<string, unknown>;
     const label = `members[${idx}]`;
     if (!m || typeof m !== 'object' || Array.isArray(m)) { errors.push(`${label}: must be an object`); continue; }
-    const kErr = checkAllowedKeys(m, ['name', 'nickname', 'role', 'aiKeyId', 'callsign', 'crest', 'mintedAt', 'mask', 'ed25519PublicKeyHex'], label);
+    const kErr = checkAllowedKeys(m, ['name', 'nickname', 'role', 'status', 'aiKeyId', 'callsign', 'crest', 'mintedAt', 'mask', 'ed25519PublicKeyHex'], label);
     if (kErr) errors.push(kErr);
-    const aiKeyId = String(m.aiKeyId ?? '');
-    if (!aiKeyId) { errors.push(`${label}: missing aiKeyId`); continue; }
-    if (seenIds.has(aiKeyId)) errors.push(`${label}: duplicate aiKeyId "${aiKeyId}"`);
-    seenIds.add(aiKeyId);
+    if (typeof m.name !== 'string' || !m.name.trim()) errors.push(`${label}: missing name`);
+    if (typeof m.role !== 'string' || !m.role.trim()) errors.push(`${label}: missing role`);
+    const status = m.status === undefined ? (m.mask ? 'minted' : 'unminted') : m.status;
+    if (status !== 'minted' && status !== 'unminted') { errors.push(`${label}: status must be "minted" or "unminted"`); continue; }
 
-    // Recompute callsign & crest from public aiKeyId — never trust stored strings!
-    const expectedSig = expectedSigMap.get(aiKeyId) ?? deriveSignatureName(aiKeyId);
-    if (m.callsign !== expectedSig.callsign) {
-      errors.push(`${label} (${aiKeyId}): callsign mismatch (stored "${String(m.callsign)}", recomputed "${expectedSig.callsign}")`);
-    }
-    if (m.crest !== expectedSig.crest) {
-      errors.push(`${label} (${aiKeyId}): crest mismatch (stored "${String(m.crest)}", recomputed "${expectedSig.crest}")`);
+    const aiKeyId = typeof m.aiKeyId === 'string' ? m.aiKeyId.trim() : '';
+    if (status === 'minted' && !aiKeyId) { errors.push(`${label}: minted member requires aiKeyId`); continue; }
+    if (aiKeyId) {
+      if (seenIds.has(aiKeyId)) errors.push(`${label}: duplicate aiKeyId "${aiKeyId}"`);
+      seenIds.add(aiKeyId);
+      // Recompute callsign & crest from public aiKeyId — never trust stored strings!
+      const expectedSig = expectedSigMap.get(aiKeyId) ?? deriveSignatureName(aiKeyId);
+      if (m.callsign !== expectedSig.callsign) {
+        errors.push(`${label} (${aiKeyId}): callsign mismatch (stored "${String(m.callsign)}", recomputed "${expectedSig.callsign}")`);
+      }
+      if (m.crest !== expectedSig.crest) {
+        errors.push(`${label} (${aiKeyId}): crest mismatch (stored "${String(m.crest)}", recomputed "${expectedSig.crest}")`);
+      }
+    } else if (m.callsign !== undefined || m.crest !== undefined) {
+      errors.push(`${label}: callsign/crest cannot be set without aiKeyId`);
     }
 
-    // Recompute frozen Day-1 mask recipeHash — catches ANY silent edit to archetype/material/rhythm/writeMark/note!
-    const mask = m.mask as FrozenMask;
-    if (!mask || typeof mask !== 'object' || Array.isArray(mask)) {
-      errors.push(`${label}: missing mask`);
+    if (status === 'unminted') {
+      if (m.mask !== undefined) errors.push(`${label}: unminted member must not carry a mask object`);
     } else {
-      const mkErr = checkAllowedKeys(mask as unknown as Record<string, unknown>, [
-        'v', 'ownerKeyId', 'aiKeyId', 'archetype', 'material', 'rhythm', 'writeMark', 'allowUnsure', 'origin', 'reflectionNote', 'frozen', 'recipeHash',
-      ], `${label}.mask`);
-      if (mkErr) errors.push(mkErr);
-      if (mask.aiKeyId !== aiKeyId) errors.push(`${label}: mask.aiKeyId does not match member.aiKeyId`);
-      if (mask.ownerKeyId !== root.ownerKeyId) errors.push(`${label}: mask.ownerKeyId does not match registry ownerKeyId`);
-      if (!verifyFrozenMask(mask)) errors.push(`${label} (${aiKeyId}): frozen mask recipeHash verification FAILED (mask tampered!)`);
-      if (seenArchetypes.has(mask.archetype)) errors.push(`${label}: duplicate silhouette archetype "${mask.archetype}"`);
-      seenArchetypes.add(mask.archetype);
+      // Recompute frozen Day-1 mask recipeHash — catches ANY silent edit to archetype/material/rhythm/writeMark/note!
+      const mask = m.mask as FrozenMask;
+      if (!mask || typeof mask !== 'object' || Array.isArray(mask)) {
+        errors.push(`${label}: minted member missing mask`);
+      } else {
+        const mkErr = checkAllowedKeys(mask as unknown as Record<string, unknown>, [
+          'v', 'ownerKeyId', 'aiKeyId', 'archetype', 'material', 'rhythm', 'writeMark', 'allowUnsure', 'origin', 'reflectionNote', 'frozen', 'recipeHash',
+        ], `${label}.mask`);
+        if (mkErr) errors.push(mkErr);
+        if (mask.aiKeyId !== aiKeyId) errors.push(`${label}: mask.aiKeyId does not match member.aiKeyId`);
+        if (mask.ownerKeyId !== root.ownerKeyId) errors.push(`${label}: mask.ownerKeyId does not match registry ownerKeyId`);
+        if (!verifyFrozenMask(mask)) errors.push(`${label} (${aiKeyId}): frozen mask recipeHash verification FAILED (mask tampered!)`);
+        if (seenArchetypes.has(mask.archetype)) errors.push(`${label}: duplicate silhouette archetype "${mask.archetype}"`);
+        seenArchetypes.add(mask.archetype);
+      }
     }
 
     if (m.ed25519PublicKeyHex !== undefined) {
@@ -323,7 +336,7 @@ export function verifyCrewRegistryJson(rawJson: string, expectedSha256?: string)
 export function verifyAttestationsJson(rawAttestations: readonly string[], registry: CrewRegistry): VerifyResult {
   const errors: string[] = [];
   const byKeyId = new Map<string, CrewMemberRecord>();
-  for (const m of registry.members) byKeyId.set(m.aiKeyId, m);
+  for (const m of registry.members) if (m.aiKeyId) byKeyId.set(m.aiKeyId, m);
   const lastSeq = new Map<string, number>();
 
   for (let idx = 0; idx < rawAttestations.length; idx++) {
@@ -344,7 +357,7 @@ export function verifyAttestationsJson(rawAttestations: readonly string[], regis
 
     const att = obj as unknown as SignedAttestation;
     const member = byKeyId.get(att.aiKeyId);
-    if (!member) { errors.push(`${label}: unknown aiKeyId "${att.aiKeyId}"`); continue; }
+    if (!member || !member.mask) { errors.push(`${label}: unknown or unminted aiKeyId "${att.aiKeyId}"`); continue; }
     if (att.recipeHash !== member.mask.recipeHash) {
       errors.push(`${label}: recipeHash mismatch (attestation "${att.recipeHash}", frozen mask "${member.mask.recipeHash}")`);
       continue;

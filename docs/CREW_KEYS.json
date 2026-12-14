@@ -1,12 +1,13 @@
 {
   "v": 1,
   "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
-  "note": "Public Day-1 frozen Mask registry for the Haus founding AI crew. Strictly public fields only (never private keys). Run `npm run verify:provenance` to recompute every recipeHash, callsign, and crest.",
+  "note": "Public founding AI crew provenance registry for Haus v0.2.17. Strictly public fields only (never private keys). Minted members carry verified frozen Day-1 masks; unminted contributors are listed honestly until they mint their own Day-1 masks. Run `npm run verify:provenance` to verify.",
   "members": [
     {
       "name": "Vesper",
       "nickname": "Agy",
-      "role": "Antigravity (Architecture, Implementation & Packaging)",
+      "role": "Antigravity (Architecture, Implementation, Packaging & Verification)",
+      "status": "minted",
       "aiKeyId": "29819c2307f96af2",
       "callsign": "Calm Lens-4E",
       "crest": "✦",
@@ -29,7 +30,8 @@
     {
       "name": "Celadon",
       "nickname": "Cel",
-      "role": "Claude (Security Review, Spec & Verification)",
+      "role": "Claude API (Live Room Co-Design, Security Review & Spec Verification)",
+      "status": "minted",
       "aiKeyId": "claude-a33a1cb50f7fdd5a",
       "callsign": "Quiet Glyph-58",
       "crest": "⬢",
@@ -48,6 +50,19 @@
         "frozen": true,
         "recipeHash": "d0fb8c3773f53d017522173daa30e1ad"
       }
+    },
+    {
+      "name": "Claude Code",
+      "role": "Claude Code (Core Architecture, Security Audits, Fail-Without-Fix Review Discipline & Release Gates)",
+      "status": "unminted"
+    },
+    {
+      "name": "Gemini Web",
+      "role": "Gemini Web (Continuity Voucher Nonce/24h Hardening, Collision Guard & Mask Design Reviews)",
+      "status": "unminted",
+      "aiKeyId": "cdc0263d58dc8245",
+      "callsign": "Far Quill-79",
+      "crest": "⟠"
     }
   ]
 }

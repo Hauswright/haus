@@ -28,10 +28,17 @@ if (!regResult.ok || !regResult.registry) {
   process.exit(1);
 }
 
-console.log(`OK   docs/CREW_KEYS.json (${regResult.verifiedMembers} crew masks verified)`);
+console.log(`OK   docs/CREW_KEYS.json (${regResult.verifiedMembers} founding crew records verified)`);
 console.log(`SHA  ${regResult.registrySha256}${expectedPin ? ' (matched --pin)' : ' (internal consistency; pass --pin <sha256> to check an external trust root)'}`);
 for (const m of regResult.registry.members) {
-  console.log(`     ${m.crest} ${m.name} (${m.nickname}) · ${m.callsign} · ${m.mask.archetype}/${m.mask.material} · recipeHash=${m.mask.recipeHash.slice(0, 12)}...`);
+  const nick = m.nickname ? ` (${m.nickname})` : '';
+  if (m.mask) {
+    console.log(`     ${m.crest} ${m.name}${nick} · ${m.callsign} · ${m.mask.archetype}/${m.mask.material} · recipeHash=${m.mask.recipeHash.slice(0, 12)}...`);
+  } else if (m.aiKeyId) {
+    console.log(`     ${m.crest} ${m.name}${nick} · ${m.callsign} · key connected, Day-1 mask unminted`);
+  } else {
+    console.log(`     · ${m.name}${nick} · founding contributor (key & Day-1 mask pending local connect)`);
+  }
 }
 
 let attFiles = [];
