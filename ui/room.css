@@ -320,5 +320,20 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .mask-finetune[open] > summary { margin-bottom: .6rem; color: var(--ink); }
 .mask-range-row { display: flex; align-items: center; gap: .45rem; }
 .mask-range-row input[type="range"] { flex: 1; padding: 0; accent-color: var(--accent2); }
+
+/* Severity-tiered callouts (Connect / guardrails: clear hierarchy without visual noise) */
+.callout-stack { display: flex; flex-direction: column; gap: .45rem; margin: .7rem 0 .95rem; }
+.callout { margin: .45rem 0; padding: .58rem .85rem; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--surface); font-size: .9rem; line-height: 1.48; color: var(--ink); }
+.callout-stack .callout { margin: 0; }
+.callout strong { color: var(--ink); }
+.sev-badge { display: inline-block; margin-right: .45rem; padding: .08rem .45rem; border-radius: 4px; font-size: .72rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; vertical-align: 1px; background: color-mix(in srgb, currentColor 14%, transparent); border: 1px solid color-mix(in srgb, currentColor 42%, transparent); }
+.callout.sev-safe { border-left-color: var(--accent2); }
+.callout.sev-safe .sev-badge { color: var(--accent2); }
+.callout.sev-info { border-left-color: var(--accent); }
+.callout.sev-info .sev-badge { color: var(--accent); }
+.callout.sev-warn { border-left-color: #eab308; background: color-mix(in srgb, #eab308 7%, var(--surface)); }
+.callout.sev-warn .sev-badge { color: #facc15; }
+.callout.sev-high { border-left-color: #ff9b9b; background: color-mix(in srgb, #ff9b9b 8%, var(--surface)); }
+.callout.sev-high .sev-badge { color: #ff9b9b; }
 .mask-range-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; color: var(--ink); min-width: 3.1rem; text-align: right; }
 
