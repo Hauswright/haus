@@ -65,34 +65,29 @@ export function addToClaudeDesktop(file: string, entry: McpEntry, now = Date.now
   }
 }
 
-/** One-tap undo for an external Claude Desktop settings write: removes only mcpServers.haus (preserving newer edits), deletes a file Haus created if now empty, or falls back to a same-folder backup if unparseable. */
-export function undoClaudeDesktop(file: string, backup?: string, created = false): UndoResult {
+/** One-tap undo for an external Claude Desktop settings write: removes only mcpServers.haus (preserving newer edits), deletes a file Haus created if now empty, and leaves unparseable JSON untouched so user edits are never overwritten. */
+export function undoClaudeDesktop(file: string, _backup?: string, created = false): UndoResult {
   try {
     if (!existsSync(file)) return { ok: true, file, restored: 'unchanged' };
+    let j: unknown;
     try {
       const raw = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-      const j: unknown = raw.trim() ? JSON.parse(raw) : {};
-      if (!isObject(j) || !isObject(j.mcpServers) || !('haus' in j.mcpServers)) return { ok: true, file, restored: 'unchanged' };
-      const rest = { ...j.mcpServers };
-      delete rest.haus;
-      if (created && Object.keys(rest).length === 0 && Object.keys(j).length === 1) {
-        unlinkSync(file);
-        return { ok: true, file, restored: 'deleted' };
-      }
-      const next = { ...j, mcpServers: rest };
-      const tmp = `${file}.haus-undo-tmp`;
-      writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
-      renameSync(tmp, file);
-      return { ok: true, file, restored: 'removed-entry' };
+      j = raw.trim() ? JSON.parse(raw) : {};
     } catch {
-      if (backup && dirname(backup) === dirname(file) && existsSync(backup)) {
-        const tmp = `${file}.haus-undo-tmp`;
-        copyFileSync(backup, tmp);
-        renameSync(tmp, file);
-        return { ok: true, file, restored: 'backup' };
-      }
-      throw new Error('invalid JSON');
+      return { ok: false, file, error: 'Claude Desktop\'s settings file isn\'t valid JSON right now, so Haus left it untouched. Fix the file or restore your backup manually.' };
     }
+    if (!isObject(j) || !isObject(j.mcpServers) || !('haus' in j.mcpServers)) return { ok: true, file, restored: 'unchanged' };
+    const rest = { ...j.mcpServers };
+    delete rest.haus;
+    if (created && Object.keys(rest).length === 0 && Object.keys(j).length === 1) {
+      unlinkSync(file);
+      return { ok: true, file, restored: 'deleted' };
+    }
+    const next = { ...j, mcpServers: rest };
+    const tmp = `${file}.haus-undo-${process.pid}-${Date.now()}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+    renameSync(tmp, file);
+    return { ok: true, file, restored: 'removed-entry' };
   } catch (e) {
     return { ok: false, file, error: `Haus couldn't undo Claude Desktop's settings (${String((e as NodeJS.ErrnoException).code ?? 'error')}).` };
   }

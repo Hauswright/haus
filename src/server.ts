@@ -129,10 +129,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const streams = new Set<ServerResponse>();
   let lastAi: { who: string; at: number; verified: boolean } | null = null;   // who last used the AI door (this run only)
   let lastLegacy: { who: string; at: number } | null = null;     // the last connection on the old shared secret
+  let lastLegacyDenied: { who: string; at: number } | null = null; // last blocked old-key attempt (helps upgrading users)
   const flushOnExit = () => { try { room.flush(); } catch { /* the folder is gone */ } };
   process.on('exit', flushOnExit);
   const waiting = (slot: string) => [...waiters].some(w => w.slot === slot);
-  const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy } });
+  const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } });
+  const revokeConnection = (id: string) => {
+    const gone = keys.revoke(id);
+    if (!gone) return null;
+    statuses.delete(gone.name);
+    for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
+    used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
+    log('key-revoked', { kind: gone.kind, id: gone.id });
+    return gone;
+  };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
     current: {
@@ -146,7 +156,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     },
     log: room.permissionsLog(100),
   });
-  const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of streams) s.write(line); };
+  const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of [...streams]) { try { s.write(line); } catch { streams.delete(s); } } };
   room.on(e => {
     // A waiting AI hears the person, and another AI that calls it by name.
     if (e.kind === 'message') for (const w of [...waiters]) if (hears(w.me, e.data, w.from)) w.message(e.data);
@@ -212,7 +222,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
       const key = keys.find(bearer);
       if (!key && !(bearer && same(bearer, token))) { send(res, 401, { error: 'not connected' }); return; }
-      if (!key && !keys.legacyAllowed()) { send(res, 401, { error: LEGACY_OFF }); return; }
+      if (!key && !keys.legacyAllowed()) {
+        lastLegacyDenied = { who: legacyName(req.headers['x-haus-ai']), at: Date.now() };
+        tell('ais', ais());
+        send(res, 401, { error: LEGACY_OFF }); return;
+      }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
       // the AI says about itself (the x-haus-ai header, a `who` in the body) decides nothing for a keyed connection.
@@ -567,25 +581,29 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         if (target === 'ai_revoke') {
           if (typeof j?.keyId !== 'string' || !KEY_ID.test(j.keyId)) { json(res, 400, { error: 'send keyId (16 hex characters)' }); return; }
-          const gone = keys.revoke(j.keyId);
+          const gone = revokeConnection(j.keyId);
           if (!gone) { json(res, 404, { error: 'no such connection' }); return; }
-          statuses.delete(gone.name);
-          for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
-          used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
           room.logPermission({ perm: 'ai_revoke', action: 'undo', from: `connected (${gone.name})`, to: 'revoked', risk: 'normal', confirmed: 'none', source: 'undo', detail: gone.name });
-          log('key-revoked', { kind: gone.kind, id: gone.id }); tell('ais', ais());
+          tell('ais', ais());
           json(res, 200, { undone: 'ai_revoke', revoked: gone.id, ais: ais(), permissions: permissionsView() }); return;
         }
         if (target === 'claude_desktop_config') {
           const writes = room.externalWrites();
-          const targets = writes.length ? writes : (opts.claudeConfigs ?? claudeDesktopConfigs()).map(file => ({ file, backup: undefined, created: false, at: 0 }));
-          const results = targets.map(w => undoClaudeDesktop(w.file, w.backup, w.created));
+          if (!writes.length) { json(res, 409, { error: 'Haus has not written Claude Desktop\'s settings file, so there is nothing to undo.' }); return; }
+          const results = writes.map(w => undoClaudeDesktop(w.file, w.backup, w.created));
           const bad = results.find(r => !r.ok);
           if (bad) { json(res, 409, { error: bad.error, results }); return; }
           room.clearExternalWrites();
-          room.logPermission({ perm: 'claude_desktop_config', action: 'undo', from: 'written', to: 'reverted', risk: 'high', confirmed: 'none', source: 'undo', detail: targets.map(w => tidy(w.file)).join(', ') });
-          log('claude-desktop-undone', { files: results.length });
-          json(res, 200, { undone: 'claude_desktop_config', results, permissions: permissionsView() }); return;
+          // Also revoke any Claude Desktop keys so a running Claude Desktop loses access immediately (M1).
+          const revokedIds: string[] = [];
+          for (const k of keys.list().filter(x => x.kind === 'claude-desktop')) {
+            const gone = revokeConnection(k.id);
+            if (gone) revokedIds.push(gone.id);
+          }
+          if (revokedIds.length) tell('ais', ais());
+          room.logPermission({ perm: 'claude_desktop_config', action: 'undo', from: 'written', to: revokedIds.length ? 'reverted & key revoked' : 'reverted', risk: 'high', confirmed: 'none', source: 'undo', detail: writes.map(w => tidy(w.file)).join(', ') });
+          log('claude-desktop-undone', { files: results.length, revokedKeys: revokedIds.length });
+          json(res, 200, { undone: 'claude_desktop_config', results, revokedKeys: revokedIds, ais: ais(), permissions: permissionsView() }); return;
         }
         if (target === 'all_safe') {
           const changed: string[] = [];
@@ -772,7 +790,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (j.approve) {
             tell('look', look());
             room.logPermission({ perm: 'setup_proposal', action: 'grant', from: `${CONTROL_WORDS[was]} (level ${was})`, to: `${CONTROL_WORDS[r.control]} (level ${r.control})`,
-              risk: r.control >= 3 ? 'high' : 'normal', confirmed: r.control >= 3 ? 'double' : 'single', source: 'setup_proposal', detail: `by ${r.by}` });
+              risk: r.control >= 3 ? 'high' : 'normal', confirmed: r.control <= was ? 'none' : r.control >= 3 ? 'double' : 'single', source: 'setup_proposal', detail: `by ${r.by}` });
           }
           log(j.approve ? 'setup-approved' : 'setup-declined');
         }
@@ -853,7 +871,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const prev = keys.byId(kid[1])?.cap;
           const r = keys.setCap(kid[1], j.limit);
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
-          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'single', source: 'connect', detail: r.name });
+          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: 'connect', detail: r.name });
           log('ai-limit-set', { id: r.id, limit: r.cap ?? -1 }); tell('ais', ais());
           json(res, 200, { limited: r.id, limit: r.cap ?? null, ais: ais(), permissions: permissionsView() }); return;
         }
@@ -865,13 +883,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           json(res, 200, { renamed: r.key.id, name: r.key.name, formerly: r.old, ais: ais() }); return;
         }
         if (!j || j.revoke !== true) { json(res, 400, { error: 'say revoke: true, rename: the new name, or limit: a level from 0 to 3 (null for none)' }); return; }
-        const gone = keys.revoke(kid[1]);
+        const gone = revokeConnection(kid[1]);
         if (!gone) { json(res, 404, { error: 'no such connection' }); return; }
-        statuses.delete(gone.name);
-        for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
-        used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
         room.logPermission({ perm: 'ai_revoke', action: 'revoke', from: `connected (${gone.name})`, to: 'revoked', risk: 'normal', confirmed: 'double', source: 'connect', detail: gone.name });
-        log('key-revoked', { kind: gone.kind, id: gone.id }); tell('ais', ais());
+        tell('ais', ais());
         json(res, 200, { revoked: gone.id, ais: ais(), permissions: permissionsView() }); return;
       }
       // The old shared key (connections made before v0.2.00's keys): OFF by default; turning it on requires double confirmation.

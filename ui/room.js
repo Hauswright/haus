@@ -548,7 +548,7 @@ function calm() {
   appear($('#here'), list.length > 0, 'Above the room: who is here.');
   appear($('#to'), list.length > 1, 'Next to the message box you can now choose one AI to write to alone.');
   $('#connect-nudge').hidden = anyAi;
-  appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || aisNow?.legacy?.allowed === true);
+  appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || !!aisNow?.legacy?.denied || aisNow?.legacy?.allowed === true);
   appear($('#levels'), list.length > 0 || control > 0);
   appear($('#notes-part'), notes.size > 0);
   const chip = $('#level-chip');
@@ -913,7 +913,9 @@ function drawAis(a) {
   $('#old-key').replaceChildren(el('p', { class: 'hint' },
     el('span', { text: old.allowed
       ? `The old shared key is ON. Haus can't tell apps on it apart, so it shows them as "(unverified)" and lets them read and post only.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} `
-      : 'The old shared key is OFF by default: only the keyed connections listed here reach Haus. ' }), flip), legacyConfirm);
+      : old.denied
+        ? `The old shared key is OFF by default, so ${old.denied.who} was blocked (${when(old.denied.at)}). Reconnect it above for its own key, or turn the old shared key back on here: `
+        : 'The old shared key is OFF by default: only the keyed connections listed here reach Haus. ' }), flip), legacyConfirm);
 }
 
 // ---- diagnostics: version, system, counts and events. Never what anyone wrote. ----
@@ -1095,16 +1097,22 @@ $('#routing-save').addEventListener('click', () => {
 fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
 
 // ---- v0.2.12: safe-by-default first-launch setup & unified Permissions view ----
-async function refreshPermissions() {
-  try { permsNow = await api('/api/permissions'); drawFirstRun(); drawPermissions(); } catch { /* offline */ }
+let permsRefreshTimer = 0;
+function refreshPermissions() {
+  clearTimeout(permsRefreshTimer);
+  permsRefreshTimer = setTimeout(async () => {
+    try { permsNow = await api('/api/permissions'); drawFirstRun(); drawPermissions(); } catch { /* offline */ }
+  }, 150);
 }
 async function finishFirstRun(action) {
-  try { const r = await api('/api/first-run', { action }); permsNow = r.permissions; drawFirstRun(); drawPermissions(); } catch { /* ignore */ }
+  try { const r = await api('/api/first-run', { action }); permsNow = r.permissions; drawFirstRun(true); drawPermissions(); } catch { /* ignore */ }
 }
-function drawFirstRun() {
+function drawFirstRun(force = false) {
   const box = $('#first-run');
   if (!box) return;
   if (!permsNow || permsNow.firstRun?.state !== 'pending') { box.hidden = true; box.replaceChildren(); return; }
+  // Do not wipe an in-progress confirmation step while an AI checks in (M4).
+  if (!force && $('#fr-level-confirm')?.children.length > 0) return;
   const cur = permsNow.current;
   const note = el('span', { class: 'said', role: 'status' });
   const levelSel = el('select', { id: 'fr-level', 'aria-label': 'Starting AI freedom level' }, ...CONTROL.map((w, n) => el('option', { value: String(n), text: `Level ${n}: ${w}${n >= 3 ? ' (high risk)' : ''}` })));

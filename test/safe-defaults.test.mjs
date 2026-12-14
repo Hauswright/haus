@@ -199,3 +199,50 @@ test('persistence: skipped first-run, permission log, and legacy=false survive r
   assert.equal(p.current.control, 0);
   assert.ok(p.log.length > 0);
 });
+
+test('security regression (Opus PR #1 H1/H2/M1/M2/M5): legacy denied surfaced, unparseable config untouched on undo, config undo revokes key & rejects empty writes, honest limit log', async () => {
+  const B2 = `http://127.0.0.1:${PORT + 1}`;
+  // H1: blocked legacy attempt is surfaced in /api/room -> ais.legacy.denied so upgrading users always get the re-enable UI
+  const blocked = await fetch(B2 + '/ai/room', { headers: { authorization: `Bearer ${oldToken}`, 'x-haus-ai': 'UpgradeBot' } });
+  assert.equal(blocked.status, 401);
+  const roomNow = await (await fetch(B2 + '/api/room', { headers: { cookie } })).json();
+  assert.ok(roomNow.ais.legacy.denied, 'ais.legacy.denied must record blocked legacy attempts');
+  assert.match(roomNow.ais.legacy.denied.who, /UpgradeBot/);
+
+  // M2: undo claude_desktop_config returns 409 when Haus has no recorded writes (never touches hand-edited config)
+  const me2 = (method, path, body) => fetch(B2 + path, {
+    method,
+    headers: { cookie, ...(method === 'POST' ? { origin: B2, 'content-type': 'application/json' } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  }).then(async r => ({ status: r.status, json: await r.json().catch(() => null) }));
+  const emptyUndo = await me2('POST', '/api/permissions/undo', { target: 'claude_desktop_config' });
+  assert.equal(emptyUndo.status, 409, 'undo with zero recorded writes must refuse with 409');
+
+  // Re-write Claude Desktop config, then corrupt JSON -> H2: undo MUST refuse and leave user file untouched
+  const rw = await me2('POST', '/api/connect/claude-desktop', { model: 'claude', confirm: true, doubleConfirm: true });
+  assert.equal(rw.status, 200);
+  const cdKey = home.keys.list().find(k => k.kind === 'claude-desktop');
+  assert.ok(cdKey, 'claude-desktop key minted');
+
+  // M5: changing per-AI limit logs confirmed: 'none' (no confirmation dialog)
+  const lim = await me2('POST', `/api/keys/${cdKey.id}`, { limit: 1 });
+  assert.equal(lim.status, 200);
+  assert.equal(lim.json.permissions.log[0].perm, 'ai_limit');
+  assert.equal(lim.json.permissions.log[0].confirmed, 'none');
+
+  // H2: corrupt user edit in claude_desktop_config.json is NEVER overwritten by undo
+  const midEdit = '{ "theme": "dark", "userMidEdit": ';
+  writeFileSync(claudeCfg, midEdit, 'utf8');
+  const badUndo = await me2('POST', '/api/permissions/undo', { target: 'claude_desktop_config' });
+  assert.equal(badUndo.status, 409);
+  assert.equal(readFileSync(claudeCfg, 'utf8'), midEdit, 'unparseable user file must remain completely untouched');
+
+  // Restore valid JSON -> M1: undo removes mcpServers.haus AND immediately revokes the claude-desktop key
+  writeFileSync(claudeCfg, JSON.stringify({ theme: 'dark', mcpServers: { haus: { command: 'x' }, other: { command: 'y' } } }), 'utf8');
+  const goodUndo = await me2('POST', '/api/permissions/undo', { target: 'claude_desktop_config' });
+  assert.equal(goodUndo.status, 200);
+  assert.equal(home.keys.byId(cdKey.id), undefined, 'M1: undo claude_desktop_config must revoke claude-desktop key');
+  const afterCfg = JSON.parse(readFileSync(claudeCfg, 'utf8'));
+  assert.equal(afterCfg.mcpServers.haus, undefined);
+  assert.ok(afterCfg.mcpServers.other, 'other MCP servers preserved');
+});
