@@ -2,7 +2,7 @@
 
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and key-bound cryptographic AI identity.
 
-> **Verification & Audit Notice (`verified: 2026-12-14`):** Haus `v0.2.17` passes `397/397` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit, and `Haus.exe` is not yet Microsoft EV code-signed. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-14`):** Haus `v0.2.17` passes `398/398` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 ---
 
@@ -24,7 +24,7 @@ Requires **Node.js `>= 22.5`** (tested on Node `v22.23.5`).
 git clone https://github.com/hauswright/haus.git
 cd haus
 npm ci
-npm test          # Runs full suite (397/397 PASS on v0.2.17)
+npm test          # Runs full suite (398/398 PASS on v0.2.17)
 npm start         # Builds TypeScript and opens Home at http://127.0.0.1:4317/
 ```
 
@@ -66,6 +66,8 @@ All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus
 - [`SECURITY.md`](SECURITY.md) — Private vulnerability reporting, supported versions, and release verification
 - [`docs/PROVENANCE.md`](docs/PROVENANCE.md) & [`docs/CREW_KEYS.json`](docs/CREW_KEYS.json) — Public AI crew mask registry & `npm run verify:provenance` Ed25519 verifier
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — Trust boundaries, MAC/checkpoint design, and known architectural limits
+- [`docs/SIGNING.md`](docs/SIGNING.md) & [`tools/sign-win.ps1`](tools/sign-win.ps1) — Windows Authenticode signing workflow (Azure Artifact Signing)
+- [`docs/MAINTAINER_KEYS.md`](docs/MAINTAINER_KEYS.md) — Maintainer key custody, rotation, and continuity sheet
 - [`docs/VPS.md`](docs/VPS.md) — Opt-in hardened Ubuntu 24.04 + Caddy Remote Mode (`--remote`) setup
 - [`DESIGN.md`](DESIGN.md) & [`SPEC.md`](SPEC.md) — Architecture and protocol specs
 - [`CHANGELOG.md`](CHANGELOG.md) — Release history

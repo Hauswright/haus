@@ -5,7 +5,7 @@
 | Version | Supported |
 | --- | --- |
 | `v0.2.17` (`master`) | Yes |
-| `< 0.2.15` | No |
+| `< 0.2.17` | No |
 
 ---
 
@@ -45,6 +45,8 @@ Every Windows release ships with `SHA256.txt` for `Haus-v0.2.17-win-x64.zip`, `H
 ```powershell
 Get-FileHash .\Haus-v0.2.17-win-x64.zip -Algorithm SHA256
 Get-FileHash .\Haus.exe -Algorithm SHA256
+# For signed releases (see docs/SIGNING.md):
+Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate
 ```
 
 You can also inspect the source and build locally with `npm ci && npm test && npm run build:exe`.

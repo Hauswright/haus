@@ -1,6 +1,6 @@
 # Haus Mask Architecture Spec — `v0.2.15` (Free-Floating Signed Avatars)
 
-> **Status:** Implemented on `masks-v0.2.15` (holding PR until Haus PRs #1–#4 land) · **verified:** `2026-12-14`  
+> **Status:** Merged on `master` (`v0.2.17`) · **verified:** `2026-12-14`  
 > **Builds on:** `src/masks.ts` & `docs/MASKS.md` (PR #4, `masks-v0.2.14`)  
 > **Rule Origin Tags:** `[HIS]` = Hauswright's principle · `[CLAUDE]` = Claude's design choice · `[ANTIGRAVITY]` = Antigravity's design proposal
 
