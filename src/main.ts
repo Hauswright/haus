@@ -7,6 +7,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { startServer, PORT, isExe, type HausServer } from './server.js';
 import { generateAdminSecret, MIN_ADMIN_SECRET_LEN } from './remote.js';
+import { loadClaudeStartup } from './claude-api.js';
 import { whoAnswers } from './hello.js';
 import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
@@ -93,11 +94,13 @@ async function main() {
       ...(secretFile ? { onSecretRotated: (next) => saveSecretFile(secretFile!, next) } : {}),
     };
   }
+  const claudeStartup = await loadClaudeStartup(argv, process.env);
+  if ('error' in claudeStartup) { fail(claudeStartup.error); return; }
   const url = `http://127.0.0.1:${PORT}/`;
   let home: HausServer;
   try {
     // Quit Haus (the button in Home): the service closes, then this program ends. A stuck close can't keep it alive.
-    home = await startServer({ exePath: isExe() ? process.execPath : undefined, remote, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
+    home = await startServer({ exePath: isExe() ? process.execPath : undefined, remote, claudeApi: claudeStartup, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
   } catch (e: any) {
     if (e.code !== 'EADDRINUSE') throw e;
     // Started a second time: only if what holds the address proves it is this person's Haus, show it.

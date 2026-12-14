@@ -33,7 +33,17 @@ export class KeyBroker {
   }
 
   setKey(p: Provider, key: string): void { if (typeof key !== 'string' || key.length < 8) throw new Error('bad key'); this.#keys.set(p, key); } // write-only
+  clearKey(p: Provider): void { this.#keys.delete(p); }
   hasKey(p: Provider): boolean { return this.#keys.has(p); }
+  setPrice(p: Provider, pr: Price): void {
+    if (!pr || typeof pr !== 'object') throw new Error(`bad ${p} price (must be above 0, or caps would be off)`);
+    for (const v of [pr.inPerMTokCents, pr.outPerMTokCents]) if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`bad ${p} price (must be above 0, or caps would be off)`);
+    this.#prices[p] = { inPerMTokCents: pr.inPerMTokCents, outPerMTokCents: pr.outPerMTokCents };
+  }
+  setCaps(caps: Caps): void {
+    for (const v of [caps.perMemberDayCents, caps.perRoomDayCents, caps.maxConcurrent]) intIn(v, 0, 1e9);
+    this.#caps = { perMemberDayCents: caps.perMemberDayCents, perRoomDayCents: caps.perRoomDayCents, maxConcurrent: caps.maxConcurrent };
+  }
   toJSON() { return { providers: [...this.#keys.keys()] }; } // a broker never serialises a key
 
   spentToday(kind: 'm' | 'r', id: string, now = Date.now()): number { return this.#spent.get(`${Math.floor(now / DAY)}|${kind}:${id}`) ?? 0; }

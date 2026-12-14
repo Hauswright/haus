@@ -369,6 +369,7 @@ function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
   shown.add(m.id); byId.set(m.id, m);
   $('#welcome')?.remove();
+  if (m.ai && m.who === 'Claude (API)') $('#claude-stream')?.remove();
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
   // A line Haus wrote because you decided something: small, in the middle, so you see what your AIs were told.
   if (m.sys) {
@@ -459,7 +460,7 @@ function fill(j) {
   $('#quit').hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); calm(); loaded = true;
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -504,6 +505,8 @@ function listen() {
   on('permissions', () => { refreshPermissions(); });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', (a) => { drawAis(a); refreshPermissions(); });
+  on('claudeApi', drawClaudeApi);
+  on('claudeStream', drawClaudeStream);
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
   on('quit', hasQuit);
@@ -542,14 +545,15 @@ function appear(node, on, words) {
   if (on && !was && loaded && words) announce(words);
 }
 function calm() {
-  const list = aisNow?.list ?? [], anyAi = list.length > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
+  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled), hasTokens = (claudeApi?.tokens?.todayTotal ?? 0) > 0, totalAis = list.length + (apiOn ? 1 : 0), anyAi = totalAis > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
   appear($('#board-tab'), all.length > 0 || notes.size > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
-  appear($('#bar'), anyAi || paused || active || control > 0);
+  appear($('#bar'), anyAi || paused || active || control > 0 || hasTokens);
   $('#presence').hidden = !lastAi;
   $('#pause').hidden = !(anyAi || paused);
-  appear($('#here'), list.length > 0, 'Above the room: who is here.');
-  appear($('#to'), list.length > 1, 'Next to the message box you can now choose one AI to write to alone.');
+  appear($('#here'), totalAis > 0, 'Above the room: who is here.');
+  appear($('#to'), totalAis > 1, 'Next to the message box you can now choose one AI to write to alone.');
   $('#connect-nudge').hidden = anyAi;
+  drawTokens();
   appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || !!aisNow?.legacy?.denied || aisNow?.legacy?.allowed === true);
   appear($('#levels'), list.length > 0 || control > 0);
   appear($('#notes-part'), notes.size > 0);
@@ -696,6 +700,12 @@ function drawHere() {
   me.textContent = personName === 'the person' ? 'You (set the name your AIs see)' : `You: ${personName}`;
   me.setAttribute('aria-expanded', String(!$('#me-form').hidden));
   let soonest = 0;
+  const apiChip = claudeApi?.configured && claudeApi?.enabled
+    ? el('span', { class: `chip ai${!paused ? ' on' : ''}`, 'data-ai': 'Claude (API)' },
+        el('span', { class: 'dot', 'aria-hidden': 'true' }),
+        el('span', { class: 'nm', text: 'Claude (API)' }),
+        el('span', { class: 'hint seen', text: paused ? ' paused' : claudeApi.inFlight ? ' replying…' : ' ready' }))
+    : null;
   box.replaceChildren(me, ...list.map(k => {
     const on = !paused && (k.waiting || (k.usedAt && now - k.usedAt < ONLINE_MS)), st = k.status && k.status.until > now ? k.status : null;
     if (st && (!soonest || st.until < soonest)) soonest = st.until;
@@ -705,7 +715,7 @@ function drawHere() {
       was ? el('span', { class: 'hint was', text: ` formerly ${was.name}` }) : null,
       el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
       st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
-  }));
+  }), ...(apiChip ? [apiChip] : []));
   // A status is taken off the chip when its time is up, and "here" fades by itself.
   clearTimeout(hereTimer);
   hereTimer = setTimeout(drawHere, soonest ? Math.min(HERE_REDRAW_MS, Math.max(500, soonest - now + 200)) : HERE_REDRAW_MS);
@@ -808,6 +818,206 @@ $('#other-form').addEventListener('submit', async (e) => {
   if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings.`;
 });
 
+// ---- direct Claude API (starts OFF by default; session-only or automated env/file/stdin key) ----
+let claudeApi = null;
+const API_SOURCE_LABEL = { env: 'from ANTHROPIC_API_KEY', file: 'from key file', stdin: 'from stdin', session: 'session key in memory', none: '' };
+const fmtTok = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return String(v);
+};
+const fmtCents = (c) => `$${((Number(c) || 0) / 100).toFixed(2)}`;
+function drawTokens() {
+  const chip = $('#token-chip'), panel = $('#token-panel');
+  if (!chip || !panel) return;
+  const st = claudeApi, t = st?.tokens;
+  const showMeter = !!(st && t && ((st.configured && st.enabled) || t.todayTotal > 0));
+  chip.hidden = !showMeter;
+  if (!showMeter) {
+    panel.hidden = true;
+    chip.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const over = t.remainingCents <= 0;
+  const warn = !over && (t.capPct >= 75 || (t.hoursToCapAtPace !== null && t.hoursToCapAtPace <= 1));
+  chip.className = `tab board-line token-chip${over ? ' over' : warn ? ' warn' : ''}`;
+  panel.className = `token-panel${over ? ' over' : warn ? ' warn' : ''}`;
+  const paceBit = t.lastHourTotal > 0 ? ` (${fmtTok(t.lastHourTotal)}/hr)` : '';
+  const trajBit = over ? ' cap reached' : t.hoursToCapAtPace !== null ? ` · ~${t.hoursToCapAtPace}h left` : '';
+  chip.textContent = `Tokens: ${fmtTok(t.todayTotal)}${paceBit} · ${fmtCents(st.spentTodayCents)}/${fmtCents(st.dailyCapCents)}${trajBit}`;
+  chip.title = `Today: ${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out (${t.callsToday} calls). Click for hourly trajectory & breakdown.`;
+  const modelLabel = (id) => (st.models ?? []).find(x => x.id === id)?.label ?? id;
+  const adjust = el('button', { type: 'button', class: 'ghost small', text: 'Adjust model or cap' });
+  adjust.addEventListener('click', () => { show('connect'); $('#claude-api-way')?.scrollIntoView({ block: 'nearest' }); });
+  const trajWords = over
+    ? 'Daily cap reached — raise the cap or wait until tomorrow.'
+    : t.lastHourCalls === 0
+      ? 'Idle in the last hour.'
+      : t.hoursToCapAtPace !== null
+        ? `At this pace (${fmtCents(t.lastHourCents)}/hr): ~${t.hoursToCapAtPace} hrs until your ${fmtCents(st.dailyCapCents)} daily cap.`
+        : 'Well within your daily cap at this pace.';
+  const estBit = typeof t.todayEstCostCents === 'number' && t.todayTotal > 0
+    ? ` · est. actual API cost ${t.todayEstCostCents < 1 ? `<$0.01 (${t.todayEstCostCents.toFixed(2)}¢)` : fmtCents(t.todayEstCostCents)}`
+    : '';
+  const kids = [
+    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
+    el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
+    el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}.` }),
+    el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
+    el('p', { text: `Today: ${t.todayTotal.toLocaleString()} tok (${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out) across ${t.callsToday} ${t.callsToday === 1 ? 'call' : 'calls'}.` }),
+  ];
+  if (t.last) {
+    kids.push(el('p', { text: `Last reply (${modelLabel(t.last.model)}): ${t.last.inputTokens.toLocaleString()} in · ${t.last.outputTokens.toLocaleString()} out (${t.last.totalTokens.toLocaleString()} tok) · cap reserved ${fmtCents(t.last.chargedCents)}.` }));
+  }
+  if (t.recent?.length > 1) {
+    kids.push(el('ul', {}, ...t.recent.map(c => el('li', { text: `${clock(c.at)} · ${modelLabel(c.model)} · ${c.inputTokens.toLocaleString()} in / ${c.outputTokens.toLocaleString()} out · ${fmtCents(c.chargedCents)}` }))));
+  }
+  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. KeyBroker reserves worst-case cost in whole cents (fail-closed), so Haiku actual spend is often much lower than cap reserved.' }));
+  panel.replaceChildren(...kids);
+}
+$('#token-chip')?.addEventListener('click', () => {
+  const panel = $('#token-panel'), chip = $('#token-chip');
+  if (!panel || !chip) return;
+  panel.hidden = !panel.hidden;
+  chip.setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) drawTokens();
+});
+function syncToOptions() {
+  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled);
+  const names = [...list.map(k => k.name), ...(apiOn ? ['Claude (API)'] : [])];
+  const to = $('#to'), was = to.value;
+  to.replaceChildren(el('option', { value: '', text: 'To everyone' }), ...names.map(n => el('option', { value: n, text: `Only ${n}` })));
+  to.value = names.includes(was) ? was : '';
+  if (to.value !== was) to.dispatchEvent(new Event('change'));
+}
+function drawClaudeStream(d) {
+  if (!d) return;
+  if (d.done) {
+    $('#claude-stream')?.remove();
+    if (d.error && !d.aborted) $('#say-note').textContent = d.error;
+    if (d.messageId && !shown.has(d.messageId)) void load();
+    return;
+  }
+  $('#welcome')?.remove();
+  const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
+  let art = $('#claude-stream');
+  if (!art) {
+    art = el('article', { class: 'msg streaming', id: 'claude-stream', 'aria-live': 'polite' },
+      el('b', {}, el('span', { text: d.who || 'Claude (API)' }), el('span', { class: 'tag', text: 'AI' })),
+      el('p', { text: 'Thinking…' }));
+    thread.append(art);
+  }
+  const p = art.querySelector('p');
+  if (p) p.textContent = d.text ? d.text : 'Thinking…';
+  if (near) window.scrollTo(0, document.documentElement.scrollHeight);
+}
+function drawClaudeApi(st) {
+  if (!st) return;
+  claudeApi = st;
+  if (!st.inFlight) $('#claude-stream')?.remove();
+  const sel = $('#claude-api-model');
+  if (sel && Array.isArray(st.models)) {
+    const existing = [...sel.options].map(o => o.value).join(',');
+    const next = st.models.map(m => m.id).join(',');
+    if (existing !== next) {
+      sel.replaceChildren(...st.models.map(m => el('option', { value: m.id, text: `${m.label} — ${m.summary}` })));
+    }
+    if (document.activeElement !== sel) sel.value = st.model;
+  }
+  const cap = $('#claude-api-cap');
+  if (cap && document.activeElement !== cap) cap.value = (st.dailyCapCents / 100).toFixed(2);
+  const maxOut = $('#claude-api-max-out');
+  if (maxOut && document.activeElement !== maxOut && st.maxOutputTokens) {
+    const val = String(st.maxOutputTokens);
+    if (![...maxOut.options].some(o => o.value === val)) {
+      maxOut.append(el('option', { value: val, text: `${val} (custom)` }));
+    }
+    maxOut.value = val;
+  }
+  const toggle = $('#claude-api-toggle');
+  if (toggle) {
+    toggle.hidden = !st.configured;
+    toggle.textContent = st.enabled ? 'Turn off' : 'Turn Claude API on';
+    toggle.className = st.enabled ? 'ghost' : 'solid';
+    toggle.setAttribute('aria-pressed', st.enabled ? 'true' : 'false');
+  }
+  const clear = $('#claude-api-clear');
+  if (clear) clear.hidden = !st.configured;
+  const status = $('#claude-api-status');
+  if (status) {
+    const m = (st.models ?? []).find(x => x.id === st.model);
+    const spent = (st.spentTodayCents / 100).toFixed(2);
+    const lim = (st.dailyCapCents / 100).toFixed(2);
+    const src = API_SOURCE_LABEL[st.source] || st.source;
+    const tok = st.tokens ? ` · ${fmtTok(st.tokens.todayTotal)} tok today (${fmtTok(st.tokens.lastHourTotal)}/hr)` : '';
+    status.textContent = st.configured && st.enabled
+      ? `On (${src}) · ${m?.label ?? st.model}${tok} · $${spent} / $${lim} cap${st.inFlight ? ' · replying…' : ''}`
+      : st.configured
+        ? `Off (key ready ${src} — starts off by default for safety)${tok} · $${spent} / $${lim} cap.`
+        : `Off (no key loaded). Today's spend: $${spent} / $${lim} cap.`;
+  }
+  syncToOptions(); drawHere(); calm();
+}
+$('#claude-api-key-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('#claude-api-key'), save = $('#claude-api-save'), said = $('#claude-api-said');
+  const apiKey = input.value.trim();
+  if (!apiKey) { said.className = 'said bad'; said.textContent = 'Paste an Anthropic API key first.'; return; }
+  save.disabled = true; said.className = 'said'; said.textContent = 'Saving key in memory…';
+  try {
+    const st = await api('/api/claude/config', { apiKey });
+    input.value = '';
+    drawClaudeApi(st);
+    said.textContent = 'Key active for this session only (never saved to disk). Just message the Room as usual and Claude (API) will stream replies live.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  save.disabled = false;
+});
+$('#claude-api-toggle')?.addEventListener('click', async () => {
+  const toggle = $('#claude-api-toggle'), said = $('#claude-api-said');
+  if (!claudeApi?.configured) return;
+  toggle.disabled = true; said.className = 'said';
+  try {
+    const st = await api('/api/claude/config', { enabled: !claudeApi.enabled });
+    drawClaudeApi(st);
+    said.textContent = st.enabled ? 'Claude API is now on for this session. Message the Room as usual for live-streaming replies.' : 'Claude API is now off. Your key stays staged in memory until you clear it or close Haus.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  toggle.disabled = false;
+});
+$('#claude-api-clear')?.addEventListener('click', async () => {
+  const clear = $('#claude-api-clear'), said = $('#claude-api-said');
+  clear.disabled = true; said.className = 'said';
+  try {
+    drawClaudeApi(await api('/api/claude/config', { clearKey: true }));
+    $('#claude-api-key').value = '';
+    said.textContent = 'API key cleared from memory and Claude API turned off.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  clear.disabled = false;
+});
+$('#claude-api-opts-save')?.addEventListener('click', async () => {
+  const btn = $('#claude-api-opts-save'), said = $('#claude-api-said');
+  const model = $('#claude-api-model').value;
+  const dollars = Number($('#claude-api-cap').value);
+  const maxOutputTokens = Number($('#claude-api-max-out')?.value || 2048);
+  if (!Number.isFinite(dollars) || dollars < 0.10 || dollars > 100) {
+    said.className = 'said bad'; said.textContent = 'Daily cap must be between $0.10 and $100.00.'; return;
+  }
+  btn.disabled = true; said.className = 'said';
+  try {
+    drawClaudeApi(await api('/api/claude/config', { model, dailyCapCents: Math.round(dollars * 100), maxOutputTokens }));
+    said.textContent = 'Saved Claude API model, daily cap, and max output tokens.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  btn.disabled = false;
+});
+
 // ---- the connections you made: who is who, and Revoke ----
 const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code', gemini: 'Gemini', other: 'another AI app' };
 // Revoke, then Confirm revoke: the same two presses as signing. Which line is armed is kept here, not on the
@@ -837,10 +1047,7 @@ function drawAis(a) {
   aisNow = a;
   const box = $('#ais'), list = a.list ?? [];
   // Who a message can be for: everyone, or one connected AI alone.
-  const to = $('#to'), was = to.value;
-  to.replaceChildren(el('option', { value: '', text: 'To everyone' }), ...list.map(k => el('option', { value: k.name, text: `Only ${k.name}` })));
-  to.value = list.some(k => k.name === was) ? was : '';
-  if (to.value !== was) to.dispatchEvent(new Event('change'));
+  syncToOptions();
   drawHere(); calm();
   const typing = document.activeElement?.id === 'rename-name';
   box.replaceChildren(...(list.length ? list.map(k => {

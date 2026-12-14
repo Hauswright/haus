@@ -246,3 +246,22 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .tag.state-off { color: var(--muted); }
 .perm-log-item { border-top: 1px solid var(--line); padding: .4rem 0; font-size: .88rem; }
 .perm-log-item:first-child { border-top: 0; }
+
+/* Claude API (session-only key, model picker, daily spend cap, live streaming bubble) */
+.api-opts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; margin: .5rem 0; }
+.api-opts label { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--muted); }
+.api-opts select, .api-opts input { font: inherit; font-size: .9rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .6rem; }
+.api-opts input[type="number"] { width: 6.5rem; }
+.msg.streaming { border-style: dashed; border-color: color-mix(in srgb, var(--accent2) 60%, var(--line)); }
+.token-chip { font-variant-numeric: tabular-nums; }
+.token-chip.warn { border-color: var(--accent); color: var(--accent); }
+.token-chip.over { border-color: #ff9b9b; color: #ff9b9b; }
+.token-panel { margin: 0 0 .8rem; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: .88rem; }
+.token-panel[hidden] { display: none; }
+.token-panel p { margin: .25rem 0; }
+.token-panel .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; margin-bottom: .35rem; }
+.token-panel progress { width: 100%; height: .45rem; accent-color: var(--accent2); margin: .2rem 0 .45rem; }
+.token-panel.warn progress { accent-color: var(--accent); }
+.token-panel.over progress { accent-color: #ff9b9b; }
+.token-panel ul { margin: .35rem 0 .25rem; padding-left: 1.1rem; color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.token-panel li { margin: .15rem 0; }
