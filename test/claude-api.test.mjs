@@ -648,5 +648,18 @@ test('thinking-only max_tokens exhaustion records token usage in meter and retur
   assert.equal(st.tokens.todayOutput, 512);
   assert.equal(st.tokens.todayTotal, 962);
   assert.ok(st.spentTodayCents >= 1, 'KeyBroker non-refunding spend stays intact');
+
+  // 3. Sub-cent Haiku call records fractional todayEstCostCents (<1c) alongside fail-closed >=1c broker reserve, and default maxOutputTokens is 2048
+  const haiku = new ClaudeApi({
+    apiKey: SECRET_KEY,
+    enabled: true,
+    model: 'claude-haiku-5-5',
+    send: async () => ({ status: 200, body: { content: [{ type: 'text', text: 'fast!' }], usage: { input_tokens: 1500, output_tokens: 400 } } }),
+  });
+  assert.equal(haiku.status().maxOutputTokens, 2048, 'default maxOutputTokens gives Claude 5.5 thinking blocks breathing room');
+  assert.ok(!('error' in await haiku.reply([{ id: 1, who: 'you', ai: false, text: 'hi', at: now }], 'Hauswright', now)));
+  const hSt = haiku.status(now);
+  assert.equal(hSt.spentTodayCents, 1, 'broker still reserves >=1c fail-closed');
+  assert.ok(hSt.tokens.todayEstCostCents > 0 && hSt.tokens.todayEstCostCents < 0.1, `expected sub-0.1c Haiku est cost, got ${hSt.tokens.todayEstCostCents}`);
 });
 

@@ -123,6 +123,14 @@
         <label for="claude-api-cap">Daily cap ($)
           <input id="claude-api-cap" type="number" min="0.10" max="100" step="0.50" value="5.00">
         </label>
+        <label for="claude-api-max-out">Max output tokens
+          <select id="claude-api-max-out">
+            <option value="512">512 (tight)</option>
+            <option value="1024">1024 (short)</option>
+            <option value="2048" selected>2048 (balanced)</option>
+            <option value="4096">4096 (long)</option>
+          </select>
+        </label>
         <button type="button" class="ghost" id="claude-api-opts-save">Save settings</button>
       </div>
       <p class="hint">Automated setups: pass <code>ANTHROPIC_API_KEY</code>, <code>--anthropic-key-file &lt;path&gt;</code>, or <code>--anthropic-key-stdin</code> (it stays off at startup unless you also pass <code>--enable-claude-api</code> or <code>HAUS_CLAUDE_API=1</code>, or turn it on above).</p>

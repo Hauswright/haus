@@ -24,7 +24,7 @@ export const CLAUDE_API_LIMITS = {
   defaultCapCents: 500,      // $5.00 / day safe default
   minOutputTokens: 64,
   maxOutputTokens: 4096,
-  defaultOutputTokens: 1024,
+  defaultOutputTokens: 2048,
   maxContextMessages: 30,
   maxContextChars: 32_000,
   maxResponseBytes: 262_144, // 256 KB upstream cap
@@ -56,6 +56,7 @@ export interface ClaudeCallUsage {
   outputTokens: number;
   totalTokens: number;
   costCents: number;
+  estCostCents?: number;
   chargedCents: number;
   at: number;
 }
@@ -64,6 +65,7 @@ export interface ClaudeUsageSummary {
   todayInput: number;
   todayOutput: number;
   todayTotal: number;
+  todayEstCostCents: number;
   callsToday: number;
   lastHourInput: number;
   lastHourOutput: number;
@@ -448,12 +450,13 @@ const MAX_CALL_HISTORY = 500;
 /** Summarizes today's token usage, rolling 1-hour pace, and hours remaining before the daily cap at that pace. */
 export function summarizeUsage(calls: readonly ClaudeCallUsage[], now: number, spentTodayCents: number, dailyCapCents: number): ClaudeUsageSummary {
   const dayBucket = Math.floor(now / DAY_MS);
-  let todayInput = 0, todayOutput = 0, callsToday = 0;
+  let todayInput = 0, todayOutput = 0, todayEstCostCents = 0, callsToday = 0;
   let lastHourInput = 0, lastHourOutput = 0, lastHourCalls = 0, lastHourCents = 0;
   for (const c of calls) {
     if (Math.floor(c.at / DAY_MS) === dayBucket) {
       todayInput += c.inputTokens;
       todayOutput += c.outputTokens;
+      todayEstCostCents += typeof c.estCostCents === 'number' && Number.isFinite(c.estCostCents) ? c.estCostCents : c.costCents;
       callsToday++;
     }
     if (c.at <= now && now - c.at <= HOUR_MS) {
@@ -471,6 +474,7 @@ export function summarizeUsage(calls: readonly ClaudeCallUsage[], now: number, s
     todayInput,
     todayOutput,
     todayTotal: todayInput + todayOutput,
+    todayEstCostCents: Math.round(todayEstCostCents * 1000) / 1000,
     callsToday,
     lastHourInput,
     lastHourOutput,
@@ -753,12 +757,15 @@ export class ClaudeApi {
       const chargedCents = Math.max(0, spentAfter - spentBefore);
       const u = recordedUsage ?? { inputTokens: 0, outputTokens: 0, costCents: 0 };
       if (u.inputTokens > 0 || u.outputTokens > 0 || chargedCents > 0) {
+        const rawEst = (u.inputTokens * modelAtCall.price.inPerMTokCents + u.outputTokens * modelAtCall.price.outPerMTokCents) / 1e6;
+        const estCostCents = Math.round(rawEst * 1000) / 1000;
         this.#calls.push({
           model: modelAtCall.id,
           inputTokens: u.inputTokens,
           outputTokens: u.outputTokens,
           totalTokens: u.inputTokens + u.outputTokens,
           costCents: u.costCents,
+          estCostCents,
           chargedCents,
           at: now,
         });

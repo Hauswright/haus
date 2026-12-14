@@ -821,20 +821,23 @@ function drawTokens() {
       : t.hoursToCapAtPace !== null
         ? `At this pace (${fmtCents(t.lastHourCents)}/hr): ~${t.hoursToCapAtPace} hrs until your ${fmtCents(st.dailyCapCents)} daily cap.`
         : 'Well within your daily cap at this pace.';
+  const estBit = typeof t.todayEstCostCents === 'number' && t.todayTotal > 0
+    ? ` · est. actual API cost ${t.todayEstCostCents < 1 ? `<$0.01 (${t.todayEstCostCents.toFixed(2)}¢)` : fmtCents(t.todayEstCostCents)}`
+    : '';
   const kids = [
     el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
     el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
-    el('p', { text: `Daily cap: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} used (${fmtCents(t.remainingCents)} left · ${t.capPct}%).` }),
+    el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}.` }),
     el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
     el('p', { text: `Today: ${t.todayTotal.toLocaleString()} tok (${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out) across ${t.callsToday} ${t.callsToday === 1 ? 'call' : 'calls'}.` }),
   ];
   if (t.last) {
-    kids.push(el('p', { text: `Last reply (${modelLabel(t.last.model)}): ${t.last.inputTokens.toLocaleString()} in · ${t.last.outputTokens.toLocaleString()} out (${t.last.totalTokens.toLocaleString()} tok) · ${fmtCents(t.last.chargedCents)}.` }));
+    kids.push(el('p', { text: `Last reply (${modelLabel(t.last.model)}): ${t.last.inputTokens.toLocaleString()} in · ${t.last.outputTokens.toLocaleString()} out (${t.last.totalTokens.toLocaleString()} tok) · cap reserved ${fmtCents(t.last.chargedCents)}.` }));
   }
   if (t.recent?.length > 1) {
     kids.push(el('ul', {}, ...t.recent.map(c => el('li', { text: `${clock(c.at)} · ${modelLabel(c.model)} · ${c.inputTokens.toLocaleString()} in / ${c.outputTokens.toLocaleString()} out · ${fmtCents(c.chargedCents)}` }))));
   }
-  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. MCP apps (Claude Desktop, Antigravity) and org-level limits are tracked in their own app or Claude Console.' }));
+  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. KeyBroker reserves worst-case cost in whole cents (fail-closed), so Haiku actual spend is often much lower than cap reserved.' }));
   panel.replaceChildren(...kids);
 }
 $('#token-chip')?.addEventListener('click', () => {
@@ -888,6 +891,14 @@ function drawClaudeApi(st) {
   }
   const cap = $('#claude-api-cap');
   if (cap && document.activeElement !== cap) cap.value = (st.dailyCapCents / 100).toFixed(2);
+  const maxOut = $('#claude-api-max-out');
+  if (maxOut && document.activeElement !== maxOut && st.maxOutputTokens) {
+    const val = String(st.maxOutputTokens);
+    if (![...maxOut.options].some(o => o.value === val)) {
+      maxOut.append(el('option', { value: val, text: `${val} (custom)` }));
+    }
+    maxOut.value = val;
+  }
   const toggle = $('#claude-api-toggle');
   if (toggle) {
     toggle.hidden = !st.configured;
@@ -957,13 +968,14 @@ $('#claude-api-opts-save')?.addEventListener('click', async () => {
   const btn = $('#claude-api-opts-save'), said = $('#claude-api-said');
   const model = $('#claude-api-model').value;
   const dollars = Number($('#claude-api-cap').value);
+  const maxOutputTokens = Number($('#claude-api-max-out')?.value || 2048);
   if (!Number.isFinite(dollars) || dollars < 0.10 || dollars > 100) {
     said.className = 'said bad'; said.textContent = 'Daily cap must be between $0.10 and $100.00.'; return;
   }
   btn.disabled = true; said.className = 'said';
   try {
-    drawClaudeApi(await api('/api/claude/config', { model, dailyCapCents: Math.round(dollars * 100) }));
-    said.textContent = 'Saved Claude API model and daily cap.';
+    drawClaudeApi(await api('/api/claude/config', { model, dailyCapCents: Math.round(dollars * 100), maxOutputTokens }));
+    said.textContent = 'Saved Claude API model, daily cap, and max output tokens.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }
