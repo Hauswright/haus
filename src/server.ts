@@ -143,7 +143,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   process.on('exit', flushOnExit);
   const waiting = (slot: string) => [...waiters].some(w => w.slot === slot);
   const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy } });
-  const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of streams) s.write(line); };
+  const tell = (kind: string, data: unknown) => { const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`; for (const s of [...streams]) { try { s.write(line); } catch { streams.delete(s); } } };
   room.on(e => {
     // A waiting AI hears the person, and another AI that calls it by name.
     if (e.kind === 'message') for (const w of [...waiters]) if (hears(w.me, e.data, w.from)) w.message(e.data);
@@ -558,7 +558,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (streams.size >= LIMITS.streams) { json(res, 429, { error: 'too many open Haus pages; close some' }); return; }
         res.writeHead(200, { ...base, 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
         res.write(': open\n\n'); streams.add(res);
-        const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+        const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { clearInterval(ping); streams.delete(res); } }, 20_000);
         req.on('close', () => { clearInterval(ping); streams.delete(res); });
         return;
       }

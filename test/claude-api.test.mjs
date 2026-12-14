@@ -560,3 +560,49 @@ test('token meter & hourly trajectory: daily totals, rolling 60m pace, hours-to-
   assert.ok(!JSON.stringify(st.tokens).includes(SECRET_KEY));
 });
 
+test('SSE stream delivery completes cleanly for active browser tabs even if another SSE listener disconnects', async () => {
+  const ctx = await setupServer({
+    claudeApi: { apiKey: SECRET_KEY, enabled: true },
+    claudeApiSend: async (_p, _b, _h, opts) => {
+      opts?.onDelta?.('Hello ');
+      opts?.onDelta?.('live!');
+      return {
+        status: 200,
+        body: { content: [{ type: 'text', text: 'Hello live!' }], usage: { input_tokens: 40, output_tokens: 12 } },
+      };
+    },
+  });
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  try {
+    // Open two SSE listeners; drop the first abruptly before Claude replies
+    const s1 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie }, signal: ac1.signal });
+    const s2 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie }, signal: ac2.signal });
+    assert.equal(s1.status, 200);
+    assert.equal(s2.status, 200);
+    ac1.abort();
+
+    const reader = s2.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const askP = ctx.person('/api/claude/ask', { prompt: 'ping stream' });
+
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && (!buf.includes('event: claudeStream') || !buf.includes('"done":true'))) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+    }
+    const res = await askP;
+    assert.equal(res.status, 200);
+    const ans = await res.json();
+    assert.equal(ans.message.text, 'Hello live!');
+    assert.match(buf, /event: claudeStream\ndata: .*"done":true.*"messageId":/, 'active SSE tab must receive claudeStream done with messageId');
+    assert.match(buf, /event: message\ndata: .*"Hello live!"/, 'active SSE tab must receive persisted message event');
+  } finally {
+    ac1.abort();
+    ac2.abort();
+    await ctx.cleanup();
+  }
+});
+

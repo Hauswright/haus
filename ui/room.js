@@ -857,6 +857,7 @@ function drawClaudeStream(d) {
   if (d.done) {
     $('#claude-stream')?.remove();
     if (d.error && !d.aborted) $('#say-note').textContent = d.error;
+    if (d.messageId && !shown.has(d.messageId)) void load();
     return;
   }
   $('#welcome')?.remove();
@@ -875,6 +876,7 @@ function drawClaudeStream(d) {
 function drawClaudeApi(st) {
   if (!st) return;
   claudeApi = st;
+  if (!st.inFlight) $('#claude-stream')?.remove();
   const sel = $('#claude-api-model');
   if (sel && Array.isArray(st.models)) {
     const existing = [...sel.options].map(o => o.value).join(',');
