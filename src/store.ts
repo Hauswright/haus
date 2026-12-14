@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, type VaultCat, type Held, type Verdict } from './vault.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, verifyFrozenMask, enforceRoomCollision, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, deriveExperiencePatinaDNA, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceChainVerification, type ExperiencePatinaDNA } from './masks.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
   maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50,
@@ -22,8 +22,8 @@ export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps
   // review round 11: one connection can't flood what waits for the person or what Haus did for them unseen (M3);
   // a search reads at most this many characters of messages, newest first (M2); an AI's own reading of its plan
   maxPlansWaiting: 10, maxAutoUnseen: 20, maxPersonTasks: 20, maxTaskPlans: 10, searchChars: 12_000_000, maxReading: 300,
-  // v0.2.12: safe-by-default permission grant log; v0.2.15: owner-minted AI masks
-  maxPermLog: 500, maxMasks: 64 } as const;
+  // v0.2.12: safe-by-default permission grant log; v0.2.15: owner-minted AI masks, experience chain, and structured AI handoffs
+  maxPermLog: 500, maxMasks: 64, maxExperienceLinks: 2000, maxHandoffs: 100 } as const;
 export type Who = 'you' | string;            // 'you' = the person at this computer; otherwise an AI's display name
 /** A file or a place in one that a post points at. Shown as a chip; never opened or read by Haus. */
 export interface Ref { path: string; lines?: string }
@@ -110,7 +110,14 @@ export interface PermissionEvent { id: string; at: number; perm: PermKind; actio
   risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks'; detail?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
 /** Owner-minted frozen AI mask persisted in room.json (v0.2.15). Immutable once minted; revocation leaves a tombstone. */
-export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number }
+export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experience?: ExperienceLink[] }
+export const HANDOFF_STATES = ['ready_for_review', 'in_progress', 'blocked', 'shipped'] as const;
+export type HandoffState = typeof HANDOFF_STATES[number];
+export const HANDOFF_VERIFICATIONS = ['passed', 'partial', 'unverified'] as const;
+export type HandoffVerification = typeof HANDOFF_VERIFICATIONS[number];
+/** Structured shared-workspace AI handoff card (co-designed with Claude). Only human verification feeds ExperienceChain. */
+export interface HandoffCard { id: string; by: string; ai: boolean; key?: string; to?: string; task: string; state: HandoffState;
+  files: string[]; openQuestions: string[]; verification: HandoffVerification; proof?: string; at: number; verifiedAt?: number }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
@@ -120,8 +127,8 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; words?: string[] }>;
   /** v0.2.12: first-launch setup state, structured permission grant log, and external config backups for one-tap undo */
   firstRun?: FirstRunState; permissionsLog?: PermissionEvent[]; externalWrites?: ExternalConfigWrite[];
-  /** v0.2.15: stable Home owner key fingerprint (non-secret) and owner-minted frozen AI masks */
-  ownerKeyId?: string; masks?: Record<string, StoredMask> }
+  /** v0.2.15: stable Home owner key fingerprint (non-secret), owner-minted frozen AI masks, and structured AI handoffs */
+  ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[] }
 // Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
 // where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
 // a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
@@ -149,7 +156,8 @@ export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; dat
   | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } } | { kind: 'taint'; data: Taint[] } | { kind: 'routing'; data: { table: Table; suggest: ReturnType<typeof suggestions> } }
   | { kind: 'friction'; data: Friction } | { kind: 'models'; data: Record<string, ModelAck> }
   | { kind: 'permissions'; data: { firstRun: FirstRunState; log: PermissionEvent[] } }
-  | { kind: 'masks'; data: Record<string, StoredMask> };
+  | { kind: 'masks'; data: Record<string, StoredMask> }
+  | { kind: 'handoff'; data: HandoffCard };
 
 export function dataDir(): string {
   const base = process.env.HAUS_HOME || (process.platform === 'win32' && process.env.APPDATA ? join(process.env.APPDATA, 'Haus') : join(homedir(), '.haus'));
@@ -265,9 +273,13 @@ export class Room {
   #foldedPlans = new WeakMap<Plan, string>();
   /** How freely this one AI may act right now: the level the person set for all, or its own lower limit. */
   levelFor(ai: string): number { const cap = this.#caps(name(ai)); return Number.isInteger(cap) ? Math.max(0, Math.min(this.control(), cap as number)) : this.control(); }
+  #dir: string;
+  #patinaSecretCache: string | null = null;
+  #expCache = new Map<string, { len: number; head: string; revoked: boolean; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   constructor(dir = dataDir()) {
+    this.#dir = dir;
     this.#file = join(dir, 'room.json');
-    this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [], asks: [], changes: [], nextChange: 1, drafts: [], auto: [], friction: [], nextFriction: 1, models: {} };
+    this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [], asks: [], changes: [], nextChange: 1, drafts: [], auto: [], friction: [], nextFriction: 1, models: {}, handoffs: [] };
     if (existsSync(this.#file)) {
       // A file Haus can't read (damaged, or not a room) is set aside under a new name, never overwritten.
       try {
@@ -305,14 +317,33 @@ export class Room {
             permissionsLog: Array.isArray(j.permissionsLog) ? j.permissionsLog.filter((e: PermissionEvent) => e && typeof e.id === 'string' && Number.isFinite(e.at) && typeof e.perm === 'string' && typeof e.action === 'string').slice(-STORE.maxPermLog) : [],
             externalWrites: Array.isArray(j.externalWrites) ? j.externalWrites.filter((w: ExternalConfigWrite) => w && typeof w.file === 'string' && Number.isFinite(w.at)).slice(-16) : [],
             ownerKeyId: typeof j.ownerKeyId === 'string' && /^owner-[a-f0-9]{16,64}$/.test(j.ownerKeyId) ? j.ownerKeyId : undefined,
-            masks: {} };
+            masks: {},
+            handoffs: Array.isArray(j.handoffs) ? j.handoffs
+              .filter((h: HandoffCard) => h && typeof h.id === 'string' && /^[a-f0-9]{12}$/.test(h.id) && typeof h.by === 'string' && typeof h.task === 'string' && HANDOFF_STATES.includes(h.state) && HANDOFF_VERIFICATIONS.includes(h.verification) && Number.isFinite(h.at))
+              .map((h: HandoffCard) => ({
+                id: h.id,
+                by: plain(h.by, 40) || 'AI',
+                ai: h.ai === true,
+                ...(typeof h.key === 'string' && /^[a-z0-9_-]{8,64}$/i.test(h.key) ? { key: h.key } : {}),
+                ...(typeof h.to === 'string' && plain(h.to, 40) ? { to: plain(h.to, 40) } : {}),
+                task: plain(h.task, 160),
+                state: h.state,
+                files: Array.isArray(h.files) ? h.files.filter((f): f is string => typeof f === 'string').map(f => plain(f, 180)).filter(Boolean).slice(0, 12) : [],
+                openQuestions: Array.isArray(h.openQuestions) ? h.openQuestions.filter((q): q is string => typeof q === 'string').map(q => plain(q, 200)).filter(Boolean).slice(0, 6) : [],
+                verification: h.verification,
+                ...(typeof h.proof === 'string' && plain(h.proof, 200) ? { proof: plain(h.proof, 200) } : {}),
+                at: h.at,
+                ...(Number.isFinite(h.verifiedAt) ? { verifiedAt: h.verifiedAt } : {}),
+              }))
+              .slice(-STORE.maxHandoffs) : [] };
           if (this.#s.ownerKeyId && j.masks && typeof j.masks === 'object' && !Array.isArray(j.masks)) {
             const loadedMasks: Record<string, StoredMask> = {};
             const expectedOwner = this.#s.ownerKeyId;
             for (const [kid, rec] of Object.entries(j.masks as Record<string, StoredMask>).slice(0, STORE.maxMasks * 4)) {
               if (!/^[a-z0-9_-]{8,64}$/i.test(kid) || !rec || typeof rec !== 'object' || !verifyFrozenMask(rec.mask)) continue;
               if (rec.mask.aiKeyId !== kid || rec.mask.ownerKeyId !== expectedOwner || !Number.isFinite(rec.mintedAt) || rec.mintedAt <= 0) continue;
-              loadedMasks[kid] = { mask: rec.mask, aiName: plain(rec.aiName, 40) || 'AI', mintedAt: rec.mintedAt, ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}) };
+              const exp = Array.isArray(rec.experience) ? rec.experience.slice(0, STORE.maxExperienceLinks) : undefined;
+              loadedMasks[kid] = { mask: rec.mask, aiName: plain(rec.aiName, 40) || 'AI', mintedAt: rec.mintedAt, ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}), ...(exp?.length ? { experience: exp } : {}) };
             }
             this.#s.masks = loadedMasks;
           }
@@ -628,7 +659,11 @@ export class Room {
     if (p.state !== 'waiting') return `already ${p.state}`;
     p.state = sign ? 'signed' : 'declined'; p.decidedAt = Date.now();
     if (why) p.reason = why;
-    if (sign) { p.progress = p.steps.map(() => 'todo' as StepState); if (p.taint) this.clearTaint(p.by); }   // round 12 (L1): only a plan the person saw the warning on
+    if (sign) {
+      p.progress = p.steps.map(() => 'todo' as StepState);
+      if (p.taint) this.clearTaint(p.by);
+      if (p.key) this.recordExperience(p.key, 'plan_signed', `plan:${p.id}`, p.title);
+    }   // round 12 (L1): only a plan the person saw the warning on
     this.#emit({ kind: 'plan', data: p });
     this.#sys('plan', `The person ${sign ? 'signed' : 'declined'} plan ${p.id} by ${p.by}.${why ? ` Why: ${why}` : ''}${sign ? ' Its steps can be marked now (haus_plan_step).' : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
     return p;
@@ -923,6 +958,10 @@ export class Room {
       if (task.owner !== was.owner) did.push(!task.owner ? `left task ${task.id} to nobody` : task.owner === 'you' ? `took task ${task.id}` : `handed task ${task.id} to ${task.owner}`);
       if (notes !== undefined) did.push(`wrote the notes of task ${task.id}`);
       this.#toldTask(task, did, was.suggest?.by ?? (was.owner && was.owner !== 'you' ? was.owner : undefined));
+      if (task.status === 'done' && was.status !== 'done') {
+        const aiKey = task.ownerKey ?? (was.suggest?.by ? this.#kid(was.suggest.by) : undefined);
+        if (aiKey) this.recordExperience(aiKey, 'task_approved', `task:${task.id}`, task.title);
+      }
     }
     return task;
   }
@@ -1408,9 +1447,144 @@ export class Room {
     this.#emit({ kind: 'masks', data: this.masks() });
     return JSON.parse(JSON.stringify(rec));
   }
-  /** Everything in the room, for the person's own copy. */
-  export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; masks: Record<string, StoredMask>; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
-    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), firstRun: this.firstRun(), permissionsLog: this.permissionsLog(STORE.maxPermLog), masks: this.masks(), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
+  /** Server-only per-Home 256-bit HMAC secret for ExperienceChain authenticity (cached in memory; 0600 file; never exported). */
+  patinaSecret(): string {
+    if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir);
+    return this.#patinaSecretCache;
+  }
+  /** Appends one server-verified milestone to an active AI mask's keyed ExperienceChain (never accepts client counts). */
+  recordExperience(aiKeyId: string, kind: ExperienceKind, eventId: string, contextSummary: string): ExperienceLink | null {
+    const all = this.#s.masks;
+    if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;
+    const rec = all[aiKeyId];
+    if (rec.revokedAt) return null;
+    const prev = rec.experience ?? [];
+    if (prev.length >= STORE.maxExperienceLinks) return null;
+    const dayBucket = Math.floor(Date.now() / 86_400_000);
+    const link = appendExperienceLink({
+      homeSecret: this.patinaSecret(),
+      mask: rec.mask,
+      prevLinks: prev,
+      kind,
+      eventId,
+      dayBucket,
+      contextSummary: plain(contextSummary, 240),
+    });
+    if (typeof link === 'string') return null;
+    rec.experience = [...prev, link];
+    this.#expCache.delete(aiKeyId);
+    this.#save();
+    this.#emit({ kind: 'masks', data: this.masks() });
+    return { ...link };
+  }
+  /** Verifies an AI mask's keyed ExperienceChain (cached in memory per head digest) and derives unique ExperiencePatinaDNA. */
+  verifyMaskExperience(aiKeyId: string): { check: ExperienceChainVerification; dna: ExperiencePatinaDNA } | null {
+    const all = this.#s.masks;
+    if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;
+    const rec = all[aiKeyId];
+    const links = rec.experience ?? [];
+    const head = links.length ? String(links[links.length - 1]?.digest ?? '') : '';
+    const revoked = !!rec.revokedAt;
+    const hit = this.#expCache.get(aiKeyId);
+    if (hit && hit.len === links.length && hit.head === head && hit.revoked === revoked) {
+      return { check: hit.check, dna: hit.dna };
+    }
+    const check = verifyExperienceChain(rec.mask, links, this.patinaSecret(), revoked);
+    const dna = deriveExperiencePatinaDNA(rec.mask, check);
+    this.#expCache.set(aiKeyId, { len: links.length, head, revoked, check, dna });
+    return { check, dna };
+  }
+
+  // ---- structured AI handoff cards (co-designed live with Claude): shared workspace clarity + verified aging ----
+  handoffs(limit = 40): HandoffCard[] {
+    return (this.#s.handoffs ?? []).slice(-limit).reverse().map(h => ({ ...h, files: [...h.files], openQuestions: [...h.openQuestions] }));
+  }
+  addHandoff(by: string, ai: boolean, body: { task?: unknown; state?: unknown; files?: unknown; openQuestions?: unknown; verification?: unknown; proof?: unknown; to?: unknown }, more: { key?: string } = {}): HandoffCard | string {
+    const task = plain(body.task, 160).replace(/\s+/g, ' ');
+    if (!task) return 'handoff needs a short task description (160 chars at most)';
+    const state = body.state === undefined ? 'ready_for_review' : body.state;
+    if (typeof state !== 'string' || !HANDOFF_STATES.includes(state as HandoffState)) return `state is one of: ${HANDOFF_STATES.join(', ')}`;
+    const verification = body.verification === undefined ? 'unverified' : body.verification;
+    if (typeof verification !== 'string' || !HANDOFF_VERIFICATIONS.includes(verification as HandoffVerification)) return `verification is one of: ${HANDOFF_VERIFICATIONS.join(', ')}`;
+    const files: string[] = [];
+    if (body.files !== undefined && body.files !== null) {
+      if (!Array.isArray(body.files) || body.files.length > 12) return 'files is a list of up to 12 paths';
+      for (const f of body.files) {
+        if (typeof f !== 'string') return 'each file entry must be text';
+        const c = plain(f, 180).replace(/\s+/g, ' ');
+        if (c) files.push(c);
+      }
+    }
+    const openQuestions: string[] = [];
+    if (body.openQuestions !== undefined && body.openQuestions !== null) {
+      if (!Array.isArray(body.openQuestions) || body.openQuestions.length > 6) return 'openQuestions is a list of up to 6 short questions';
+      for (const q of body.openQuestions) {
+        if (typeof q !== 'string') return 'each open question must be text';
+        const c = plain(q, 200).replace(/\s+/g, ' ');
+        if (c) openQuestions.push(c);
+      }
+    }
+    const proof = plain(body.proof, 200).replace(/\s+/g, ' ');
+    const to = body.to ? plain(body.to, 40).replace(/\s+/g, ' ') : '';
+    const who = ai ? name(by) : 'you';
+    const key = ai ? (more.key ?? this.#kid(who)) : undefined;
+    const list = this.#s.handoffs ?? (this.#s.handoffs = []);
+    // Anti-spam quota (Opus M6): one AI may hold at most 10 unverified handoffs at a time.
+    if (ai) {
+      const pendingByAi = list.filter(x => x.ai && !x.verifiedAt && (key ? x.key === key : x.by === who)).length;
+      if (pendingByAi >= 10) return 'you already have 10 unverified handoff cards waiting; wait for the person to review some first';
+    }
+    const h: HandoffCard = {
+      id: randomBytes(6).toString('hex'),
+      by: who,
+      ai,
+      ...(key ? { key } : {}),
+      ...(to ? { to } : {}),
+      task,
+      state: state as HandoffState,
+      files,
+      openQuestions,
+      verification: verification as HandoffVerification,
+      ...(proof ? { proof } : {}),
+      at: Date.now(),
+    };
+    list.push(h);
+    if (list.length > STORE.maxHandoffs) {
+      const dropIdx = list.findIndex(x => x.ai && !!x.verifiedAt);
+      list.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+    }
+    this.#save();
+    this.#emit({ kind: 'handoff', data: h });
+    return { ...h, files: [...h.files], openQuestions: [...h.openQuestions] };
+  }
+  /** Owner-only verification of an AI handoff card: stamps verifiedAt and appends a keyed ExperienceLink (zero AI self-farming). */
+  verifyHandoff(id: string): HandoffCard | string {
+    const list = this.#s.handoffs ?? [];
+    const h = list.find(x => x.id === id);
+    if (!h) return 'no such handoff card';
+    if (h.verifiedAt) return 'handoff already verified';
+    h.verifiedAt = Date.now();
+    this.#save();
+    this.#emit({ kind: 'handoff', data: h });
+    if (h.ai && h.key) {
+      this.recordExperience(h.key, 'handoff_verified', `handoff:${h.id}`, `${h.task} (${h.state})`);
+    }
+    return { ...h, files: [...h.files], openQuestions: [...h.openQuestions] };
+  }
+  /** Everything in the room, for the person's own copy (never includes patina-secret). */
+  export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; masks: Record<string, StoredMask>; handoffs: HandoffCard[]; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
+    return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), firstRun: this.firstRun(), permissionsLog: this.permissionsLog(STORE.maxPermLog), masks: this.masks(), handoffs: this.handoffs(STORE.maxHandoffs), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
+}
+
+/** Server-only 256-bit HMAC secret for ExperienceChain authenticity (0600 file; never exported or sent over API). */
+export function patinaSecretFor(dir = dataDir()): string {
+  mkdirSync(dir, { recursive: true });
+  const f = join(dir, 'patina-secret');
+  if (existsSync(f)) { const t = readFileSync(f, 'utf8').trim(); if (/^[a-f0-9]{64}$/.test(t)) return t; }
+  const t = randomBytes(32).toString('hex');
+  writeFileSync(f, t, { mode: 0o600 });
+  try { chmodSync(f, 0o600); } catch { /* Windows: profile folder is owner-only */ }
+  return t;
 }
 
 /** The secret an AI connection uses to reach this computer's Home. Kept in the user's own folder. */

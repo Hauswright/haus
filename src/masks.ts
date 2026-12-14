@@ -95,8 +95,9 @@ const K = [
 ];
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
 
-export function sha256Bytes(input: string): Uint8Array {
-  const bytes = new TextEncoder().encode(input);
+const UTF8 = new TextEncoder();
+
+export function sha256Raw(bytes: Uint8Array): Uint8Array {
   const len = bytes.length, bitLen = len * 8;
   const padded = new Uint8Array(((len + 9 + 63) & ~63));
   padded.set(bytes);
@@ -130,6 +131,44 @@ export function sha256Bytes(input: string): Uint8Array {
   const out = new Uint8Array(32);
   const ov = new DataView(out.buffer);
   [h0, h1, h2, h3, h4, h5, h6, h7].forEach((v, i) => ov.setUint32(i * 4, v, false));
+  return out;
+}
+
+export function sha256Bytes(input: string): Uint8Array {
+  return sha256Raw(UTF8.encode(input));
+}
+
+/** Browser-safe pure-JS RFC 2104 HMAC-SHA256 (matches Node crypto.createHmac('sha256', ...) byte-for-byte). */
+export function hmacSha256Raw(keyInput: Uint8Array | string, msgInput: Uint8Array | string): Uint8Array {
+  const rawKey = typeof keyInput === 'string' ? UTF8.encode(keyInput) : keyInput;
+  const msg = typeof msgInput === 'string' ? UTF8.encode(msgInput) : msgInput;
+  const k = new Uint8Array(64);
+  k.set(rawKey.length > 64 ? sha256Raw(rawKey) : rawKey);
+  const ipad = new Uint8Array(64 + msg.length);
+  const opad = new Uint8Array(64 + 32);
+  for (let i = 0; i < 64; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }
+  ipad.set(msg, 64);
+  opad.set(sha256Raw(ipad), 64);
+  return sha256Raw(opad);
+}
+
+export function hmacSha256Hex(keyInput: Uint8Array | string, msgInput: Uint8Array | string): string {
+  return bytesToHex(hmacSha256Raw(keyInput, msgInput));
+}
+
+/** Unambiguous UTF-8 byte-length-prefixed encoding so distinct field splits can never collide. */
+export function encodeLenPrefixed(...fields: string[]): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (const f of fields) {
+    const body = UTF8.encode(f);
+    const hdr = UTF8.encode(`${body.length}:`);
+    chunks.push(hdr, body, UTF8.encode(';'));
+    total += hdr.length + body.length + 1;
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
   return out;
 }
 
@@ -300,6 +339,8 @@ export interface RenderOptions {
   verdict?: Verdict;
   emotive?: EmotiveState;
   patina?: PatinaState;
+  /** Optional verified experience-shaped aging DNA (strictly cool-spectrum; never emits orange/red). */
+  experiencePatina?: ExperiencePatinaDNA;
   size?: number;
   /** Optional server-authenticated key IDs; when supplied, seal derives from these and any mismatch forces key_changed. */
   authenticatedOwnerKeyId?: string;
@@ -420,8 +461,29 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     + drawGlyphCol(seal.ai.slice(0, 6), 60, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
     + drawGlyphCol(seal.ai.slice(6, 12), 130, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
   );
-  const patinaRim = !tiny && patina > 0.03
-    ? `<circle cx="100" cy="100" r="68" fill="none" stroke="#cbd5e1" stroke-width="${(0.8 + patina * 1.4).toFixed(2)}" opacity="${(patina * 0.55).toFixed(2)}" stroke-dasharray="26 12"/>`
+  const xp = !tiny && !revoked && opts.experiencePatina && !opts.experiencePatina.tampered && opts.experiencePatina.veins.length > 0
+    ? opts.experiencePatina
+    : null;
+  const patinaRim = !tiny && (patina > 0.03 || xp)
+    ? (() => {
+        const strokeCol = xp ? xp.veinColor : '#cbd5e1';
+        const phase = xp ? xp.ringPhaseDeg : 0;
+        const level = Math.max(patina, xp ? Math.min(0.85, 0.14 + xp.verifiedCount * 0.06) : 0);
+        const rim = `<circle cx="100" cy="100" r="68" fill="none" stroke="${strokeCol}" stroke-width="${(0.8 + level * 1.4).toFixed(2)}" opacity="${(0.22 + level * 0.45).toFixed(2)}" stroke-dasharray="26 12" transform="rotate(${phase} 100 100)"/>`;
+        const veins = xp
+          ? xp.veins.map(v => {
+              const rad = (v.angleDeg * Math.PI) / 180;
+              const x1 = (100 + Math.cos(rad) * v.rStart).toFixed(1);
+              const y1 = (100 + Math.sin(rad) * v.rStart).toFixed(1);
+              const mx = (100 + Math.cos(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
+              const my = (100 + Math.sin(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
+              const x2 = (100 + Math.cos(rad) * v.rEnd).toFixed(1);
+              const y2 = (100 + Math.sin(rad) * v.rEnd).toFixed(1);
+              return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${xp.veinColor}" stroke-width="1.15" stroke-linecap="round" opacity="${(0.32 + level * 0.45).toFixed(2)}"/>`;
+            }).join('')
+          : '';
+        return `${rim}${veins}`;
+      })()
     : '';
   const body = `${shape}${glyphs}${patinaRim}${writeMarkSvg(safeMark, 100, 148, writeMode)}`;
 
@@ -841,3 +903,269 @@ export function computeContinuityGrowth(input: ContinuityGrowthInput): Continuit
     markerStyle,
   };
 }
+
+// ---- v0.2.15+: Keyed Cryptographic Experience Aging (co-designed live in Haus with Claude) ----
+// Every verified Haus milestone appends an HMAC-SHA256 link keyed by a per-mask HKDF-derived key
+// anchored to the Home's server-only secret + the mask's Day-1 recipeHash. Unambiguous length-prefixed
+// encoding prevents concatenation ambiguity; keyed contextMac prevents brute-forcing low-entropy
+// metadata; strictly increasing seq + unique eventId + monotonic server dayBucket block replay/backdating.
+// Because every AI's key, event history, and day sequence differ, no two AI systems ever age identically.
+
+export const EXPERIENCE_KINDS = ['plan_signed', 'task_approved', 'review_clean', 'handoff_verified', 'peer_help'] as const;
+export type ExperienceKind = typeof EXPERIENCE_KINDS[number];
+
+export interface ExperienceLink {
+  seq: number;
+  kind: ExperienceKind;
+  eventId: string;
+  dayBucket: number;
+  contextMac: string;
+  prevDigest: string;
+  digest: string;
+}
+
+export interface ExperienceCounts {
+  plan_signed: number;
+  task_approved: number;
+  review_clean: number;
+  handoff_verified: number;
+  peer_help: number;
+}
+
+export interface ExperienceChainVerification {
+  valid: boolean;
+  tampered: boolean;
+  revoked: boolean;
+  reason?: string;
+  verifiedCount: number;
+  activeWeeks: number;
+  headDigest: string;
+  counts: ExperienceCounts;
+  patinaFacts: PatinaFacts;
+}
+
+export interface PatinaVein {
+  angleDeg: number;
+  rStart: number;
+  rEnd: number;
+  bendRad: number;
+}
+
+export interface ExperiencePatinaDNA {
+  tampered: boolean;
+  revoked: boolean;
+  verifiedCount: number;
+  experienceStamp: string;
+  /** Enforced cool-spectrum hue (175..285 deg); structurally impossible to emit orange (#f97316) or red (#ef4444). */
+  hueDeg: number;
+  veinColor: string;
+  ringPhaseDeg: number;
+  veins: PatinaVein[];
+  /** Unique harmonic overtone multiplier (1.00..1.45) shaped by lived experience. */
+  chimeOvertoneRatio: number;
+}
+
+const EVENT_ID_RE = /^[a-zA-Z0-9._:-]{1,80}$/;
+
+function constantTimeEqHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** Derives a per-mask 256-bit key from the Home's server-only patina secret (HKDF-style HMAC domain separation). */
+export function deriveMaskPatinaKey(
+  homeSecret: string | Uint8Array,
+  mask: Pick<FrozenMask, 'ownerKeyId' | 'aiKeyId' | 'recipeHash'>,
+): Uint8Array {
+  return hmacSha256Raw(
+    homeSecret,
+    encodeLenPrefixed('haus-mask-key-v1', mask.ownerKeyId, mask.aiKeyId, mask.recipeHash),
+  );
+}
+
+/** Deterministic keyed genesis digest anchored to the Day-1 frozen recipeHash. */
+export function experienceGenesisDigest(
+  maskKey: Uint8Array,
+  mask: Pick<FrozenMask, 'ownerKeyId' | 'aiKeyId' | 'recipeHash'>,
+): string {
+  return hmacSha256Hex(
+    maskKey,
+    encodeLenPrefixed('haus-exp-genesis-v1', mask.ownerKeyId, mask.aiKeyId, mask.recipeHash),
+  );
+}
+
+/** Keyed MAC over event context metadata so low-entropy event descriptions cannot be brute-forced offline. */
+export function computeContextMac(
+  maskKey: Uint8Array,
+  kind: ExperienceKind,
+  eventId: string,
+  contextSummary: string,
+): string {
+  return hmacSha256Hex(
+    maskKey,
+    encodeLenPrefixed('haus-ctx-v1', kind, eventId, contextSummary.slice(0, 240)),
+  ).slice(0, 32);
+}
+
+/** Appends one verified server-clock experience link onto an AI mask's keyed HMAC chain. */
+export function appendExperienceLink(params: {
+  homeSecret: string | Uint8Array;
+  mask: FrozenMask;
+  prevLinks: readonly ExperienceLink[];
+  kind: ExperienceKind;
+  eventId: string;
+  dayBucket: number;
+  contextSummary: string;
+}): ExperienceLink | string {
+  const secretLen = typeof params.homeSecret === 'string' ? UTF8.encode(params.homeSecret).length : params.homeSecret.length;
+  if (secretLen < 32) return 'homeSecret must be at least 32 bytes';
+  if (!verifyFrozenMask(params.mask)) return 'invalid frozen mask';
+  if (!EXPERIENCE_KINDS.includes(params.kind)) return 'unknown experience kind';
+  if (!EVENT_ID_RE.test(params.eventId)) return 'invalid eventId';
+  if (!Number.isInteger(params.dayBucket) || params.dayBucket < 0) return 'dayBucket must be a non-negative integer';
+  const prev = params.prevLinks[params.prevLinks.length - 1];
+  if (prev && params.dayBucket < prev.dayBucket) return 'dayBucket cannot move backwards';
+  if (params.prevLinks.some(l => l.eventId === params.eventId)) return 'duplicate eventId (replay blocked)';
+
+  const maskKey = deriveMaskPatinaKey(params.homeSecret, params.mask);
+  const prevDigest = prev ? prev.digest : experienceGenesisDigest(maskKey, params.mask);
+  const seq = prev ? prev.seq + 1 : 1;
+  const contextMac = computeContextMac(maskKey, params.kind, params.eventId, params.contextSummary);
+  const digest = hmacSha256Hex(
+    maskKey,
+    encodeLenPrefixed('haus-exp-link-v1', prevDigest, String(seq), params.kind, params.eventId, String(params.dayBucket), contextMac),
+  );
+  return { seq, kind: params.kind, eventId: params.eventId, dayBucket: params.dayBucket, contextMac, prevDigest, digest };
+}
+
+/** Strictly verifies every link of an AI's keyed experience chain; any forgery, replay, or reorder fails closed. */
+export function verifyExperienceChain(
+  mask: FrozenMask,
+  links: readonly ExperienceLink[] | null | undefined,
+  homeSecret: string | Uint8Array,
+  revoked = false,
+): ExperienceChainVerification {
+  const emptyCounts = (): ExperienceCounts => ({ plan_signed: 0, task_approved: 0, review_clean: 0, handoff_verified: 0, peer_help: 0 });
+  const zeroFacts: PatinaFacts = { approvedTasks: 0, cleanReviews: 0, helpedOthers: 0, activeWeeks: 0 };
+  const secretLen = typeof homeSecret === 'string' ? UTF8.encode(homeSecret).length : homeSecret.length;
+  if (!verifyFrozenMask(mask) || secretLen < 32) {
+    return { valid: false, tampered: true, revoked, reason: 'invalid mask or secret', verifiedCount: 0, activeWeeks: 0, headDigest: '', counts: emptyCounts(), patinaFacts: zeroFacts };
+  }
+  const maskKey = deriveMaskPatinaKey(homeSecret, mask);
+  const genesis = experienceGenesisDigest(maskKey, mask);
+  if (revoked) {
+    return { valid: true, tampered: false, revoked: true, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+  }
+  const list = Array.isArray(links) ? links : [];
+  let expectedPrev = genesis;
+  let lastDay = -1;
+  const seenIds = new Set<string>();
+  const weeks = new Set<number>();
+  const counts = emptyCounts();
+
+  for (let i = 0; i < list.length; i++) {
+    const l = list[i];
+    if (!l || typeof l !== 'object') {
+      return { valid: false, tampered: true, revoked: false, reason: `malformed link at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    if (l.seq !== i + 1) {
+      return { valid: false, tampered: true, revoked: false, reason: `non-sequential seq at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    if (!EXPERIENCE_KINDS.includes(l.kind) || typeof l.eventId !== 'string' || !EVENT_ID_RE.test(l.eventId)) {
+      return { valid: false, tampered: true, revoked: false, reason: `invalid kind or eventId at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    if (seenIds.has(l.eventId)) {
+      return { valid: false, tampered: true, revoked: false, reason: `replayed eventId at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    if (!Number.isInteger(l.dayBucket) || l.dayBucket < lastDay) {
+      return { valid: false, tampered: true, revoked: false, reason: `non-monotonic dayBucket at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    if (typeof l.contextMac !== 'string' || !/^[a-f0-9]{32}$/.test(l.contextMac)) {
+      return { valid: false, tampered: true, revoked: false, reason: `invalid contextMac at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    if (typeof l.prevDigest !== 'string' || !constantTimeEqHex(l.prevDigest, expectedPrev)) {
+      return { valid: false, tampered: true, revoked: false, reason: `broken chain prevDigest at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    const expectedDigest = hmacSha256Hex(
+      maskKey,
+      encodeLenPrefixed('haus-exp-link-v1', expectedPrev, String(l.seq), l.kind, l.eventId, String(l.dayBucket), l.contextMac),
+    );
+    if (typeof l.digest !== 'string' || !constantTimeEqHex(l.digest, expectedDigest)) {
+      return { valid: false, tampered: true, revoked: false, reason: `forged or tampered digest at ${i}`, verifiedCount: 0, activeWeeks: 0, headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts };
+    }
+    seenIds.add(l.eventId);
+    lastDay = l.dayBucket;
+    weeks.add(Math.floor(l.dayBucket / 7));
+    counts[l.kind as ExperienceKind]++;
+    expectedPrev = expectedDigest;
+  }
+
+  const activeWeeks = weeks.size;
+  const patinaFacts: PatinaFacts = {
+    approvedTasks: counts.task_approved + counts.plan_signed,
+    cleanReviews: counts.review_clean + counts.handoff_verified,
+    helpedOthers: counts.peer_help,
+    activeWeeks,
+  };
+  return { valid: true, tampered: false, revoked: false, verifiedCount: list.length, activeWeeks, headDigest: expectedPrev, counts, patinaFacts };
+}
+
+/** Derives unique, cool-spectrum-only visual aging traits from the verified ExperienceChain head digest (HKDF domain separation). */
+export function deriveExperiencePatinaDNA(
+  mask: Pick<FrozenMask, 'recipeHash' | 'aiKeyId'>,
+  check: ExperienceChainVerification,
+): ExperiencePatinaDNA {
+  if (!check.valid || check.tampered || check.revoked || check.verifiedCount <= 0) {
+    return {
+      tampered: check.tampered,
+      revoked: check.revoked,
+      verifiedCount: 0,
+      experienceStamp: check.tampered ? 'xp:tampered' : check.revoked ? 'xp:stripped' : 'xp:fresh:n0',
+      hueDeg: 205,
+      veinColor: 'hsl(205, 50%, 68%)',
+      ringPhaseDeg: 0,
+      veins: [],
+      chimeOvertoneRatio: 1.0,
+    };
+  }
+  // HKDF-style domain-separated expansion from the verified chain head digest (never leaks homeSecret).
+  const hueBytes = hmacSha256Raw(check.headDigest, encodeLenPrefixed('haus-patina-hue-v1', mask.recipeHash, mask.aiKeyId));
+  const veinBytes = hmacSha256Raw(check.headDigest, encodeLenPrefixed('haus-patina-veins-v1', mask.recipeHash, mask.aiKeyId));
+  const chimeBytes = hmacSha256Raw(check.headDigest, encodeLenPrefixed('haus-patina-chime-v1', mask.recipeHash, mask.aiKeyId));
+
+  // Cool-spectrum enforcement in the color-mapping function itself (hue strictly 175..285 deg: cyan/cobalt/indigo/slate-violet).
+  const hueDeg = 175 + (((hueBytes[0] << 8) | hueBytes[1]) % 111);
+  const satPct = 42 + (hueBytes[2] % 34); // 42..75%
+  const lightPct = 60 + (hueBytes[3] % 18); // 60..77%
+  const veinColor = `hsl(${hueDeg}, ${satPct}%, ${lightPct}%)`;
+  const ringPhaseDeg = ((hueBytes[4] << 8) | hueBytes[5]) % 360;
+
+  // Bounded O(1) count of unique veins (1..6) that grow richer with verified experience without cluttering glyphs.
+  const veinCount = Math.min(6, Math.max(1, Math.ceil(Math.log2(check.verifiedCount + 1))));
+  const veins: PatinaVein[] = [];
+  for (let i = 0; i < veinCount; i++) {
+    const o = i * 4;
+    const baseSector = Math.floor((i * 360) / veinCount);
+    const jitter = (veinBytes[o] % 44) - 22;
+    const angleDeg = (baseSector + jitter + 360) % 360;
+    const rStart = 55 + (veinBytes[o + 1] % 7); // 55..61 (rim band, never colliding with central glyphs)
+    const rEnd = 66 + (veinBytes[o + 2] % 7);   // 66..72
+    const bendRad = (((veinBytes[o + 3] % 21) - 10) * 0.015);
+    veins.push({ angleDeg, rStart, rEnd, bendRad });
+  }
+  const chimeOvertoneRatio = Math.round((1 + (chimeBytes[0] / 255) * 0.45) * 1000) / 1000;
+  return {
+    tampered: false,
+    revoked: false,
+    verifiedCount: check.verifiedCount,
+    experienceStamp: `xp:${check.headDigest.slice(0, 12)}:n${check.verifiedCount}`,
+    hueDeg,
+    veinColor,
+    ringPhaseDeg,
+    veins,
+    chimeOvertoneRatio,
+  };
+}
+

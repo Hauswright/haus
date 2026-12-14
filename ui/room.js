@@ -458,7 +458,8 @@ function fill(j) {
   welcome(); title(); setPaused(j.paused); setPresence(j.ai); currentLook = j.look; setLook(j.look); setSetup(j.setup);
   tasks.clear(); for (const t of j.tasks ?? []) tasks.set(t.id, t);
   notes.clear(); for (const n of j.notes ?? []) notes.set(n.ai, n);
-  drawBoard(); drawNotes();
+  handoffsList = j.handoffs ?? [];
+  drawBoard(); drawNotes(); drawHandoffs();
   $('#quit').hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
@@ -496,6 +497,12 @@ function listen() {
   on('task', (t) => { tasks.set(t.id, t); drawBoard(); calm(); });
   on('gone', (g) => { for (const id of g.tasks ?? []) tasks.delete(id); drawBoard(); calm(); });
   on('notes', (n) => { if (n.text) notes.set(n.ai, n); else notes.delete(n.ai); drawNotes(); calm(); });
+  on('handoff', (h) => {
+    if (!h?.id) return;
+    const idx = handoffsList.findIndex(x => x.id === h.id);
+    if (idx >= 0) handoffsList[idx] = h; else handoffsList.unshift(h);
+    drawHandoffs(); calm();
+  });
   on('drafts', setDrafts);
   on('control', (c) => { control = c.control; drawLevels(); refreshPermissions(); calm(); for (const [id, card] of cards) if (plans.get(id)?.state === 'waiting') fillPlan(card, card._m); });
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
@@ -549,7 +556,7 @@ function appear(node, on, words) {
 }
 function calm() {
   const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled), hasTokens = (claudeApi?.tokens?.todayTotal ?? 0) > 0, totalAis = list.length + (apiOn ? 1 : 0), anyAi = totalAis > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
-  appear($('#board-tab'), all.length > 0 || notes.size > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
+  appear($('#board-tab'), all.length > 0 || notes.size > 0 || handoffsList.length > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
   appear($('#bar'), anyAi || paused || active || control > 0 || hasTokens);
   $('#presence').hidden = !lastAi;
   $('#pause').hidden = !(anyAi || paused);
@@ -559,6 +566,7 @@ function calm() {
   drawTokens();
   appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || !!aisNow?.legacy?.denied || aisNow?.legacy?.allowed === true);
   appear($('#levels'), list.length > 0 || control > 0);
+  appear($('#handoffs-part'), handoffsList.length > 0);
   appear($('#notes-part'), notes.size > 0);
   const chip = $('#level-chip');
   chip.hidden = !(control > 0 && control < FULL); chip.textContent = `AIs: ${CONTROL[control] ?? control}`;
@@ -1501,8 +1509,10 @@ function drawMasks() {
           el('button', { type: 'button', class: 'solid small', text: `Mint mask for ${t.name}`, on: { click: () => openMintForge(t) } })));
     }
     const stage = el('div', { class: 'mask-stage' });
-    const img = maskImg(t.view?.svg, `${t.name} key mask: ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}`);
+    const xpStamp = t.experience?.stamp ?? 'xp:fresh:n0';
+    const img = maskImg(t.view?.svg, `${t.name} key mask: ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}:${xpStamp}`);
     if (img) stage.append(img);
+    const xpCount = t.experience?.verifiedCount ?? 0;
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
       el('div', { class: 'mask-card-head' },
         stage,
@@ -1512,8 +1522,10 @@ function drawMasks() {
             el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }),
             el('span', { class: 'tag', text: prettyWord(t.mask.archetype) }),
             el('span', { class: 'tag', text: prettyWord(t.mask.material) }),
-            el('span', { class: 'tag', text: `Patina: ${prettyWord(t.patina?.tier ?? 'fresh')}` })),
-          el('span', { class: 'mask-trace', text: `${t.traceStamp} · Year ${t.growth?.continuousYearsBig ?? '0'} · Frozen` }))),
+            t.experience?.tampered
+              ? el('span', { class: 'tag risk-high', text: 'Patina unverified (stripped)' })
+              : el('span', { class: 'tag', text: `Patina: ${prettyWord(t.patina?.tier ?? 'fresh')}` })),
+          el('span', { class: 'mask-trace', text: `${t.traceStamp} · ${xpStamp} · ${xpCount} verified · Yr ${t.growth?.continuousYearsBig ?? '0'}` }))),
       t.mask.reflectionNote ? el('p', { class: 'hint', text: `“${t.mask.reflectionNote}”` }) : null);
   }));
   if (mintTargetId) {
@@ -1655,4 +1667,47 @@ function openMintForge(target) {
   forge.hidden = false;
   forge.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   updatePreview();
+}
+
+// ---- Shared AI Handoff Cards (co-designed live with Claude) ----
+let handoffsList = [];
+function drawHandoffs() {
+  const box = $('#handoffs');
+  if (!box) return;
+  if (!handoffsList.length) { box.replaceChildren(); return; }
+  box.replaceChildren(...handoffsList.map(h => {
+    let verifyBtn = null;
+    if (h.ai && !h.verifiedAt) {
+      verifyBtn = el('button', { type: 'button', class: 'ghost small', text: 'Verify handoff' });
+      verifyBtn.addEventListener('click', async () => {
+        verifyBtn.disabled = true;
+        $('#handoff-note').textContent = '';
+        try {
+          const r = await api(`/api/handoffs/${h.id}/verify`, {});
+          if (r.handoff) {
+            const idx = handoffsList.findIndex(x => x.id === h.id);
+            if (idx >= 0) handoffsList[idx] = r.handoff;
+          }
+          if (r.masks) { masksNow = r.masks; drawMasks(); drawHere(); }
+          drawHandoffs();
+        } catch (e) {
+          $('#handoff-note').textContent = e.message;
+          verifyBtn.disabled = false;
+        }
+      });
+    }
+    return el('article', { class: 'handoff-card', 'data-handoff': h.id },
+      el('div', { class: 'handoff-head' },
+        el('p', { class: 'handoff-title' }, h.ai && h.key ? miniMaskByKey(h.key, h.by) : null, el('span', { text: h.task })),
+        el('div', { class: 'mask-tags' },
+          el('span', { class: `tag ${h.state === 'blocked' ? 'risk-high' : 'state-on'}`, text: prettyWord(h.state) }),
+          el('span', { class: 'tag', text: `${h.ai ? 'AI says' : 'Check'}: ${prettyWord(h.verification)}` }),
+          h.verifiedAt ? el('span', { class: 'tag state-on', text: 'Owner verified' }) : null)),
+      h.proof ? el('p', { class: 'hint', text: h.proof }) : null,
+      h.files?.length ? el('div', { class: 'handoff-files' }, ...h.files.map(f => el('span', { class: 'tag', text: f }))) : null,
+      h.openQuestions?.length ? el('ul', { class: 'handoff-qs' }, ...h.openQuestions.map(q => el('li', { text: q }))) : null,
+      el('div', { class: 'handoff-foot' },
+        el('span', { text: `${h.ai ? h.by : 'You'}${h.to ? ` → ${h.to}` : ''} · ${when(h.at)}` }),
+        verifyBtn));
+  }));
 }

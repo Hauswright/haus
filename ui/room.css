@@ -289,3 +289,12 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .mini-mask { display: inline-flex; align-items: center; vertical-align: middle; margin-right: .3rem; line-height: 0; }
 .mini-mask img { width: 20px; height: 20px; display: block; }
 .mask-img { display: block; max-width: 100%; height: auto; }
+
+/* Shared AI handoff cards (Board tab) */
+.handoff-list { display: flex; flex-direction: column; gap: .65rem; }
+.handoff-card { border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem .9rem; background: var(--surface); display: flex; flex-direction: column; gap: .4rem; }
+.handoff-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; }
+.handoff-title { font-weight: 600; font-size: .96rem; margin: 0; }
+.handoff-files { display: flex; flex-wrap: wrap; gap: .3rem; }
+.handoff-qs { margin: .15rem 0 0; padding-left: 1.15rem; font-size: .88rem; color: var(--muted); }
+.handoff-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .2rem; font-size: .84rem; color: var(--muted); }

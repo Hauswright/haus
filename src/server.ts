@@ -205,22 +205,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const rec = Object.prototype.hasOwnProperty.call(stored, t.aiKeyId) ? stored[t.aiKeyId] : undefined;
       if (!rec) return { ...t, hasMask: false as const };
       const revoked = !!rec.revokedAt;
-      const daysSinceMint = Math.max(0, Math.floor((now - rec.mintedAt) / 86_400_000));
-      const activeWeeks = Math.max(1, Math.floor(daysSinceMint / 7) + 1);
-      const patina = computePatina({ approvedTasks: 0, cleanReviews: 0, helpedOthers: 0, activeWeeks }, revoked);
+      const exp = room.verifyMaskExperience(t.aiKeyId);
+      const tampered = !!exp?.check.tampered;
+      // Patina integrity failure strips patina ONLY (never bricks key identity verdict or write capability: Opus HIGH #2/#3).
+      const patina = tampered ? { level: 0, tier: 'stripped' as const } : computePatina(exp?.check.patinaFacts, revoked);
+      const verdict = revoked ? 'revoked' : 'known';
       const view = renderMaskView(rec.mask, {
         authenticatedOwnerKeyId: ownerKeyId,
         authenticatedAiKeyId: t.aiKeyId,
-        verdict: revoked ? 'revoked' : 'known',
+        verdict,
         canWrite: t.canWrite && !revoked,
         emotive: t.connected ? 'ready' : 'waiting',
         patina,
+        experiencePatina: tampered ? undefined : exp?.dna,
         size: 76,
       });
       const mini = renderMaskView(rec.mask, {
         authenticatedOwnerKeyId: ownerKeyId,
         authenticatedAiKeyId: t.aiKeyId,
-        verdict: revoked ? 'revoked' : 'known',
+        verdict,
         canWrite: t.canWrite && !revoked,
         emotive: t.connected ? 'ready' : 'waiting',
         patina,
@@ -239,6 +242,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         dna,
         traceStamp: formatTraceStamp(dna, 0),
         patina,
+        experience: exp ? {
+          valid: exp.check.valid,
+          tampered: exp.check.tampered,
+          verifiedCount: exp.check.verifiedCount,
+          activeWeeks: exp.check.activeWeeks,
+          stamp: exp.dna.experienceStamp,
+          hueDeg: exp.dna.hueDeg,
+          chimeOvertoneRatio: exp.dna.chimeOvertoneRatio,
+          counts: exp.check.counts,
+        } : null,
         growth: { ...growth, continuousYearsBig: String(growth.continuousYearsBig), decadeCrestsBig: String(growth.decadeCrestsBig) },
       };
     });
@@ -768,6 +781,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { text?: unknown; append?: unknown } | undefined;
         answer(res, j ? room.writeNotes(me, j.text, j.append === true, keys.names()) : 'send JSON'); return;
       }
+      if (req.method === 'GET' && path === '/ai/handoffs') {
+        if (!verified) { json(res, 403, { error: RECONNECT }); return; }
+        json(res, 200, { handoffs: room.handoffs() }); return;
+      }
+      if (req.method === 'POST' && path === '/ai/handoffs') {
+        if (!verified) { json(res, 403, { error: RECONNECT }); return; }
+        const j = (b && typeof b === 'object' ? b : null) as { task?: unknown; state?: unknown; files?: unknown; openQuestions?: unknown; verification?: unknown; proof?: unknown; to?: unknown } | null;
+        if (!j) { json(res, 400, { error: 'send JSON handoff card' }); return; }
+        const r = room.addHandoff(me, true, j, { key: key?.id });
+        answer(res, r, typeof r === 'string' && /unverified handoff cards waiting/.test(r) ? 409 : 400); return;
+      }
       if (req.method === 'POST' && path === '/ai/setup') {
         const j = b as { look?: unknown; control?: unknown; why?: unknown } | undefined;
         if (!j || typeof j.look !== 'object' || j.look === null || Array.isArray(j.look)) { json(res, 400, { error: 'send look (an object), control and why' }); return; }
@@ -812,8 +836,22 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
-          permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(),
+          permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(),
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
+      }
+      // Structured AI handoff cards (browser-only verify feeds the AI's keyed ExperienceChain; zero AI self-farming).
+      if (req.method === 'GET' && path === '/api/handoffs') { json(res, 200, { handoffs: room.handoffs() }); return; }
+      if (req.method === 'POST' && path === '/api/handoffs') {
+        const j = (b && typeof b === 'object' ? b : null) as { task?: unknown; state?: unknown; files?: unknown; openQuestions?: unknown; verification?: unknown; proof?: unknown; to?: unknown } | null;
+        if (!j) { json(res, 400, { error: 'send JSON handoff card' }); return; }
+        answer(res, room.addHandoff('you', false, j)); return;
+      }
+      const hv = /^\/api\/handoffs\/([a-f0-9]{12})\/verify$/.exec(path);
+      if (req.method === 'POST' && hv) {
+        const r = room.verifyHandoff(hv[1]);
+        if (typeof r === 'string') { json(res, r === 'no such handoff card' ? 404 : 409, { error: r }); return; }
+        log('handoff-verified', { id: r.id, by: r.by });
+        json(res, 200, { handoff: r, masks: masksView() }); return;
       }
       // Owner-only Mask Minting & live preview (v0.2.15, browser-only: no AI route reaches these).
       if (req.method === 'GET' && path === '/api/masks') { json(res, 200, masksView(true)); return; }
