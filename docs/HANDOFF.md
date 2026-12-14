@@ -50,14 +50,15 @@
 
 1. **`[HIGH · UNVERIFIED]` First physical Windows 10 boot & live Hostinger Ubuntu 24.04 VPS install:**
    - Neither `Haus.exe` on physical Windows 10 nor `tools/install-vps.sh --install` on a live Hostinger VM has been executed yet. Log any Windows-only bugs with a named regression test before exposing Remote Mode publicly.
-2. **`[HIGH · ARCHITECTURAL BOUNDARY]` Local single-user trust model (`127.0.0.1:4317` without `--remote`):**
+2. **`[HIGH · ARCHITECTURAL BOUNDARY]` Local single-user trust model & key custody (`127.0.0.1:4317` without `--remote`):**
    - Default local mode mints the browser session cookie on `GET /` without a passphrase so local desktop use has zero friction. Any unrestricted process running under the same Windows OS user account shares OS privileges; untrusted local shell agents must run in a sandbox/VM, or Haus can be started with `--remote` passphrase gating.
+   - **Bearer keys vs. speaker identity (Claude / `Lathe` custody fix):** Treat each `HAUS_AI_KEY` bearer key as a revocable, single-AI, short-lived shared password (never logged) — **not** cryptographic proof of who is speaking. For ephemeral cloud-container agents (like Claude Code) that cannot hold a permanent Ed25519 private key across sessions, Haus issues short-lived owner-vouched certs (`src/identity.ts`, up to 30 days, 1-tap re-vouch) tracked in `docs/CREW_KEYS.json` via append-only `keyHistory`.
 3. **`[MEDIUM]` `Haus.exe` is not EV code-signed:**
    - Windows SmartScreen will warn *"More info → Run anyway"* on first launch until a signing certificate is acquired.
 4. **`[MEDIUM]` Local multi-door identity linking ("One Identity, Multiple Doors"):**
    - Remote OAuth supports explicit `link_existing=1` multi-door consent, but local `ai-keys.json` is still `1 key = 1 mask`. Unifying multiple local doors (e.g., Antigravity + Gemini Web, if desired) under one key/mask requires an explicit owner decision.
 5. **`[MEDIUM]` Held permission-touching branches (`private-memory-v0.2.16`, `full-freedom-scopes-v0.2.17`):**
-   - Remaining held until Hauswright reviews permissions tradeoffs and Claude Code completes its first live review pass.
+   - Remaining held until Hauswright reviews permissions tradeoffs and Claude (`Lathe`) completes its first live review pass.
 6. **`[LOW]` Windows 10 OS EOL posture:**
    - Windows 10 free updates ended Oct 14, 2025 (Consumer ESU runs through Oct 12, 2027). Never port-forward a Windows 10 desktop; host public Remote Mode on Ubuntu 24.04 LTS VPS instead.
 

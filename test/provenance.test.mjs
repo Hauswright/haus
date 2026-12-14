@@ -116,3 +116,49 @@ test('provenance attack: Ed25519 pinning, small-order key rejection, signature t
   assert.equal(rollback.ok, false);
   assert.ok(rollback.errors.some(e => /non-monotonic seq/i.test(e)));
 });
+
+test('provenance keyHistory: ephemeral cloud sessions rotate Ed25519 keys cleanly and revoked/expired keys fail closed', () => {
+  const kp1 = generateKeyPairSync('ed25519');
+  const kp2 = generateKeyPairSync('ed25519');
+  const hexOf = (pk) => {
+    const der = pk.export({ format: 'der', type: 'spki' });
+    return der.subarray(der.length - 32).toString('hex');
+  };
+
+  const regObj = JSON.parse(RAW_CREW);
+  const lathe = regObj.members.find(m => m.nickname === 'Lathe');
+  assert.ok(lathe && lathe.status === 'minted', 'Claude (Lathe) must be minted in CREW_KEYS.json');
+  lathe.keyHistory = [
+    { ed25519PublicKeyHex: hexOf(kp1.publicKey), validFrom: '2026-12-01', validUntil: '2026-12-31', revokedAt: '2026-12-15', note: 'session 1' },
+    { ed25519PublicKeyHex: hexOf(kp2.publicKey), validFrom: '2026-12-15', validUntil: '2027-01-14', note: 'session 2' },
+  ];
+  const verifiedReg = verifyCrewRegistryJson(JSON.stringify(regObj));
+  assert.equal(verifiedReg.ok, true, verifiedReg.errors.join('; '));
+
+  const base = {
+    v: 1,
+    alg: 'Ed25519',
+    releaseTag: 'v0.2.17',
+    commit: '7de61be',
+    actor: 'Claude (Lathe)',
+    aiKeyId: lathe.aiKeyId,
+    recipeHash: lathe.mask.recipeHash,
+    role: 'reviewer',
+  };
+  const s1Ok = signAttestation({ ...base, seq: 1, summary: 'Session 1 audit', date: '2026-12-14' }, kp1.privateKey);
+  const s2Ok = signAttestation({ ...base, seq: 2, summary: 'Session 2 audit', date: '2026-12-16' }, kp2.privateKey);
+  const chain = verifyAttestationsJson([JSON.stringify(s1Ok), JSON.stringify(s2Ok)], verifiedReg.registry);
+  assert.equal(chain.ok, true, chain.errors.join('; '));
+  assert.equal(chain.verifiedAttestations, 2);
+
+  // Session 1 key used on/after revokedAt (2026-12-15) must fail closed
+  const s1Revoked = signAttestation({ ...base, seq: 3, summary: 'After revocation', date: '2026-12-15' }, kp1.privateKey);
+  const revRes = verifyAttestationsJson([JSON.stringify(s1Revoked)], verifiedReg.registry);
+  assert.equal(revRes.ok, false);
+
+  // Session 2 key used after validUntil (2027-01-14) must fail closed
+  const s2Expired = signAttestation({ ...base, seq: 4, summary: 'After expiry', date: '2027-01-20' }, kp2.privateKey);
+  const expRes = verifyAttestationsJson([JSON.stringify(s2Expired)], verifiedReg.registry);
+  assert.equal(expRes.ok, false);
+  assert.ok(expRes.errors.some(e => /no active unrevoked Ed25519 key/i.test(e)));
+});

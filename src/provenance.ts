@@ -32,6 +32,19 @@ const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
 const PRIVATE_MATERIAL_RE = /BEGIN\s+(?:[A-Z0-9 ]*\s+)?PRIVATE\s+KEY|sk-ant-[A-Za-z0-9_-]{12,}/i;
 
+export interface KeyHistoryEntry {
+  /** 32-byte hex Ed25519 public key for a session or rotated signing key (NEVER a private key). */
+  ed25519PublicKeyHex: string;
+  /** ISO-8601 date or timestamp (YYYY-MM-DD...) from which this key was vouched. */
+  validFrom: string;
+  /** Optional ISO-8601 date or timestamp after which this short-lived key expires (e.g. <= 30 days). */
+  validUntil?: string;
+  /** Optional ISO-8601 date or timestamp from which this key was revoked (attestations on/after are refused). */
+  revokedAt?: string;
+  /** Optional short public note (e.g. "ephemeral cloud session cert"). */
+  note?: string;
+}
+
 export interface CrewMemberRecord {
   name: string;
   nickname?: string;
@@ -44,6 +57,8 @@ export interface CrewMemberRecord {
   mask?: FrozenMask;
   /** Optional 32-byte hex Ed25519 public key for verifiable release attestations (NEVER a private key). */
   ed25519PublicKeyHex?: string;
+  /** Append-only rotated Ed25519 public key history for ephemeral/cloud sessions (owner-vouched short-lived certs). */
+  keyHistory?: KeyHistoryEntry[];
 }
 
 export interface CrewRegistry {
@@ -271,7 +286,7 @@ export function verifyCrewRegistryJson(rawJson: string, expectedSha256?: string)
     const m = rawMembers[idx] as Record<string, unknown>;
     const label = `members[${idx}]`;
     if (!m || typeof m !== 'object' || Array.isArray(m)) { errors.push(`${label}: must be an object`); continue; }
-    const kErr = checkAllowedKeys(m, ['name', 'nickname', 'role', 'status', 'aiKeyId', 'callsign', 'crest', 'mintedAt', 'mask', 'ed25519PublicKeyHex'], label);
+    const kErr = checkAllowedKeys(m, ['name', 'nickname', 'role', 'status', 'aiKeyId', 'callsign', 'crest', 'mintedAt', 'mask', 'ed25519PublicKeyHex', 'keyHistory'], label);
     if (kErr) errors.push(kErr);
     if (typeof m.name !== 'string' || !m.name.trim()) errors.push(`${label}: missing name`);
     if (typeof m.role !== 'string' || !m.role.trim()) errors.push(`${label}: missing role`);
@@ -320,6 +335,35 @@ export function verifyCrewRegistryJson(rawJson: string, expectedSha256?: string)
       if (!pk.ok) errors.push(`${label}: ${pk.error}`);
     }
 
+    if (m.keyHistory !== undefined) {
+      if (!Array.isArray(m.keyHistory)) {
+        errors.push(`${label}: keyHistory must be an array`);
+      } else {
+        const isoRe = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?$/;
+        const seenHistKeys = new Set<string>();
+        for (let hi = 0; hi < m.keyHistory.length; hi++) {
+          const h = m.keyHistory[hi] as Record<string, unknown>;
+          const hLabel = `${label}.keyHistory[${hi}]`;
+          if (!h || typeof h !== 'object' || Array.isArray(h)) { errors.push(`${hLabel}: must be an object`); continue; }
+          const hKeyErr = checkAllowedKeys(h, ['ed25519PublicKeyHex', 'validFrom', 'validUntil', 'revokedAt', 'note'], hLabel);
+          if (hKeyErr) errors.push(hKeyErr);
+          const pk = parseEd25519PublicKeyHex(String(h.ed25519PublicKeyHex ?? ''));
+          if (!pk.ok) errors.push(`${hLabel}: ${pk.error}`);
+          else {
+            if (seenHistKeys.has(pk.rawHex)) errors.push(`${hLabel}: duplicate key in keyHistory`);
+            seenHistKeys.add(pk.rawHex);
+          }
+          if (typeof h.validFrom !== 'string' || !isoRe.test(h.validFrom)) errors.push(`${hLabel}: validFrom must be ISO-8601 date (YYYY-MM-DD...)`);
+          if (h.validUntil !== undefined && (typeof h.validUntil !== 'string' || !isoRe.test(h.validUntil))) errors.push(`${hLabel}: validUntil must be ISO-8601 date`);
+          if (h.revokedAt !== undefined && (typeof h.revokedAt !== 'string' || !isoRe.test(h.revokedAt))) errors.push(`${hLabel}: revokedAt must be ISO-8601 date`);
+          if (typeof h.validFrom === 'string' && typeof h.validUntil === 'string' && h.validUntil < h.validFrom) {
+            errors.push(`${hLabel}: validUntil cannot precede validFrom`);
+          }
+          if (h.note !== undefined && typeof h.note !== 'string') errors.push(`${hLabel}: note must be a string`);
+        }
+      }
+    }
+
     members.push(m as unknown as CrewMemberRecord);
   }
 
@@ -330,6 +374,32 @@ export function verifyCrewRegistryJson(rawJson: string, expectedSha256?: string)
     verifiedMembers: errors.length === 0 ? members.length : 0,
     ...(errors.length === 0 ? { registry: { v: 1, ownerKeyId: String(root.ownerKeyId), note: String(root.note ?? ''), members } } : {}),
   };
+}
+
+/** Collects all active, unrevoked Ed25519 public keys for a member on a given attestation date. */
+function candidateKeysForDate(member: CrewMemberRecord, dateStr: string): { keys: KeyObject[]; errors: string[] } {
+  const keys: KeyObject[] = [];
+  const errors: string[] = [];
+  const attDay = dateStr.slice(0, 10);
+  if (member.ed25519PublicKeyHex) {
+    const pk = parseEd25519PublicKeyHex(member.ed25519PublicKeyHex);
+    if (pk.ok) keys.push(pk.key);
+    else errors.push(pk.error);
+  }
+  if (Array.isArray(member.keyHistory)) {
+    for (const h of member.keyHistory) {
+      const fromDay = h.validFrom.slice(0, 10);
+      const untilDay = h.validUntil ? h.validUntil.slice(0, 10) : null;
+      const revokedDay = h.revokedAt ? h.revokedAt.slice(0, 10) : null;
+      if (attDay < fromDay) continue;
+      if (untilDay && attDay > untilDay) continue;
+      if (revokedDay && attDay >= revokedDay) continue;
+      const pk = parseEd25519PublicKeyHex(h.ed25519PublicKeyHex);
+      if (pk.ok) keys.push(pk.key);
+      else errors.push(pk.error);
+    }
+  }
+  return { keys, errors };
 }
 
 /** Verifies a list of signed Ed25519 attestation JSON strings against a verified CrewRegistry, enforcing monotonic seq (anti-rollback). */
@@ -362,12 +432,16 @@ export function verifyAttestationsJson(rawAttestations: readonly string[], regis
       errors.push(`${label}: recipeHash mismatch (attestation "${att.recipeHash}", frozen mask "${member.mask.recipeHash}")`);
       continue;
     }
-    if (!member.ed25519PublicKeyHex) {
-      errors.push(`${label}: member "${member.name}" has no pinned ed25519PublicKeyHex in CREW_KEYS.json`);
+    if (!member.ed25519PublicKeyHex && (!member.keyHistory || member.keyHistory.length === 0)) {
+      errors.push(`${label}: member "${member.name}" has no pinned ed25519PublicKeyHex or keyHistory in CREW_KEYS.json`);
       continue;
     }
-    const pk = parseEd25519PublicKeyHex(member.ed25519PublicKeyHex);
-    if (!pk.ok) { errors.push(`${label}: ${pk.error}`); continue; }
+    const candidates = candidateKeysForDate(member, att.date);
+    if (candidates.errors.length) { errors.push(`${label}: ${candidates.errors.join('; ')}`); continue; }
+    if (candidates.keys.length === 0) {
+      errors.push(`${label}: no active unrevoked Ed25519 key for "${member.name}" on date ${att.date}`);
+      continue;
+    }
 
     // Monotonic seq anti-replay / anti-rollback per aiKeyId
     const prev = lastSeq.get(att.aiKeyId) ?? 0;
@@ -383,7 +457,7 @@ export function verifyAttestationsJson(rawAttestations: readonly string[], regis
       continue;
     }
     const payloadBytes = encodeAttestationPayload(att);
-    const valid = cryptoVerify(null, payloadBytes, pk.key, sigBuf);
+    const valid = candidates.keys.some(k => cryptoVerify(null, payloadBytes, k, sigBuf));
     if (!valid) {
       errors.push(`${label}: Ed25519 signature verification FAILED for ${att.actor} (${att.aiKeyId})`);
       continue;

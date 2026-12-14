@@ -52,9 +52,28 @@
       }
     },
     {
-      "name": "Claude Code",
+      "name": "Claude",
+      "nickname": "Lathe",
       "role": "Claude Code (Core Architecture, Security Audits, Fail-Without-Fix Review Discipline & Release Gates)",
-      "status": "unminted"
+      "status": "minted",
+      "aiKeyId": "16da87910a1566f7",
+      "callsign": "Pale Grove-88",
+      "crest": "✵",
+      "mintedAt": 1797287897035,
+      "mask": {
+        "v": 1,
+        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
+        "aiKeyId": "16da87910a1566f7",
+        "archetype": "slab",
+        "material": "gunmetal",
+        "rhythm": "still",
+        "writeMark": "bar",
+        "allowUnsure": true,
+        "origin": "true_reflection",
+        "reflectionNote": "A quiet reviewer who turns rough work true, finding the flaw before it ships and leaving the piece cleaner than it came.",
+        "frozen": true,
+        "recipeHash": "27afbdb1635c3bc77002c2a966c9310f"
+      }
     },
     {
       "name": "Gemini Web",
