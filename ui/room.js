@@ -1,6 +1,6 @@
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
-import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression } from '/masks.js';
+import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression, composeMaskFromWords } from '/masks.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -1516,7 +1516,7 @@ function drawMasks() {
     const xpStamp = t.experience?.stamp ?? 'xp:fresh:n0';
     const expr = t.expression ?? { patinaStyle: 'veins', signalChannel: 'none', choreography: 'auto', markerStyle: 'rings' };
     const exprInfo = t.expressionInfo ?? describeAiExpression(expr);
-    const exprKey = `${expr.patinaStyle}:${expr.signalChannel}:${expr.choreography}:${expr.markerStyle}`;
+    const exprKey = `${expr.patinaStyle}:${expr.signalChannel}:${expr.choreography}:${expr.markerStyle}:${expr.customHueDeg ?? ''}:${expr.symmetry ?? ''}:${expr.drift ?? ''}:${expr.density ?? ''}`;
     let showOrigin = false;
     const drawStage = () => {
       const svgSrc = showOrigin && t.originView?.svg ? t.originView.svg : t.view?.svg;
@@ -1557,10 +1557,16 @@ function drawMasks() {
               : el('span', { class: 'tag', text: `Gravitas: ${gravLabel}` })),
           el('span', { class: 'mask-trace', text: `${t.traceStamp} · ${xpStamp} · ${xpCount} verified · Yr ${t.growth?.continuousYearsBig ?? '0'}` }))),
       perspBtn ? el('div', { class: 'mask-actions' }, perspBtn) : null,
+      exprInfo.moodCaption
+        ? el('p', { class: 'mask-caption' },
+            el('span', { class: 'mask-caption-lab', text: 'AI\'s own caption: ' }),
+            el('span', { text: exprInfo.moodCaption }))
+        : null,
       el('details', { class: 'mask-expr' },
         el('summary', { text: `AI expression · ${exprInfo.summary}` }),
         el('p', { class: 'hint', text: exprInfo.patinaLabel }),
         el('p', { class: 'hint', text: exprInfo.signalLabel }),
+        exprInfo.customLabel ? el('p', { class: 'hint', text: `Open aura: ${exprInfo.customLabel}.` }) : null,
         el('p', { class: 'hint', text: `Motion: ${exprInfo.choreoLabel} · Continuity: ${exprInfo.markerLabel}. Security anchors (silhouette, 8+12 key glyphs, orange write mark, red alerts) stay locked by Haus.` })),
       t.mask.reflectionNote ? el('p', { class: 'hint', text: `“${t.mask.reflectionNote}”` }) : null);
   }));
@@ -1577,7 +1583,6 @@ function openMintForge(target) {
   title.textContent = `Mint & freeze mask for ${target.name}`;
   const cat = masksNow.catalog;
   const occupiedNow = () => new Set(masksNow?.occupiedArchetypes ?? []);
-  const firstFree = cat.archetypes.find(a => !occupiedNow().has(a)) ?? cat.archetypes[0];
   const makeSel = (id, label, items, initial, fmt = prettyWord) => {
     const sel = el('select', { id });
     for (const v of items) {
@@ -1587,14 +1592,51 @@ function openMintForge(target) {
     sel.value = initial;
     return { wrap: el('label', {}, el('span', { text: label }), sel), sel };
   };
-  const arch = makeSel('mint-archetype', 'Silhouette (unique per AI)', cat.archetypes, firstFree);
-  const mat = makeSel('mint-material', 'Material', cat.materials, 'obsidian');
-  const rhy = makeSel('mint-rhythm', 'Light rhythm', cat.rhythms, 'breath');
-  const mark = makeSel('mint-write-mark', 'Write mark (orange when writing)', cat.writeMarks, 'diamond');
-  const orig = makeSel('mint-origin', 'Origin', cat.origins, 'co_designed', v => ORIGIN_LABELS[v] ?? prettyWord(v));
-  const patPreview = makeSel('mint-patina-preview', 'Preview patina style (AI evolves)', cat.patinaStyles ?? ['veins', 'rings', 'constellation', 'prism_facets', 'filaments'], 'veins');
-  const sigPreview = makeSel('mint-signal-preview', 'Preview signal channel (AI evolves)', cat.signalChannels ?? ['none', 'context_arc', 'confidence_halo', 'pace_ticks', 'handoff_beacon'], 'handoff_beacon');
-  const noteIn = el('input', { id: 'mint-note', type: 'text', maxlength: '200', placeholder: 'Optional reflection note (frozen with the mask)' });
+
+  let salt = 0;
+  let currentDrift = 0;
+  let currentDensity = 0.6;
+  let currentChoreo = 'auto';
+  let currentMarker = 'rings';
+
+  const vibeIn = el('input', {
+    id: 'mint-vibe',
+    type: 'text',
+    maxlength: '200',
+    placeholder: 'e.g. "A calm deep-sea navigator that maps tangled systems gently"',
+  });
+  const shuffleBtn = el('button', { type: 'button', class: 'ghost small', id: 'mint-shuffle', text: 'Try another form' });
+  const composedHint = el('span', { class: 'hint', 'aria-live': 'polite' });
+
+  const initialComposed = composeMaskFromWords('', {
+    ownerKeyId: masksNow.ownerKeyId,
+    aiKeyId: target.aiKeyId,
+    occupiedArchetypes: [...occupiedNow()],
+    salt: 0,
+  });
+  currentDrift = initialComposed.expression.drift ?? 0;
+  currentDensity = initialComposed.expression.density ?? 0.6;
+  currentChoreo = initialComposed.expression.choreography;
+  currentMarker = initialComposed.expression.markerStyle;
+
+  const arch = makeSel('mint-archetype', 'Silhouette (unique per AI)', cat.archetypes, initialComposed.archetype);
+  const mat = makeSel('mint-material', 'Material', cat.materials, initialComposed.material);
+  const rhy = makeSel('mint-rhythm', 'Light rhythm', cat.rhythms, initialComposed.rhythm);
+  const mark = makeSel('mint-write-mark', 'Write mark (orange when writing)', cat.writeMarks, initialComposed.writeMark);
+  const orig = makeSel('mint-origin', 'Origin', cat.origins, initialComposed.origin, v => ORIGIN_LABELS[v] ?? prettyWord(v));
+  const patPreview = makeSel('mint-patina-preview', 'Starting patina style (AI evolves)', cat.patinaStyles ?? ['veins', 'rings', 'constellation', 'prism_facets', 'filaments'], initialComposed.expression.patinaStyle);
+  const sigPreview = makeSel('mint-signal-preview', 'Starting signal channel (AI evolves)', cat.signalChannels ?? ['none', 'context_arc', 'confidence_halo', 'pace_ticks', 'handoff_beacon'], initialComposed.expression.signalChannel);
+
+  const hueIn = el('input', { id: 'mint-hue', type: 'range', min: '175', max: '285', step: '1', value: String(initialComposed.expression.customHueDeg ?? 210) });
+  const hueVal = el('span', { class: 'mask-range-val', text: `${hueIn.value}°` });
+  const hueWrap = el('label', {}, el('span', { text: 'Cool aura hue (175°–285°, never orange/red)' }), el('div', { class: 'mask-range-row' }, hueIn, hueVal));
+
+  const symIn = el('input', { id: 'mint-symmetry', type: 'range', min: '3', max: '12', step: '1', value: String(initialComposed.expression.symmetry ?? 6) });
+  const symVal = el('span', { class: 'mask-range-val', text: `${symIn.value}-fold` });
+  const symWrap = el('label', {}, el('span', { text: 'Harmonic aura symmetry (3–12)' }), el('div', { class: 'mask-range-row' }, symIn, symVal));
+
+  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (<=80 chars)' });
+
   const stage = el('div', { class: 'mask-preview-stage' });
   const traceEl = el('span', { class: 'mask-trace', 'aria-live': 'polite', text: 'Preparing preview…' });
   const exprLegendEl = el('p', { class: 'hint' });
@@ -1604,6 +1646,21 @@ function openMintForge(target) {
   const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint & freeze for ${target.name}` });
   const cancelBtn = el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
 
+  const currentExpr = () => {
+    const cap = captionIn.value.trim();
+    return {
+      patinaStyle: patPreview.sel.value,
+      signalChannel: sigPreview.sel.value,
+      choreography: currentChoreo,
+      markerStyle: currentMarker,
+      customHueDeg: Number(hueIn.value),
+      symmetry: Number(symIn.value),
+      drift: currentDrift,
+      density: currentDensity,
+      ...(cap ? { moodCaption: cap } : {}),
+    };
+  };
+
   const draftBody = () => ({
     aiKeyId: target.aiKeyId,
     archetype: arch.sel.value,
@@ -1611,7 +1668,8 @@ function openMintForge(target) {
     rhythm: rhy.sel.value,
     writeMark: mark.sel.value,
     origin: orig.sel.value,
-    reflectionNote: noteIn.value.trim(),
+    reflectionNote: vibeIn.value.trim(),
+    expression: currentExpr(),
   });
   const hideConfirm = () => { confirmBox.hidden = true; confirmBox.replaceChildren(); };
   // Sample cool-spectrum patina DNA for previewing how an AI's chosen patina style looks as it matures.
@@ -1631,8 +1689,34 @@ function openMintForge(target) {
       { angleDeg: 296, rStart: 58, rEnd: 71, bendRad: -0.05 },
     ],
   };
+
+  const applyComposed = () => {
+    const c = composeMaskFromWords(vibeIn.value, {
+      ownerKeyId: masksNow.ownerKeyId,
+      aiKeyId: target.aiKeyId,
+      occupiedArchetypes: [...occupiedNow()],
+      salt,
+    });
+    arch.sel.value = c.archetype;
+    mat.sel.value = c.material;
+    rhy.sel.value = c.rhythm;
+    mark.sel.value = c.writeMark;
+    orig.sel.value = c.origin;
+    patPreview.sel.value = c.expression.patinaStyle;
+    sigPreview.sel.value = c.expression.signalChannel;
+    hueIn.value = String(c.expression.customHueDeg ?? 210);
+    symIn.value = String(c.expression.symmetry ?? 6);
+    currentDrift = c.expression.drift ?? 0;
+    currentDensity = c.expression.density ?? 0.6;
+    currentChoreo = c.expression.choreography;
+    currentMarker = c.expression.markerStyle;
+    updatePreview();
+  };
+
   const updatePreview = () => {
     hideConfirm();
+    hueVal.textContent = `${hueIn.value}°`;
+    symVal.textContent = `${symIn.value}-fold`;
     const occ = occupiedNow();
     for (const opt of arch.sel.options) {
       const base = prettyWord(opt.value);
@@ -1658,7 +1742,7 @@ function openMintForge(target) {
       .filter(t => t.hasMask && !t.revoked && t.aiKeyId !== target.aiKeyId && t.mask)
       .map(t => t.mask);
     const collision = enforceRoomCollision({ aiKeyId: target.aiKeyId, archetype: draft.archetype }, activeMasks);
-    const previewExpr = { patinaStyle: patPreview.sel.value, signalChannel: sigPreview.sel.value };
+    const previewExpr = body.expression;
     const view = renderMaskView(draft, {
       authenticatedOwnerKeyId: masksNow.ownerKeyId,
       authenticatedAiKeyId: target.aiKeyId,
@@ -1676,8 +1760,9 @@ function openMintForge(target) {
     const alt = `${target.name} mask preview: ${prettyWord(draft.archetype)}, ${prettyWord(draft.material)}, ${prettyWord(draft.writeMark)} write mark`;
     const img = maskImg(view.svg, alt, 140);
     stage.replaceChildren(...(img ? [img] : []));
+    composedHint.textContent = `${prettyWord(draft.archetype)} · ${prettyWord(draft.material)} · ${prettyWord(draft.rhythm)} · ${previewExpr.symmetry}-fold aura`;
     traceEl.textContent = `${formatTraceStamp(dna, 0)} · 8 owner + 12 key glyphs`;
-    exprLegendEl.textContent = `${exprInfo.patinaLabel}. ${exprInfo.signalLabel}.`;
+    exprLegendEl.textContent = `${exprInfo.customLabel ? `${exprInfo.customLabel}. ` : ''}${exprInfo.patinaLabel}.`;
     if (!collision.ok) {
       colEl.textContent = collision.suggestedArchetype ? `${collision.reason} (try ${prettyWord(collision.suggestedArchetype)})` : collision.reason;
       mintBtn.disabled = true;
@@ -1686,8 +1771,12 @@ function openMintForge(target) {
       mintBtn.disabled = false;
     }
   };
+  vibeIn.addEventListener('input', () => { salt = 0; applyComposed(); });
+  shuffleBtn.addEventListener('click', () => { salt += 1; applyComposed(); });
   for (const s of [arch.sel, mat.sel, rhy.sel, mark.sel, orig.sel, patPreview.sel, sigPreview.sel]) s.addEventListener('change', updatePreview);
-  noteIn.addEventListener('input', updatePreview);
+  hueIn.addEventListener('input', updatePreview);
+  symIn.addEventListener('input', updatePreview);
+  captionIn.addEventListener('input', updatePreview);
 
   const commitMint = async () => {
     mintBtn.disabled = true; hideConfirm(); statusEl.className = 'said'; statusEl.textContent = 'Freezing mask…';
@@ -1705,9 +1794,9 @@ function openMintForge(target) {
   // Two-step confirmation for permanent, irreversible mask freezing (Opus MEDIUM #5).
   mintBtn.addEventListener('click', () => {
     const d = draftBody();
-    const summary = `${prettyWord(d.archetype)} · ${prettyWord(d.material)} · ${prettyWord(d.rhythm)} · ${prettyWord(d.writeMark)} mark · ${ORIGIN_LABELS[d.origin] ?? prettyWord(d.origin)}`;
+    const summary = `${prettyWord(d.archetype)} · ${prettyWord(d.material)} · ${prettyWord(d.rhythm)} · ${prettyWord(d.writeMark)} mark · ${d.expression.symmetry}-fold aura`;
     confirmBox.replaceChildren(
-      el('p', { text: `Freeze this mask permanently for ${target.name}? (${summary}). Once frozen, it cannot be edited without revoking the key.` }),
+      el('p', { text: `Freeze this mask permanently for ${target.name}? (${summary}). Once frozen, the Day-1 silhouette cannot be edited without revoking the key, while ${target.name} stays free to evolve its aura, cool hue, patina style, and signals anytime.` }),
       el('div', { class: 'row' },
         el('button', { type: 'button', class: 'solid small', id: 'mint-confirm-yes', text: 'Confirm — freeze mask', on: { click: commitMint } }),
         el('button', { type: 'button', class: 'ghost small', text: 'Back', on: { click: hideConfirm } })));
@@ -1720,11 +1809,18 @@ function openMintForge(target) {
         stage,
         traceEl,
         exprLegendEl,
-        el('p', { class: 'hint', text: 'Silhouette & key seal freeze on Day 1. Your AI can freely evolve its cool-spectrum patina style & signal channel as it learns.' })),
+        el('p', { class: 'hint', text: 'Only the Day-1 silhouette, 8+12 key glyphs, orange write mark, and red alerts are locked. Everything else is open for your AI to shape and evolve.' })),
       el('div', {},
-        el('div', { class: 'mask-controls' },
-          arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap, patPreview.wrap, sigPreview.wrap,
-          el('label', { class: 'full' }, el('span', { text: 'Reflection note (optional, <=200 chars)' }), noteIn)),
+        el('div', { class: 'mask-vibe-box' },
+          el('label', {},
+            el('span', { text: `Describe who ${target.name} is in one sentence (or leave blank to derive from its key)` }),
+            vibeIn),
+          el('div', { class: 'mask-vibe-row' }, shuffleBtn, composedHint)),
+        el('details', { class: 'mask-finetune' },
+          el('summary', { text: 'Fine-tune details (optional)' }),
+          el('div', { class: 'mask-controls' },
+            arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap, patPreview.wrap, sigPreview.wrap, hueWrap, symWrap,
+            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, <=80 chars)' }), captionIn))),
         colEl,
         confirmBox,
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));

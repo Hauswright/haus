@@ -840,7 +840,19 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           revoked: !!rec?.revokedAt,
           expression,
           description: describeAiExpression(expression),
-          options: { patinaStyles: PATINA_STYLES, signalChannels: SIGNAL_CHANNELS, choreographies: CHOREOGRAPHIES, markerStyles: MARKER_STYLES },
+          options: {
+            patinaStyles: PATINA_STYLES,
+            signalChannels: SIGNAL_CHANNELS,
+            choreographies: CHOREOGRAPHIES,
+            markerStyles: MARKER_STYLES,
+            continuous: {
+              customHueDeg: { min: 175, max: 285, unit: 'deg', note: 'Cool-spectrum hue only (never orange or red)' },
+              symmetry: { min: 3, max: 12, integer: true, note: 'Bounded O(1) harmonic aura nodes' },
+              drift: { min: 0, max: 1, note: 'Angular phase offset (0..1)' },
+              density: { min: 0, max: 1, note: 'Aura visual richness (0..1)' },
+              moodCaption: { maxChars: 80, note: 'Untrusted plain-text caption shown as AI\'s own caption (no Haus verdicts)' },
+            },
+          },
         }); return;
       }
       if (req.method === 'POST' && path === '/ai/expression') {

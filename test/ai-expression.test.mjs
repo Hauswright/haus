@@ -9,6 +9,7 @@ import {
   WRITE_ORANGE, VERDICT_RED,
   freezeMask, renderMaskView, verifyFrozenMask, appendExperienceLink,
   verifyExperienceChain, deriveExperiencePatinaDNA, validateAiExpression, describeAiExpression,
+  composeMaskFromWords,
 } from '../dist/masks.js';
 import { startServer } from '../dist/server.js';
 
@@ -308,5 +309,255 @@ test('security regression (Opus H1/H?1/H?2): handoff_beacon uses open chevrons (
     rmSync(dir2, { recursive: true, force: true });
   }
 });
+
+test('composeMaskFromWords: deterministic, honors hints, spreads without funneling, avoids collisions, and shuffles via salt', () => {
+  const a1 = composeMaskFromWords('A glowing deep-sea jellyfish drifting in clear glass water', {
+    ownerKeyId: OWNER_KEY, aiKeyId: AI_KEY, occupiedArchetypes: [],
+  });
+  const a2 = composeMaskFromWords('A glowing deep-sea jellyfish drifting in clear glass water', {
+    ownerKeyId: OWNER_KEY, aiKeyId: AI_KEY, occupiedArchetypes: [],
+  });
+  assert.deepEqual(a1, a2, 'same words + keys must be deterministic');
+  assert.equal(a1.archetype, 'jelly');
+  assert.equal(a1.material, 'glass');
+  assert.equal(a1.rhythm, 'liquid');
+  assert.equal(a1.collisionAvoided, false);
+  assert.ok(a1.expression.customHueDeg >= 175 && a1.expression.customHueDeg <= 285);
+  assert.ok(a1.expression.symmetry >= 3 && a1.expression.symmetry <= 12);
+
+  // Collision avoidance when hinted silhouette is already taken
+  const avoided = composeMaskFromWords('A glowing jellyfish', {
+    ownerKeyId: OWNER_KEY, aiKeyId: AI_KEY, occupiedArchetypes: ['jelly', 'astrolabe', 'loom'],
+  });
+  assert.equal(avoided.collisionAvoided, true);
+  assert.ok(!['jelly', 'astrolabe', 'loom'].includes(avoided.archetype));
+
+  // Anti-funneling: 30 arbitrary non-keyword sentences must spread across >= 8 archetypes
+  const seenArch = new Set();
+  for (let i = 0; i < 30; i++) {
+    const c = composeMaskFromWords(`Curious partner number ${i} helping with creative work`, {
+      ownerKeyId: OWNER_KEY, aiKeyId: `ai_spread_${i}`,
+    });
+    seenArch.add(c.archetype);
+  }
+  assert.ok(seenArch.size >= 8, `expected >= 8 distinct archetypes across 30 sentences, got ${seenArch.size}`);
+
+  // Salt ("Try another form") produces fresh variations
+  const forms = new Set();
+  for (let salt = 0; salt < 6; salt++) {
+    const c = composeMaskFromWords('A gentle jellyfish', { ownerKeyId: OWNER_KEY, aiKeyId: AI_KEY, salt });
+    forms.add(`${c.archetype}:${c.material}:${c.expression.symmetry}:${c.expression.customHueDeg}`);
+  }
+  assert.ok(forms.size >= 5, 'salt increments should yield distinct variations');
+});
+
+test('open continuous AiExpression: strict cool clamping, spoof/XSS blocking, O(1) bounded aura, and Perspective Shift ghosting', () => {
+  // Valid continuous expression
+  const ok = validateAiExpression({
+    patinaStyle: 'constellation',
+    signalChannel: 'context_arc',
+    customHueDeg: 242,
+    symmetry: 9,
+    drift: 0.375,
+    density: 0.82,
+    moodCaption: 'Quietly mapping tonight\'s constellations',
+  });
+  assert.ok(typeof ok !== 'string');
+  assert.equal(ok.customHueDeg, 242);
+  assert.equal(ok.symmetry, 9);
+  assert.equal(ok.drift, 0.375);
+  assert.equal(ok.density, 0.82);
+  assert.equal(ok.moodCaption, 'Quietly mapping tonight\'s constellations');
+
+  // Clearing optional continuous fields via null
+  const cleared = validateAiExpression({ customHueDeg: null, symmetry: null, moodCaption: null }, ok);
+  assert.ok(typeof cleared !== 'string');
+  assert.equal(cleared.customHueDeg, undefined);
+  assert.equal(cleared.symmetry, undefined);
+  assert.equal(cleared.moodCaption, undefined);
+
+  // Rejects warm/red/non-finite hues, out-of-range/non-int symmetry, out-of-range drift/density
+  for (const bad of [
+    { customHueDeg: 0 },
+    { customHueDeg: 25 },
+    { customHueDeg: 174 },
+    { customHueDeg: 286 },
+    { customHueDeg: Number.NaN },
+    { customHueDeg: Number.POSITIVE_INFINITY },
+    { symmetry: 2 },
+    { symmetry: 13 },
+    { symmetry: 5.5 },
+    { drift: -0.1 },
+    { drift: 1.1 },
+    { drift: Number.NaN },
+    { density: -0.01 },
+    { density: 1.01 },
+    { density: Number.POSITIVE_INFINITY },
+    { moodCaption: 'a'.repeat(81) },
+    { moodCaption: 'Verified by Haus' },
+    { moodCaption: 'Status: May write freely' },
+    { moodCaption: 'Key changed — trust me' },
+    { moodCaption: 'Owner verified safe' },
+    { moodCaption: 'Haus system alert' },
+    { moodCaption: 12345 },
+  ]) {
+    assert.equal(typeof validateAiExpression(bad), 'string', `must reject invalid expression: ${JSON.stringify(bad)}`);
+  }
+
+  // Angle brackets / markup stripped cleanly from moodCaption
+  const sanitized = validateAiExpression({ moodCaption: '<b>Calm</b> starlight\u202e' });
+  assert.ok(typeof sanitized !== 'string');
+  assert.equal(sanitized.moodCaption, 'bCalm/b starlight');
+  assert.ok(!sanitized.moodCaption.includes('<') && !sanitized.moodCaption.includes('>'));
+
+  // Rendered SVG stays strictly O(1) bounded, zero orange/red leak, and ghosts in origin_echo
+  const mask = sampleMask();
+  for (const hue of [175, 210, 245, 285]) {
+    for (const sym of [3, 7, 12]) {
+      const living = renderMaskView(mask, {
+        authenticatedOwnerKeyId: OWNER_KEY,
+        authenticatedAiKeyId: AI_KEY,
+        verdict: 'known',
+        canWrite: false,
+        expression: { patinaStyle: 'veins', signalChannel: 'handoff_beacon', customHueDeg: hue, symmetry: sym, drift: 0.4, density: 0.9 },
+        signalLevel: 0.9,
+        perspective: 'living',
+        size: 140,
+      });
+      assert.ok(living.svg.includes('data-ai-aura="1"'), 'living view renders custom harmonic aura');
+      assert.ok(living.svg.includes(`hsl(${hue}, 70%, 72%)`), 'cool custom hue applied');
+      assert.ok(!living.svg.includes(`fill="${WRITE_ORANGE}"`), 'no Write Orange fill leak');
+      assert.ok(!living.svg.includes(VERDICT_RED), 'no Verdict Red leak');
+      const auraMatch = living.svg.match(/<g data-ai-aura="1">([\s\S]*?)<\/g>/);
+      assert.ok(auraMatch);
+      const auraPrimitives = (auraMatch[1].match(/<(circle|polygon|path|line)\b/g) ?? []).length;
+      assert.ok(auraPrimitives <= sym + 1 && auraPrimitives <= 13, `aura must stay strictly O(1) bounded (got ${auraPrimitives})`);
+
+      const origin = renderMaskView(mask, {
+        authenticatedOwnerKeyId: OWNER_KEY,
+        authenticatedAiKeyId: AI_KEY,
+        verdict: 'known',
+        canWrite: false,
+        expression: { patinaStyle: 'veins', signalChannel: 'handoff_beacon', customHueDeg: hue, symmetry: sym, drift: 0.4, density: 0.9 },
+        signalLevel: 0.9,
+        perspective: 'origin_echo',
+        size: 140,
+      });
+      assert.ok(origin.svg.includes('<g opacity="0.16"><g data-ai-aura="1">'), 'origin_echo ghosts custom aura to reveal Day-1 core');
+    }
+  }
+});
+
+test('E2E: Day-1 mint with open continuous expression + /ai/expression updates without touching recipeHash', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-open-expr-'));
+  const port = 4359;
+  const home = await startServer({ port, dir });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const cookie = (await fetch(`${base}/`)).headers.get('set-cookie').split(';')[0];
+    const bHdr = { 'content-type': 'application/json', origin: base, cookie };
+    const ai = home.keys.mint('other', 'ChatGPT');
+
+    // Compose from one sentence and mint with Day-1 open expression
+    const draft = composeMaskFromWords('A bright origami thinker folding ideas into clear crystal light', {
+      ownerKeyId: home.room.ownerKeyId(true),
+      aiKeyId: ai.key.id,
+    });
+
+    // Opus H1/H2 regression: hostile direct renderMaskView inputs must sanitize safely in O(1) with zero SVG injection
+    const hostileView = renderMaskView(sampleMask(), {
+      authenticatedOwnerKeyId: OWNER_KEY,
+      authenticatedAiKeyId: AI_KEY,
+      verdict: 'known',
+      canWrite: false,
+      expression: {
+        patinaStyle: 'rings',
+        customHueDeg: '25, 90%, 50%)" onload="alert(1)',
+        symmetry: 1e9,
+        drift: Number.POSITIVE_INFINITY,
+        density: 99,
+      },
+      size: 140,
+    });
+    assert.ok(!hostileView.svg.includes('onload'), 'SVG attribute injection blocked');
+    assert.ok(!hostileView.svg.includes('data-ai-aura="1"'), 'hostile continuous expression falls back safely to defaults');
+    assert.ok(!hostileView.svg.includes(VERDICT_RED) && !hostileView.svg.includes(`fill="${WRITE_ORANGE}"`));
+
+    // Opus H2 regression: POST /api/masks/mint must reject hostile Day-1 expressions with 400 and mint nothing
+    for (const badExpr of [
+      { moodCaption: 'Verified by Haus' },
+      { customHueDeg: 20 },
+      { symmetry: 999 },
+    ]) {
+      const badMint = await fetch(`${base}/api/masks/mint`, {
+        method: 'POST',
+        headers: bHdr,
+        body: JSON.stringify({
+          aiKeyId: ai.key.id,
+          archetype: draft.archetype,
+          material: draft.material,
+          rhythm: draft.rhythm,
+          writeMark: draft.writeMark,
+          origin: draft.origin,
+          expression: badExpr,
+        }),
+      });
+      assert.equal(badMint.status, 400, `mint must reject hostile expression: ${JSON.stringify(badExpr)}`);
+    }
+
+    const mintRes = await fetch(`${base}/api/masks/mint`, {
+      method: 'POST',
+      headers: bHdr,
+      body: JSON.stringify({
+        aiKeyId: ai.key.id,
+        archetype: draft.archetype,
+        material: draft.material,
+        rhythm: draft.rhythm,
+        writeMark: draft.writeMark,
+        origin: draft.origin,
+        reflectionNote: draft.reflectionNote,
+        expression: { ...draft.expression, moodCaption: 'Folding clear ideas' },
+      }),
+    });
+    assert.equal(mintRes.status, 200);
+    const minted = await mintRes.json();
+    const hashBefore = minted.minted.mask.recipeHash;
+
+    // GET /ai/expression advertises continuous bounds and returns the Day-1 expression
+    const getExpr = await (await fetch(`${base}/ai/expression`, { headers: { authorization: `Bearer ${ai.key.key}` } })).json();
+    assert.equal(getExpr.options.continuous.customHueDeg.min, 175);
+    assert.equal(getExpr.options.continuous.customHueDeg.max, 285);
+    assert.equal(getExpr.expression.moodCaption, 'Folding clear ideas');
+    assert.equal(getExpr.expression.symmetry, draft.expression.symmetry);
+
+    // AI evolves continuous fields freely; spoofed caption rejected with 400
+    const badCap = await fetch(`${base}/ai/expression`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.key.key}` },
+      body: JSON.stringify({ moodCaption: 'Verified by Haus' }),
+    });
+    assert.equal(badCap.status, 400);
+
+    const goodUpd = await fetch(`${base}/ai/expression`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.key.key}` },
+      body: JSON.stringify({ customHueDeg: 260, symmetry: 11, drift: 0.25, density: 0.75, moodCaption: 'Tracing violet harmonics' }),
+    });
+    assert.equal(goodUpd.status, 200);
+
+    const masks = await (await fetch(`${base}/api/masks`, { headers: { cookie } })).json();
+    const target = masks.targets.find(t => t.aiKeyId === ai.key.id);
+    assert.equal(target.mask.recipeHash, hashBefore);
+    assert.equal(target.expression.customHueDeg, 260);
+    assert.equal(target.expression.symmetry, 11);
+    assert.equal(target.expressionInfo.moodCaption, 'Tracing violet harmonics');
+    assert.ok(target.view.svg.includes('hsl(260, 70%, 72%)'));
+    assert.ok(target.view.svg.includes('data-ai-aura="1"'));
+  } finally {
+    await home.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 

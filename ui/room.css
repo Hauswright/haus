@@ -302,4 +302,16 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .mask-expr { border-top: 1px solid var(--line); padding-top: .45rem; font-size: .84rem; }
 .mask-expr summary { margin-top: 0; color: var(--ink); font-weight: 500; }
 .mask-expr p { margin: .25rem 0 0; }
+.mask-caption { margin: .15rem 0 0; padding: .2rem 0 .2rem .55rem; border-left: 2px dashed var(--line); font-size: .84rem; color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+.mask-caption-lab { font-style: normal; font-size: .74rem; letter-spacing: .03em; text-transform: uppercase; opacity: .85; }
+.mask-vibe-box { display: flex; flex-direction: column; gap: .45rem; margin-bottom: .75rem; }
+.mask-vibe-box label { display: flex; flex-direction: column; gap: .25rem; font-size: .9rem; color: var(--ink); font-weight: 500; }
+.mask-vibe-box input[type="text"] { font: inherit; font-size: .95rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .55rem .7rem; }
+.mask-vibe-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.mask-finetune { border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .75rem; margin-bottom: .65rem; background: var(--surface); }
+.mask-finetune > summary { cursor: pointer; font-size: .88rem; color: var(--muted); font-weight: 500; }
+.mask-finetune[open] > summary { margin-bottom: .6rem; color: var(--ink); }
+.mask-range-row { display: flex; align-items: center; gap: .45rem; }
+.mask-range-row input[type="range"] { flex: 1; padding: 0; accent-color: var(--accent2); }
+.mask-range-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; color: var(--ink); min-width: 3.1rem; text-align: right; }
 

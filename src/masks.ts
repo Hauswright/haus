@@ -347,6 +347,16 @@ export interface AiExpression {
   signalChannel: SignalChannel;
   choreography: GlyphChoreography;
   markerStyle: ContinuityMarkerStyle;
+  /** Open cool-spectrum hue override (175..285 deg); strictly impossible to emit Write Orange (#f97316) or Verdict Red (#ef4444). */
+  customHueDeg?: number;
+  /** Open harmonic symmetry (integer 3..12) shaping a bounded O(1) creative aura around the silhouette. */
+  symmetry?: number;
+  /** Open angular drift/phase offset (0..1) shaping organic orientation. */
+  drift?: number;
+  /** Open visual richness scalar (0..1) modulating cool-spectrum aura weight/luminance. */
+  density?: number;
+  /** Untrusted AI plain-text caption (<=80 chars) describing its chosen visual to humans; never styled as a Haus verdict. */
+  moodCaption?: string;
 }
 
 export const DEFAULT_AI_EXPRESSION: AiExpression = {
@@ -389,13 +399,31 @@ const MARKER_LABELS: Record<ContinuityMarkerStyle, string> = {
   constellation: 'Year constellation',
 };
 
-/** Validates a full or partial AI expression update against closed allowlists (never touches frozen recipeHash). */
+const SPOOFED_CAPTION_RE = /^(verified|haus|revoked|known|admin|system)\b|\b(verified\s+by\s+haus|signed\s+by\s+haus|owner\s+verified|may\s+write|read-?only|key\s+changed|recipehash)\b/i;
+
+function cleanMoodCaption(raw: unknown): string | null | undefined {
+  if (raw === null || raw === '') return undefined;
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029<>]|\p{Cf}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  if (Array.from(cleaned).length > 80) return null;
+  if (SPOOFED_CAPTION_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+/** Validates a full or partial AI expression update (presets + open cool-spectrum continuous parameters; never touches frozen recipeHash). */
 export function validateAiExpression(raw: unknown, current?: Partial<AiExpression>): AiExpression | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'send a JSON expression object';
   const obj = raw as Record<string, unknown>;
-  const allowedKeys = new Set(['patinaStyle', 'signalChannel', 'choreography', 'markerStyle']);
+  const allowedKeys = new Set([
+    'patinaStyle', 'signalChannel', 'choreography', 'markerStyle',
+    'customHueDeg', 'symmetry', 'drift', 'density', 'moodCaption',
+  ]);
   const keys = Object.keys(obj);
-  if (keys.length === 0) return 'specify at least one expression field (patinaStyle, signalChannel, choreography, or markerStyle)';
+  if (keys.length === 0) return 'specify at least one expression field';
   for (const k of keys) {
     if (!allowedKeys.has(k)) return `unknown expression field: ${k}`;
   }
@@ -404,6 +432,11 @@ export function validateAiExpression(raw: unknown, current?: Partial<AiExpressio
     signalChannel: current?.signalChannel && SIGNAL_CHANNELS.includes(current.signalChannel) ? current.signalChannel : DEFAULT_AI_EXPRESSION.signalChannel,
     choreography: current?.choreography && CHOREOGRAPHIES.includes(current.choreography) ? current.choreography : DEFAULT_AI_EXPRESSION.choreography,
     markerStyle: current?.markerStyle && MARKER_STYLES.includes(current.markerStyle) ? current.markerStyle : DEFAULT_AI_EXPRESSION.markerStyle,
+    ...(typeof current?.customHueDeg === 'number' && Number.isFinite(current.customHueDeg) && current.customHueDeg >= 175 && current.customHueDeg <= 285 ? { customHueDeg: Math.round(current.customHueDeg) } : {}),
+    ...(typeof current?.symmetry === 'number' && Number.isInteger(current.symmetry) && current.symmetry >= 3 && current.symmetry <= 12 ? { symmetry: current.symmetry } : {}),
+    ...(typeof current?.drift === 'number' && Number.isFinite(current.drift) && current.drift >= 0 && current.drift <= 1 ? { drift: Math.round(current.drift * 1000) / 1000 } : {}),
+    ...(typeof current?.density === 'number' && Number.isFinite(current.density) && current.density >= 0 && current.density <= 1 ? { density: Math.round(current.density * 1000) / 1000 } : {}),
+    ...(typeof current?.moodCaption === 'string' && cleanMoodCaption(current.moodCaption) ? { moodCaption: cleanMoodCaption(current.moodCaption) as string } : {}),
   };
   if (obj.patinaStyle !== undefined) {
     if (typeof obj.patinaStyle !== 'string' || !PATINA_STYLES.includes(obj.patinaStyle as PatinaStyle)) {
@@ -429,6 +462,44 @@ export function validateAiExpression(raw: unknown, current?: Partial<AiExpressio
     }
     base.markerStyle = obj.markerStyle as ContinuityMarkerStyle;
   }
+  if (obj.customHueDeg !== undefined) {
+    if (obj.customHueDeg === null) { delete base.customHueDeg; }
+    else if (typeof obj.customHueDeg !== 'number' || !Number.isFinite(obj.customHueDeg) || obj.customHueDeg < 175 || obj.customHueDeg > 285) {
+      return 'customHueDeg must be a cool-spectrum number between 175 and 285 (never orange or red)';
+    } else {
+      base.customHueDeg = Math.round(obj.customHueDeg);
+    }
+  }
+  if (obj.symmetry !== undefined) {
+    if (obj.symmetry === null) { delete base.symmetry; }
+    else if (typeof obj.symmetry !== 'number' || !Number.isInteger(obj.symmetry) || obj.symmetry < 3 || obj.symmetry > 12) {
+      return 'symmetry must be an integer between 3 and 12';
+    } else {
+      base.symmetry = obj.symmetry;
+    }
+  }
+  if (obj.drift !== undefined) {
+    if (obj.drift === null) { delete base.drift; }
+    else if (typeof obj.drift !== 'number' || !Number.isFinite(obj.drift) || obj.drift < 0 || obj.drift > 1) {
+      return 'drift must be a finite number between 0 and 1';
+    } else {
+      base.drift = Math.round(obj.drift * 1000) / 1000;
+    }
+  }
+  if (obj.density !== undefined) {
+    if (obj.density === null) { delete base.density; }
+    else if (typeof obj.density !== 'number' || !Number.isFinite(obj.density) || obj.density < 0 || obj.density > 1) {
+      return 'density must be a finite number between 0 and 1';
+    } else {
+      base.density = Math.round(obj.density * 1000) / 1000;
+    }
+  }
+  if (obj.moodCaption !== undefined) {
+    const cleaned = cleanMoodCaption(obj.moodCaption);
+    if (cleaned === null) return 'moodCaption must be plain text <=80 chars and cannot mimic Haus system verdicts';
+    if (cleaned === undefined) delete base.moodCaption;
+    else base.moodCaption = cleaned;
+  }
   return base;
 }
 
@@ -445,16 +516,123 @@ export function describeAiExpression(expr: Partial<AiExpression> | undefined): {
   signalLabel: string;
   choreoLabel: string;
   markerLabel: string;
+  customLabel: string;
+  moodCaption?: string;
 } {
   const e = normalizeAiExpression(expr ?? DEFAULT_AI_EXPRESSION);
   const patinaLabel = PATINA_STYLE_LABELS[e.patinaStyle];
   const signalLabel = SIGNAL_CHANNEL_LABELS[e.signalChannel];
   const choreoLabel = CHOREO_LABELS[e.choreography];
   const markerLabel = MARKER_LABELS[e.markerStyle];
+  const customParts: string[] = [];
+  if (e.customHueDeg !== undefined) customParts.push(`Cool hue ${e.customHueDeg}°`);
+  if (e.symmetry !== undefined) customParts.push(`${e.symmetry}-fold aura`);
+  if (e.density !== undefined) customParts.push(`density ${Math.round(e.density * 100)}%`);
+  const customLabel = customParts.length ? customParts.join(' · ') : '';
   const summary = e.signalChannel === 'none'
-    ? `Patina: ${e.patinaStyle.replace('_', ' ')} · Motion: ${e.choreography} · Years: ${e.markerStyle}`
+    ? `Patina: ${e.patinaStyle.replace('_', ' ')}${customParts.length ? ` · ${customParts[0]}` : ''} · Motion: ${e.choreography}`
     : `Patina: ${e.patinaStyle.replace('_', ' ')} · Signal: ${e.signalChannel.replace('_', ' ')} · Motion: ${e.choreography}`;
-  return { summary, patinaLabel, signalLabel, choreoLabel, markerLabel };
+  return { summary, patinaLabel, signalLabel, choreoLabel, markerLabel, customLabel, ...(e.moodCaption ? { moodCaption: e.moodCaption } : {}) };
+}
+
+const ARCH_HINTS: readonly [RegExp, Archetype][] = [
+  [/\b(jelly|jellyfish|ocean|deep\s*sea|biolum|drift|tide|coral|aqua)\b/i, 'jelly'],
+  [/\b(loom|weave|woven|weaver|thread|seam|fabric|stitch|verify|verifier)\b/i, 'loom'],
+  [/\b(astro|astrolabe|star|orbit|navigate|navigator|compass|cosmos|celestial)\b/i, 'astrolabe'],
+  [/\b(kintsugi|mend|gold|crack|heal|ceramic|repair|vessel)\b/i, 'kintsugi'],
+  [/\b(origami|fold|folded|paper|crane|wing|crease)\b/i, 'origami'],
+  [/\b(tree|ring|forest|wood|root|grove|oak|bark|nature)\b/i, 'treering'],
+  [/\b(aperture|lens|focus|camera|eye|iris|shutter|watch)\b/i, 'aperture'],
+  [/\b(sundial|sun|dial|shadow|time|clock|horizon|solar)\b/i, 'sundial'],
+  [/\b(cymatic|sound|music|wave|bloom|echo|harmonic|resonance|synth)\b/i, 'cymatic'],
+  [/\b(poly|polyhedron|crystal|prism|facet|geometric|diamond|tesseract|cube)\b/i, 'polyhedron'],
+  [/\b(slab|monolith|stone|pillar|anchor|steady|quiet|solid)\b/i, 'slab'],
+  [/\b(veil|dot|mist|cloud|nebula|constellation|galaxy|ether)\b/i, 'dotveil'],
+  [/\b(glyph|rune|sigil|minimal|monogram|spark|mark|letter)\b/i, 'singleglyph'],
+];
+
+const MAT_HINTS: readonly [RegExp, Material][] = [
+  [/\b(glass|crystal|clear|water|ice|transparent|ocean|jelly)\b/i, 'glass'],
+  [/\b(cedar|wood|warm|forest|tree|oak|earth)\b/i, 'cedar'],
+  [/\b(porcelain|ceramic|ivory|calm|milk|clean|loom)\b/i, 'porcelain'],
+  [/\b(titanium|silver|bright|star|astro|alloy|fast)\b/i, 'titanium'],
+  [/\b(gunmetal|steel|iron|forge|industrial|machine|engine)\b/i, 'gunmetal'],
+  [/\b(obsidian|dark|night|void|shadow|space|deep)\b/i, 'obsidian'],
+];
+
+const RHYTHM_HINTS: readonly [RegExp, Rhythm][] = [
+  [/\b(still|calm|quiet|steady|monolith|anchor|meditat)\b/i, 'still'],
+  [/\b(liquid|flow|fluid|ocean|water|jelly|drift|bloom)\b/i, 'liquid'],
+  [/\b(twinkle|star|spark|glint|constellation|galaxy|bright)\b/i, 'twinkle'],
+  [/\b(sweep|orbit|radar|fast|nav|astro|pulse)\b/i, 'sweep'],
+  [/\b(breath|breathe|gentle|soft|warm|living)\b/i, 'breath'],
+];
+
+export interface ComposedMaskDraft {
+  archetype: Archetype;
+  material: Material;
+  rhythm: Rhythm;
+  writeMark: WriteMark;
+  origin: MaskOrigin;
+  reflectionNote?: string;
+  expression: AiExpression;
+  collisionAvoided: boolean;
+}
+
+/** Effortless Day-1 mask composer: turns one natural sentence + key entropy into a unique, collision-free mask & open expression. */
+export function composeMaskFromWords(
+  words: string,
+  opts: { ownerKeyId: string; aiKeyId: string; occupiedArchetypes?: readonly Archetype[]; salt?: number },
+): ComposedMaskDraft {
+  const cleaned = String(words ?? '')
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const reflectionNote = cleaned ? Array.from(cleaned).slice(0, 200).join('') : undefined;
+  const salt = Number.isInteger(opts.salt) ? opts.salt! : 0;
+  const seed = sha256Raw(encodeLenPrefixed(
+    'haus-compose-v1',
+    opts.ownerKeyId || 'owner',
+    opts.aiKeyId || 'ai',
+    cleaned.toLowerCase(),
+    String(salt),
+  ));
+
+  const occupied = new Set<Archetype>(opts.occupiedArchetypes ?? []);
+  const hintArch = salt === 0 ? ARCH_HINTS.find(([re]) => re.test(cleaned))?.[1] : undefined;
+  let archetype: Archetype = hintArch ?? ARCHETYPES[seed[0] % ARCHETYPES.length];
+  let collisionAvoided = false;
+  if (occupied.has(archetype)) {
+    const free = ARCHETYPES.filter(a => !occupied.has(a));
+    if (free.length > 0) {
+      archetype = free[seed[1] % free.length];
+      collisionAvoided = true;
+    }
+  }
+  const material: Material = (salt === 0 ? MAT_HINTS.find(([re]) => re.test(cleaned))?.[1] : undefined) ?? MATERIALS[seed[2] % MATERIALS.length];
+  const rhythm: Rhythm = (salt === 0 ? RHYTHM_HINTS.find(([re]) => re.test(cleaned))?.[1] : undefined) ?? RHYTHMS[seed[3] % RHYTHMS.length];
+  const writeMark: WriteMark = WRITE_MARKS[seed[4] % WRITE_MARKS.length];
+
+  const expression: AiExpression = {
+    patinaStyle: PATINA_STYLES[seed[5] % PATINA_STYLES.length],
+    signalChannel: SIGNAL_CHANNELS[(seed[6] % (SIGNAL_CHANNELS.length - 1)) + 1],
+    choreography: CHOREOGRAPHIES[seed[7] % CHOREOGRAPHIES.length],
+    markerStyle: MARKER_STYLES[seed[8] % MARKER_STYLES.length],
+    customHueDeg: 175 + (((seed[9] << 8) | seed[10]) % 111),
+    symmetry: 3 + (seed[11] % 10), // 3..12
+    drift: Math.round((seed[12] / 255) * 1000) / 1000,
+    density: Math.round((0.35 + (seed[13] / 255) * 0.55) * 1000) / 1000,
+  };
+  return {
+    archetype,
+    material,
+    rhythm,
+    writeMark,
+    origin: 'true_reflection',
+    ...(reflectionNote ? { reflectionNote } : {}),
+    expression,
+    collisionAvoided,
+  };
 }
 
 export type MaskPerspective = 'living' | 'origin_echo';
@@ -696,10 +874,44 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
       : emotive === 'shipped' ? `<circle cx="100" cy="100" r="78" fill="none" stroke="${aiColor}" stroke-width="2.2"/>` : '')
     : '';
 
+  // Cool-spectrum AI expression tint (175..285° strictly teal/cyan/sky/violet — never orange #f97316 or red #ef4444).
+  const safeCustomHue = typeof expr.customHueDeg === 'number' && Number.isFinite(expr.customHueDeg)
+    ? Math.max(175, Math.min(285, Math.round(expr.customHueDeg)))
+    : undefined;
+  const exprColor = safeCustomHue !== undefined ? `hsl(${safeCustomHue}, 70%, 72%)` : '#7dd3fc';
+
+  // Open continuous harmonic aura (strictly O(1): <=13 primitives, r=71.5 inside signal/verdict rings, ghosted in origin_echo).
+  const customAuraRaw = !tiny && lightOn && !keyChanged && (expr.symmetry !== undefined || safeCustomHue !== undefined)
+    ? (() => {
+        const dens = typeof expr.density === 'number' && Number.isFinite(expr.density) ? Math.max(0, Math.min(1, expr.density)) : 0.5;
+        const driftDeg = (typeof expr.drift === 'number' && Number.isFinite(expr.drift) ? Math.max(0, Math.min(1, expr.drift)) : 0) * 360;
+        const op = (0.24 + dens * 0.44).toFixed(2);
+        if (expr.symmetry === undefined) {
+          return `<g data-ai-aura="1"><circle cx="100" cy="100" r="71.5" fill="none" stroke="${exprColor}" stroke-width="${(0.85 + dens * 0.65).toFixed(2)}" stroke-dasharray="10 8" opacity="${op}" transform="rotate(${driftDeg.toFixed(1)} 100 100)"/></g>`;
+        }
+        const n = Math.max(3, Math.min(12, Math.floor(expr.symmetry)));
+        const pts: { x: string; y: string }[] = [];
+        for (let idx = 0; idx < n; idx++) {
+          const rad = (((idx * 360) / n) + driftDeg - 90) * (Math.PI / 180);
+          pts.push({
+            x: (100 + Math.cos(rad) * 71.5).toFixed(1),
+            y: (100 + Math.sin(rad) * 71.5).toFixed(1),
+          });
+        }
+        const nodeR = (1.35 + dens * 0.85).toFixed(2);
+        const poly = dens >= 0.45
+          ? `<polygon points="${pts.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${exprColor}" stroke-width="0.85" opacity="${(0.16 + dens * 0.22).toFixed(2)}"/>`
+          : '';
+        const nodes = pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${nodeR}" fill="${exprColor}" opacity="${op}"/>`).join('');
+        return `<g data-ai-aura="1">${poly}${nodes}</g>`;
+      })()
+    : '';
+  const customAura = customAuraRaw && originEcho ? `<g opacity="0.16">${customAuraRaw}</g>` : customAuraRaw;
+
   // AI-chosen creative peripheral signal channel (r=74..78, cool-spectrum ONLY, strictly inside neutral new_to_you double ring r=86/91).
   const signalOverlayRaw = !tiny && lightOn && !keyChanged && expr.signalChannel !== 'none'
     ? (() => {
-        const sigColor = '#7dd3fc';
+        const sigColor = exprColor;
         if (expr.signalChannel === 'context_arc') {
           const circ = 2 * Math.PI * 75;
           const arc = Math.max(18, Math.min(circ * 0.88, circ * (0.12 + sigLevel * 0.72)));
@@ -726,6 +938,7 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
           }).join('');
         }
         // handoff_beacon: twin open directional chevrons at 45° and 225° (distinct from all 5 write marks even in grayscale)
+        const beaconColor = expr.customHueDeg !== undefined ? exprColor : '#a5b4fc';
         const strokeW = sigLevel > 0 ? '2.1' : '1.2';
         const op = sigLevel > 0 ? '0.92' : '0.45';
         return [45, 225].map(deg => {
@@ -733,7 +946,7 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
           const cx = (100 + Math.cos(rad) * 76).toFixed(1);
           const cy = (100 + Math.sin(rad) * 76).toFixed(1);
           const rot = deg + 90;
-          return `<path d="M-4.5,2.5 L0,-2.8 L4.5,2.5" fill="none" stroke="#a5b4fc" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" transform="translate(${cx} ${cy}) rotate(${rot})"/>`;
+          return `<path d="M-4.5,2.5 L0,-2.8 L4.5,2.5" fill="none" stroke="${beaconColor}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" transform="translate(${cx} ${cy}) rotate(${rot})"/>`;
         }).join('');
       })()
     : '';
@@ -757,7 +970,7 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
     : permLabel;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}" data-patina-style="${expr.patinaStyle}" data-signal="${expr.signalChannel}" data-perspective="${perspective}">${main}${emotiveSigil}${signalOverlay}${verdictOverlay}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}" data-patina-style="${expr.patinaStyle}" data-signal="${expr.signalChannel}" data-perspective="${perspective}">${main}${emotiveSigil}${customAura}${signalOverlay}${verdictOverlay}</svg>`;
   return { svg, label, writeMode, verdict };
 }
 
