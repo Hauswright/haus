@@ -29,7 +29,7 @@ import { log, logTail } from './log.js';
 import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
-import { RemoteGate, readFormOrJson, wwwAuth, type RemoteOptions } from './remote.js';
+import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, WRITE_MCP_TOOLS, safeNext, type RemoteOptions } from './remote.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -189,51 +189,98 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const url = new URL(req.url ?? '/', `${remote && host === remote.publicHost ? (remote.secureCookie ? 'https' : 'http') : 'http'}://${host}`);
     const path = url.pathname;
 
-    // ---- opt-in Remote Mode (--remote only): OAuth 2.1 + Streamable HTTP /mcp ----
+    // ---- opt-in Remote Mode (--remote only): Human Login Gate + OAuth 2.1 + Streamable HTTP /mcp ----
     if (remote) {
+      const remoteCookie = `haus=${session}; HttpOnly; SameSite=Lax${remote.secureCookie ? '; Secure' : ''}; Path=/`;
+      if (req.method === 'GET' && path === '/remote/login') {
+        const next = safeNext(url.searchParams.get('next') ?? '/');
+        res.writeHead(200, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(remote.loginPage(next)); return;
+      }
+      if (req.method === 'POST' && path === '/remote/login') {
+        if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        const form = await readFormOrJson(req);
+        if (!form) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
+        const next = safeNext(form.next ?? '/');
+        const verdict = remote.verifyAdmin(form.secret ?? '');
+        if (verdict === 'rate_limited') {
+          res.writeHead(429, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(remote.loginPage(next, 'Too many sign-in attempts. Wait one minute and try again.')); return;
+        }
+        if (verdict !== 'ok') {
+          log('remote-login-failed', {});
+          res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(remote.loginPage(next, 'Wrong admin passphrase.')); return;
+        }
+        log('remote-login-ok', {});
+        res.writeHead(302, { ...base, ...NO_STORE, 'Set-Cookie': remoteCookie, Location: next }).end(); return;
+      }
+      if (req.method === 'POST' && path === '/remote/logout') {
+        if (!same(cookie(req, 'haus'), session)) { json(res, 401, { error: 'not signed in' }, NO_STORE); return; }
+        if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        if (!same(String(req.headers['x-haus-csrf'] ?? ''), csrf)) { json(res, 403, { error: 'wrong csrf token' }, NO_STORE); return; }
+        res.writeHead(200, { ...base, ...NO_STORE, 'Content-Type': 'application/json', 'Set-Cookie': `haus=; HttpOnly; SameSite=Lax${remote.secureCookie ? '; Secure' : ''}; Path=/; Max-Age=0` }).end(JSON.stringify({ ok: true })); return;
+      }
       if (req.method === 'GET' && path === '/.well-known/oauth-protected-resource') { json(res, 200, remote.protectedResourceMeta()); return; }
       if (req.method === 'GET' && path === '/.well-known/oauth-authorization-server') { json(res, 200, remote.authServerMeta()); return; }
       if (req.method === 'POST' && path === '/oauth/register') {
         const b = await body(req);
-        if (b === TOO_BIG) { json(res, 413, { error: 'too large' }); return; }
+        if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
         const r = remote.registerClient(b);
-        json(res, r.status, r.body); return;
+        json(res, r.status, r.body, NO_STORE); return;
       }
       if (path === '/oauth/authorize') {
-        if (!same(cookie(req, 'haus'), session)) { json(res, 401, { error: 'open Haus first to sign in before connecting a remote AI' }); return; }
+        if (!same(cookie(req, 'haus'), session)) {
+          if (req.method === 'GET') {
+            const next = safeNext(url.pathname + url.search);
+            res.writeHead(302, { ...base, ...NO_STORE, Location: `/remote/login?next=${encodeURIComponent(next)}` }).end(); return;
+          }
+          json(res, 401, { error: 'sign in to Haus first before connecting a remote AI' }, NO_STORE); return;
+        }
         if (req.method === 'GET') {
           const p = remote.consentPage(url.searchParams, csrf);
-          res.writeHead(p.status, { ...base, 'Content-Type': 'text/html; charset=utf-8' }).end(p.html); return;
+          res.writeHead(p.status, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(p.html); return;
         }
         if (req.method === 'POST') {
-          if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
+          if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
           const form = await readFormOrJson(req);
-          if (!form || !same(form.csrf ?? '', csrf)) { json(res, 403, { error: 'wrong csrf token' }); return; }
+          if (!form || !same(form.csrf ?? '', csrf)) { json(res, 403, { error: 'wrong csrf token' }, NO_STORE); return; }
           const r = remote.approveAuthorize(new URLSearchParams(form), keys);
-          if ('error' in r) { json(res, r.status, { error: r.error }); return; }
+          if ('error' in r) { json(res, r.status, { error: r.error }, NO_STORE); return; }
           log('oauth-authorized', {}); tell('ais', ais());
-          res.writeHead(302, { ...base, Location: r.redirect }).end(); return;
+          res.writeHead(302, { ...base, ...NO_STORE, Location: r.redirect }).end(); return;
         }
       }
       if (req.method === 'POST' && path === '/oauth/token') {
         const params = await readFormOrJson(req);
-        if (!params) { json(res, 400, { error: 'invalid_request' }); return; }
+        if (!params) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
         const r = remote.exchangeToken(params, keys);
         if (r.status === 200) log('oauth-token-issued', {});
-        json(res, r.status, r.body); return;
+        json(res, r.status, r.body, NO_STORE); return;
       }
       if (path === '/mcp') {
+        // MCP Streamable HTTP DNS-rebinding guard: if a browser sends Origin, it must be in Haus's allowlist.
+        const reqOrigin = req.headers.origin;
+        if (reqOrigin !== undefined && !origins.includes(String(reqOrigin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
         const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
         const key = remote.authenticate(bearer, keys);
         if (!key) { wwwAuth(res, remote.publicOrigin, base); return; }
-        if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
+        if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
         if (req.method !== 'POST') { res.writeHead(405, { ...base, Allow: 'POST' }).end(); return; }
         const b = await body(req);
-        if (b === TOO_BIG) { json(res, 413, { error: 'too large' }); return; }
-        used.set(key.id, Date.now()); lastAi = { who: key.name, at: Date.now(), verified: true };
+        if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
+        // Enforce identical per-AI read/write rate limits as local `/ai/` connections.
+        const now = Date.now(), slot = key.id;
+        const rpcMethod = (b as { method?: unknown; params?: { name?: unknown } } | undefined)?.method;
+        const toolName = rpcMethod === 'tools/call' ? String((b as { params?: { name?: unknown } }).params?.name ?? '') : '';
+        const isWrite = WRITE_MCP_TOOLS.has(toolName);
+        const bucketMap = isWrite ? aiWrites : aiReads;
+        const cap = isWrite ? LIMITS.aiWritesPerMinute : LIMITS.aiReadsPerMinute;
+        const hits = bucketMap.get(slot) ?? [];
+        while (hits.length && now - hits[0] > 60_000) hits.shift();
+        if (hits.length >= cap) { json(res, 429, { error: `slow down: Home takes ${cap} ${isWrite ? 'writes' : 'reads'} a minute from each AI` }, NO_STORE); return; }
+        hits.push(now); bucketMap.set(slot, hits);
+        used.set(key.id, now); lastAi = { who: key.name, at: now, verified: true };
         const r = remote.handleMcp(b, key, room);
-        if (r.status === 202) { res.writeHead(202, base).end(); return; }
-        json(res, r.status, r.body); return;
+        if (r.status === 202) { res.writeHead(202, { ...base, ...NO_STORE }).end(); return; }
+        json(res, r.status, r.body, NO_STORE); return;
       }
     }
 
@@ -820,15 +867,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
 
     // ---- pages and files ----
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { ...base, Allow: 'GET, HEAD' }).end(); return; }
+    if (remote && (path === '/' || path === '/setup') && !same(cookie(req, 'haus'), session)) {
+      res.writeHead(302, { ...base, ...NO_STORE, Location: `/remote/login?next=${encodeURIComponent(path)}` }).end(); return;
+    }
     const name = ASSETS[path];
     if (!name) { res.writeHead(404, base).end('not here'); return; }
     let text: string;
     try { text = asset(name); } catch { res.writeHead(500, base).end(); return; }
     const headers: Record<string, string> = { ...base, 'Content-Type': TYPES[name.split('.').pop()!] ?? 'text/plain' };
-    if (path === '/' || path === '/setup') {
-      headers['Set-Cookie'] = remote
-        ? `haus=${session}; HttpOnly; SameSite=Lax${remote.secureCookie ? '; Secure' : ''}; Path=/`
-        : `haus=${session}; HttpOnly; SameSite=Strict; Path=/`;
+    if (!remote && (path === '/' || path === '/setup')) {
+      headers['Set-Cookie'] = `haus=${session}; HttpOnly; SameSite=Strict; Path=/`;
     }
     res.writeHead(200, headers).end(req.method === 'HEAD' ? undefined : text);
   };

@@ -16,6 +16,8 @@ export interface RemoteOptions {
   bind?: string;
   /** Optional extra exact redirect URIs added to the default Claude/Gemini allowlist. */
   redirectAllowlist?: string[];
+  /** Human admin sign-in secret for Remote Mode (auto-generated high-entropy secret if omitted). */
+  adminSecret?: string;
 }
 
 export const DEFAULT_REDIRECT_ALLOWLIST: readonly string[] = [
@@ -25,7 +27,8 @@ export const DEFAULT_REDIRECT_ALLOWLIST: readonly string[] = [
 ];
 
 const CODE_TTL_MS = 60_000;
-const TOKEN_TTL_MS = 3600_000;
+/** Haus security rule: AI tokens last 15 minutes at most. */
+export const TOKEN_TTL_MS = 15 * 60_000;
 const MAX_CLIENTS = 32;
 const MAX_CODES = 64;
 const MAX_TOKENS = 64;
@@ -45,6 +48,11 @@ export const s256 = (verifier: string): string =>
 
 const escHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
+/** Validates a post-login redirect target is strictly same-origin relative (prevents open redirects). */
+export const safeNext = (raw: string): string => (/^\/(?!\/)[^\r\n]*$/.test(raw) ? raw : '/');
+
+export const WRITE_MCP_TOOLS = new Set(['haus_post', 'haus_task_add', 'haus_propose_plan', 'haus_notes_write']);
+
 const REMOTE_TOOLS = [
   { name: 'haus_read_room', description: 'Read the Haus room: recent messages, waiting plans, and board summary.', inputSchema: { type: 'object', properties: { since: { type: 'integer', minimum: 0 } } } },
   { name: 'haus_post', description: 'Post a plain-text message in the room as yourself.', inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 8000 }, reply_to: { type: 'integer', minimum: 1 }, outside: { type: 'boolean' } }, required: ['text'] } },
@@ -55,21 +63,62 @@ const REMOTE_TOOLS = [
   { name: 'haus_notes_write', description: 'Save your handoff notes for the next session.', inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 16000 }, append: { type: 'boolean' } }, required: ['text'] } },
 ];
 
+export const NO_STORE = { 'Cache-Control': 'no-store', Pragma: 'no-cache' } as const;
+
 export class RemoteGate {
   readonly publicOrigin: string;
   readonly publicHost: string;
   readonly secureCookie: boolean;
   readonly allowlist: Set<string>;
+  readonly adminSecret: string;
   #clients = new Map<string, Client>();
   #codes = new Map<string, AuthCode>();
   #tokens = new Map<string, AccessToken>();
+  #loginHits: number[] = [];
+  #oauthHits: number[] = [];
 
   constructor(opts: RemoteOptions) {
     const u = new URL(opts.publicUrl);
+    if (u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== '/')) {
+      throw new Error('publicUrl must be a clean origin (e.g. https://haus.example.com)');
+    }
+    const isLocal = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+    if (u.protocol !== 'https:' && !isLocal) {
+      throw new Error('publicUrl must use https:// for non-local remote hosts');
+    }
     this.publicOrigin = u.origin;
     this.publicHost = u.host;
     this.secureCookie = u.protocol === 'https:';
     this.allowlist = new Set([...DEFAULT_REDIRECT_ALLOWLIST, ...(opts.redirectAllowlist ?? [])]);
+    this.adminSecret = opts.adminSecret?.trim() || randomBytes(24).toString('hex');
+  }
+
+  #allowRate(bucket: number[], limit: number, windowMs = 60_000): boolean {
+    const now = Date.now();
+    while (bucket.length && now - bucket[0] > windowMs) bucket.shift();
+    if (bucket.length >= limit) return false;
+    bucket.push(now);
+    return true;
+  }
+
+  /** Verifies the human admin passphrase with constant-time compare + brute-force rate limit (5/min). */
+  verifyAdmin(secret: string): 'ok' | 'bad' | 'rate_limited' {
+    if (!this.#allowRate(this.#loginHits, 5)) return 'rate_limited';
+    return secret && same(secret, this.adminSecret) ? 'ok' : 'bad';
+  }
+
+  loginPage(nextPath: string, error?: string): string {
+    const safe = safeNext(nextPath);
+    return `<!doctype html><meta charset="utf-8"><title>Sign in to Haus</title>
+<body style="font-family:system-ui;max-width:420px;margin:48px auto;padding:20px">
+<h2>Sign in to Haus (Remote Mode)</h2>
+<p>Enter your Haus admin passphrase to open Home or approve an AI connection.</p>
+${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
+<form method="POST" action="/remote/login">
+<input type="hidden" name="next" value="${escHtml(safe)}">
+<label>Admin passphrase: <input type="password" name="secret" autocomplete="current-password" required></label>
+<div style="margin-top:16px"><button type="submit">Sign in</button></div>
+</form></body>`;
   }
 
   /** Instant Kill Switch: revokes every active OAuth token and pending auth code immediately. */
@@ -116,6 +165,9 @@ export class RemoteGate {
   }
 
   registerClient(body: unknown): { status: number; body: unknown } {
+    if (!this.#allowRate(this.#oauthHits, 15)) {
+      return { status: 429, body: { error: 'slow_down', error_description: 'too many OAuth requests' } };
+    }
     const j = body as { client_name?: unknown; redirect_uris?: unknown } | undefined;
     if (!j || !Array.isArray(j.redirect_uris) || !j.redirect_uris.length || j.redirect_uris.length > 8) {
       return { status: 400, body: { error: 'invalid_redirect_uri', error_description: 'redirect_uris must be a non-empty array' } };
@@ -128,8 +180,12 @@ export class RemoteGate {
       uris.push(raw);
     }
     if (this.#clients.size >= MAX_CLIENTS) {
-      const oldest = this.#clients.keys().next().value;
-      if (oldest) this.#clients.delete(oldest);
+      // Never evict a client that holds an active access token (prevents unauthenticated DCR eviction DoS).
+      this.activeTokens();
+      const pinned = new Set([...this.#tokens.values()].map(t => t.clientId));
+      const victim = [...this.#clients.keys()].find(id => !pinned.has(id));
+      if (!victim) return { status: 429, body: { error: 'too_many_clients', error_description: 'active client slots full' } };
+      this.#clients.delete(victim);
     }
     const id = 'hc_' + randomBytes(12).toString('hex');
     const name = typeof j.client_name === 'string' && j.client_name.trim() ? j.client_name.trim().slice(0, 60) : 'Remote AI';
@@ -160,6 +216,7 @@ export class RemoteGate {
 <body style="font-family:system-ui;max-width:460px;margin:40px auto;padding:20px">
 <h2>Connect ${escHtml(v.client.name)} to Haus?</h2>
 <p>Redirect: <code>${escHtml(v.redirectUri)}</code></p>
+<p>Access token lifetime: <strong>15 minutes max</strong>. You can revoke or kill-switch at any time.</p>
 <form method="POST" action="/oauth/authorize">
 <input type="hidden" name="csrf" value="${escHtml(csrf)}">
 <input type="hidden" name="response_type" value="code">
@@ -199,12 +256,15 @@ export class RemoteGate {
   }
 
   exchangeToken(params: Record<string, string>, keys: AiKeys): { status: number; body: unknown } {
+    if (!this.#allowRate(this.#oauthHits, 20)) {
+      return { status: 429, body: { error: 'slow_down', error_description: 'too many OAuth requests' } };
+    }
     if (params.grant_type !== 'authorization_code') return { status: 400, body: { error: 'unsupported_grant_type' } };
     const code = params.code ?? '', verifier = params.code_verifier ?? '', cid = params.client_id ?? '', uri = params.redirect_uri ?? '';
     const rec = this.#codes.get(code);
     if (rec) this.#codes.delete(code); // single-use
     if (!rec || rec.exp <= Date.now()) return { status: 400, body: { error: 'invalid_grant' } };
-    if (rec.clientId !== cid || rec.redirectUri !== uri) return { status: 400, body: { error: 'invalid_grant' } };
+    if (!same(rec.clientId, cid) || rec.redirectUri !== uri) return { status: 400, body: { error: 'invalid_grant' } };
     if (!PKCE_RE.test(verifier) || !same(s256(verifier), rec.challenge)) return { status: 400, body: { error: 'invalid_grant', error_description: 'PKCE S256 check failed' } };
     if (!keys.byId(rec.keyId)) return { status: 400, body: { error: 'invalid_grant', error_description: 'AI key was revoked' } };
     if (this.#tokens.size >= MAX_TOKENS) {
@@ -243,17 +303,21 @@ export class RemoteGate {
     }
     if (req.method === 'tools/list') return ok({ tools: REMOTE_TOOLS });
     if (req.method === 'tools/call') {
-      const name = String(req.params?.name ?? ''), a = req.params?.arguments ?? {};
+      const name = String(req.params?.name ?? ''), a = (req.params?.arguments && typeof req.params.arguments === 'object') ? req.params.arguments : {};
       const me = key.name;
       const txt = (t: string, isError = false) => ok({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
       if (name === 'haus_read_room') {
-        const ms = room.messages(Number(a.since) || 0, 50, me);
+        const since = typeof a.since === 'number' && Number.isFinite(a.since) ? Math.max(0, Math.floor(a.since)) : 0;
+        const ms = room.messages(since, 50, me);
         for (const m of ms) room.handed(me, m);
         if (ms.length) room.markSeen(me, ms[ms.length - 1].id);
+        const taint = room.taintOf(me);
+        const head = taint ? `You are ${me}. [TAINTED — read-only until cleared: ${taint.why}]` : `You are ${me}.`;
         const lines = ms.map(m => `#${m.id} ${m.ai ? m.who : room.person()}: ${m.text}`).join('\n') || '(no messages)';
-        return txt(`You are ${me}.\n${lines}`);
+        return txt(`${head}\n${lines}`);
       }
       if (name === 'haus_post') {
+        if (typeof a.text !== 'string') return txt('text must be a string', true);
         const r = room.post(me, true, a.text, { re: a.reply_to, outside: a.outside });
         return typeof r === 'string' ? txt(r, true) : txt(`Posted #${r.id} as ${me}.`);
       }
@@ -263,16 +327,23 @@ export class RemoteGate {
         return txt(list.map(t => `#${t.id} [${t.status}] ${t.title}`).join('\n') || '(no tasks)');
       }
       if (name === 'haus_task_add') {
+        if (typeof a.title !== 'string') return txt('title must be a string', true);
         const owner = a.owner === 'me' ? me : a.owner === 'person' ? 'you' : undefined;
         const r = room.addTask(me, true, a.title, { notes: a.notes, ...(owner ? { owner } : {}) });
         return typeof r === 'string' ? txt(r, true) : txt(`Added task #${r.id}: ${r.title}`);
       }
       if (name === 'haus_propose_plan') {
+        if (typeof a.title !== 'string' || !Array.isArray(a.steps)) return txt('title (string) and steps (string[]) are required', true);
         const r = room.propose(me, a.title, a.steps);
         return typeof r === 'string' ? txt(r, true) : txt(`Proposed plan ${r.id} (${r.state}).`);
       }
-      if (name === 'haus_notes_read') return txt(room.notes(me)?.text || '(no notes yet)');
+      if (name === 'haus_notes_read') {
+        const n = room.notes(me);
+        if (n) room.handedRecord(me, n, `${me}'s notes`);
+        return txt(n?.text || '(no notes yet)');
+      }
       if (name === 'haus_notes_write') {
+        if (typeof a.text !== 'string') return txt('text must be a string', true);
         const r = room.writeNotes(me, a.text, a.append === true);
         return typeof r === 'string' ? txt(r, true) : txt(`Saved ${r.text.length} chars of notes.`);
       }
@@ -282,38 +353,45 @@ export class RemoteGate {
   }
 }
 
-/** Reads an application/x-www-form-urlencoded or application/json body up to 64 KB. */
+/** Reads an application/x-www-form-urlencoded or application/json body up to 64 KB with immediate fast-fail DoS abort. */
 export function readFormOrJson(req: IncomingMessage, maxBytes = 65536): Promise<Record<string, string> | undefined> {
   return new Promise((resolve) => {
-    let n = 0;
+    let n = 0, done = false;
     const parts: Buffer[] = [];
-    req.on('data', (c: Buffer) => { n += c.length; if (n <= maxBytes) parts.push(c); });
+    const finish = (v: Record<string, string> | undefined) => { if (done) return; done = true; resolve(v); };
+    req.on('data', (c: Buffer) => {
+      if (done) return;
+      n += c.length;
+      if (n > maxBytes) { req.destroy(); finish(undefined); return; }
+      parts.push(c);
+    });
     req.on('end', () => {
-      if (n > maxBytes) { resolve(undefined); return; }
+      if (done) return;
       const raw = Buffer.concat(parts).toString('utf8');
       const ct = String(req.headers['content-type'] ?? '');
       if (/^application\/json\b/i.test(ct)) {
         try {
           const j = JSON.parse(raw);
-          if (!j || typeof j !== 'object') { resolve(undefined); return; }
+          if (!j || typeof j !== 'object' || Array.isArray(j)) { finish(undefined); return; }
           const out: Record<string, string> = {};
           for (const [k, v] of Object.entries(j as Record<string, unknown>)) if (typeof v === 'string') out[k] = v;
-          resolve(out);
-        } catch { resolve(undefined); }
+          finish(out);
+        } catch { finish(undefined); }
         return;
       }
       const p = new URLSearchParams(raw);
       const out: Record<string, string> = {};
       for (const [k, v] of p.entries()) out[k] = v;
-      resolve(out);
+      finish(out);
     });
-    req.on('error', () => resolve(undefined));
+    req.on('error', () => finish(undefined));
   });
 }
 
 export function wwwAuth(res: ServerResponse, publicOrigin: string, base: Record<string, string>) {
   res.writeHead(401, {
     ...base,
+    ...NO_STORE,
     'Content-Type': 'application/json',
     'WWW-Authenticate': `Bearer resource_metadata="${publicOrigin}/.well-known/oauth-protected-resource"`,
   }).end(JSON.stringify({ error: 'unauthorized' }));

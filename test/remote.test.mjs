@@ -87,14 +87,37 @@ test('Remote mode: discovery, DCR exact redirect allowlist, Host/Origin/Cookie/C
     assert.equal(goodReg.status, 201);
     const clientId = JSON.parse(goodReg.text).client_id;
 
-    // 5. Human session cookie is SameSite=Lax; HttpOnly; Secure in HTTPS remote mode
-    const home = await rawReq(port, { path: '/', host: publicHost });
-    assert.equal(home.status, 200);
-    const setCookie = String(home.headers['set-cookie']);
+    // 5. Unauthenticated GET / in Remote Mode MUST redirect to /remote/login and NEVER mint a session cookie!
+    const unauthHome = await rawReq(port, { path: '/', host: publicHost });
+    assert.equal(unauthHome.status, 302);
+    assert.equal(unauthHome.headers['set-cookie'], undefined, 'unauthenticated GET / must never set admin cookie in remote mode');
+    assert.match(String(unauthHome.headers.location), /^\/remote\/login/);
+
+    // Wrong passphrase rejected (401) with no cookie
+    const badLogin = await rawReq(port, {
+      method: 'POST', path: '/remote/login', host: publicHost,
+      headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: 'wrong-passphrase', next: '//evil.example.test' }).toString(),
+    });
+    assert.equal(badLogin.status, 401);
+    assert.equal(badLogin.headers['set-cookie'], undefined);
+
+    // Valid passphrase mints SameSite=Lax; HttpOnly; Secure cookie and blocks open-redirect next
+    const goodLogin = await rawReq(port, {
+      method: 'POST', path: '/remote/login', host: publicHost,
+      headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: h.remote.adminSecret, next: '//evil.example.test' }).toString(),
+    });
+    assert.equal(goodLogin.status, 302);
+    assert.equal(goodLogin.headers.location, '/', 'open redirect next must be neutralized to /');
+    const setCookie = String(goodLogin.headers['set-cookie']);
     assert.match(setCookie, /HttpOnly/);
     assert.match(setCookie, /SameSite=Lax/);
     assert.match(setCookie, /Secure/);
     const cookieHdr = setCookie.split(';')[0];
+
+    const home = await rawReq(port, { path: '/', host: publicHost, headers: { cookie: cookieHdr } });
+    assert.equal(home.status, 200);
 
     const roomRes = await rawReq(port, { path: '/api/room', host: publicHost, headers: { cookie: cookieHdr } });
     const csrf = JSON.parse(roomRes.text).csrf;
@@ -115,12 +138,13 @@ test('Remote mode: discovery, DCR exact redirect allowlist, Host/Origin/Cookie/C
     });
     assert.equal(badOrigin.status, 403);
 
-    // 7. OAuth 2.1 S256 PKCE authorization + single-use code + Bearer token mapped to per-AI key_id
+    // 7. OAuth 2.1 S256 PKCE authorization + single-use code + Bearer token (<= 15 min TTL, Cache-Control: no-store)
     const verifier = 'v'.repeat(48);
     const challenge = s256(verifier);
     const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: claudeCb, code_challenge: challenge, code_challenge_method: 'S256', state: 'st1' });
     const consent = await rawReq(port, { path: `/oauth/authorize?${q}`, host: publicHost, headers: { cookie: cookieHdr } });
     assert.equal(consent.status, 200);
+    assert.equal(consent.headers['cache-control'], 'no-store');
     assert.match(consent.text, /Connect Claude Web to Haus/);
 
     const approveBody = new URLSearchParams({ ...Object.fromEntries(q.entries()), csrf, ai_name: 'Claude Web', decision: 'approve' }).toString();
@@ -143,8 +167,9 @@ test('Remote mode: discovery, DCR exact redirect allowlist, Host/Origin/Cookie/C
       body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: claudeCb, code_verifier: 'w'.repeat(48) }).toString(),
     });
     assert.equal(badPkce.status, 400);
+    assert.equal(badPkce.headers['cache-control'], 'no-store');
 
-    // Fresh approval + valid PKCE verifier -> Bearer token
+    // Fresh approval + valid PKCE verifier -> Bearer token (expires_in <= 900s)
     const approved2 = await rawReq(port, {
       method: 'POST', path: '/oauth/authorize', host: publicHost,
       headers: { cookie: cookieHdr, origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
@@ -157,10 +182,20 @@ test('Remote mode: discovery, DCR exact redirect allowlist, Host/Origin/Cookie/C
       body: new URLSearchParams({ grant_type: 'authorization_code', code: code2, client_id: clientId, redirect_uri: claudeCb, code_verifier: verifier }).toString(),
     });
     assert.equal(tokRes.status, 200);
-    const accessToken = JSON.parse(tokRes.text).access_token;
+    assert.equal(tokRes.headers['cache-control'], 'no-store');
+    const tokJson = JSON.parse(tokRes.text);
+    assert.ok(tokJson.expires_in <= 900, `OAuth token TTL must be <= 15 minutes (900s), got ${tokJson.expires_in}`);
+    const accessToken = tokJson.access_token;
     assert.ok(accessToken.startsWith('haus_rt_'));
 
-    // 8. Streamable HTTP /mcp works with Bearer token and posts under per-AI key_id's name
+    // 8. Streamable HTTP /mcp blocks cross-site Origin header and works with Bearer token
+    const badMcpOrigin = await rawReq(port, {
+      method: 'POST', path: '/mcp', host: publicHost,
+      headers: { authorization: `Bearer ${accessToken}`, origin: 'https://evil.example.test', 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'ping' }),
+    });
+    assert.equal(badMcpOrigin.status, 403);
+
     const mcpPost = await rawReq(port, {
       method: 'POST', path: '/mcp', host: publicHost,
       headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },

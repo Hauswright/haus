@@ -48,13 +48,14 @@ async function main() {
   if (argv.includes('--mcp')) { runMcp(); return; }
   const argVal = (flag: string) => { const i = argv.indexOf(flag); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; };
   const isRemote = argv.includes('--remote');
-  let remote: { publicUrl: string; bind?: string; redirectAllowlist?: string[] } | undefined;
+  let remote: { publicUrl: string; bind?: string; redirectAllowlist?: string[]; adminSecret?: string } | undefined;
   if (isRemote) {
     const publicUrl = (argVal('--public-url') || process.env.HAUS_PUBLIC_URL || '').trim();
-    if (!publicUrl || !/^https:\/\/[^/\s]+/i.test(publicUrl)) { fail('--remote requires an HTTPS public URL via --public-url https://... or HAUS_PUBLIC_URL.'); return; }
+    if (!publicUrl || !/^https:\/\/[^/\s]+$/i.test(publicUrl)) { fail('--remote requires a clean HTTPS origin via --public-url https://... or HAUS_PUBLIC_URL.'); return; }
     const bind = (argVal('--bind') || process.env.HAUS_BIND || '').trim() || undefined;
     const extra = (argVal('--remote-redirect') || process.env.HAUS_REMOTE_REDIRECTS || '').split(',').map(s => s.trim()).filter(Boolean);
-    remote = { publicUrl, bind, ...(extra.length ? { redirectAllowlist: extra } : {}) };
+    const adminSecret = (argVal('--remote-secret') || process.env.HAUS_REMOTE_SECRET || '').trim() || undefined;
+    remote = { publicUrl, bind, ...(extra.length ? { redirectAllowlist: extra } : {}), ...(adminSecret ? { adminSecret } : {}) };
   }
   const url = `http://127.0.0.1:${PORT}/`;
   let home: HausServer;
@@ -75,6 +76,9 @@ async function main() {
   }
   log('home-open', { version: VERSION, port: PORT, remote: isRemote });
   console.log(`Haus ${VERSION}\nYour Home is open at ${remote ? remote.publicUrl : url} (${remote ? 'remote mode ON' : 'this computer only'}).\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
+  if (home.remote && !remote?.adminSecret) {
+    console.log(`Remote admin passphrase (save this — shown once): ${home.remote.adminSecret}`);
+  }
   if (!argv.includes('--no-open') && !remote) openBrowser(url);
 }
 main().catch(e => fail(String(e?.message ?? e)));
