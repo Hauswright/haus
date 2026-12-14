@@ -2,7 +2,7 @@
 
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and key-bound cryptographic AI identity.
 
-> **Verification & Audit Notice (`verified: 2026-12-14`):** Haus `v0.2.15` passes `394/394` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit, and `Haus.exe` is not yet Microsoft EV code-signed. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-14`):** Haus `v0.2.16` passes `394/394` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit, and `Haus.exe` is not yet Microsoft EV code-signed. Inspect the source and build from source yourself if you prefer.
 
 ---
 
@@ -24,7 +24,7 @@ Requires **Node.js `>= 22.5`** (tested on Node `v22.23.5`).
 git clone https://github.com/hauswright/haus.git
 cd haus
 npm ci
-npm test          # Runs full suite (394/394 PASS on v0.2.15)
+npm test          # Runs full suite (394/394 PASS on v0.2.16)
 npm start         # Builds TypeScript and opens Home at http://127.0.0.1:4317/
 ```
 
