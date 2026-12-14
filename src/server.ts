@@ -29,6 +29,7 @@ import { log, logTail } from './log.js';
 import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
+import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -102,8 +103,9 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; port: number; close(): Promise<void> }
+export interface HausServer { server: Server; room: Room; keys: AiKeys; port: number; remote?: RemoteGate; close(): Promise<void> }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
+  /** opt-in Remote Mode (--remote); omitted/undefined stays strictly 127.0.0.1-only */ remote?: RemoteOptions;
   /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
@@ -111,7 +113,30 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const room = new Room(opts.dir);
   const token = aiToken(opts.dir);                               // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(opts.dir);
-  const session = randomBytes(24).toString('hex');
+  const remote = opts.remote ? new RemoteGate(opts.remote) : null;
+  const localSession = randomBytes(24).toString('hex');
+  const REMOTE_SESSION_TTL_MS = 8 * 3600_000;
+  const remoteSessions = new Map<string, { csrf: string; exp: number }>();
+  const mintRemoteSession = () => {
+    const now = Date.now();
+    for (const [k, v] of remoteSessions) if (v.exp <= now) remoteSessions.delete(k);
+    if (remoteSessions.size >= 16) {
+      const oldest = remoteSessions.keys().next().value;
+      if (oldest) remoteSessions.delete(oldest);
+    }
+    const id = randomBytes(24).toString('hex'), csrf = randomBytes(24).toString('hex');
+    remoteSessions.set(id, { csrf, exp: now + REMOTE_SESSION_TTL_MS });
+    return { id, csrf };
+  };
+  const activeSession = (req: IncomingMessage): { id: string; csrf: string } | null => {
+    const c = cookie(req, 'haus');
+    if (!remote) return same(c, localSession) ? { id: localSession, csrf: '' } : null;
+    const rec = remoteSessions.get(c);
+    if (!rec) return null;
+    if (rec.exp <= Date.now()) { remoteSessions.delete(c); return null; }
+    return { id: c, csrf: rec.csrf };
+  };
+  const remoteCookieHeader = (sid: string) => `haus=${sid}; HttpOnly; SameSite=Lax${remote?.secureCookie ? '; Secure' : ''}; Path=/`;
   room.setNames(() => keys.names());
   room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
   room.setIds(n => keys.refOf(n));                               // the key behind a name: what the room keeps is tied to it (round 11, H1)
@@ -137,6 +162,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const revokeConnection = (id: string) => {
     const gone = keys.revoke(id);
     if (!gone) return null;
+    remote?.revokeForKey(gone.id);
     statuses.delete(gone.name);
     for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
     used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
@@ -198,14 +224,134 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   };
   const isPerson = (s: string) => /^(you|me|the person|person|owner)$/i.test(s) || fold(s) === fold(room.person());
   const answer = (res: ServerResponse, r: object | string, bad = 400) => json(res, typeof r === 'string' ? bad : 200, typeof r === 'string' ? { error: r } : r);
-  const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`, ...(remote ? [remote.publicHost] : [])];
+  const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...(remote ? [remote.publicOrigin] : [])];
   const look = () => { const l = room.look(); return l ? validate(STARTERS[0], l).look : null; };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const host = String(req.headers.host ?? '');
-    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) { res.writeHead(421, base).end('wrong host'); return; }
-    const url = new URL(req.url ?? '/', `http://${host}`);
+    const peerLoopback = isLoopbackIp(req.socket.remoteAddress);
+    const hasForwarded = !!(req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'] || req.headers.forwarded || req.headers['x-real-ip'] || req.headers['cf-connecting-ip']);
+    const isLocalHost = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+    if (!hosts.includes(host)) { res.writeHead(421, base).end('wrong host'); return; }
+    if (remote && isLocalHost && (!peerLoopback || hasForwarded)) { res.writeHead(421, base).end('wrong host'); return; }
+    const url = new URL(req.url ?? '/', `${remote && host === remote.publicHost ? (remote.secureCookie ? 'https' : 'http') : 'http'}://${host}`);
     const path = url.pathname;
+
+    // ---- opt-in Remote Mode (--remote only): Human Login Gate + OAuth 2.1 + Streamable HTTP /mcp ----
+    if (remote) {
+      if (req.method === 'GET' && path === '/remote/login') {
+        const next = safeNext(url.searchParams.get('next') ?? '/');
+        res.writeHead(200, { ...base, ...REMOTE_HTML_HEADERS }).end(remote.loginPage(next)); return;
+      }
+      if (req.method === 'POST' && path === '/remote/login') {
+        if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        const form = await readFormOrJson(req);
+        if (!form) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
+        const next = safeNext(form.next ?? '/');
+        const clientIp = remote.clientIp(req);
+        const exemptLoopback = peerLoopback && !hasForwarded && host !== remote.publicHost;
+        const verdict = remote.verifyAdmin(form.secret ?? '', clientIp, exemptLoopback);
+        if (verdict === 'rate_limited') {
+          res.writeHead(429, { ...base, ...REMOTE_HTML_HEADERS }).end(remote.loginPage(next, 'Too many sign-in attempts. Wait one minute and try again.')); return;
+        }
+        if (verdict !== 'ok') {
+          log('remote-login-failed', { ip: clientIp });
+          res.writeHead(401, { ...base, ...REMOTE_HTML_HEADERS }).end(remote.loginPage(next, 'Wrong admin passphrase.')); return;
+        }
+        const sess = mintRemoteSession();
+        log('remote-login-ok', { ip: clientIp });
+        res.writeHead(302, { ...base, ...NO_STORE, 'Set-Cookie': remoteCookieHeader(sess.id), Location: next }).end(); return;
+      }
+      if (req.method === 'POST' && path === '/remote/logout') {
+        const cur = activeSession(req);
+        if (!cur) { json(res, 401, { error: 'not signed in' }, NO_STORE); return; }
+        if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        if (!same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }, NO_STORE); return; }
+        remoteSessions.delete(cur.id);
+        log('remote-logout', {});
+        res.writeHead(200, { ...base, ...NO_STORE, 'Content-Type': 'application/json', 'Set-Cookie': `haus=; HttpOnly; SameSite=Lax${remote.secureCookie ? '; Secure' : ''}; Path=/; Max-Age=0` }).end(JSON.stringify({ ok: true })); return;
+      }
+      if (req.method === 'GET' && path === '/.well-known/oauth-protected-resource') { json(res, 200, remote.protectedResourceMeta()); return; }
+      if (req.method === 'GET' && path === '/.well-known/oauth-authorization-server') { json(res, 200, remote.authServerMeta()); return; }
+      if (req.method === 'POST' && path === '/oauth/register') {
+        if (req.headers.origin !== undefined && !origins.includes(String(req.headers.origin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        const b = await body(req);
+        if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
+        const r = remote.registerClient(b);
+        json(res, r.status, r.body, NO_STORE); return;
+      }
+      if (path === '/oauth/authorize') {
+        const cur = activeSession(req);
+        if (!cur) {
+          if (req.method === 'GET') {
+            const next = safeNext(url.pathname + url.search);
+            res.writeHead(302, { ...base, ...NO_STORE, Location: `/remote/login?next=${encodeURIComponent(next)}` }).end(); return;
+          }
+          json(res, 401, { error: 'sign in to Haus first before connecting a remote AI' }, NO_STORE); return;
+        }
+        if (req.method === 'GET') {
+          const p = remote.consentPage(url.searchParams, cur.csrf);
+          // CSP3 browsers enforce form-action on 302 redirects after form submit; include the validated OAuth callback origin.
+          const consentCsp = p.redirectOrigin
+            ? `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${p.redirectOrigin}; frame-ancestors 'none'`
+            : REMOTE_HTML_HEADERS['Content-Security-Policy'];
+          res.writeHead(p.status, { ...base, ...REMOTE_HTML_HEADERS, 'Content-Security-Policy': consentCsp }).end(p.html); return;
+        }
+        if (req.method === 'POST') {
+          if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+          const form = await readFormOrJson(req);
+          if (!form || !same(form.csrf ?? '', cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }, NO_STORE); return; }
+          const r = remote.approveAuthorize(new URLSearchParams(form));
+          if ('error' in r) { json(res, r.status, { error: r.error }, NO_STORE); return; }
+          log('oauth-authorized', {});
+          res.writeHead(302, { ...base, ...NO_STORE, Location: r.redirect }).end(); return;
+        }
+      }
+      if (req.method === 'POST' && path === '/oauth/token') {
+        if (req.headers.origin !== undefined && !origins.includes(String(req.headers.origin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
+        const params = await readFormOrJson(req);
+        if (!params) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
+        const r = remote.exchangeToken(params, keys);
+        if (r.status === 200) {
+          log('oauth-token-issued', {});
+          if (r.mintedKey) tell('ais', ais());
+        }
+        json(res, r.status, r.body, NO_STORE); return;
+      }
+      if (path === '/mcp') {
+        // MCP Streamable HTTP DNS-rebinding guard: if a browser sends Origin, it must be in Haus's allowlist.
+        const reqOrigin = req.headers.origin;
+        if (reqOrigin !== undefined && !origins.includes(String(reqOrigin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
+        const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+        const key = remote.authenticate(bearer, keys);
+        if (!key) { wwwAuth(res, remote.publicOrigin, base); return; }
+        if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
+        if (req.method !== 'POST') { res.writeHead(405, { ...base, Allow: 'POST' }).end(); return; }
+        const b = await body(req);
+        if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
+        // Enforce identical per-AI read/write rate limits as local `/ai/` connections.
+        const now = Date.now(), slot = key.id;
+        const rpcMethod = (b as { method?: unknown; params?: { name?: unknown } } | undefined)?.method;
+        const toolName = rpcMethod === 'tools/call' ? String((b as { params?: { name?: unknown } }).params?.name ?? '') : '';
+        const isWrite = WRITE_MCP_TOOLS.has(toolName);
+        const bucketMap = isWrite ? aiWrites : aiReads;
+        const cap = isWrite ? LIMITS.aiWritesPerMinute : LIMITS.aiReadsPerMinute;
+        const hits = bucketMap.get(slot) ?? [];
+        while (hits.length && now - hits[0] > 60_000) hits.shift();
+        if (hits.length >= cap) { json(res, 429, { error: `slow down: Home takes ${cap} ${isWrite ? 'writes' : 'reads'} a minute from each AI` }, NO_STORE); return; }
+        hits.push(now); bucketMap.set(slot, hits);
+        used.set(key.id, now); lastAi = { who: key.name, at: now, verified: true };
+        const r = remote.handleMcp(b, key, room);
+        if (r.status === 202) { res.writeHead(202, { ...base, ...NO_STORE }).end(); return; }
+        json(res, r.status, r.body, NO_STORE); return;
+      }
+      // H2: Local-only /ai/* legacy & stdio routes are NEVER reachable via publicHost or forwarded proxy traffic.
+      if (path.startsWith('/ai/') && (host === remote.publicHost || hasForwarded || !peerLoopback)) {
+        json(res, 404, { error: 'not found' }, NO_STORE); return;
+      }
+    }
 
     // ---- your AI (the Haus tool) ----
     if (path.startsWith('/ai/')) {
@@ -514,8 +660,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
 
     // ---- you, in the browser ----
     if (path.startsWith('/api/')) {
-      if (!same(cookie(req, 'haus'), session)) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
+      const cur = activeSession(req);
+      if (!cur) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
       if (req.method !== 'GET' && !origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
+      if (remote && req.method !== 'GET' && !same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }); return; }
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       // Whose task, as you say it: yours, nobody's, or a connected AI's by its name as Haus has it (v0.2.10: "claude"
@@ -532,7 +680,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
-          permissions: permissionsView() }); return;
+          permissions: permissionsView(),
+          ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
       }
       // Unified Permissions view & first-launch setup (v0.2.12, browser-only: no AI route reaches these).
       if (req.method === 'GET' && path === '/api/permissions') { json(res, 200, permissionsView()); return; }
@@ -576,8 +725,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (target === 'ai_pause') {
           if (!room.paused()) {
             room.setPaused(true);
+            const revoked = remote ? remote.revokeAll() : 0;
             room.logPermission({ perm: 'ai_pause', action: 'undo', from: 'open', to: 'paused', risk: 'normal', confirmed: 'none', source: 'undo' });
-            log('ai-paused');
+            log('ai-paused', revoked ? { oauthRevoked: revoked } : {});
           }
           json(res, 200, { undone: 'ai_pause', paused: room.paused(), permissions: permissionsView() }); return;
         }
@@ -676,9 +826,23 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { paused?: unknown; source?: unknown } | undefined;
         if (!j || typeof j.paused !== 'boolean') { json(res, 400, { error: 'say paused: true or false' }); return; }
         const was = room.paused();
-        room.setPaused(j.paused); log(j.paused ? 'ai-paused' : 'ai-resumed');
-        if (was !== j.paused) room.logPermission({ perm: 'ai_pause', action: j.paused ? 'revoke' : 'grant', from: was ? 'paused' : 'open', to: j.paused ? 'paused' : 'open', risk: 'normal', confirmed: 'single', source: j.source === 'permissions' ? 'permissions' : 'room' });
+        room.setPaused(j.paused);
+        const revoked = j.paused && remote ? remote.revokeAll() : 0;
+        log(j.paused ? 'ai-paused' : 'ai-resumed', revoked ? { oauthRevoked: revoked } : {});
+        if (was !== j.paused) room.logPermission({ perm: 'ai_pause', action: j.paused ? 'revoke' : 'grant', from: was ? 'paused' : 'open', to: j.paused ? 'paused' : 'open', risk: 'normal', confirmed: 'none', source: j.source === 'permissions' ? 'permissions' : 'room' });
         json(res, 200, { paused: room.paused() }); return;
+      }
+      if (remote && req.method === 'POST' && path === '/api/remote/rotate-secret') {
+        const j = (b && typeof b === 'object' ? b : {}) as { secret?: unknown };
+        if (j.secret !== undefined && typeof j.secret !== 'string') { json(res, 400, { error: 'secret must be a string' }, NO_STORE); return; }
+        try { remote.rotateAdminSecret(j.secret); } catch (e: any) {
+          const msg = String(e?.message ?? e);
+          json(res, /HAUS_REMOTE_SECRET/.test(msg) ? 409 : 400, { error: msg }, NO_STORE); return;
+        }
+        remoteSessions.clear();
+        const next = mintRemoteSession();
+        log('remote-secret-rotated', {});
+        json(res, 200, { ok: true, rotated: true, csrf: next.csrf }, { ...NO_STORE, 'Set-Cookie': remoteCookieHeader(next.id) }); return;
       }
       // How freely your AIs may act: 0 ask me first ... 4 full freedom (everything but the vault). Yours alone to
       // set: no AI route reaches this, and a setup suggestion that names a level changes nothing until you approve it.
@@ -942,12 +1106,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
 
     // ---- pages and files ----
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { ...base, Allow: 'GET, HEAD' }).end(); return; }
+    if (remote && (path === '/' || path === '/setup') && !activeSession(req)) {
+      res.writeHead(302, { ...base, ...NO_STORE, Location: `/remote/login?next=${encodeURIComponent(path)}` }).end(); return;
+    }
     const name = ASSETS[path];
     if (!name) { res.writeHead(404, base).end('not here'); return; }
     let text: string;
     try { text = asset(name); } catch { res.writeHead(500, base).end(); return; }
     const headers: Record<string, string> = { ...base, 'Content-Type': TYPES[name.split('.').pop()!] ?? 'text/plain' };
-    if (path === '/' || path === '/setup') headers['Set-Cookie'] = `haus=${session}; HttpOnly; SameSite=Strict; Path=/`;
+    if (!remote && (path === '/' || path === '/setup')) {
+      headers['Set-Cookie'] = `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`;
+    }
     res.writeHead(200, headers).end(req.method === 'HEAD' ? undefined : text);
   };
 
@@ -958,10 +1127,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     });
   });
 
+  const bind = remote ? remote.bind : '127.0.0.1';
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
-    server.listen(port, '127.0.0.1', () => {
-      resolve({ server, room, keys, port, close: () => new Promise(r => {
+    server.listen(port, bind, () => {
+      resolve({ server, room, keys, port, ...(remote ? { remote } : {}), close: () => new Promise(r => {
         for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
         flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now
         server.closeAllConnections?.(); server.close(() => r());

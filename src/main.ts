@@ -3,14 +3,23 @@
 // On Windows Haus.exe is a windowless program (v0.2): no black console. It runs until "Quit Haus" in Home; starting
 // it again while it runs only opens Home in the browser.
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer, PORT, isExe, type HausServer } from './server.js';
+import { generateAdminSecret, MIN_ADMIN_SECRET_LEN } from './remote.js';
 import { whoAnswers } from './hello.js';
 import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
 import { log } from './log.js';
 import { dataDir, aiToken } from './store.js';
+
+function saveSecretFile(file: string, secret: string) {
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${secret}\n`, { mode: 0o600 });
+  if (process.platform !== 'win32') chmodSync(tmp, 0o600);
+  renameSync(tmp, file);
+  if (process.platform !== 'win32') chmodSync(file, 0o600);
+}
 
 // Opens an address or a file with whatever this computer uses for it. With no Haus window, the browser opening is the
 // only sign that Haus started: a first way that fails falls back to a second, and never takes Haus down with it.
@@ -46,11 +55,49 @@ async function main() {
   const argv = process.argv.slice(2);   // the same in Haus.exe: Node repeats the exe path where the script path would be
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
   if (argv.includes('--mcp')) { runMcp(); return; }
+  const argVal = (flag: string) => { const i = argv.indexOf(flag); const v = i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; return v.startsWith('--') ? '' : v; };
+  const isRemote = argv.includes('--remote');
+  let remote: { publicUrl: string; bind?: string; trustedProxies?: string[]; redirectAllowlist?: string[]; adminSecret?: string; secretFromEnv?: boolean; onSecretRotated?: (s: string) => void } | undefined;
+  let secretFile: string | undefined;
+  if (isRemote) {
+    if (argv.includes('--remote-secret')) { fail('Pass remote secrets via HAUS_REMOTE_SECRET (env) or the 0600 file — never as a CLI flag.'); return; }
+    const publicUrl = (argVal('--public-url') || process.env.HAUS_PUBLIC_URL || '').trim();
+    if (!publicUrl || !/^https:\/\/[^/\s]+$/i.test(publicUrl)) { fail('--remote requires a clean HTTPS origin via --public-url https://... or HAUS_PUBLIC_URL.'); return; }
+    const bind = (argVal('--bind') || process.env.HAUS_BIND || '').trim() || undefined;
+    const trustedProxies = (argVal('--trust-proxy') || process.env.HAUS_TRUST_PROXY || '').split(',').map(s => s.trim()).filter(Boolean);
+    const extra = (argVal('--remote-redirect') || process.env.HAUS_REMOTE_REDIRECTS || '').split(',').map(s => s.trim()).filter(Boolean);
+    const envSecret = (process.env.HAUS_REMOTE_SECRET || '').trim();
+    let adminSecret: string;
+    if (envSecret) {
+      if (envSecret.length < MIN_ADMIN_SECRET_LEN || /\s/.test(envSecret)) {
+        fail(`HAUS_REMOTE_SECRET must be at least ${MIN_ADMIN_SECRET_LEN} non-whitespace characters.`); return;
+      }
+      adminSecret = envSecret;
+    } else {
+      secretFile = join(dataDir(), 'remote-admin-secret');
+      const existing = existsSync(secretFile) ? readFileSync(secretFile, 'utf8').trim() : '';
+      if (existing.length >= MIN_ADMIN_SECRET_LEN && !/\s/.test(existing)) {
+        adminSecret = existing;
+        try { chmodSync(secretFile, 0o600); } catch { /* Windows ignores POSIX mode */ }
+      } else {
+        adminSecret = generateAdminSecret();
+        saveSecretFile(secretFile, adminSecret);
+      }
+    }
+    remote = {
+      publicUrl, bind,
+      ...(trustedProxies.length ? { trustedProxies } : {}),
+      ...(extra.length ? { redirectAllowlist: extra } : {}),
+      adminSecret,
+      secretFromEnv: !!envSecret,
+      ...(secretFile ? { onSecretRotated: (next) => saveSecretFile(secretFile!, next) } : {}),
+    };
+  }
   const url = `http://127.0.0.1:${PORT}/`;
   let home: HausServer;
   try {
     // Quit Haus (the button in Home): the service closes, then this program ends. A stuck close can't keep it alive.
-    home = await startServer({ exePath: isExe() ? process.execPath : undefined, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
+    home = await startServer({ exePath: isExe() ? process.execPath : undefined, remote, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
   } catch (e: any) {
     if (e.code !== 'EADDRINUSE') throw e;
     // Started a second time: only if what holds the address proves it is this person's Haus, show it.
@@ -63,8 +110,13 @@ async function main() {
     if (!argv.includes('--no-open')) openBrowser(url);
     return;
   }
-  log('home-open', { version: VERSION, port: PORT });
-  console.log(`Haus ${VERSION}\nYour Home is open at ${url} (this computer only).\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
-  if (!argv.includes('--no-open')) openBrowser(url);
+  log('home-open', { version: VERSION, port: PORT, remote: isRemote });
+  console.log(`Haus ${VERSION}\nYour Home is open at ${remote ? `${remote.publicUrl} (and ${url} — admin passphrase required on both)` : `${url} (this computer only)`}.\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
+  if (home.remote) {
+    console.log(secretFile
+      ? `Remote admin passphrase stored (0600, never logged): ${secretFile}`
+      : 'Remote admin passphrase loaded from HAUS_REMOTE_SECRET (never logged; update env & restart to rotate).');
+  }
+  if (!argv.includes('--no-open') && !remote) openBrowser(url);
 }
 main().catch(e => fail(String(e?.message ?? e)));
