@@ -229,7 +229,7 @@ test('a card must be read before its connect steps: one tap, the person\'s alone
   // the page: the parts of the Connect tab that belong to a model are hidden until its card was read
   const html = readFileSync(join(ROOT, 'ui', 'room.html'), 'utf8');
   assert.deepEqual([...html.matchAll(/<section class="way"[^>]* data-needs="([a-z-]+)" hidden>\s*<h2>([^<]+)</g)].map(m => [m[1], m[2]]),
-    [['claude', 'Claude Desktop'], ['claude', 'Claude Code'], ['gemini', 'Gemini (Antigravity, or the older Gemini CLI)'], ['other', 'Another AI app']], 'every existing way to connect waits for its card, frontier ones too');
+    [['claude', 'Claude Desktop'], ['claude', 'Claude Code'], ['claude', 'Claude API (direct in the room)'], ['gemini', 'Gemini (Antigravity, or the older Gemini CLI)'], ['other', 'Another AI app']], 'every existing way to connect waits for its card, frontier ones too');
 });
 
 test('the limit on a model\'s freedom level: there for every model alike, set for none until the person sets it, and it holds for the connection', async () => {

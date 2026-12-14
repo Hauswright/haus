@@ -49,6 +49,7 @@
       <label class="sr" for="say">Message the room</label>
       <textarea id="say" rows="2" maxlength="8000" placeholder="Message the room. Your AI reads it when it checks Haus."></textarea>
       <button type="submit" class="solid" id="send">Send</button>
+      <button type="button" class="ghost" id="ask-claude-api" hidden>Ask Claude API</button>
     </form>
     <p class="said bad" id="say-note" role="alert"></p>
   </main>
@@ -102,6 +103,27 @@
         <li>Run it once in a terminal.</li>
       </ol>
       <pre id="code-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="code-cmd" hidden>Copy</button>
+    </section>
+    <section class="way" id="claude-api-way" data-needs="claude" hidden>
+      <h2>Claude API (direct in the room)</h2>
+      <p class="hint">Use an Anthropic API key (including your Max monthly API credit from Claude Console) to talk to Claude right inside this room. Your key stays in memory for this session only (or from the <code>ANTHROPIC_API_KEY</code> environment variable) and is never saved to disk or room backups. Every call goes through Haus's key broker with a daily spend cap and no tool access.</p>
+      <p id="claude-api-status" class="hint" role="status">Not configured yet.</p>
+      <form class="add" id="claude-api-key-form">
+        <label class="sr" for="claude-api-key">Anthropic API key (session only)</label>
+        <input id="claude-api-key" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="sk-ant-... (kept in memory only)">
+        <button type="submit" class="solid" id="claude-api-save">Use key for this session</button>
+        <button type="button" class="ghost" id="claude-api-clear" hidden>Clear key</button>
+      </form>
+      <div class="api-opts">
+        <label for="claude-api-model">Model
+          <select id="claude-api-model"></select>
+        </label>
+        <label for="claude-api-cap">Daily cap ($)
+          <input id="claude-api-cap" type="number" min="0.10" max="100" step="0.50" value="5.00">
+        </label>
+        <button type="button" class="ghost" id="claude-api-opts-save">Save settings</button>
+      </div>
+      <p class="said" id="claude-api-said" role="status"></p>
     </section>
     <section class="way" id="gemini-way" data-needs="gemini" hidden>
       <h2>Gemini (Antigravity, or the older Gemini CLI)</h2>

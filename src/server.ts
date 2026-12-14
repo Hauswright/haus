@@ -29,6 +29,8 @@ import { log, logTail } from './log.js';
 import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
+import { ClaudeApi, CLAUDE_API_NAME, validateApiKey } from './claude-api.js';
+import type { Send } from './broker.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -102,8 +104,10 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; port: number; close(): Promise<void> }
+export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; close(): Promise<void> }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
+  /** optional Anthropic API key from ANTHROPIC_API_KEY env var (session-only, never written to disk) */ anthropicApiKey?: string | null;
+  /** tests: mock outbound transport for KeyBroker/ClaudeApi */ claudeApiSend?: Send;
   /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
@@ -111,6 +115,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const room = new Room(opts.dir);
   const token = aiToken(opts.dir);                               // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(opts.dir);
+  const claudeApi = new ClaudeApi({ envKey: opts.anthropicApiKey, send: opts.claudeApiSend });
   const session = randomBytes(24).toString('hex');
   room.setNames(() => keys.names());
   room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
@@ -502,7 +507,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
-          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction }); return;
+          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction, claudeApi: claudeApi.status() }); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -530,9 +535,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/models') { json(res, 200, { ...modelsView(), acks: room.modelAcks() }); return; }
       // What helps when something is broken: version, system, counts and the event log. Never what anyone wrote.
       if (req.method === 'GET' && path === '/api/diagnostics') {
+        const ca = claudeApi.status();
         json(res, 200, { version: VERSION, system: `${platform()} ${release()} ${arch()}`, node: process.versions.node, run: isExe() ? 'Haus.exe' : 'dev run',
           port, dataDir: tidy(opts.dir ?? dataDir()), paused: room.paused(), ai: lastAi ? { who: lastAi.who, secondsAgo: Math.round((Date.now() - lastAi.at) / 1000) } : null,
           connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
+          claudeApi: ca.configured ? { source: ca.source, model: ca.model, spentTodayCents: ca.spentTodayCents, dailyCapCents: ca.dailyCapCents } : null,
           counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), namesRetired: keys.gone().length, log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
@@ -692,6 +699,72 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const k = fromCard(made(m), j!.model);
         json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, ...connectInfo(opts.exePath, k.key) }); return;
       }
+      // Direct Claude API (session-only key in memory or ANTHROPIC_API_KEY env var; never saved to disk or backups).
+      // Browser-only: no /ai/* route can read, set, configure, clear, or trigger outbound Claude API calls.
+      if (req.method === 'GET' && path === '/api/claude') { json(res, 200, claudeApi.status()); return; }
+      if (req.method === 'POST' && path === '/api/claude/config') {
+        if (!b || typeof b !== 'object' || Array.isArray(b)) { json(res, 400, { error: 'send JSON' }); return; }
+        const j = b as { apiKey?: unknown; clearKey?: unknown; model?: unknown; dailyCapCents?: unknown; maxOutputTokens?: unknown };
+        if (j.apiKey !== undefined && j.clearKey === true) { json(res, 400, { error: 'send apiKey or clearKey, not both' }); return; }
+        if (j.apiKey !== undefined) {
+          const unread = cardOf('claude', 'claude-desktop');
+          if (unread) { json(res, 409, { error: unread }); return; }
+          if (!validateApiKey(j.apiKey)) { json(res, 400, { error: 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.' }); return; }
+        }
+        if (j.model !== undefined || j.dailyCapCents !== undefined || j.maxOutputTokens !== undefined) {
+          const cfgErr = claudeApi.configure({ model: j.model, dailyCapCents: j.dailyCapCents, maxOutputTokens: j.maxOutputTokens });
+          if (cfgErr) { json(res, /wait for the current/.test(cfgErr) ? 409 : 400, { error: cfgErr }); return; }
+        }
+        if (j.apiKey !== undefined) {
+          const keyErr = claudeApi.setKey(j.apiKey);
+          if (keyErr) { json(res, 400, { error: keyErr }); return; }
+        } else if (j.clearKey === true) {
+          claudeApi.clearKey();
+        }
+        const st = claudeApi.status();
+        log('claude-api-config', { configured: st.configured, source: st.source, model: st.model, dailyCapCents: st.dailyCapCents });
+        tell('claudeApi', st);
+        json(res, 200, st); return;
+      }
+      if (req.method === 'POST' && path === '/api/claude/ask') {
+        if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
+        if (!claudeApi.configured()) { json(res, 409, { error: 'Set a Claude API key on the Connect tab first.' }); return; }
+        if (claudeApi.inFlight()) { json(res, 429, { error: 'Claude API is already answering a message. Wait a moment.' }); return; }
+        const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { prompt?: unknown; reply_to?: unknown };
+        let userMsg: Message | undefined;
+        if (j.prompt !== undefined && j.prompt !== null && String(j.prompt).trim() !== '') {
+          const posted = room.post('you', false, j.prompt, { re: j.reply_to });
+          if (typeof posted === 'string') { json(res, 400, { error: posted }); return; }
+          userMsg = posted;
+        }
+        const pending = claudeApi.reply(room.messages(0, 300), room.person());
+        tell('claudeApi', claudeApi.status());
+        const r = await pending;
+        if ('error' in r) {
+          const st = claudeApi.status();
+          tell('claudeApi', st);
+          json(res, r.status, { error: r.error, ...(userMsg ? { userMessage: userMsg } : {}), claudeApi: st }); return;
+        }
+        // Respect AI pause even if the person toggled Pause while the outbound API request was in flight.
+        if (room.paused()) {
+          const st = claudeApi.status();
+          tell('claudeApi', st);
+          json(res, 423, { error: PAUSED, paused: true, claudeApi: st }); return;
+        }
+        const hadTaintedInput = r.included.some(m => !!m.taint);
+        const msg = room.post(CLAUDE_API_NAME, true, r.text, hadTaintedInput ? { outside: true } : {});
+        if (typeof msg === 'string') {
+          const st = claudeApi.status();
+          tell('claudeApi', st);
+          json(res, 502, { error: `Could not post Claude API reply: ${msg}`, claudeApi: st }); return;
+        }
+        lastAi = { who: CLAUDE_API_NAME, at: Date.now(), verified: true };
+        tell('presence', lastAi);
+        const st = claudeApi.status();
+        tell('claudeApi', st);
+        log('claude-api-reply', { model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, spentTodayCents: st.spentTodayCents });
+        json(res, 200, { message: msg, ...(userMsg ? { userMessage: userMsg } : {}), usage: r.usage, claudeApi: st }); return;
+      }
       // Revoke a connection: its key is forgotten, a call of its that is waiting is let go, its next request gets 401.
       const kid = /^\/api\/keys\/([a-f0-9]{16})$/.exec(path);
       if (req.method === 'POST' && kid) {
@@ -781,7 +854,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
     server.listen(port, '127.0.0.1', () => {
-      resolve({ server, room, keys, port, close: () => new Promise(r => {
+      resolve({ server, room, keys, claudeApi, port, close: () => new Promise(r => {
         for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
         flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now
         server.closeAllConnections?.(); server.close(() => r());

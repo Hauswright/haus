@@ -456,7 +456,7 @@ function fill(j) {
   $('#quit').hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); calm(); loaded = true;
+  drawLevels(); drawAuto(); drawFriction(); drawClaudeApi(j.claudeApi); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -500,6 +500,7 @@ function listen() {
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', drawAis);
+  on('claudeApi', drawClaudeApi);
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
   on('quit', hasQuit);
@@ -538,13 +539,23 @@ function appear(node, on, words) {
   if (on && !was && loaded && words) announce(words);
 }
 function calm() {
-  const list = aisNow?.list ?? [], anyAi = list.length > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
+  const list = aisNow?.list ?? [], apiOn = !!claudeApi?.configured, anyAi = list.length > 0 || !!lastAi || apiOn, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
   appear($('#board-tab'), all.length > 0 || notes.size > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
   appear($('#bar'), anyAi || paused || active || control > 0);
   $('#presence').hidden = !lastAi;
   $('#pause').hidden = !(anyAi || paused);
   appear($('#here'), list.length > 0, 'Above the room: who is here.');
   appear($('#to'), list.length > 1, 'Next to the message box you can now choose one AI to write to alone.');
+  const askBtn = $('#ask-claude-api');
+  if (askBtn) {
+    appear(askBtn, apiOn, 'Ask Claude API is now available next to the message box.');
+    askBtn.disabled = paused || !!claudeApi?.inFlight;
+    askBtn.textContent = claudeApi?.inFlight ? 'Thinking…' : 'Ask Claude API';
+    if (claudeApi) {
+      const m = (claudeApi.models ?? []).find(x => x.id === claudeApi.model);
+      askBtn.title = `${m?.label ?? claudeApi.model} · $${(claudeApi.spentTodayCents / 100).toFixed(2)} / $${(claudeApi.dailyCapCents / 100).toFixed(2)} today`;
+    }
+  }
   $('#connect-nudge').hidden = anyAi;
   appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || aisNow?.legacy?.allowed === false);
   appear($('#levels'), list.length > 0 || control > 0);
@@ -770,6 +781,99 @@ $('#other-form').addEventListener('submit', async (e) => {
   if (!name) { said.textContent = 'Give this AI a name first.'; return; }
   const j = await showWay('other', $('#other-json'), 'json', name, said, $('#other-show'));
   if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings.`;
+});
+
+// ---- direct Claude API (session-only key in memory, model picker, daily spend cap) ----
+let claudeApi = null;
+function drawClaudeApi(st) {
+  if (!st) return;
+  claudeApi = st;
+  const sel = $('#claude-api-model');
+  if (sel && Array.isArray(st.models)) {
+    const existing = [...sel.options].map(o => o.value).join(',');
+    const next = st.models.map(m => m.id).join(',');
+    if (existing !== next) {
+      sel.replaceChildren(...st.models.map(m => el('option', { value: m.id, text: `${m.label} — ${m.summary}` })));
+    }
+    if (document.activeElement !== sel) sel.value = st.model;
+  }
+  const cap = $('#claude-api-cap');
+  if (cap && document.activeElement !== cap) cap.value = (st.dailyCapCents / 100).toFixed(2);
+  const clear = $('#claude-api-clear');
+  if (clear) clear.hidden = !st.configured;
+  const status = $('#claude-api-status');
+  if (status) {
+    const m = (st.models ?? []).find(x => x.id === st.model);
+    const spent = (st.spentTodayCents / 100).toFixed(2);
+    const lim = (st.dailyCapCents / 100).toFixed(2);
+    status.textContent = st.configured
+      ? `Connected (${st.source === 'env' ? 'from ANTHROPIC_API_KEY' : 'session key in memory'}) · ${m?.label ?? st.model} · Today's spend: $${spent} / $${lim} cap${st.inFlight ? ' · thinking…' : ''}`
+      : `Not configured yet. Today's spend: $${spent} / $${lim} cap.`;
+  }
+  calm();
+}
+$('#claude-api-key-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('#claude-api-key'), save = $('#claude-api-save'), said = $('#claude-api-said');
+  const apiKey = input.value.trim();
+  if (!apiKey) { said.className = 'said bad'; said.textContent = 'Paste an Anthropic API key first.'; return; }
+  save.disabled = true; said.className = 'said'; said.textContent = 'Saving key in memory…';
+  try {
+    const st = await api('/api/claude/config', { apiKey });
+    input.value = '';
+    drawClaudeApi(st);
+    said.textContent = 'Key active for this session only (never saved to disk). You can now use "Ask Claude API" in the Room tab.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  save.disabled = false;
+});
+$('#claude-api-clear')?.addEventListener('click', async () => {
+  const clear = $('#claude-api-clear'), said = $('#claude-api-said');
+  clear.disabled = true; said.className = 'said';
+  try {
+    drawClaudeApi(await api('/api/claude/config', { clearKey: true }));
+    $('#claude-api-key').value = '';
+    said.textContent = 'API key cleared from memory.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  clear.disabled = false;
+});
+$('#claude-api-opts-save')?.addEventListener('click', async () => {
+  const btn = $('#claude-api-opts-save'), said = $('#claude-api-said');
+  const model = $('#claude-api-model').value;
+  const dollars = Number($('#claude-api-cap').value);
+  if (!Number.isFinite(dollars) || dollars < 0.10 || dollars > 100) {
+    said.className = 'said bad'; said.textContent = 'Daily cap must be between $0.10 and $100.00.'; return;
+  }
+  btn.disabled = true; said.className = 'said';
+  try {
+    drawClaudeApi(await api('/api/claude/config', { model, dailyCapCents: Math.round(dollars * 100) }));
+    said.textContent = 'Saved Claude API model and daily cap.';
+  } catch (err) {
+    said.className = 'said bad'; said.textContent = err.message;
+  }
+  btn.disabled = false;
+});
+$('#ask-claude-api')?.addEventListener('click', async () => {
+  const askBtn = $('#ask-claude-api'), send = $('#send'), note = $('#say-note');
+  if (paused || !claudeApi?.configured || claudeApi?.inFlight) return;
+  const prompt = say.value.trim();
+  const re = replyTo ? replyTo.id : undefined;
+  askBtn.disabled = true; send.disabled = true; note.textContent = '';
+  askBtn.textContent = 'Thinking…';
+  try {
+    const j = await api('/api/claude/ask', { ...(prompt ? { prompt } : {}), ...(re !== undefined ? { reply_to: re } : {}) });
+    if (j.userMessage) { addMessage(j.userMessage, true); say.value = ''; setReply(null); }
+    if (j.message) addMessage(j.message, true);
+    if (j.claudeApi) drawClaudeApi(j.claudeApi);
+  } catch (err) {
+    if (err.data?.userMessage) { addMessage(err.data.userMessage, true); say.value = ''; setReply(null); }
+    if (err.data?.claudeApi) drawClaudeApi(err.data.claudeApi);
+    note.textContent = err.status ? err.message : 'Haus isn\'t answering, so Claude API could not be called.';
+  }
+  send.disabled = false; calm(); say.focus();
 });
 
 // ---- the connections you made: who is who, and Revoke ----

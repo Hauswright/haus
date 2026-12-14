@@ -50,7 +50,7 @@ async function main() {
   let home: HausServer;
   try {
     // Quit Haus (the button in Home): the service closes, then this program ends. A stuck close can't keep it alive.
-    home = await startServer({ exePath: isExe() ? process.execPath : undefined, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
+    home = await startServer({ exePath: isExe() ? process.execPath : undefined, anthropicApiKey: process.env.ANTHROPIC_API_KEY, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
   } catch (e: any) {
     if (e.code !== 'EADDRINUSE') throw e;
     // Started a second time: only if what holds the address proves it is this person's Haus, show it.
