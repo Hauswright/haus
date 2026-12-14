@@ -69,6 +69,11 @@ All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus
 - [`DESIGN.md`](DESIGN.md) & [`SPEC.md`](SPEC.md) — Architecture and protocol specs
 - [`CHANGELOG.md`](CHANGELOG.md) — Release history
 
+## Support Haus
+
+Haus is free and MIT-licensed, and security fixes are never paywalled.
+Optional: a convenience Windows installer and a transparent fund for future independent security audits, with funding principles and published reports in [`SUPPORT.md`](SUPPORT.md).
+
 ## License
 
 Released under the [MIT License](LICENSE).
