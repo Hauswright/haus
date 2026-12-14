@@ -18,22 +18,28 @@
 
 ## 3. Additions in `v0.2.15` (`src/masks.ts`)
 
-1. **`deriveMaskDNA(frozen)` (`[HIS]` principle, `[ANTIGRAVITY]` design):** Pure deterministic `MaskDesignDNA` (`lineageId`, `floatProfile`, `filamentStyle`, `filamentColor`, `tokenShape`, `chimeProfile`, `dnaHash`) + compact `formatTraceStamp(dna, generation)` audit stamp. Strictly cool-spectrum `filamentColor` (never orange or red).
-2. **`ContinuityVoucher` + `verifyContinuityChain()` (`[ANTIGRAVITY]` design; honors `[CLAUDE]` 30-day cert max):** Owner-signed 30-day key rotation (`generation` strictly `1, 2, ...`, no key reuse/rollback, `expiresAt - issuedAt <= 30 days`). Unsigned swaps fail closed to `key_changed`; revoked `lineageId` permanently rejects all future vouchers and zeroes patina.
-3. **`checkRoomCollision(candidate, activeMasks)` (`[ANTIGRAVITY]` design):** Flags duplicate active silhouettes in a room and deterministically proposes an unused archetype (without relying on human eyes to tell tiny glyphs apart).
-4. **`verifyMaskEnvelope()` (`[ANTIGRAVITY]` design):** Single fail-closed verifier checking frozen recipe integrity, DNA tamper/drift, and continuity chain in one call.
+1. **`deriveMaskDNA(frozen)` (`[HIS]` principle, `[ANTIGRAVITY]` design):** Pure deterministic `MaskDesignDNA` (`lineageId`, `floatProfile`, `filamentStyle`, `filamentColor`, `tokenShape`, `chimeProfile`, **`motionDna`**, `dnaHash`) + compact `formatTraceStamp(dna, generation)` audit stamp. Strictly cool-spectrum `filamentColor` (never orange or red).
+   - **Key-Derived `motionDna` (`[HIS]` idea, `[ANTIGRAVITY]` design):** Deterministically derives `ownerSpinDir` (`+1` CW / `-1` CCW), `aiSpinDir` (`+1` / `-1`), `orbitalTiltDeg` (`-36..+36`), and `phaseOffsetDeg` (`0..358`) from the owner + AI keys. **Security boundary:** human-glance behavioral fingerprint ONLY; software NEVER grants trust from spin direction, tilt, or audio.
+2. **Hardened `ContinuityVoucher` + `verifyContinuityChain()` (`[ANTIGRAVITY]` design + `[GEMINI-WEB]` replay catches):** Owner-signed single-use rotation voucher enforcing monotonic `generation` (`1, 2, ...`), **unique `nonce` (`usedNonces` replay defense)**, **`<= 24h` redemption window (`MAX_VOUCHER_MS`)**, and zero key reuse/rollback. Unsigned swaps fail closed to `key_changed`; revoked `lineageId` permanently rejects all future vouchers and zeroes patina.
+3. **Server-Enforced `enforceRoomCollision(candidate, activeMasks)` (`[ANTIGRAVITY]` + `[GEMINI-WEB]` catch):** Authoritatively rejects duplicate active silhouettes in a room on the server (never trusting client checks) and proposes an unused archetype.
+4. **Server-Authoritative `resolveMaskPresentation()` (`[HIS]` rules, `[ANTIGRAVITY]` contract):**
+   - **3 non-overlapping, 0px-shake warning languages (`shakeAllowed: false`):** `key_changed` → `amber_review` (temporary, needs owner review); `tampered` → `crimson_breach` (active forgery block); `revoked` → `dead_tombstone` (one-time form-informed collapse, then permanent `0` motion forever).
+   - **Motion = Life / Work (`[HIS]`):** `motionAllowed: false` on Paused, Tampered, or Revoked.
+   - **AI Full Choreography (`auto | hybrid | orbit | anatomy | shield | beam | web`):** AI controls glyph choreography when healthy (`auto` picks `hybrid` normally, `shield` on Tainted/Unsure), and Haus **hard-overrides** to `verify_lock` / `dead_freeze` on breach or revoke.
+   - **Context Headroom (`>= 85%`):** Fires `contextStuffingWarning` (handoff readiness + prompt-injection context-stuffing alert).
+5. **`verifyMaskEnvelope()` (`[ANTIGRAVITY]` design):** Single fail-closed verifier checking frozen recipe integrity, Design + Motion DNA tamper/drift, and hardened continuity chain in one call.
 
 ## 4. Data & Security Line
 
-- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~220 B per 30-day rotation), and compact `traceStamp` hashes in the local signed audit log. Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
-- **Security boundary:** Software never trusts visual similarity or client-supplied DNA; every render and action recomputes `recipeHash` and `dnaHash` and verifies owner-signed continuity chains server-side before trusting identity or clearing `key_changed`.
+- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes in the local signed audit log. Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
+- **Security boundary:** Software never trusts visual similarity, spin direction, audio chimes, or client-supplied DNA; every render and action recomputes `recipeHash` and `dnaHash` and verifies owner-signed continuity chains server-side before trusting identity or clearing `key_changed`.
 
 ## 5. Named Attack Tests (`test/masks-v0215.test.mjs`)
 
-1. `forged-continuity-voucher` — AI self-signed, wrong owner, skipped generation, or >30-day voucher fails closed (`key_changed`).
-2. `key-rollback-replay` — Rotating back to a previously used key or replaying an older timestamp fails closed (`key_changed`).
+1. `forged-continuity-voucher` — AI self-signed, wrong owner, skipped generation, >24h window, or missing/replayed `nonce` fails closed (`key_changed`).
+2. `key-rollback-replay` — Rotating back to a previously used key, reusing a nonce, or backdating timestamp fails closed (`key_changed`).
 3. `resurrect-revoked-lineage` — Valid owner-signed voucher for a revoked `lineageId` fails closed permanently (`revoked`, patina `0`).
-4. `dna-tamper-drift` — Altering `dnaHash`, `filamentStyle`, `filamentColor`, or `archetype` fails `verifyMaskEnvelope()`.
+4. `dna-and-motion-tamper-drift` — Altering `dnaHash`, `filamentStyle`, `filamentColor`, `ownerSpinDir`, `aiSpinDir`, `orbitalTiltDeg`, or `archetype` fails `verifyMaskEnvelope()`.
 5. `orange-channel-leak` — Exhaustive check across all archetypes × materials × rhythms × emotive states proves `#f97316` never leaks outside the single Write Mark.
-6. `patina-grind-and-revoke-wipe` — Week-1 grind caps `<= 0.20`; revoke wipes patina to `0` immediately.
-7. `room-collision-guard` — Flags duplicate active silhouettes in a room and deterministically proposes an unused alternative.
+6. `server-room-collision-enforce` — Server-side `enforceRoomCollision()` authoritatively rejects duplicate active silhouettes and proposes an unused alternative.
+7. `visual-security-contract-and-choreo-override` — Proves 3 distinct alert channels (`amber_review` vs `crimson_breach` vs `dead_tombstone`), `shakeAllowed === false`, `motionAllowed === false` when paused/revoked, AI choreography hard-override on breach/revoke, and `contextStuffingWarning` at `>= 85%`.

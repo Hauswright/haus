@@ -5,9 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
-  ARCHETYPES, MATERIALS, RHYTHMS, EMOTIVE_STATES, WRITE_ORANGE, VERDICT_RED, MAX_CERT_MS,
+  ARCHETYPES, MATERIALS, RHYTHMS, EMOTIVE_STATES, WRITE_ORANGE, VERDICT_RED, MAX_VOUCHER_MS,
   freezeMask, deriveMaskDNA, formatTraceStamp, voucherSigningPayload, verifyContinuityChain,
-  verifyMaskEnvelope, checkRoomCollision, computePatina, renderMaskView,
+  verifyMaskEnvelope, checkRoomCollision, enforceRoomCollision, resolveMaskPresentation, computePatina, renderMaskView,
 } from '../dist/masks.js';
 
 const OWNER_SECRETS = { owner_hauswright_01: 'owner-secret-alpha', owner_other_99: 'owner-secret-beta' };
@@ -19,18 +19,21 @@ function makeVoucher(fields, signer = fields.ownerKeyId) {
   return { ...body, ownerSig: signAs(signer, voucherSigningPayload(body)) };
 }
 
-test('deriveMaskDNA: deterministic across calls, compact traceStamp, and <1.2 KB 36px chat SVG', () => {
+test('deriveMaskDNA: deterministic Design + Motion DNA (CW/CCW spin, tilt, phase), compact traceStamp, and <1.2 KB 36px SVG', () => {
   const m = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_claude_key01', archetype: 'jelly', material: 'glass', rhythm: 'liquid' });
   assert.equal(typeof m, 'object');
   const d1 = deriveMaskDNA(m);
   const d2 = deriveMaskDNA(m);
   assert.deepEqual(d1, d2);
+  assert.ok(d1.motionDna.ownerSpinDir === 1 || d1.motionDna.ownerSpinDir === -1);
+  assert.ok(d1.motionDna.aiSpinDir === 1 || d1.motionDna.aiSpinDir === -1);
+  assert.ok(d1.motionDna.orbitalTiltDeg >= -36 && d1.motionDna.orbitalTiltDeg <= 36);
   assert.match(formatTraceStamp(d1, 2), /^m:[0-9a-f]{8}:g2:[0-9a-f]{8}$/);
   const tiny = renderMaskView(m, { canWrite: true, size: 36 });
   assert.ok(tiny.svg.length < 1200, `36px SVG must stay < 1.2 KB, got ${tiny.svg.length}`);
 });
 
-test('attack: forged-continuity-voucher — unsigned swap, AI self-sign, wrong owner, skipped gen, and >30d lifetime fail closed', () => {
+test('attack: forged-continuity-voucher — unsigned swap, wrong owner, skipped gen, >24h window, and nonce replay fail closed', () => {
   const root = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_claude_key01', archetype: 'astrolabe' });
   const dna = deriveMaskDNA(root);
   const now = 1_760_000_000_000;
@@ -43,38 +46,45 @@ test('attack: forged-continuity-voucher — unsigned swap, AI self-sign, wrong o
   // Forged signature from a different owner -> key_changed
   const wrongOwner = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key01', nextAiKeyId: 'ai_claude_key02',
-    recipeHash: root.recipeHash, generation: 1, issuedAt: now - 1000, expiresAt: now + 10 * 86_400_000,
+    recipeHash: root.recipeHash, generation: 1, nonce: 'nonce_alpha_001', issuedAt: now - 1000, expiresAt: now + 3_600_000,
   }, 'owner_other_99');
   assert.equal(verifyContinuityChain(root, [wrongOwner], { verifyOwnerSig, expectedAiKeyId: 'ai_claude_key02', now }).ok, false);
 
-  // Exceeds 30-day max lifetime -> key_changed
+  // Exceeds 24h max voucher redemption window (Gemini Web catch) -> key_changed
   const tooLong = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key01', nextAiKeyId: 'ai_claude_key02',
-    recipeHash: root.recipeHash, generation: 1, issuedAt: now - 1000, expiresAt: now - 1000 + MAX_CERT_MS + 1,
+    recipeHash: root.recipeHash, generation: 1, nonce: 'nonce_alpha_002', issuedAt: now - 1000, expiresAt: now - 1000 + MAX_VOUCHER_MS + 1,
   });
   assert.equal(verifyContinuityChain(root, [tooLong], { verifyOwnerSig, expectedAiKeyId: 'ai_claude_key02', now }).ok, false);
 
   // Skipped generation (gen 2 without gen 1) -> key_changed
   const skipped = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key01', nextAiKeyId: 'ai_claude_key02',
-    recipeHash: root.recipeHash, generation: 2, issuedAt: now - 1000, expiresAt: now + 10 * 86_400_000,
+    recipeHash: root.recipeHash, generation: 2, nonce: 'nonce_alpha_003', issuedAt: now - 1000, expiresAt: now + 3_600_000,
   });
   assert.equal(verifyContinuityChain(root, [skipped], { verifyOwnerSig, expectedAiKeyId: 'ai_claude_key02', now }).ok, false);
 
-  // Valid owner-signed 30-day rotation -> known + generation 1
+  // Valid owner-signed <=24h rotation with single-use nonce -> known + generation 1
   const valid = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key01', nextAiKeyId: 'ai_claude_key02',
-    recipeHash: root.recipeHash, generation: 1, issuedAt: now - 1000, expiresAt: now + 20 * 86_400_000,
+    recipeHash: root.recipeHash, generation: 1, nonce: 'nonce_valid_001', issuedAt: now - 1000, expiresAt: now + 12 * 3_600_000,
   });
   const ok = verifyContinuityChain(root, [valid], { verifyOwnerSig, expectedAiKeyId: 'ai_claude_key02', now });
   assert.equal(ok.ok, true);
   assert.equal(ok.generation, 1);
   assert.equal(ok.activeAiKeyId, 'ai_claude_key02');
+  assert.deepEqual(ok.nonces, ['nonce_valid_001']);
+
+  // Server-side single-use nonce replay rejected!
+  const replayedNonce = verifyContinuityChain(root, [valid], {
+    verifyOwnerSig, expectedAiKeyId: 'ai_claude_key02', now, usedNonces: new Set(['nonce_valid_001']),
+  });
+  assert.equal(replayedNonce.ok, false);
 
   // Future-dated voucher rejected
   const future = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key01', nextAiKeyId: 'ai_claude_key02',
-    recipeHash: root.recipeHash, generation: 1, issuedAt: now + 3_600_000, expiresAt: now + 10 * 86_400_000,
+    recipeHash: root.recipeHash, generation: 1, nonce: 'nonce_future_01', issuedAt: now + 3_600_000, expiresAt: now + 12 * 3_600_000,
   });
   assert.equal(verifyContinuityChain(root, [future], { verifyOwnerSig, expectedAiKeyId: 'ai_claude_key02', now }).ok, false);
 
@@ -85,21 +95,27 @@ test('attack: forged-continuity-voucher — unsigned swap, AI self-sign, wrong o
   assert.equal(verifyMaskEnvelope({ mask: root, dna, vouchers: [valid] }).ok, false);
 });
 
-test('attack: key-rollback-replay — rotating back to an earlier key or backdating timestamp fails closed', () => {
+test('attack: key-rollback-replay — rotating back to an earlier key or reusing nonce in-chain fails closed', () => {
   const root = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_claude_key01', archetype: 'kintsugi' });
   const dna = deriveMaskDNA(root);
   const now = 1_760_000_000_000;
   const v1 = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key01', nextAiKeyId: 'ai_claude_key02',
-    recipeHash: root.recipeHash, generation: 1, issuedAt: now - 5000, expiresAt: now + 10 * 86_400_000,
+    recipeHash: root.recipeHash, generation: 1, nonce: 'nonce_chain_001', issuedAt: now - 5000, expiresAt: now + 10 * 3_600_000,
   });
   const rollback = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key02', nextAiKeyId: 'ai_claude_key01',
-    recipeHash: root.recipeHash, generation: 2, issuedAt: now - 1000, expiresAt: now + 15 * 86_400_000,
+    recipeHash: root.recipeHash, generation: 2, nonce: 'nonce_chain_002', issuedAt: now - 1000, expiresAt: now + 10 * 3_600_000,
   });
   const res = verifyContinuityChain(root, [v1, rollback], { verifyOwnerSig, expectedAiKeyId: 'ai_claude_key01', now });
   assert.equal(res.ok, false);
   assert.equal(res.verdict, 'key_changed');
+
+  const dupNonce = makeVoucher({
+    v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key02', nextAiKeyId: 'ai_claude_key03',
+    recipeHash: root.recipeHash, generation: 2, nonce: 'nonce_chain_001', issuedAt: now - 1000, expiresAt: now + 10 * 3_600_000,
+  });
+  assert.equal(verifyContinuityChain(root, [v1, dupNonce], { verifyOwnerSig, expectedAiKeyId: 'ai_claude_key03', now }).ok, false);
 });
 
 test('attack: resurrect-revoked-lineage — revoked lineage rejects valid owner voucher permanently and zeroes patina', () => {
@@ -108,7 +124,7 @@ test('attack: resurrect-revoked-lineage — revoked lineage rejects valid owner 
   const now = 1_760_000_000_000;
   const valid = makeVoucher({
     v: 1, lineageId: dna.lineageId, ownerKeyId: root.ownerKeyId, prevAiKeyId: 'ai_claude_key01', nextAiKeyId: 'ai_claude_key02',
-    recipeHash: root.recipeHash, generation: 1, issuedAt: now - 1000, expiresAt: now + 10 * 86_400_000,
+    recipeHash: root.recipeHash, generation: 1, nonce: 'nonce_rev_0001', issuedAt: now - 1000, expiresAt: now + 10 * 3_600_000,
   });
   const revokedSet = new Set([dna.lineageId]);
   const res = verifyContinuityChain(root, [valid], { verifyOwnerSig, revokedLineages: revokedSet, expectedAiKeyId: 'ai_claude_key02', now });
@@ -117,12 +133,14 @@ test('attack: resurrect-revoked-lineage — revoked lineage rejects valid owner 
   assert.equal(computePatina({ approvedTasks: 100, cleanReviews: 50, helpedOthers: 30, activeWeeks: 20 }, true).level, 0);
 });
 
-test('attack: dna-tamper-drift — altered filamentStyle, filamentColor, or dnaHash fails verifyMaskEnvelope()', () => {
+test('attack: dna-and-motion-tamper-drift — altered filament, spin direction, or tilt fails verifyMaskEnvelope()', () => {
   const root = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_gemini_key01', archetype: 'cymatic' });
   const dna = deriveMaskDNA(root);
   assert.equal(verifyMaskEnvelope({ mask: root, dna }).ok, true);
   assert.equal(verifyMaskEnvelope({ mask: root, dna: { ...dna, filamentColor: WRITE_ORANGE } }).ok, false);
   assert.equal(verifyMaskEnvelope({ mask: root, dna: { ...dna, filamentStyle: 'ribbon_wake' } }).ok, false);
+  assert.equal(verifyMaskEnvelope({ mask: root, dna: { ...dna, motionDna: { ...dna.motionDna, aiSpinDir: -dna.motionDna.aiSpinDir } } }).ok, false);
+  assert.equal(verifyMaskEnvelope({ mask: root, dna: { ...dna, motionDna: { ...dna.motionDna, orbitalTiltDeg: dna.motionDna.orbitalTiltDeg + 1 } } }).ok, false);
   assert.equal(verifyMaskEnvelope({ mask: { ...root, archetype: 'jelly' }, dna }).ok, false);
 });
 
@@ -141,7 +159,7 @@ test('attack: orange-channel-leak — no archetype/material/rhythm DNA or emotiv
   }
 });
 
-test('room-collision-guard: flags duplicate silhouette in same room and proposes an unused archetype deterministically', () => {
+test('server-room-collision-enforce: authoritatively rejects duplicate silhouette and proposes an unused archetype', () => {
   const active = [
     { aiKeyId: 'ai_claude_01', archetype: 'jelly' },
     { aiKeyId: 'ai_gemini_02', archetype: 'kintsugi' },
@@ -151,6 +169,36 @@ test('room-collision-guard: flags duplicate silhouette in same room and proposes
   assert.deepEqual(hit.collidingAiKeyIds, ['ai_claude_01']);
   assert.ok(hit.suggestedArchetype && hit.suggestedArchetype !== 'jelly' && hit.suggestedArchetype !== 'kintsugi');
 
-  const selfCheck = checkRoomCollision({ aiKeyId: 'ai_claude_01', archetype: 'jelly' }, active);
-  assert.equal(selfCheck.collides, false);
+  const enforced = enforceRoomCollision({ aiKeyId: 'ai_chatgpt_03', archetype: 'jelly' }, active);
+  assert.equal(enforced.ok, false);
+  assert.equal(enforceRoomCollision({ aiKeyId: 'ai_claude_01', archetype: 'jelly' }, active).ok, true);
+});
+
+test('visual-security-contract: 3 distinct non-shaking alert channels, Motion=Life, AI choreography override, and >=85% context-stuffing alert', () => {
+  const keyChanged = resolveMaskPresentation({ verdict: 'key_changed', requestedChoreo: 'beam', contextLoadPct: 40 });
+  assert.equal(keyChanged.alertChannel, 'amber_review');
+  assert.equal(keyChanged.shakeAllowed, false);
+  assert.equal(keyChanged.effectiveChoreo, 'verify_lock');
+  assert.equal(keyChanged.revocationCollapse, false);
+
+  const tampered = resolveMaskPresentation({ verdict: 'known', tampered: true, requestedChoreo: 'web', contextLoadPct: 90 });
+  assert.equal(tampered.alertChannel, 'crimson_breach');
+  assert.equal(tampered.shakeAllowed, false);
+  assert.equal(tampered.motionAllowed, false);
+  assert.equal(tampered.effectiveChoreo, 'verify_lock');
+  assert.equal(tampered.contextStuffingWarning, true);
+
+  const revoked = resolveMaskPresentation({ verdict: 'revoked', requestedChoreo: 'orbit' });
+  assert.equal(revoked.alertChannel, 'dead_tombstone');
+  assert.equal(revoked.shakeAllowed, false);
+  assert.equal(revoked.motionAllowed, false);
+  assert.equal(revoked.revocationCollapse, true);
+  assert.equal(revoked.effectiveChoreo, 'dead_freeze');
+
+  const paused = resolveMaskPresentation({ verdict: 'known', paused: true, requestedChoreo: 'orbit' });
+  assert.equal(paused.motionAllowed, false);
+
+  const taintedAuto = resolveMaskPresentation({ verdict: 'known', tainted: true, requestedChoreo: 'auto', contextLoadPct: 86 });
+  assert.equal(taintedAuto.effectiveChoreo, 'shield');
+  assert.equal(taintedAuto.contextStuffingWarning, true);
 });

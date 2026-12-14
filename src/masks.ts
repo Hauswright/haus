@@ -382,16 +382,29 @@ export function renderMaskView(mask: FrozenMask, opts: RenderOptions): MaskView 
   return { svg, label, writeMode, verdict };
 }
 
-// ---- v0.2.15: Automated Verification, Signed Design DNA, 30-Day Continuity Vouchers & Room Collision Guard ----
+// ---- v0.2.15: Automated Verification, Signed Design & Motion DNA, Hardened Continuity Vouchers, Visual Security Contract & Room Collision Guard ----
 
 export const MAX_CERT_MS = 30 * 86_400_000;
+/** Gemini Web catch: ContinuityVouchers are single-use handoff tokens capped at <= 24h redemption lifetime. */
+export const MAX_VOUCHER_MS = 24 * 3_600_000;
 
 export type FloatProfile = 'organic_breath' | 'orbital_tick' | 'monumental_hover' | 'harmonic_drift' | 'zero_g_arc';
 export type FilamentStyle = 'ribbon_wake' | 'hairline_seam' | 'calibrated_beam' | 'harmonic_wave' | 'split_phase';
 export type TokenShape = 'totem' | 'coin' | 'keystone' | 'prism' | 'relic';
+export type GlyphChoreography = 'auto' | 'hybrid' | 'orbit' | 'anatomy' | 'shield' | 'beam' | 'web';
+export type EffectiveChoreography = Exclude<GlyphChoreography, 'auto'> | 'verify_lock' | 'dead_freeze';
+export type SecurityAlertChannel = 'none' | 'amber_review' | 'crimson_breach' | 'dead_tombstone';
 
 /** Strictly cool-spectrum DNA filament colors — never orange (#f97316) or verdict red (#ef4444). */
 const DNA_COOL_PALETTE = ['#22d3ee', '#38bdf8', '#7dd3fc', '#818cf8', '#8fd19e'] as const;
+
+/** Key-derived behavioral fingerprint (human glance cue ONLY; software NEVER trusts visuals/motion as auth proof). */
+export interface MotionDNA {
+  ownerSpinDir: 1 | -1;
+  aiSpinDir: 1 | -1;
+  orbitalTiltDeg: number;
+  phaseOffsetDeg: number;
+}
 
 export interface MaskDesignDNA {
   lineageId: string;
@@ -400,6 +413,7 @@ export interface MaskDesignDNA {
   filamentColor: (typeof DNA_COOL_PALETTE)[number];
   tokenShape: TokenShape;
   chimeProfile: { baseHz: number; ratio: number; decayMs: number };
+  motionDna: MotionDNA;
   dnaHash: string;
 }
 
@@ -419,17 +433,25 @@ const DNA_BY_ARCHETYPE: Record<Archetype, { floatProfile: FloatProfile; filament
   singleglyph: { floatProfile: 'monumental_hover', filamentStyle: 'split_phase', tokenShape: 'relic' },
 };
 
-/** Derives deterministic, signed downstream Design DNA from a frozen Day-1 mask (zero mutable state). */
+/** Derives deterministic, signed downstream Design + Motion DNA from a frozen Day-1 mask (zero mutable state). */
 export function deriveMaskDNA(mask: FrozenMask): MaskDesignDNA {
   const lineageId = bytesToHex(sha256Bytes(`haus-mask-lineage:${mask.ownerKeyId}|${mask.aiKeyId}|${mask.recipeHash}`)).slice(0, 24);
   const seed = sha256Bytes(`haus-mask-dna-seed:${lineageId}|${mask.archetype}|${mask.material}|${mask.rhythm}`);
+  const ownerSeed = sha256Bytes(`haus-owner-spin:${mask.ownerKeyId}`);
+  const aiSeed = sha256Bytes(`haus-ai-spin:${mask.aiKeyId}`);
   const spec = DNA_BY_ARCHETYPE[mask.archetype] ?? DNA_BY_ARCHETYPE.kintsugi;
   const filamentColor = DNA_COOL_PALETTE[seed[0] % DNA_COOL_PALETTE.length];
   const baseHz = 330 + (seed[1] % 7) * 55;
   const ratio = [1.25, 1.333, 1.5, 1.667][seed[2] % 4];
   const decayMs = 110 + (seed[3] % 5) * 20;
+  const motionDna: MotionDNA = {
+    ownerSpinDir: (ownerSeed[0] & 1) === 0 ? 1 : -1,
+    aiSpinDir: (aiSeed[0] & 1) === 0 ? 1 : -1,
+    orbitalTiltDeg: ((seed[4] % 73) - 36), // -36..+36 deg deterministic tilt
+    phaseOffsetDeg: (seed[5] * 360) >> 8,  // 0..358 deg deterministic phase
+  };
   const dnaHash = bytesToHex(sha256Bytes(
-    `haus-mask-dna-v1:${lineageId}|${spec.floatProfile}|${spec.filamentStyle}|${filamentColor}|${spec.tokenShape}|${baseHz}|${ratio}|${decayMs}`,
+    `haus-mask-dna-v2:${lineageId}|${spec.floatProfile}|${spec.filamentStyle}|${filamentColor}|${spec.tokenShape}|${baseHz}|${ratio}|${decayMs}|${motionDna.ownerSpinDir}|${motionDna.aiSpinDir}|${motionDna.orbitalTiltDeg}|${motionDna.phaseOffsetDeg}`,
   )).slice(0, 32);
   return {
     lineageId,
@@ -438,6 +460,7 @@ export function deriveMaskDNA(mask: FrozenMask): MaskDesignDNA {
     filamentColor,
     tokenShape: spec.tokenShape,
     chimeProfile: { baseHz, ratio, decayMs },
+    motionDna,
     dnaHash,
   };
 }
@@ -448,7 +471,9 @@ export function formatTraceStamp(dna: Pick<MaskDesignDNA, 'lineageId' | 'dnaHash
   return `m:${dna.lineageId.slice(0, 8)}:g${g}:${dna.dnaHash.slice(0, 8)}`;
 }
 
-/** Owner-signed 30-day key rotation voucher keeping the free-floating avatar trackable while rotating aiKeyId. */
+const NONCE_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+
+/** Owner-signed single-use key rotation voucher (<=24h window, monotonic generation, unique nonce). */
 export interface ContinuityVoucher {
   v: 1;
   lineageId: string;
@@ -457,6 +482,7 @@ export interface ContinuityVoucher {
   nextAiKeyId: string;
   recipeHash: string;
   generation: number;
+  nonce: string;
   issuedAt: number;
   expiresAt: number;
   ownerSig: string;
@@ -464,24 +490,25 @@ export interface ContinuityVoucher {
 
 /** Canonical string signed by the human owner's key for a ContinuityVoucher. */
 export function voucherSigningPayload(v: Omit<ContinuityVoucher, 'ownerSig'>): string {
-  return `haus-mask-continuity-v1:${v.lineageId}|${v.ownerKeyId}|${v.prevAiKeyId}|${v.nextAiKeyId}|${v.recipeHash}|${v.generation}|${v.issuedAt}|${v.expiresAt}`;
+  return `haus-mask-continuity-v2:${v.lineageId}|${v.ownerKeyId}|${v.prevAiKeyId}|${v.nextAiKeyId}|${v.recipeHash}|${v.generation}|${v.nonce}|${v.issuedAt}|${v.expiresAt}`;
 }
 
 export interface ContinuityCheckOptions {
   verifyOwnerSig: (ownerKeyId: string, payload: string, sig: string) => boolean;
   revokedLineages?: ReadonlySet<string>;
+  usedNonces?: ReadonlySet<string>;
   expectedAiKeyId?: string;
   now?: number;
 }
 
 export type ContinuityResult =
-  | { ok: true; verdict: 'known'; lineageId: string; activeAiKeyId: string; generation: number; dna: MaskDesignDNA; traceStamp: string }
+  | { ok: true; verdict: 'known'; lineageId: string; activeAiKeyId: string; generation: number; dna: MaskDesignDNA; traceStamp: string; nonces: string[] }
   | { ok: false; verdict: 'key_changed' | 'revoked'; reason: string };
 
 export const MAX_CONTINUITY_HOPS = 64;
 const CLOCK_SKEW_MS = 60_000;
 
-/** Verifies an unbroken owner-signed 30-day ContinuityVoucher chain from a frozen Day-1 mask. Fails closed. */
+/** Verifies an unbroken owner-signed ContinuityVoucher chain (monotonic gen, single-use nonce, <=24h window). Fails closed. */
 export function verifyContinuityChain(
   rootMask: FrozenMask,
   vouchers: readonly ContinuityVoucher[],
@@ -495,6 +522,8 @@ export function verifyContinuityChain(
   }
   const now = opts.now ?? Date.now();
   const seenKeys = new Set<string>([rootMask.aiKeyId]);
+  const seenNonces = new Set<string>();
+  const nonces: string[] = [];
   let currentKey = rootMask.aiKeyId;
   let lastIssuedAt = 0;
   let gen = 0;
@@ -505,6 +534,9 @@ export function verifyContinuityChain(
       return { ok: false, verdict: 'key_changed', reason: 'voucher lineage or owner mismatch' };
     }
     if (v.generation !== gen + 1) return { ok: false, verdict: 'key_changed', reason: 'non-sequential voucher generation' };
+    if (typeof v.nonce !== 'string' || !NONCE_RE.test(v.nonce) || seenNonces.has(v.nonce) || opts.usedNonces?.has(v.nonce)) {
+      return { ok: false, verdict: 'key_changed', reason: 'missing, malformed, or replayed voucher nonce' };
+    }
     if (v.prevAiKeyId !== currentKey) return { ok: false, verdict: 'key_changed', reason: 'broken key chain' };
     if (!KEY_RE.test(v.nextAiKeyId) || v.nextAiKeyId === rootMask.ownerKeyId || seenKeys.has(v.nextAiKeyId)) {
       return { ok: false, verdict: 'key_changed', reason: 'invalid or replayed nextAiKeyId' };
@@ -512,7 +544,7 @@ export function verifyContinuityChain(
     if (!Number.isFinite(v.issuedAt) || !Number.isFinite(v.expiresAt) || v.expiresAt <= v.issuedAt) {
       return { ok: false, verdict: 'key_changed', reason: 'invalid voucher timestamps' };
     }
-    if (v.expiresAt - v.issuedAt > MAX_CERT_MS) return { ok: false, verdict: 'key_changed', reason: 'voucher exceeds 30-day max lifetime' };
+    if (v.expiresAt - v.issuedAt > MAX_VOUCHER_MS) return { ok: false, verdict: 'key_changed', reason: 'voucher exceeds 24h max window' };
     if (v.issuedAt < lastIssuedAt) return { ok: false, verdict: 'key_changed', reason: 'backdated continuity voucher' };
     if (v.issuedAt > now + CLOCK_SKEW_MS) return { ok: false, verdict: 'key_changed', reason: 'future-dated continuity voucher' };
     if (now > v.expiresAt) return { ok: false, verdict: 'key_changed', reason: 'expired continuity voucher' };
@@ -520,6 +552,8 @@ export function verifyContinuityChain(
       return { ok: false, verdict: 'key_changed', reason: 'invalid owner signature' };
     }
     seenKeys.add(v.nextAiKeyId);
+    seenNonces.add(v.nonce);
+    nonces.push(v.nonce);
     currentKey = v.nextAiKeyId;
     lastIssuedAt = v.issuedAt;
     gen = v.generation;
@@ -528,7 +562,7 @@ export function verifyContinuityChain(
   if (opts.expectedAiKeyId !== undefined && opts.expectedAiKeyId !== currentKey) {
     return { ok: false, verdict: 'key_changed', reason: 'unsigned key swap' };
   }
-  return { ok: true, verdict: 'known', lineageId: dna.lineageId, activeAiKeyId: currentKey, generation: gen, dna, traceStamp: formatTraceStamp(dna, gen) };
+  return { ok: true, verdict: 'known', lineageId: dna.lineageId, activeAiKeyId: currentKey, generation: gen, dna, traceStamp: formatTraceStamp(dna, gen), nonces };
 }
 
 export interface MaskEnvelope {
@@ -537,7 +571,7 @@ export interface MaskEnvelope {
   vouchers?: readonly ContinuityVoucher[];
 }
 
-/** Fail-closed automated verifier for mask integrity, Design DNA consistency, and optional 30-day continuity. */
+/** Fail-closed automated verifier for mask integrity, Design+Motion DNA consistency, and hardened continuity. */
 export function verifyMaskEnvelope(envelope: unknown, opts?: ContinuityCheckOptions): ContinuityResult {
   if (!envelope || typeof envelope !== 'object') return { ok: false, verdict: 'key_changed', reason: 'missing envelope' };
   const e = envelope as MaskEnvelope;
@@ -555,14 +589,18 @@ export function verifyMaskEnvelope(envelope: unknown, opts?: ContinuityCheckOpti
     || d.chimeProfile?.baseHz !== expected.chimeProfile.baseHz
     || d.chimeProfile?.ratio !== expected.chimeProfile.ratio
     || d.chimeProfile?.decayMs !== expected.chimeProfile.decayMs
+    || d.motionDna?.ownerSpinDir !== expected.motionDna.ownerSpinDir
+    || d.motionDna?.aiSpinDir !== expected.motionDna.aiSpinDir
+    || d.motionDna?.orbitalTiltDeg !== expected.motionDna.orbitalTiltDeg
+    || d.motionDna?.phaseOffsetDeg !== expected.motionDna.phaseOffsetDeg
   ) {
-    return { ok: false, verdict: 'key_changed', reason: 'design DNA tamper or drift detected' };
+    return { ok: false, verdict: 'key_changed', reason: 'design or motion DNA tamper/drift detected' };
   }
   if (opts) return verifyContinuityChain(e.mask, e.vouchers ?? [], opts);
   if (e.vouchers && e.vouchers.length > 0) {
     return { ok: false, verdict: 'key_changed', reason: 'continuity verifier required when vouchers are present' };
   }
-  return { ok: true, verdict: 'known', lineageId: expected.lineageId, activeAiKeyId: e.mask.aiKeyId, generation: 0, dna: expected, traceStamp: formatTraceStamp(expected, 0) };
+  return { ok: true, verdict: 'known', lineageId: expected.lineageId, activeAiKeyId: e.mask.aiKeyId, generation: 0, dna: expected, traceStamp: formatTraceStamp(expected, 0), nonces: [] };
 }
 
 export interface RoomCollisionCheck {
@@ -586,4 +624,67 @@ export function checkRoomCollision(
   if (!collidingAiKeyIds.length) return { collides: false, collidingAiKeyIds: [] };
   const suggestedArchetype = ARCHETYPES.find(a => !used.has(a) && a !== candidate.archetype);
   return { collides: true, collidingAiKeyIds, ...(suggestedArchetype ? { suggestedArchetype } : {}) };
+}
+
+/** Server-side enforcement wrapper (Gemini Web catch): authoritatively rejects colliding room masks. */
+export function enforceRoomCollision(
+  candidate: Pick<FrozenMask, 'aiKeyId' | 'archetype'>,
+  activeMasks: readonly Pick<FrozenMask, 'aiKeyId' | 'archetype'>[],
+): { ok: true } | { ok: false; reason: string; collidingAiKeyIds: string[]; suggestedArchetype?: Archetype } {
+  const check = checkRoomCollision(candidate, activeMasks);
+  if (!check.collides) return { ok: true };
+  return {
+    ok: false,
+    reason: `archetype '${candidate.archetype}' already claimed in this room`,
+    collidingAiKeyIds: check.collidingAiKeyIds,
+    ...(check.suggestedArchetype ? { suggestedArchetype: check.suggestedArchetype } : {}),
+  };
+}
+
+export interface MaskPresentationInput {
+  verdict: Verdict;
+  tampered?: boolean;
+  paused?: boolean;
+  tainted?: boolean;
+  unsure?: boolean;
+  contextLoadPct?: number;
+  requestedChoreo?: GlyphChoreography;
+}
+
+export interface MaskPresentationPolicy {
+  alertChannel: SecurityAlertChannel;
+  /** Security rule [HIS]: readable alert labels/brackets MUST NEVER shake. */
+  shakeAllowed: false;
+  /** Security rule [HIS]: animation signifies work/life and stops when paused or revoked. */
+  motionAllowed: boolean;
+  /** True ONLY on permanent revocation: plays one-time form-informed power-down, then locks at 0 motion forever. */
+  revocationCollapse: boolean;
+  /** Warns at >=85% context fullness (handoff readiness + prompt-injection context-stuffing signal). */
+  contextStuffingWarning: boolean;
+  effectiveChoreo: EffectiveChoreography;
+}
+
+const VALID_CHOREOS: readonly GlyphChoreography[] = ['auto', 'hybrid', 'orbit', 'anatomy', 'shield', 'beam', 'web'];
+
+/** Server-authoritative visual-security presentation policy: keeps 3 warning languages strictly distinct & overrides AI choreography on breach. */
+export function resolveMaskPresentation(input: MaskPresentationInput): MaskPresentationPolicy {
+  const ctx = Number.isFinite(input.contextLoadPct) ? Math.max(0, Math.min(100, input.contextLoadPct!)) : 0;
+  const contextStuffingWarning = ctx >= 85;
+  if (input.verdict === 'revoked') {
+    return { alertChannel: 'dead_tombstone', shakeAllowed: false, motionAllowed: false, revocationCollapse: true, contextStuffingWarning, effectiveChoreo: 'dead_freeze' };
+  }
+  if (input.tampered) {
+    return { alertChannel: 'crimson_breach', shakeAllowed: false, motionAllowed: false, revocationCollapse: false, contextStuffingWarning, effectiveChoreo: 'verify_lock' };
+  }
+  if (input.verdict === 'key_changed') {
+    return { alertChannel: 'amber_review', shakeAllowed: false, motionAllowed: true, revocationCollapse: false, contextStuffingWarning, effectiveChoreo: 'verify_lock' };
+  }
+  if (input.paused) {
+    return { alertChannel: 'none', shakeAllowed: false, motionAllowed: false, revocationCollapse: false, contextStuffingWarning, effectiveChoreo: 'hybrid' };
+  }
+  const req = input.requestedChoreo && VALID_CHOREOS.includes(input.requestedChoreo) ? input.requestedChoreo : 'auto';
+  const effectiveChoreo: EffectiveChoreography = req === 'auto'
+    ? ((input.tainted || input.unsure) ? 'shield' : 'hybrid')
+    : req;
+  return { alertChannel: 'none', shakeAllowed: false, motionAllowed: true, revocationCollapse: false, contextStuffingWarning, effectiveChoreo };
 }
