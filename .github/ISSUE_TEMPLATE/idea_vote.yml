@@ -1,0 +1,35 @@
+name: Idea / Feature Vote
+description: Propose one focused improvement. Other GitHub users can upvote with 👍.
+title: "[Idea]: "
+labels: ["idea", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use 👍 reactions on existing ideas instead of opening duplicates. Reactions are a **signal for the maintainer**, not a binding roadmap poll.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Part of Haus
+      options:
+        - Home (room & onboarding)
+        - Permissions & Vault
+        - MCP Bridge
+        - Masks & Provenance
+        - Remote Mode
+        - Windows Packaging
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Keep it concrete and short.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Simple proposed fix or workflow
+    validations:
+      required: true

@@ -12,7 +12,8 @@
     "home": "npx tsc -p . && node dist/serve.js",
     "browser-check": "npx tsc -p . && node tools/browser-check.mjs",
     "build:exe": "node tools/build-exe.mjs",
-    "verify:provenance": "node tools/verify-provenance.mjs"
+    "verify:provenance": "node tools/verify-provenance.mjs",
+    "feedback": "node tools/feedback-digest.mjs"
   },
   "engines": {
     "node": ">=22.5"

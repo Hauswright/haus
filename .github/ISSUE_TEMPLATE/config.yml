@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private Only)
+    url: https://github.com/hauswright/haus/security/advisories/new
+    about: Never open public issues for security bugs. Use GitHub Private Vulnerability Reporting.
+  - name: Discussions & Idea Voting (GitHub Account Required)
+    url: https://github.com/hauswright/haus/discussions
+    about: Share impressions, test notes, and upvote ideas with 👍 (reactions are signal, not a binding poll).
+  - name: itch.io Community (Downloaders & Supporters)
+    url: https://hauswright.itch.io/haus
+    about: Leave general impressions or Windows download feedback on itch.io.

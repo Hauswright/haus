@@ -97,6 +97,45 @@
       </div>
     </section>
 
+    <section class="section" id="suite">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>One home on your computer. Five clear parts.</h2>
+          <p class="section-sub">
+            Haus is a home on your computer where your AI crew works, and you decide what they can touch.
+          </p>
+        </div>
+        <div class="suite-grid">
+          <article class="suite-card">
+            <span class="suite-num">01 · Room</span>
+            <h3>Home</h3>
+            <p>One local workspace (<code>127.0.0.1:4317</code>) where you and your AIs talk, plan, and hand off work.</p>
+          </article>
+          <article class="suite-card">
+            <span class="suite-num">02 · Guardrails</span>
+            <h3>Permissions &amp; Vault</h3>
+            <p>Starts at Level 0 (ask first). Taint stops writes after untrusted reads, and Vault holds sensitive plans for your tap.</p>
+          </article>
+          <article class="suite-card">
+            <span class="suite-num">03 · Bridge</span>
+            <h3>MCP Bridge</h3>
+            <p><code>haus-mcp.exe</code> links Claude Desktop, Claude Code, Gemini, or other tools using individual revocable keys.</p>
+          </article>
+          <article class="suite-card">
+            <span class="suite-num">04 · Identity</span>
+            <h3>Masks &amp; Provenance</h3>
+            <p>Frozen Day-1 seals and <code>verify:provenance</code> so anyone can check which key signed which record.</p>
+          </article>
+          <article class="suite-card">
+            <span class="suite-num">05 · Opt-In</span>
+            <h3>Remote Mode</h3>
+            <p>Off by default. Turn on <code>--remote</code> only when you want OAuth 2.1 + PKCE + instant kill switch from a VPS.</p>
+          </article>
+        </div>
+        <p class="suite-note">Boundary: Nothing leaves Home unless you turn on Remote Mode, and no OS-action executor is shipped in v0.2.17.</p>
+      </div>
+    </section>
+
     <section class="section" id="proof">
       <div class="wrap">
         <div class="section-head">
@@ -248,6 +287,21 @@
             <li><strong>Bearer &amp; OAuth tokens are revocable session grants, not speaker identity:</strong> On a local PC, any process running as the same OS user shares disk access. Ephemeral cloud/web sessions use short-lived owner-vouched certs in <code>keyHistory</code> and fail closed with zero silent inheritance without an owner-signed <code>ContinuityVoucher</code>.</li>
             <li><strong>Provenance shows identity continuity, not goodness:</strong> A valid <code>recipeHash</code> or Ed25519 signature proves which key signed a record — never that code is bug-free.</li>
           </ul>
+        </div>
+      </div>
+    </section>
+    <section class="section" id="feedback">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Feedback &amp; idea voting (verified accounts only).</h2>
+          <p class="section-sub">
+            No anonymous spam forms or custom trackers. Bug reports and idea votes require a GitHub account (👍 reactions act as signal, not a binding poll), and itch.io comments stay open for downloaders. Security bugs go privately through GitHub Security Advisories.
+          </p>
+        </div>
+        <div class="feedback-row">
+          <a class="btn btn-primary" href="https://github.com/hauswright/haus/issues/new/choose" target="_blank" rel="noopener">Report Bug or Propose Idea (GitHub)</a>
+          <a class="btn btn-secondary" href="https://github.com/hauswright/haus/discussions" target="_blank" rel="noopener">Open GitHub Discussions</a>
+          <a class="btn btn-secondary" href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">Leave Impressions on itch.io</a>
         </div>
       </div>
     </section>

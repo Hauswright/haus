@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report something broken in Haus (non-security bugs only).
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security bug?** Stop and use [Private Vulnerability Reporting](https://github.com/hauswright/haus/security/advisories/new) instead.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows 10 (Haus.exe)
+        - Windows 11 (Haus.exe)
+        - Linux (from source)
+        - macOS (from source)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Haus Version
+      placeholder: "v0.2.17"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: What happened & how to reproduce
+      description: Plain steps. Never paste API keys, HAUS_AI_KEY, or patina-secret.
+    validations:
+      required: true
+  - type: checkboxes
+    id: no_secrets
+    attributes:
+      label: Safety check
+      options:
+        - label: I confirmed no API keys, bearer tokens, or private files are pasted above.
+          required: true
