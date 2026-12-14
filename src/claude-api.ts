@@ -24,7 +24,7 @@ export const CLAUDE_API_LIMITS = {
   maxCapCents: 10_000,       // $100.00 / day
   defaultCapCents: 500,      // $5.00 / day safe default
   minOutputTokens: 64,
-  maxOutputTokens: 4096,
+  maxOutputTokens: 16384,
   defaultOutputTokens: 2048,
   maxContextMessages: 30,
   maxContextChars: 32_000,
@@ -540,7 +540,10 @@ export class ClaudeApi {
       const u = computeUsageCents((res?.body as { usage?: unknown } | undefined)?.usage, model.price);
       return { status: res.status, body: res.body, costCents: res.costCents ?? (u.costCents || undefined) };
     }
-    const payload = { model: model.id, stream: true, ...body };
+    const fableConfig = model.id === 'claude-fable-5-2'
+      ? { thinking: { type: 'adaptive' }, output_config: { effort: Number(body.max_tokens) >= 8192 ? 'medium' : 'low' } }
+      : {};
+    const payload = { model: model.id, stream: true, ...fableConfig, ...body };
     const timeoutSignal = AbortSignal.timeout(CLAUDE_API_LIMITS.timeoutMs);
     const signal = this.#activeAbort ? AbortSignal.any([this.#activeAbort.signal, timeoutSignal]) : timeoutSignal;
     const r = await fetch(CLAUDE_API_URL, {

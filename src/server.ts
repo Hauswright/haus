@@ -127,16 +127,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   });
   const localSession = randomBytes(24).toString('hex');
   const REMOTE_SESSION_TTL_MS = 8 * 3600_000;
-  const remoteSessions = new Map<string, { csrf: string; exp: number }>();
+  const REMOTE_IDLE_TTL_MS = 2 * 3600_000;
+  const remoteSessions = new Map<string, { csrf: string; exp: number; idleExp: number }>();
   const mintRemoteSession = () => {
     const now = Date.now();
-    for (const [k, v] of remoteSessions) if (v.exp <= now) remoteSessions.delete(k);
+    for (const [k, v] of remoteSessions) if (v.exp <= now || v.idleExp <= now) remoteSessions.delete(k);
     if (remoteSessions.size >= 16) {
       const oldest = remoteSessions.keys().next().value;
       if (oldest) remoteSessions.delete(oldest);
     }
     const id = randomBytes(24).toString('hex'), csrf = randomBytes(24).toString('hex');
-    remoteSessions.set(id, { csrf, exp: now + REMOTE_SESSION_TTL_MS });
+    remoteSessions.set(id, { csrf, exp: now + REMOTE_SESSION_TTL_MS, idleExp: now + REMOTE_IDLE_TTL_MS });
     return { id, csrf };
   };
   const activeSession = (req: IncomingMessage): { id: string; csrf: string } | null => {
@@ -144,7 +145,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (!remote) return same(c, localSession) ? { id: localSession, csrf: '' } : null;
     const rec = remoteSessions.get(c);
     if (!rec) return null;
-    if (rec.exp <= Date.now()) { remoteSessions.delete(c); return null; }
+    const now = Date.now();
+    if (rec.exp <= now || rec.idleExp <= now) { remoteSessions.delete(c); return null; }
+    rec.idleExp = Math.min(rec.exp, now + REMOTE_IDLE_TTL_MS);
     return { id: c, csrf: rec.csrf };
   };
   const remoteCookieHeader = (sid: string) => `haus=${sid}; HttpOnly; SameSite=Lax${remote?.secureCookie ? '; Secure' : ''}; Path=/`;
@@ -163,6 +166,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const used = new Map<string, number>();                        // key id -> when it was last used (this run only)
   const toldAis = new Map<string, number>();                     // key id (or 'legacy') -> when the pages last heard of it
   const streams = new Set<ServerResponse>();
+  const streamSessions = new Map<ServerResponse, string>();
+  const closeStreamsFor = (sessionId?: string) => {
+    for (const s of [...streams]) {
+      if (sessionId !== undefined && streamSessions.get(s) !== sessionId) continue;
+      streams.delete(s);
+      streamSessions.delete(s);
+      try { s.end(); } catch { /* ignore */ }
+    }
+  };
   let lastAi: { who: string; at: number; verified: boolean } | null = null;   // who last used the AI door (this run only)
   let lastLegacy: { who: string; at: number } | null = null;     // the last connection on the old shared secret
   let lastLegacyDenied: { who: string; at: number } | null = null; // last blocked old-key attempt (helps upgrading users)
@@ -442,6 +454,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
         if (!same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }, NO_STORE); return; }
         remoteSessions.delete(cur.id);
+        closeStreamsFor(cur.id);
         log('remote-logout', {});
         res.writeHead(200, { ...base, ...NO_STORE, 'Content-Type': 'application/json', 'Set-Cookie': `haus=; HttpOnly; SameSite=Lax${remote.secureCookie ? '; Secure' : ''}; Path=/; Max-Age=0` }).end(JSON.stringify({ ok: true })); return;
       }
@@ -451,7 +464,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (req.headers.origin !== undefined && !origins.includes(String(req.headers.origin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
         const b = await body(req);
         if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
-        const r = remote.registerClient(b);
+        const r = remote.registerClient(b, remote.clientIp(req));
         json(res, r.status, r.body, NO_STORE); return;
       }
       if (path === '/oauth/authorize') {
@@ -463,8 +476,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           }
           json(res, 401, { error: 'sign in to Haus first before connecting a remote AI' }, NO_STORE); return;
         }
+        if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
         if (req.method === 'GET') {
-          const p = remote.consentPage(url.searchParams, cur.csrf);
+          const p = remote.consentPage(url.searchParams, cur.csrf, keys);
           // CSP3 browsers enforce form-action on 302 redirects after form submit; include the validated OAuth callback origin.
           const consentCsp = p.redirectOrigin
             ? `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${p.redirectOrigin}; frame-ancestors 'none'`
@@ -486,7 +500,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
         const params = await readFormOrJson(req);
         if (!params) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
-        const r = remote.exchangeToken(params, keys);
+        const r = remote.exchangeToken(params, keys, remote.clientIp(req));
         if (r.status === 200) {
           log('oauth-token-issued', {});
           if (r.mintedKey) tell('ais', ais());
@@ -875,6 +889,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
 
     // ---- you, in the browser ----
     if (path.startsWith('/api/')) {
+      const sfs = String(req.headers['sec-fetch-site'] ?? '');
+      if (sfs && sfs !== 'same-origin' && sfs !== 'none') { json(res, 403, { error: 'cross-site request refused' }); return; }
       const cur = activeSession(req);
       if (!cur) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
       if (req.method !== 'GET' && !origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
@@ -1083,9 +1099,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
         if (streams.size >= LIMITS.streams) { json(res, 429, { error: 'too many open Haus pages; close some' }); return; }
         res.writeHead(200, { ...base, 'Content-Type': 'text/event-stream', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-        res.write(': open\n\n'); streams.add(res);
+        res.write(': open\n\n'); streams.add(res); streamSessions.set(res, cur.id);
         let closed = false;
-        const drop = () => { if (closed) return; closed = true; clearInterval(ping); streams.delete(res); };
+        const drop = () => { if (closed) return; closed = true; clearInterval(ping); streams.delete(res); streamSessions.delete(res); };
         const ping = setInterval(() => {
           if (res.writableEnded || res.destroyed) { drop(); return; }
           try { res.write(': ping\n\n'); } catch { drop(); }
@@ -1164,16 +1180,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { paused: room.paused() }); return;
       }
       if (remote && req.method === 'POST' && path === '/api/remote/rotate-secret') {
-        const j = (b && typeof b === 'object' ? b : {}) as { secret?: unknown };
+        const j = (b && typeof b === 'object' ? b : {}) as { secret?: unknown; currentSecret?: unknown };
         if (j.secret !== undefined && typeof j.secret !== 'string') { json(res, 400, { error: 'secret must be a string' }, NO_STORE); return; }
+        if (typeof j.secret === 'string') {
+          const trimmed = j.secret.trim();
+          if (trimmed.length < 32 || /\s/.test(trimmed)) { json(res, 400, { error: 'adminSecret must be at least 32 non-whitespace characters' }, NO_STORE); return; }
+          if (typeof j.currentSecret !== 'string' || !same(j.currentSecret, remote.adminSecret)) {
+            json(res, 403, { error: 'setting a custom passphrase requires currentSecret; omit secret to auto-rotate to disk' }, NO_STORE); return;
+          }
+        }
         try { remote.rotateAdminSecret(j.secret); } catch (e: any) {
           const msg = String(e?.message ?? e);
           json(res, /HAUS_REMOTE_SECRET/.test(msg) ? 409 : 400, { error: msg }, NO_STORE); return;
         }
+        const oauthRevoked = remote.revokeAll();
         remoteSessions.clear();
+        closeStreamsFor();
         const next = mintRemoteSession();
-        log('remote-secret-rotated', {});
-        json(res, 200, { ok: true, rotated: true, csrf: next.csrf }, { ...NO_STORE, 'Set-Cookie': remoteCookieHeader(next.id) }); return;
+        log('remote-secret-rotated', oauthRevoked ? { oauthRevoked } : {});
+        json(res, 200, { ok: true, rotated: true, csrf: next.csrf, oauthRevoked }, { ...NO_STORE, 'Set-Cookie': remoteCookieHeader(next.id) }); return;
       }
       // How freely your AIs may act: 0 ask me first ... 4 full freedom (everything but the vault). Yours alone to
       // set: no AI route reaches this, and a setup suggestion that names a level changes nothing until you approve it.
@@ -1511,7 +1536,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     try { text = asset(name); } catch { res.writeHead(500, base).end(); return; }
     const headers: Record<string, string> = { ...base, 'Content-Type': TYPES[name.split('.').pop()!] ?? 'text/plain' };
     if (!remote && (path === '/' || path === '/setup')) {
-      headers['Set-Cookie'] = `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`;
+      const sfs = String(req.headers['sec-fetch-site'] ?? '');
+      if (!sfs || sfs === 'same-origin' || sfs === 'none') {
+        headers['Set-Cookie'] = `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`;
+      }
     }
     res.writeHead(200, headers).end(req.method === 'HEAD' ? undefined : text);
   };

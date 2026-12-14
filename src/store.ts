@@ -159,9 +159,19 @@ export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; dat
   | { kind: 'masks'; data: Record<string, StoredMask> }
   | { kind: 'handoff'; data: HandoffCard };
 
+const hardenedDirs = new Set<string>();
+export function hardenDataDirAcl(dir: string): void {
+  if (hardenedDirs.has(dir)) return;
+  hardenedDirs.add(dir);
+  if (process.platform !== 'win32') {
+    try { chmodSync(dir, 0o700); } catch { /* ignore read-only mounts */ }
+  }
+}
+
 export function dataDir(): string {
   const base = process.env.HAUS_HOME || (process.platform === 'win32' && process.env.APPDATA ? join(process.env.APPDATA, 'Haus') : join(homedir(), '.haus'));
-  mkdirSync(base, { recursive: true });
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  hardenDataDirAcl(base);
   return base;
 }
 
@@ -344,7 +354,25 @@ export class Room {
               if (!/^[a-z0-9_-]{8,64}$/i.test(kid) || !rec || typeof rec !== 'object' || !verifyFrozenMask(rec.mask)) continue;
               if (rec.mask.aiKeyId !== kid || rec.mask.ownerKeyId !== expectedOwner || !Number.isFinite(rec.mintedAt) || rec.mintedAt <= 0) continue;
               const exp = Array.isArray(rec.experience) ? rec.experience.slice(0, STORE.maxExperienceLinks) : undefined;
-              loadedMasks[kid] = { mask: rec.mask, aiName: plain(rec.aiName, 40) || 'AI', mintedAt: rec.mintedAt, ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}), ...(exp?.length ? { experience: exp } : {}) };
+              const ck = rec.experienceCheckpoint;
+              const validCkpt = ck && typeof ck === 'object' && !Array.isArray(ck)
+                && parseSafeBigInt(ck.lastSeq) !== null
+                && parseSafeBigInt(ck.totalCount) !== null
+                && parseSafeBigInt(ck.epochsFolded) !== null
+                && parseSafeBigInt(ck.activeWeeks) !== null
+                && typeof ck.headDigest === 'string' && /^[a-f0-9]{64}$/.test(ck.headDigest)
+                && typeof ck.checkpointMac === 'string' && /^[a-f0-9]{64}$/.test(ck.checkpointMac)
+                ? ck : undefined;
+              const validExpr = rec.expression && typeof rec.expression === 'object' ? normalizeAiExpression(rec.expression) : undefined;
+              loadedMasks[kid] = {
+                mask: rec.mask,
+                aiName: plain(rec.aiName, 40) || 'AI',
+                mintedAt: rec.mintedAt,
+                ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}),
+                ...(validCkpt ? { experienceCheckpoint: validCkpt } : {}),
+                ...(exp?.length ? { experience: exp } : {}),
+                ...(validExpr ? { expression: validExpr } : {}),
+              };
             }
             this.#s.masks = loadedMasks;
           }

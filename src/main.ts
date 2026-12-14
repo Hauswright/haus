@@ -2,8 +2,9 @@
 // Claude Code / Claude Desktop starts. `--version`, `--no-open`.
 // On Windows Haus.exe is a windowless program (v0.2): no black console. It runs until "Quit Haus" in Home; starting
 // it again while it runs only opens Home in the browser.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { startServer, PORT, isExe, type HausServer } from './server.js';
 import { generateAdminSecret, MIN_ADMIN_SECRET_LEN } from './remote.js';
@@ -13,6 +14,16 @@ import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
 import { log } from './log.js';
 import { dataDir, aiToken } from './store.js';
+
+function hardenWindowsDataDir(dir: string) {
+  if (process.platform !== 'win32') return;
+  try {
+    const u = userInfo().username;
+    if (u && !/["\r\n]/.test(u)) {
+      execFileSync('icacls', [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `${u}:(OI)(CI)F`], { windowsHide: true, stdio: 'ignore' });
+    }
+  } catch { /* best-effort on Windows hosts without icacls */ }
+}
 
 function saveSecretFile(file: string, secret: string) {
   const tmp = `${file}.tmp`;
@@ -55,6 +66,7 @@ function fail(reason: string) {
 async function main() {
   const argv = process.argv.slice(2);   // the same in Haus.exe: Node repeats the exe path where the script path would be
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
+  hardenWindowsDataDir(dataDir());
   if (argv.includes('--mcp')) { runMcp(); return; }
   const argVal = (flag: string) => { const i = argv.indexOf(flag); const v = i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; return v.startsWith('--') ? '' : v; };
   const isRemote = argv.includes('--remote');

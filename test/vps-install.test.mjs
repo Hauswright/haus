@@ -1,22 +1,37 @@
-// Dry-run & input-validation tests for tools/install-vps.sh (writes nothing to the host).
+// Dry-run & hardening tests for tools/install-vps.sh (writes nothing to the host).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = join(ROOT, 'tools', 'install-vps.sh');
 
-test('install-vps.sh --print-only outputs hardened systemd + Caddyfile with trusted-proxy and SSE flush', () => {
+test('install-vps.sh --print-only outputs hardened systemd sandbox + Caddyfile (HSTS, 128KB cap, no /api/* compression, header scrubbing)', () => {
   const out = execFileSync('bash', [SCRIPT, '--print-only', 'haus.example.com'], { encoding: 'utf8' });
   assert.ok(out.includes('User=haus'));
+  assert.ok(out.includes('EnvironmentFile=-/etc/haus/haus.env'));
   assert.ok(out.includes('UMask=0077'));
   assert.ok(out.includes('NoNewPrivileges=yes'));
+  assert.ok(out.includes('CapabilityBoundingSet='));
+  assert.ok(out.includes('ProtectProc=invisible'));
+  assert.ok(out.includes('MemoryMax=512M'));
   assert.ok(out.includes('--remote --public-url https://haus.example.com --trust-proxy 127.0.0.1'));
+  assert.ok(out.includes('Strict-Transport-Security'));
+  assert.ok(out.includes('max_size 128KB'));
+  assert.ok(out.includes('not path /api/* /oauth/* /remote/* /mcp'));
   assert.ok(out.includes('reverse_proxy 127.0.0.1:4317'));
   assert.ok(out.includes('flush_interval -1'));
   assert.ok(out.includes('header_up X-Forwarded-For {remote_host}'));
+  assert.ok(out.includes('header_up -X-Forwarded-Host'));
+
+  const src = readFileSync(SCRIPT, 'utf8');
+  assert.ok(!/\|\s*bash\b/.test(src), 'install-vps.sh must never pipe curl into bash');
+  assert.ok(!src.includes('chown -R "$HAUS_USER:$HAUS_USER" "$APP_DIR"'), 'install-vps.sh must keep APP_DIR root-owned (no service-to-root privesc)');
+  assert.ok(src.includes('chown -R root:root "$APP_DIR"'));
+  assert.ok(src.includes('chmod 0700 "$APP_DIR/.git"'));
 });
 
 test('install-vps.sh rejects malformed or injected domain names', () => {

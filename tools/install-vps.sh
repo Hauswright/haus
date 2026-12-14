@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
 # Haus Remote Mode VPS installer for Ubuntu 24.04 (Hostinger KVM / any clean Ubuntu VPS).
-# Sets up: Node.js 22, non-root `haus` user, hardened systemd service (--remote --trust-proxy 127.0.0.1),
-# Caddy automatic HTTPS reverse proxy (with SSE flush_interval -1), and UFW firewall (22/80/443 only).
+# Sets up: GPG-pinned Node.js 22 (signed apt keyring, no piped shell installers), non-root `haus` user,
+# root-owned read-only /opt/haus, hardened systemd service (--remote --trust-proxy 127.0.0.1 + 0600 /etc/haus/haus.env),
+# Caddy automatic HTTPS reverse proxy (HSTS, 128KB body limit, no /api/* compression, SSE flush_interval -1),
+# and UFW firewall (22/80/443 only).
 #
 # Usage:
-#   bash tools/install-vps.sh --print-only haus.example.com   # preview systemd + Caddy config (writes nothing)
-#   sudo bash tools/install-vps.sh --install haus.example.com # install & start live on Ubuntu 24.04 VPS
+#   bash tools/install-vps.sh --print-only haus.example.com
+#   sudo bash tools/install-vps.sh --install haus.example.com [--force-caddyfile]
 set -euo pipefail
 
 APP_DIR="${HAUS_APP_DIR:-/opt/haus}"
 DATA_DIR="${HAUS_DATA_DIR:-/var/lib/haus}"
+ENV_DIR="${HAUS_ENV_DIR:-/etc/haus}"
+ENV_FILE="$ENV_DIR/haus.env"
 HAUS_PORT="${HAUS_PORT:-4317}"
 HAUS_USER="${HAUS_USER:-haus}"
 REPO_URL="${HAUS_REPO_URL:-https://github.com/hauswright/haus.git}"
 
 usage() {
   cat <<'EOF'
-Haus VPS Installer (Ubuntu 24.04 + Caddy HTTPS + systemd + UFW)
+Haus VPS Installer (Ubuntu 24.04 + Caddy HTTPS + hardened systemd + UFW)
 
 Usage:
   bash tools/install-vps.sh --print-only <domain>
-  sudo bash tools/install-vps.sh --install <domain>
+  sudo bash tools/install-vps.sh --install <domain> [--force-caddyfile]
 
 Example:
   bash tools/install-vps.sh --print-only haus.mydomain.com
@@ -28,8 +32,8 @@ Example:
 
 Environment overrides (optional):
   HAUS_REPO_URL   Git URL to clone (default: https://github.com/hauswright/haus.git)
-  HAUS_APP_DIR    Install directory (default: /opt/haus)
-  HAUS_DATA_DIR   0700 data directory (default: /var/lib/haus)
+  HAUS_APP_DIR    Root-owned read-only install directory (default: /opt/haus)
+  HAUS_DATA_DIR   0700 service data directory (default: /var/lib/haus)
   HAUS_PORT       Local loopback port behind Caddy (default: 4317)
 EOF
 }
@@ -69,6 +73,7 @@ Type=simple
 User=$HAUS_USER
 Group=$HAUS_USER
 WorkingDirectory=$APP_DIR
+EnvironmentFile=-$ENV_FILE
 Environment="HAUS_HOME=$DATA_DIR"
 Environment="HAUS_PORT=$HAUS_PORT"
 Environment="HAUS_PUBLIC_URL=https://$domain"
@@ -77,8 +82,20 @@ ExecStart=/usr/bin/node $APP_DIR/dist/main.js --no-open --remote --public-url ht
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
+PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+LockPersonality=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+TasksMax=64
 ReadWritePaths=$DATA_DIR
 Restart=on-failure
 RestartSec=3
@@ -91,20 +108,36 @@ EOF
 render_caddyfile() {
   local domain="$1"
   cat <<EOF
+# Managed by Haus (tools/install-vps.sh)
 $domain {
-  encode zstd gzip
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    -Server
+  }
+  request_body {
+    max_size 128KB
+  }
+  @not_api {
+    not path /api/* /oauth/* /remote/* /mcp
+  }
+  encode @not_api zstd gzip
   reverse_proxy 127.0.0.1:$HAUS_PORT {
     flush_interval -1
     header_up Host {host}
     header_up X-Forwarded-For {remote_host}
     header_up X-Forwarded-Proto {scheme}
+    header_up -X-Forwarded-Host
+    header_up -Forwarded
+    header_up -X-Real-Ip
+    header_up -Cf-Connecting-Ip
   }
 }
 EOF
 }
 
 install_vps() {
-  local domain="$1"
+  local domain="$1" force_caddy="${2:-}"
   if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
     echo "error: run --install with sudo (root required for systemd, Caddy, and UFW)" >&2
     exit 1
@@ -113,27 +146,40 @@ install_vps() {
   apt-get update -y
   apt-get install -y ca-certificates curl gnupg git ufw debian-keyring debian-archive-keyring apt-transport-https
 
-  # 1. Node.js 22+
+  # 1. Node.js 22+ via GPG-signed apt repository (no piped remote shell scripts)
   if ! command -v node >/dev/null 2>&1 || ! node -e 'const [M,m]=process.versions.node.split(".").map(Number); process.exit(M>22||(M===22&&m>=5)?0:1)'; then
-    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    install -d -m 0755 /etc/apt/keyrings
+    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+    chmod 0644 /etc/apt/keyrings/nodesource.gpg
+    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+    apt-get update -y
     apt-get install -y nodejs
   fi
 
   # 2. Caddy (automatic HTTPS via Let's Encrypt)
   if ! command -v caddy >/dev/null 2>&1; then
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
     apt-get update -y
     apt-get install -y caddy
   fi
 
-  # 3. Dedicated non-root haus user & 0700 data directory
+  # 3. Dedicated non-root haus user, 0700 data directory, and root-only 0600 /etc/haus/haus.env
   if ! id -u "$HAUS_USER" >/dev/null 2>&1; then
     useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin "$HAUS_USER"
   fi
   install -d -m 0700 -o "$HAUS_USER" -g "$HAUS_USER" "$DATA_DIR"
+  install -d -m 0700 -o root -g root "$ENV_DIR"
+  if [[ ! -f "$ENV_FILE" ]]; then
+    (umask 077; printf '# Root-only 0600 env file for Haus (read by systemd before dropping to User=%s)\n# Optional: ANTHROPIC_API_KEY=...\n# Optional: HAUS_CLAUDE_API=1\n' "$HAUS_USER" > "$ENV_FILE")
+    chown root:root "$ENV_FILE"
+    chmod 0600 "$ENV_FILE"
+  fi
 
-  # 4. Clone or update Haus repo & build
+  # 4. Clone or update Haus repo as root & keep /opt/haus root-owned (read-only to haus service; .git mode 0700)
+  if [[ -d "$APP_DIR" ]]; then
+    chown -R root:root "$APP_DIR"
+  fi
   if [[ -d "$APP_DIR/.git" ]]; then
     git -C "$APP_DIR" fetch --all --prune
     git -C "$APP_DIR" checkout master
@@ -143,10 +189,24 @@ install_vps() {
   else
     git clone "$REPO_URL" "$APP_DIR"
   fi
-  (cd "$APP_DIR" && npm ci && npm run build)
-  chown -R "$HAUS_USER:$HAUS_USER" "$APP_DIR"
+  (cd "$APP_DIR" && npm ci --ignore-scripts && npm run build)
+  chown -R root:root "$APP_DIR"
+  chmod -R u=rwX,go=rX "$APP_DIR"
+  if [[ -d "$APP_DIR/.git" ]]; then
+    chmod 0700 "$APP_DIR/.git"
+  fi
 
-  # 5. systemd service + Caddyfile
+  # 5. Guard against overwriting an unrelated custom /etc/caddy/Caddyfile
+  if [[ -f /etc/caddy/Caddyfile ]] && ! grep -q "Managed by Haus" /etc/caddy/Caddyfile && ! grep -q ":80" /etc/caddy/Caddyfile; then
+    if [[ "$force_caddy" != "--force-caddyfile" ]]; then
+      echo "error: /etc/caddy/Caddyfile already contains custom config. Back it up or re-run with --force-caddyfile." >&2
+      exit 1
+    fi
+  fi
+  if [[ -f /etc/caddy/Caddyfile ]]; then
+    cp -a /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%Y%m%d%H%M%S)"
+  fi
+
   render_systemd "$domain" > /etc/systemd/system/haus-remote.service
   render_caddyfile "$domain" > /etc/caddy/Caddyfile
   caddy validate --config /etc/caddy/Caddyfile
@@ -178,13 +238,14 @@ install_vps() {
   echo "View your admin sign-in passphrase (0600, never logged):"
   echo "  sudo cat $DATA_DIR/remote-admin-secret"
   echo ""
-  echo "Optional: to add your Anthropic API key for Claude (API) in the room,"
-  echo "create a systemd drop-in: sudo systemctl edit haus-remote.service"
-  echo "and add Environment=\"ANTHROPIC_API_KEY=...\" under [Service]."
+  echo "Optional: to add your Anthropic API key safely (0600 root-only, hidden from systemctl show):"
+  echo "  sudo nano $ENV_FILE"
+  echo "  sudo systemctl restart haus-remote.service"
 }
 
 MODE="${1:---help}"
 DOMAIN="${2:-}"
+FORCE_FLAG="${3:-}"
 case "$MODE" in
   --print-only)
     validate_domain "$DOMAIN"
@@ -198,7 +259,7 @@ case "$MODE" in
   --install)
     validate_domain "$DOMAIN"
     validate_port "$HAUS_PORT"
-    install_vps "$DOMAIN"
+    install_vps "$DOMAIN" "$FORCE_FLAG"
     ;;
   *)
     usage
