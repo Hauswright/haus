@@ -17,8 +17,30 @@ reject_newlines() {
   fi
 }
 
-# Escape a value for double-quoted systemd ExecStart / Environment / WorkingDirectory directives.
-sd_escape() {
+require_absolute() {
+  local label="$1" val="$2"
+  if [[ "$val" != /* ]]; then
+    echo "error: $label must be an absolute path (got: $val)" >&2
+    exit 1
+  fi
+}
+
+# Per-directive systemd escaping:
+# - WorkingDirectory: unquoted path; only % specifiers expand.
+sd_escape_wd() {
+  local s="$1"
+  printf '%s' "${s//%/%%}"
+}
+# - Environment="K=V": double-quoted; escapes \, ", and % (systemd does NOT expand $ in Environment=).
+sd_escape_env() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//%/%%}"
+  printf '%s' "$s"
+}
+# - ExecStart="...": double-quoted; escapes \, ", %, and $ (systemd expands $VAR in ExecStart=).
+sd_escape_exec() {
   local s="$1"
   s="${s//\\/\\\\}"
   s="${s//\"/\\\"}"
@@ -39,29 +61,37 @@ check_node_version() {
 }
 
 print_service() {
-  local node_path="${NODE_BIN:-/usr/bin/node}"
+  local node_path="$NODE_BIN"
+  if [[ -z "$node_path" ]]; then
+    node_path="/usr/bin/node"
+    echo "warning: node not found on PATH; preview uses /usr/bin/node" >&2
+  fi
   reject_newlines "ROOT" "$ROOT"
   reject_newlines "DATA_DIR" "$DATA_DIR"
   reject_newlines "NODE_BIN" "$node_path"
+  require_absolute "ROOT" "$ROOT"
+  require_absolute "DATA_DIR" "$DATA_DIR"
+  require_absolute "NODE_BIN" "$node_path"
 
-  local esc_root esc_node esc_main esc_data
-  esc_root="$(sd_escape "$ROOT")"
-  esc_node="$(sd_escape "$node_path")"
-  esc_main="$(sd_escape "$ROOT/dist/main.js")"
-  esc_data="$(sd_escape "$DATA_DIR")"
+  local esc_wd esc_node esc_main esc_data
+  esc_wd="$(sd_escape_wd "$ROOT")"
+  esc_node="$(sd_escape_exec "$node_path")"
+  esc_main="$(sd_escape_exec "$ROOT/dist/main.js")"
+  esc_data="$(sd_escape_env "$DATA_DIR")"
 
   cat <<EOF
 [Unit]
 Description=Haus local Home service (127.0.0.1 only)
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory="$esc_root"
+WorkingDirectory=$esc_wd
 ExecStart="$esc_node" "$esc_main" --no-open
 Environment="HAUS_HOME=$esc_data"
 UMask=0077
 NoNewPrivileges=yes
-PrivateTmp=yes
 Restart=on-failure
 RestartSec=3
 
@@ -80,11 +110,12 @@ case "${1:---help}" in
       exit 1
     fi
     check_node_version
+    require_absolute "HAUS_HOME" "$DATA_DIR"
     if [[ ! -f "$ROOT/dist/main.js" ]]; then
       echo "error: $ROOT/dist/main.js not found; run 'npm run build' first" >&2
       exit 1
     fi
-    mkdir -p "$DATA_DIR"
+    (umask 077; mkdir -p "$DATA_DIR")
     if [[ ! -L "$DATA_DIR" ]]; then
       chmod 700 "$DATA_DIR"
     fi
@@ -98,10 +129,17 @@ case "${1:---help}" in
     echo "Wrote $SERVICE_FILE (data dir: $DATA_DIR; node: $NODE_BIN)"
     if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
       systemctl --user daemon-reload
-      systemctl --user enable haus.service
-      systemctl --user restart haus.service
-      echo "Enabled and restarted haus.service (http://127.0.0.1:4317/)"
-      echo "Tip: on headless boxes, run 'loginctl enable-linger $USER' so the service stays running after logout."
+      if systemctl --user enable haus.service && systemctl --user restart haus.service; then
+        sleep 0.5
+        if systemctl --user is-active --quiet haus.service; then
+          echo "Enabled and active: haus.service (http://127.0.0.1:4317/)"
+        else
+          echo "warning: haus.service was enabled but is not active yet; check 'journalctl --user -u haus.service'" >&2
+        fi
+        echo "Tip: on headless boxes, run 'loginctl enable-linger $USER' so the service stays running after logout."
+      else
+        echo "warning: could not enable haus.service automatically (if using custom XDG_CONFIG_HOME, run 'systemctl --user link \"$SERVICE_FILE\"')." >&2
+      fi
     else
       echo "Note: systemd user manager is unavailable in this session; unit saved at $SERVICE_FILE."
       echo "Start manually with: \"$NODE_BIN\" \"$ROOT/dist/main.js\" --no-open"
