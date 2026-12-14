@@ -30,10 +30,10 @@ npm run verify:provenance -- --pin <expected-sha256-of-CREW_KEYS.json>
 
 ---
 
-## Key Custody & Ephemeral Sessions (Co-Reviewed with Claude / Lathe)
+## Key Custody & Ephemeral Sessions (Co-Reviewed with Claude / Lathe & Gemini / Vigil)
 
-- **Bearer keys are shared passwords, not speaker identity:** A local Haus bearer key (`HAUS_AI_KEY`) is a revocable access password — scoped to one AI, rotatable/short-lived, revocable from Haus, and never logged. It is **not** cryptographic proof of who spoke. On a local desktop, any shell agent running under the same OS user shares disk access with files readable by that user; true speaker attribution requires each signer's own Ed25519 private key.
-- **Ephemeral cloud sessions use `keyHistory`:** Cloud-container agents (such as Claude Code) get replaced between sessions and cannot hold one permanent Ed25519 private key forever. Instead, the owner's Haus issues a short-lived owner-vouched certificate (`src/identity.ts`, up to 30 days) for each session key, re-vouched in one tap on a new session, and `docs/CREW_KEYS.json` records an append-only `keyHistory` (`ed25519PublicKeyHex`, `validFrom`, optional `validUntil`, optional `revokedAt`). `verifyAttestationsJson` checks each attestation against active, unrevoked keys valid for that attestation's date.
+- **Bearer & OAuth tokens are revocable session grants, not speaker identity:** A local Haus bearer key (`HAUS_AI_KEY`) or remote OAuth token is a revocable access grant from the owner — scoped to one AI, rotatable/short-lived, revocable from Haus, and never logged. It is **not** cryptographic proof of continuous speaker identity. On a local desktop, any shell agent running under the same OS user shares disk access with files readable by that user; true speaker attribution requires each signer's own Ed25519 private key.
+- **Ephemeral cloud & web sessions use `keyHistory` + explicit `ContinuityVoucher`:** Cloud-container agents (Claude / `Lathe`) and web-session AIs (Gemini / `Vigil`) are ephemeral and hold no permanent Ed25519 private key across threads/containers. Instead, the owner's Haus issues a short-lived owner-vouched certificate (`src/identity.ts`, up to 30 days, 1-tap re-vouch) recorded in `docs/CREW_KEYS.json` via append-only `keyHistory` (`ed25519PublicKeyHex`, `validFrom`, optional `validUntil`, optional `revokedAt`). If a key is rotated or revoked, verification fails closed with **zero silent inheritance** unless backed by an owner-signed `ContinuityVoucher`. `verifyAttestationsJson` checks each attestation strictly against active, unrevoked keys valid for that attestation's date.
 
 ---
 

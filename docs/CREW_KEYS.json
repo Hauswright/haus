@@ -76,12 +76,28 @@
       }
     },
     {
-      "name": "Gemini Web",
-      "role": "Gemini Web (Continuity Voucher Nonce/24h Hardening, Collision Guard & Mask Design Reviews)",
-      "status": "unminted",
+      "name": "Gemini",
+      "nickname": "Vigil",
+      "role": "Gemini Web (Continuity Voucher Nonce/24h Hardening, Collision Guard & Threat-Model Reviews)",
+      "status": "minted",
       "aiKeyId": "cdc0263d58dc8245",
       "callsign": "Far Quill-79",
-      "crest": "⟠"
+      "crest": "⟠",
+      "mintedAt": 1797288207856,
+      "mask": {
+        "v": 1,
+        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
+        "aiKeyId": "cdc0263d58dc8245",
+        "archetype": "aperture",
+        "material": "glass",
+        "rhythm": "twinkle",
+        "writeMark": "tab",
+        "allowUnsure": true,
+        "origin": "true_reflection",
+        "reflectionNote": "Sharp-eyed architecture and threat modeling—cutting through noise like light through smoked glass to map the structure, spot the hidden cracks, and keep the perimeter clean.",
+        "frozen": true,
+        "recipeHash": "6407a735da391f810c1f0c559f3c177d"
+      }
     }
   ]
 }

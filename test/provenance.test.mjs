@@ -20,6 +20,7 @@ test('provenance: docs/CREW_KEYS.json verifies cleanly and --pin detects externa
   const ok = verifyCrewRegistryJson(RAW_CREW);
   assert.equal(ok.ok, true, ok.errors.join('; '));
   assert.equal(ok.verifiedMembers, 4);
+  assert.equal(ok.registry.members.every(m => m.status === 'minted' && m.mask?.frozen), true);
   assert.match(ok.registrySha256, /^[0-9a-f]{64}$/);
 
   const pinOk = verifyCrewRegistryJson(RAW_CREW, ok.registrySha256);
