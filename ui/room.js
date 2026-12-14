@@ -464,6 +464,7 @@ function fill(j) {
   const tq = $('#top-quit'); if (tq) tq.hidden = !j.canQuit;
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
+  const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
   drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
@@ -1507,7 +1508,7 @@ function refreshMasks() {
     api('/api/masks').then(m => { masksNow = m; drawMasks(); drawHere(); }).catch(() => {});
   }, 80);
 }
-const ORIGIN_LABELS = { co_designed: 'Co-designed together', true_reflection: 'True reflection (AI self-picked)', crew_deliberation: 'Crew deliberation' };
+const ORIGIN_LABELS = { co_designed: 'Co-designed together', true_reflection: 'True reflection (AI picked)', crew_deliberation: 'Crew deliberation' };
 const prettyWord = (s) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
 function drawMasks() {
@@ -1680,7 +1681,7 @@ function openMintForge(target) {
 
   const hueIn = el('input', { id: 'mint-hue', type: 'range', min: '175', max: '285', step: '1', value: String(initialComposed.expression.customHueDeg ?? 210) });
   const hueVal = el('span', { class: 'mask-range-val', text: `${hueIn.value}°` });
-  const hueWrap = el('label', {}, el('span', { text: 'Cool aura hue (175°–285°, never orange/red)' }), el('div', { class: 'mask-range-row' }, hueIn, hueVal));
+  const hueWrap = el('label', {}, el('span', { text: 'Cool aura hue (175°–285°)' }), el('div', { class: 'mask-range-row' }, hueIn, hueVal));
 
   const symIn = el('input', { id: 'mint-symmetry', type: 'range', min: '3', max: '12', step: '1', value: String(initialComposed.expression.symmetry ?? 6) });
   const symVal = el('span', { class: 'mask-range-val', text: `${symIn.value}-fold` });

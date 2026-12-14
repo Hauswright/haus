@@ -182,6 +182,18 @@ GOOD TO KNOW
   board, and it will ask you to reconnect it. When every AI is
   connected again, "Turn the old key off" under Connected AIs.
 
+UPDATING HAUS (your room, keys, and frozen masks stay safe)
+- Windows 10 / 11:
+    1. Click "Quit Haus" in the top bar of Home (wait 2 seconds).
+    2. Download the new Haus-vX.Y.Z-win-x64.zip and verify its SHA-256.
+    3. Unzip over your existing Haus folder (replacing Haus.exe and
+       haus-mcp.exe). Your data in %APPDATA%\Haus is untouched.
+    4. Double-click Haus.exe to resume right where you left off.
+- Linux / macOS (from source):
+    1. Click "Quit Haus" (or run: systemctl --user stop haus).
+    2. In your haus repo folder: git pull && npm ci && npm run build
+    3. Start Haus again. Your data in ~/.haus is untouched.
+
 WHERE YOUR DATA LIVES
 - In the folder  %APPDATA%\Haus  (paste that into the address bar of a
   File Explorer window). room.json is the room, the board and the AI

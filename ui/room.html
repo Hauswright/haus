@@ -292,6 +292,14 @@
       <pre id="diag" hidden></pre>
     </section>
     <section class="way">
+      <h2>Updating Haus (Windows &amp; Linux)</h2>
+      <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your crew.</p>
+      <ul>
+        <li><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
+        <li><strong>Linux / macOS (source):</strong> Click <strong>Quit Haus</strong> (or stop your <code>systemd</code> service) → run <code>git pull &amp;&amp; npm ci &amp;&amp; npm run build</code> → start Haus again.</li>
+      </ul>
+    </section>
+    <section class="way">
       <h2>Stopping Haus</h2>
       <p>Haus has no window of its own. It keeps running, also when this page is closed, until you quit it.</p>
       <p><button type="button" class="ghost" id="quit">Quit Haus</button> <span id="quit-said" class="said" role="status"></span></p>
