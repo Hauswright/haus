@@ -87,7 +87,7 @@ export class RemoteGate {
   #clients = new Map<string, Client>();
   #codes = new Map<string, AuthCode>();
   #tokens = new Map<string, AccessToken>();
-  #loginHits: number[] = [];
+  #loginHitsByIp = new Map<string, number[]>();
   #oauthHits: number[] = [];
 
   constructor(opts: RemoteOptions) {
@@ -113,7 +113,7 @@ export class RemoteGate {
   rotateAdminSecret(nextSecret?: string): string {
     const fresh = nextSecret !== undefined ? validateAdminSecret(nextSecret) : generateAdminSecret();
     this.#adminSecret = fresh;
-    this.#loginHits = [];
+    this.#loginHitsByIp.clear();
     this.#onSecretRotated?.(fresh);
     return fresh;
   }
@@ -126,9 +126,19 @@ export class RemoteGate {
     return true;
   }
 
-  /** Verifies the human admin passphrase with constant-time compare + brute-force rate limit (5/min). */
-  verifyAdmin(secret: string): 'ok' | 'bad' | 'rate_limited' {
-    if (!this.#allowRate(this.#loginHits, 5)) return 'rate_limited';
+  /** Verifies the human admin passphrase with constant-time compare + per-IP brute-force rate limit (5/min per IP). */
+  verifyAdmin(secret: string, clientIp = 'unknown'): 'ok' | 'bad' | 'rate_limited' {
+    const ip = String(clientIp || 'unknown').slice(0, 64);
+    let bucket = this.#loginHitsByIp.get(ip);
+    if (!bucket) {
+      if (this.#loginHitsByIp.size >= 256) {
+        const oldest = this.#loginHitsByIp.keys().next().value;
+        if (oldest !== undefined) this.#loginHitsByIp.delete(oldest);
+      }
+      bucket = [];
+      this.#loginHitsByIp.set(ip, bucket);
+    }
+    if (!this.#allowRate(bucket, 5)) return 'rate_limited';
     return secret && same(secret, this.#adminSecret) ? 'ok' : 'bad';
   }
 

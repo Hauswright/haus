@@ -202,7 +202,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const form = await readFormOrJson(req);
         if (!form) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
         const next = safeNext(form.next ?? '/');
-        const verdict = remote.verifyAdmin(form.secret ?? '');
+        const verdict = remote.verifyAdmin(form.secret ?? '', req.socket.remoteAddress ?? 'unknown');
         if (verdict === 'rate_limited') {
           res.writeHead(429, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(remote.loginPage(next, 'Too many sign-in attempts. Wait one minute and try again.')); return;
         }
@@ -224,6 +224,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/.well-known/oauth-protected-resource') { json(res, 200, remote.protectedResourceMeta()); return; }
       if (req.method === 'GET' && path === '/.well-known/oauth-authorization-server') { json(res, 200, remote.authServerMeta()); return; }
       if (req.method === 'POST' && path === '/oauth/register') {
+        if (req.headers.origin !== undefined && !origins.includes(String(req.headers.origin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
         const b = await body(req);
         if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
         const r = remote.registerClient(b);
@@ -252,6 +253,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
       }
       if (req.method === 'POST' && path === '/oauth/token') {
+        if (req.headers.origin !== undefined && !origins.includes(String(req.headers.origin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
         const params = await readFormOrJson(req);
         if (!params) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
         const r = remote.exchangeToken(params, keys);

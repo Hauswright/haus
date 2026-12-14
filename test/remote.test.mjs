@@ -298,6 +298,23 @@ test('Remote admin secret: rejects short/weak secret, rate-limits brute force, r
       body: new URLSearchParams({ secret: rotatedSecret, next: '/' }).toString(),
     });
     assert.equal(throttled.status, 429);
+
+    // 6. Per-IP isolation: another IP is NOT locked out by the attacker's 429 bucket
+    assert.equal(h.remote.verifyAdmin(rotatedSecret, '198.51.100.7'), 'ok');
+
+    // 7. Foreign browser Origin blocked on /oauth/register and /oauth/token
+    const badRegOrigin = await rawReq(port, {
+      method: 'POST', path: '/oauth/register', host: publicHost,
+      headers: { origin: 'https://evil.example.test', 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(badRegOrigin.status, 403);
+    const badTokOrigin = await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost,
+      headers: { origin: 'https://evil.example.test', 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=authorization_code',
+    });
+    assert.equal(badTokOrigin.status, 403);
   } finally {
     await h.close();
     rmSync(dir, { recursive: true, force: true });
