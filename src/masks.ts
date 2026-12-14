@@ -332,6 +332,131 @@ export function assignDistinctArchetypes(proposals: readonly { aiKeyId: string; 
   return out;
 }
 
+/** Open AI expression channels (v0.2.15+): AIs evolve how their verified patina and creative telemetry appear, strictly inside cool-spectrum anchors. */
+export const PATINA_STYLES = ['veins', 'rings', 'constellation', 'prism_facets', 'filaments'] as const;
+export type PatinaStyle = typeof PATINA_STYLES[number];
+
+export const SIGNAL_CHANNELS = ['none', 'context_arc', 'confidence_halo', 'pace_ticks', 'handoff_beacon'] as const;
+export type SignalChannel = typeof SIGNAL_CHANNELS[number];
+
+export const CHOREOGRAPHIES = ['auto', 'hybrid', 'orbit', 'anatomy', 'shield', 'beam', 'web'] as const;
+export const MARKER_STYLES = ['rings', 'beads', 'spires', 'constellation'] as const;
+
+export interface AiExpression {
+  patinaStyle: PatinaStyle;
+  signalChannel: SignalChannel;
+  choreography: GlyphChoreography;
+  markerStyle: ContinuityMarkerStyle;
+}
+
+export const DEFAULT_AI_EXPRESSION: AiExpression = {
+  patinaStyle: 'veins',
+  signalChannel: 'none',
+  choreography: 'auto',
+  markerStyle: 'rings',
+};
+
+const PATINA_STYLE_LABELS: Record<PatinaStyle, string> = {
+  veins: 'Organic veins — curved cool-spectrum seams along the rim',
+  rings: 'Harmonic rings — concentric growth arcs paced by verified milestones',
+  constellation: 'Constellation — linked star nodes mapped from verified history',
+  prism_facets: 'Prism facets — crystalline rim shards angled by experience',
+  filaments: 'Luminous filaments — twin sweeping trails wrapping the rim',
+};
+
+const SIGNAL_CHANNEL_LABELS: Record<SignalChannel, string> = {
+  none: 'Quiet rim — classic silhouette with no extra telemetry',
+  context_arc: 'Context arc — outer cool-spectrum gauge showing active focus load',
+  confidence_halo: 'Confidence halo — peripheral dots showing how settled the AI feels',
+  pace_ticks: 'Pace ticks — rhythmic rim markers showing live work cadence',
+  handoff_beacon: 'Handoff beacon — twin directional chevrons lit when a handoff waits for review',
+};
+
+const CHOREO_LABELS: Record<GlyphChoreography, string> = {
+  auto: 'Auto (adapts to room state)',
+  hybrid: 'Hybrid (orbit + anatomy)',
+  orbit: 'Orbital sweep',
+  anatomy: 'Woven into anatomy',
+  shield: 'Protective shield ring',
+  beam: 'Focused beam',
+  web: 'Connected web',
+};
+
+const MARKER_LABELS: Record<ContinuityMarkerStyle, string> = {
+  rings: 'Growth rings',
+  beads: 'Milestone beads',
+  spires: 'Continuity spires',
+  constellation: 'Year constellation',
+};
+
+/** Validates a full or partial AI expression update against closed allowlists (never touches frozen recipeHash). */
+export function validateAiExpression(raw: unknown, current?: Partial<AiExpression>): AiExpression | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'send a JSON expression object';
+  const obj = raw as Record<string, unknown>;
+  const allowedKeys = new Set(['patinaStyle', 'signalChannel', 'choreography', 'markerStyle']);
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return 'specify at least one expression field (patinaStyle, signalChannel, choreography, or markerStyle)';
+  for (const k of keys) {
+    if (!allowedKeys.has(k)) return `unknown expression field: ${k}`;
+  }
+  const base: AiExpression = {
+    patinaStyle: current?.patinaStyle && PATINA_STYLES.includes(current.patinaStyle) ? current.patinaStyle : DEFAULT_AI_EXPRESSION.patinaStyle,
+    signalChannel: current?.signalChannel && SIGNAL_CHANNELS.includes(current.signalChannel) ? current.signalChannel : DEFAULT_AI_EXPRESSION.signalChannel,
+    choreography: current?.choreography && CHOREOGRAPHIES.includes(current.choreography) ? current.choreography : DEFAULT_AI_EXPRESSION.choreography,
+    markerStyle: current?.markerStyle && MARKER_STYLES.includes(current.markerStyle) ? current.markerStyle : DEFAULT_AI_EXPRESSION.markerStyle,
+  };
+  if (obj.patinaStyle !== undefined) {
+    if (typeof obj.patinaStyle !== 'string' || !PATINA_STYLES.includes(obj.patinaStyle as PatinaStyle)) {
+      return `patinaStyle must be one of: ${PATINA_STYLES.join(', ')}`;
+    }
+    base.patinaStyle = obj.patinaStyle as PatinaStyle;
+  }
+  if (obj.signalChannel !== undefined) {
+    if (typeof obj.signalChannel !== 'string' || !SIGNAL_CHANNELS.includes(obj.signalChannel as SignalChannel)) {
+      return `signalChannel must be one of: ${SIGNAL_CHANNELS.join(', ')}`;
+    }
+    base.signalChannel = obj.signalChannel as SignalChannel;
+  }
+  if (obj.choreography !== undefined) {
+    if (typeof obj.choreography !== 'string' || !CHOREOGRAPHIES.includes(obj.choreography as GlyphChoreography)) {
+      return `choreography must be one of: ${CHOREOGRAPHIES.join(', ')}`;
+    }
+    base.choreography = obj.choreography as GlyphChoreography;
+  }
+  if (obj.markerStyle !== undefined) {
+    if (typeof obj.markerStyle !== 'string' || !MARKER_STYLES.includes(obj.markerStyle as ContinuityMarkerStyle)) {
+      return `markerStyle must be one of: ${MARKER_STYLES.join(', ')}`;
+    }
+    base.markerStyle = obj.markerStyle as ContinuityMarkerStyle;
+  }
+  return base;
+}
+
+/** Sanitizes persisted/untrusted expression data safely back to valid allowlisted defaults. */
+export function normalizeAiExpression(raw: unknown): AiExpression {
+  const checked = validateAiExpression(raw);
+  return typeof checked === 'string' ? { ...DEFAULT_AI_EXPRESSION } : checked;
+}
+
+/** Plain-English human-legible legend describing an AI's chosen creative expression elements. */
+export function describeAiExpression(expr: Partial<AiExpression> | undefined): {
+  summary: string;
+  patinaLabel: string;
+  signalLabel: string;
+  choreoLabel: string;
+  markerLabel: string;
+} {
+  const e = normalizeAiExpression(expr ?? DEFAULT_AI_EXPRESSION);
+  const patinaLabel = PATINA_STYLE_LABELS[e.patinaStyle];
+  const signalLabel = SIGNAL_CHANNEL_LABELS[e.signalChannel];
+  const choreoLabel = CHOREO_LABELS[e.choreography];
+  const markerLabel = MARKER_LABELS[e.markerStyle];
+  const summary = e.signalChannel === 'none'
+    ? `Patina: ${e.patinaStyle.replace('_', ' ')} · Motion: ${e.choreography} · Years: ${e.markerStyle}`
+    : `Patina: ${e.patinaStyle.replace('_', ' ')} · Signal: ${e.signalChannel.replace('_', ' ')} · Motion: ${e.choreography}`;
+  return { summary, patinaLabel, signalLabel, choreoLabel, markerLabel };
+}
+
 export interface RenderOptions {
   canWrite: boolean;
   paused?: boolean;
@@ -341,6 +466,10 @@ export interface RenderOptions {
   patina?: PatinaState;
   /** Optional verified experience-shaped aging DNA (strictly cool-spectrum; never emits orange/red). */
   experiencePatina?: ExperiencePatinaDNA;
+  /** Optional AI-chosen creative expression profile (strictly cool-spectrum; never alters security anchors). */
+  expression?: Partial<AiExpression>;
+  /** Optional normalized live telemetry value (0..1) for the AI's chosen signalChannel. */
+  signalLevel?: number;
   size?: number;
   /** Optional server-authenticated key IDs; when supplied, seal derives from these and any mismatch forces key_changed. */
   authenticatedOwnerKeyId?: string;
@@ -461,6 +590,8 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     + drawGlyphCol(seal.ai.slice(0, 6), 60, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
     + drawGlyphCol(seal.ai.slice(6, 12), 130, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
   );
+  const expr = normalizeAiExpression(opts.expression ?? DEFAULT_AI_EXPRESSION);
+  const sigLevel = Number.isFinite(opts.signalLevel) ? Math.max(0, Math.min(1, opts.signalLevel!)) : 0.45;
   const xp = !tiny && !revoked && opts.experiencePatina && !opts.experiencePatina.tampered && opts.experiencePatina.veins.length > 0
     ? opts.experiencePatina
     : null;
@@ -470,19 +601,72 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
         const phase = xp ? xp.ringPhaseDeg : 0;
         const level = Math.max(patina, xp ? Math.min(0.85, 0.14 + xp.verifiedCount * 0.06) : 0);
         const rim = `<circle cx="100" cy="100" r="68" fill="none" stroke="${strokeCol}" stroke-width="${(0.8 + level * 1.4).toFixed(2)}" opacity="${(0.22 + level * 0.45).toFixed(2)}" stroke-dasharray="26 12" transform="rotate(${phase} 100 100)"/>`;
-        const veins = xp
-          ? xp.veins.map(v => {
-              const rad = (v.angleDeg * Math.PI) / 180;
-              const x1 = (100 + Math.cos(rad) * v.rStart).toFixed(1);
-              const y1 = (100 + Math.sin(rad) * v.rStart).toFixed(1);
-              const mx = (100 + Math.cos(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
-              const my = (100 + Math.sin(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
-              const x2 = (100 + Math.cos(rad) * v.rEnd).toFixed(1);
-              const y2 = (100 + Math.sin(rad) * v.rEnd).toFixed(1);
-              return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${xp.veinColor}" stroke-width="1.15" stroke-linecap="round" opacity="${(0.32 + level * 0.45).toFixed(2)}"/>`;
-            }).join('')
-          : '';
-        return `${rim}${veins}`;
+        if (!xp) return rim;
+        const op = (0.35 + level * 0.45).toFixed(2);
+        let detail = '';
+        if (expr.patinaStyle === 'rings') {
+          detail = xp.veins.map((v, idx) => {
+            const r = (60 + (idx % 3) * 4.5).toFixed(1);
+            const dash = `${(16 + (v.rEnd - v.rStart) * 1.4).toFixed(1)} ${(48 + idx * 8).toFixed(1)}`;
+            return `<circle cx="100" cy="100" r="${r}" fill="none" stroke="${xp.veinColor}" stroke-width="1.15" stroke-linecap="round" stroke-dasharray="${dash}" opacity="${op}" transform="rotate(${(v.angleDeg + phase) % 360} 100 100)"/>`;
+          }).join('');
+        } else if (expr.patinaStyle === 'constellation') {
+          const pts = xp.veins.map(v => {
+            const rad = (v.angleDeg * Math.PI) / 180;
+            const r = (v.rStart + v.rEnd) / 2;
+            return { x: +(100 + Math.cos(rad) * r).toFixed(1), y: +(100 + Math.sin(rad) * r).toFixed(1) };
+          });
+          const links = pts.length > 1
+            ? pts.map((p, idx) => {
+                const n = pts[(idx + 1) % pts.length];
+                return `<line x1="${p.x}" y1="${p.y}" x2="${n.x}" y2="${n.y}" stroke="${xp.veinColor}" stroke-width="0.8" opacity="${(0.24 + level * 0.35).toFixed(2)}"/>`;
+              }).join('')
+            : '';
+          const stars = pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="2.1" fill="${xp.veinColor}" opacity="${op}"/>`).join('');
+          detail = `${links}${stars}`;
+        } else if (expr.patinaStyle === 'prism_facets') {
+          detail = xp.veins.map(v => {
+            const rad = (v.angleDeg * Math.PI) / 180;
+            const perp = rad + Math.PI / 2;
+            const rm = (v.rStart + v.rEnd) / 2;
+            const ax = (100 + Math.cos(rad) * v.rStart).toFixed(1);
+            const ay = (100 + Math.sin(rad) * v.rStart).toFixed(1);
+            const bx = (100 + Math.cos(rad) * rm + Math.cos(perp) * 3.2).toFixed(1);
+            const by = (100 + Math.sin(rad) * rm + Math.sin(perp) * 3.2).toFixed(1);
+            const cx = (100 + Math.cos(rad) * v.rEnd).toFixed(1);
+            const cy = (100 + Math.sin(rad) * v.rEnd).toFixed(1);
+            const dx = (100 + Math.cos(rad) * rm - Math.cos(perp) * 3.2).toFixed(1);
+            const dy = (100 + Math.sin(rad) * rm - Math.sin(perp) * 3.2).toFixed(1);
+            return `<polygon points="${ax},${ay} ${bx},${by} ${cx},${cy} ${dx},${dy}" fill="none" stroke="${xp.veinColor}" stroke-width="1.05" opacity="${op}"/>`;
+          }).join('');
+        } else if (expr.patinaStyle === 'filaments') {
+          detail = xp.veins.map(v => {
+            const rad = (v.angleDeg * Math.PI) / 180;
+            const a1 = rad - 0.16;
+            const a2 = rad + 0.16;
+            const r1 = v.rStart;
+            const r2 = v.rEnd;
+            const x1 = (100 + Math.cos(a1) * r1).toFixed(1);
+            const y1 = (100 + Math.sin(a1) * r1).toFixed(1);
+            const mx = (100 + Math.cos(rad + v.bendRad) * (r2 + 2)).toFixed(1);
+            const my = (100 + Math.sin(rad + v.bendRad) * (r2 + 2)).toFixed(1);
+            const x2 = (100 + Math.cos(a2) * r1).toFixed(1);
+            const y2 = (100 + Math.sin(a2) * r1).toFixed(1);
+            return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${xp.veinColor}" stroke-width="1.2" stroke-linecap="round" opacity="${op}"/>`;
+          }).join('');
+        } else {
+          detail = xp.veins.map(v => {
+            const rad = (v.angleDeg * Math.PI) / 180;
+            const x1 = (100 + Math.cos(rad) * v.rStart).toFixed(1);
+            const y1 = (100 + Math.sin(rad) * v.rStart).toFixed(1);
+            const mx = (100 + Math.cos(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
+            const my = (100 + Math.sin(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
+            const x2 = (100 + Math.cos(rad) * v.rEnd).toFixed(1);
+            const y2 = (100 + Math.sin(rad) * v.rEnd).toFixed(1);
+            return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${xp.veinColor}" stroke-width="1.15" stroke-linecap="round" opacity="${op}"/>`;
+          }).join('');
+        }
+        return `${rim}${detail}`;
       })()
     : '';
   const body = `${shape}${glyphs}${patinaRim}${writeMarkSvg(safeMark, 100, 148, writeMode)}`;
@@ -499,6 +683,48 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
       : emotive === 'idea' ? `<path d="M100,10L103,18L111,21L103,24L100,32L97,24L89,21L97,18Z" fill="${aiColor}"/>`
       : emotive === 'waiting' ? `<circle cx="100" cy="186" r="3.5" fill="${aiColor}"/>`
       : emotive === 'shipped' ? `<circle cx="100" cy="100" r="78" fill="none" stroke="${aiColor}" stroke-width="2.2"/>` : '')
+    : '';
+
+  // AI-chosen creative peripheral signal channel (r=74..78, cool-spectrum ONLY, strictly inside neutral new_to_you double ring r=86/91).
+  const signalOverlay = !tiny && lightOn && !keyChanged && expr.signalChannel !== 'none'
+    ? (() => {
+        const sigColor = '#7dd3fc';
+        if (expr.signalChannel === 'context_arc') {
+          const circ = 2 * Math.PI * 75;
+          const arc = Math.max(18, Math.min(circ * 0.88, circ * (0.12 + sigLevel * 0.72)));
+          return `<circle cx="100" cy="100" r="75" fill="none" stroke="${sigColor}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${arc.toFixed(1)} ${(circ - arc).toFixed(1)}" opacity="0.72" transform="rotate(-90 100 100)"/>`;
+        }
+        if (expr.signalChannel === 'confidence_halo') {
+          const dots = Math.max(4, Math.min(10, Math.round(4 + sigLevel * 6)));
+          return Array.from({ length: dots }, (_, idx) => {
+            const rad = ((idx * 360) / dots - 90) * (Math.PI / 180);
+            const cx = (100 + Math.cos(rad) * 76).toFixed(1);
+            const cy = (100 + Math.sin(rad) * 76).toFixed(1);
+            return `<circle cx="${cx}" cy="${cy}" r="1.9" fill="${sigColor}" opacity="0.75"/>`;
+          }).join('');
+        }
+        if (expr.signalChannel === 'pace_ticks') {
+          const ticks = Math.max(6, Math.min(16, Math.round(6 + sigLevel * 10)));
+          return Array.from({ length: ticks }, (_, idx) => {
+            const rad = ((idx * 360) / ticks - 90) * (Math.PI / 180);
+            const x1 = (100 + Math.cos(rad) * 73).toFixed(1);
+            const y1 = (100 + Math.sin(rad) * 73).toFixed(1);
+            const x2 = (100 + Math.cos(rad) * 77.5).toFixed(1);
+            const y2 = (100 + Math.sin(rad) * 77.5).toFixed(1);
+            return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${sigColor}" stroke-width="1.3" stroke-linecap="round" opacity="0.68"/>`;
+          }).join('');
+        }
+        // handoff_beacon: twin open directional chevrons at 45° and 225° (distinct from all 5 write marks even in grayscale)
+        const strokeW = sigLevel > 0 ? '2.1' : '1.2';
+        const op = sigLevel > 0 ? '0.92' : '0.45';
+        return [45, 225].map(deg => {
+          const rad = (deg * Math.PI) / 180;
+          const cx = (100 + Math.cos(rad) * 76).toFixed(1);
+          const cy = (100 + Math.sin(rad) * 76).toFixed(1);
+          const rot = deg + 90;
+          return `<path d="M-4.5,2.5 L0,-2.8 L4.5,2.5" fill="none" stroke="#a5b4fc" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" transform="translate(${cx} ${cy}) rotate(${rot})"/>`;
+        }).join('');
+      })()
     : '';
 
   // Haus verdict overlay uses disjoint neutral double ring (r=86/90) for new_to_you so AI emotive light cannot mimic it.
@@ -519,7 +745,7 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
     : permLabel;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}">${main}${emotiveSigil}${verdictOverlay}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}" data-patina-style="${expr.patinaStyle}" data-signal="${expr.signalChannel}">${main}${emotiveSigil}${signalOverlay}${verdictOverlay}</svg>`;
   return { svg, label, writeMode, verdict };
 }
 

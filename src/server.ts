@@ -32,7 +32,7 @@ import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
 import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, enforceRoomCollision, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, enforceRoomCollision, normalizeAiExpression, describeAiExpression, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -201,12 +201,27 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const activeIds = new Set(targetsList.map(t => t.aiKeyId));
     const occupied = Object.values(stored).filter(r => !r.revokedAt && activeIds.has(r.mask.aiKeyId)).map(r => r.mask.archetype);
     const now = Date.now();
+    const allHandoffs = room.handoffs();
+    const allTasks = room.tasks(true);
+    const claudeCapPct = claudeApi.status().tokens.capPct;
     const targets = targetsList.map(t => {
       const rec = Object.prototype.hasOwnProperty.call(stored, t.aiKeyId) ? stored[t.aiKeyId] : undefined;
       if (!rec) return { ...t, hasMask: false as const };
       const revoked = !!rec.revokedAt;
       const exp = room.verifyMaskExperience(t.aiKeyId);
       const tampered = !!exp?.check.tampered;
+      const expression = normalizeAiExpression(rec.expression);
+      const expressionInfo = describeAiExpression(expression);
+      // Real live telemetry value (0..1) for the AI's chosen peripheral signalChannel.
+      const pendingHandoffs = allHandoffs.filter(h => !h.verifiedAt && (h.key === t.aiKeyId || (h.to && fold(h.to) === fold(t.name)))).length;
+      const activeTasks = allTasks.filter(tk => tk.status === 'doing' && tk.ownerKey === t.aiKeyId).length;
+      const signalLevel = expression.signalChannel === 'handoff_beacon'
+        ? (pendingHandoffs > 0 ? 1 : 0)
+        : expression.signalChannel === 'context_arc'
+          ? (t.kind === 'claude_api' ? Math.min(1, claudeCapPct / 100) : Math.min(1, 0.25 + activeTasks * 0.25))
+          : expression.signalChannel === 'confidence_halo'
+            ? Math.min(1, 0.35 + (exp?.check.verifiedCount ?? 0) * 0.08)
+            : (t.connected ? 0.65 : 0.25);
       // Patina integrity failure strips patina ONLY (never bricks key identity verdict or write capability: Opus HIGH #2/#3).
       const patina = tampered ? { level: 0, tier: 'stripped' as const } : computePatina(exp?.check.patinaFacts, revoked);
       const verdict = revoked ? 'revoked' : 'known';
@@ -218,6 +233,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         emotive: t.connected ? 'ready' : 'waiting',
         patina,
         experiencePatina: tampered ? undefined : exp?.dna,
+        expression,
+        signalLevel,
         size: 76,
       });
       const mini = renderMaskView(rec.mask, {
@@ -230,7 +247,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         size: 24,
       });
       const dna = deriveMaskDNA(rec.mask);
-      const growth = computeContinuityGrowth({ firstMintedAt: rec.mintedAt, now, unbrokenChain: !revoked, revoked });
+      const growth = computeContinuityGrowth({ firstMintedAt: rec.mintedAt, now, unbrokenChain: !revoked, revoked, preferredStyle: expression.markerStyle });
       return {
         ...t,
         hasMask: true as const,
@@ -242,6 +259,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         dna,
         traceStamp: formatTraceStamp(dna, 0),
         patina,
+        expression,
+        expressionInfo,
         experience: exp ? {
           valid: exp.check.valid,
           tampered: exp.check.tampered,
@@ -264,7 +283,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       ownerKeyId,
       claudeApiKeyId: claudeApi.keyFingerprint(),
       occupiedArchetypes: occupied,
-      catalog: { archetypes: ARCHETYPES, materials: MATERIALS, rhythms: RHYTHMS, writeMarks: WRITE_MARKS, origins: ORIGINS },
+      catalog: {
+        archetypes: ARCHETYPES,
+        materials: MATERIALS,
+        rhythms: RHYTHMS,
+        writeMarks: WRITE_MARKS,
+        origins: ORIGINS,
+        patinaStyles: PATINA_STYLES,
+        signalChannels: SIGNAL_CHANNELS,
+        choreographies: CHOREOGRAPHIES,
+        markerStyles: MARKER_STYLES,
+      },
       targets,
       byKey,
     };
@@ -791,6 +820,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!j) { json(res, 400, { error: 'send JSON handoff card' }); return; }
         const r = room.addHandoff(me, true, j, { key: key?.id });
         answer(res, r, typeof r === 'string' && /unverified handoff cards waiting/.test(r) ? 409 : 400); return;
+      }
+      if (req.method === 'GET' && path === '/ai/expression') {
+        if (!verified || !key) { json(res, 403, { error: RECONNECT }); return; }
+        const rec = room.masks()[key.id];
+        const expression = normalizeAiExpression(rec?.expression);
+        json(res, 200, {
+          hasMask: !!rec,
+          revoked: !!rec?.revokedAt,
+          expression,
+          description: describeAiExpression(expression),
+          options: { patinaStyles: PATINA_STYLES, signalChannels: SIGNAL_CHANNELS, choreographies: CHOREOGRAPHIES, markerStyles: MARKER_STYLES },
+        }); return;
+      }
+      if (req.method === 'POST' && path === '/ai/expression') {
+        if (!verified || !key) { json(res, 403, { error: RECONNECT }); return; }
+        const r = room.setAiExpression(key.id, b);
+        if (typeof r === 'string') { json(res, /no frozen mask|revoked/i.test(r) ? 409 : 400, { error: r }); return; }
+        log('ai-expression-updated', { id: key.id, patinaStyle: r.patinaStyle, signalChannel: r.signalChannel });
+        json(res, 200, { expression: r, description: describeAiExpression(r) }); return;
       }
       if (req.method === 'POST' && path === '/ai/setup') {
         const j = b as { look?: unknown; control?: unknown; why?: unknown } | undefined;

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, type VaultCat, type Held, type Verdict } from './vault.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, deriveExperiencePatinaDNA, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceChainVerification, type ExperiencePatinaDNA } from './masks.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
   maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50,
@@ -110,7 +110,7 @@ export interface PermissionEvent { id: string; at: number; perm: PermKind; actio
   risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks'; detail?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
 /** Owner-minted frozen AI mask persisted in room.json (v0.2.15). Immutable once minted; revocation leaves a tombstone. */
-export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experience?: ExperienceLink[] }
+export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experience?: ExperienceLink[]; expression?: AiExpression }
 export const HANDOFF_STATES = ['ready_for_review', 'in_progress', 'blocked', 'shipped'] as const;
 export type HandoffState = typeof HANDOFF_STATES[number];
 export const HANDOFF_VERIFICATIONS = ['passed', 'partial', 'unverified'] as const;
@@ -1493,6 +1493,20 @@ export class Room {
     const dna = deriveExperiencePatinaDNA(rec.mask, check);
     this.#expCache.set(aiKeyId, { len: links.length, head, revoked, check, dna });
     return { check, dna };
+  }
+  /** Lets a verified AI evolve how its own living patina & peripheral signals appear (strict allowlists; never alters frozen recipeHash). */
+  setAiExpression(aiKeyId: string, raw: unknown): AiExpression | string {
+    const all = this.#s.masks;
+    if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return 'no frozen mask minted for this AI key yet';
+    const rec = all[aiKeyId];
+    if (rec.revokedAt) return 'cannot update expression on a revoked mask';
+    const current = normalizeAiExpression(rec.expression);
+    const next = validateAiExpression(raw, current);
+    if (typeof next === 'string') return next;
+    rec.expression = next;
+    this.#save();
+    this.#emit({ kind: 'masks', data: this.masks() });
+    return { ...next };
   }
 
   // ---- structured AI handoff cards (co-designed live with Claude): shared workspace clarity + verified aging ----

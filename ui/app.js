@@ -100,9 +100,42 @@ function paint() {
 
 // The look is carried into your room: each change is saved to this computer's Home (when the local service is there).
 const CARRY_MS = 400;
-let carry = false, carryTimer = 0;
-function saveLook() {
-  fetch('/api/look', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ look: keeper.look }) }).catch(() => { });
+let carry = false, carryTimer = 0, csrf = '', roomControl = 0;
+const ROOM_LEVELS = ['Ask me first', 'Suggest', 'Act and tell me', 'Free in my space', 'Full freedom'];
+const setSaveState = (text) => { const s = $('#save-state'); if (s) s.textContent = text; };
+async function saveLook() {
+  if (!carry) return;
+  setSaveState('· saving…');
+  try {
+    const r = await fetch('/api/look', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) },
+      body: JSON.stringify({ look: keeper.look }),
+    });
+    setSaveState(r.ok ? '· saved to Home' : '· save failed');
+  } catch {
+    setSaveState('· offline');
+  }
+}
+
+function drawBalance() {
+  const box = $('#balance-card');
+  if (!box) return;
+  const lvlName = ROOM_LEVELS[roomControl] ?? `Level ${roomControl}`;
+  box.replaceChildren(
+    el('div', { class: 'balance-head' },
+      el('strong', { text: 'You vs Your AI — ground-up customization' }),
+      el('span', { class: 'balance-pill', text: carry ? `Freedom: Level ${roomControl} (${lvlName})` : 'Preview mode' })),
+    el('div', { class: 'balance-cols' },
+      el('div', {},
+        el('b', { text: 'You control' }),
+        el('p', { text: 'Room look & palette, AI freedom level (0–4), vault approvals, and Day-1 mask freeze.' })),
+      el('div', {},
+        el('b', { text: 'Your AIs can evolve' }),
+        el('p', { text: 'Cool-spectrum mask expression (patina style, creative telemetry signals, motion), look suggestions, and shared handoffs.' }))),
+    el('div', { class: 'balance-links' },
+      el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks studio' }),
+      el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Tune AI freedom & permissions' })));
 }
 
 function change(patch) { keeper.set(patch); paint(); }
@@ -328,13 +361,22 @@ function paintMoods() {
 }
 
 {
-  const li = step('Open your starting thread', null);
-  li.append(el('button', { type: 'button', class: 'solid finish', text: 'Open my starting thread', on: { click: () => {
-    li.classList.add('done');
-    const l = keeper.look;
-    const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. Change it any time from the settings, or ask any of your AIs.` });
-    li.append(p);
-  } } }));
+  const li = step('Return to your Room', 'Your look saves automatically as you tweak it. Head back to the Room or jump straight to Masks and Permissions.');
+  li.append(el('div', { class: 'upload' },
+    el('button', { type: 'button', class: 'solid finish', text: 'Save & open my Room', on: { click: async () => {
+      li.classList.add('done');
+      if (carry) {
+        clearTimeout(carryTimer);
+        await saveLook();
+        location.href = '/';
+        return;
+      }
+      const l = keeper.look;
+      const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. Change it any time from Change the look, or ask any of your AIs.` });
+      li.append(p);
+    } } }),
+    el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks' }),
+    el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Open Permissions' })));
 }
 
 function renderSuggestions() {
@@ -446,7 +488,8 @@ void validate;
     });
     for (const [ai] of shown) if (!duel.hands.some(h => h.ai === ai)) shown.delete(ai);
     const title = el('span', { class: 'duel-t', text: 'Card round' });
-    duelRow.replaceChildren(title, ...rows, askRow());
+    const ask = askRow();
+    duelRow.replaceChildren(title, ...rows, ...(ask ? [ask] : []));
   }
   // ---- live rematch: the losing AI may ask; its owner allows it (lane + token cap) or not. Preview only: no model calls.
   let ask = { key: '', state: '' };
@@ -519,4 +562,13 @@ void validate;
 }
 
 // Start from the look your room already has (the preview page, opened as a file, has no Home to ask).
-fetch('/api/room').then(r => (r.ok ? r.json() : null)).then(j => { if (j && j.look) { keeper.set(j.look); paint(); } carry = !!j; }).catch(() => { });
+drawBalance();
+fetch('/api/room').then(r => (r.ok ? r.json() : null)).then(j => {
+  if (!j) return;
+  if (typeof j.csrf === 'string') csrf = j.csrf;
+  if (typeof j.control === 'number') roomControl = j.control;
+  if (j.look) { keeper.set(j.look); paint(); }
+  carry = true;
+  setSaveState('· connected to Home');
+  drawBalance();
+}).catch(() => { });

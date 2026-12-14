@@ -1,6 +1,6 @@
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
-import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision } from '/masks.js';
+import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression } from '/masks.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -1400,16 +1400,17 @@ function drawPermissions() {
   const sum = $('#perm-summary'), logBox = $('#perm-log');
   if (!sum || !logBox || !permsNow) return;
   const c = permsNow.current;
-  const row = (name, stateText, isOn, desc, actionBtn = null) => el('div', { class: 'perm-row' },
+  const row = (name, stateText, isOn, desc, actionBtn = null, highRisk = false) => el('div', { class: 'perm-row' },
     el('div', { class: 'perm-meta' },
       el('span', { class: 'perm-name', text: name }),
-      el('span', { class: `tag ${isOn ? 'state-on' : 'state-off'}`, text: stateText }),
+      el('span', { class: `tag ${isOn ? (highRisk ? 'risk-high' : 'state-on') : 'state-off'}`, text: stateText }),
       el('p', { class: 'hint', text: desc })),
     actionBtn);
   const rows = [
     row('AI freedom level', `level ${c.control}: ${c.controlWord}`, c.control > 0,
       `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Auto-sign Haus-only plans: ${c.autoSign ? 'ON' : 'OFF'}.`,
-      c.control > 0 ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (back to level 0)', on: { click: () => undoPerm('control') } }) : null),
+      c.control > 0 ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (back to level 0)', on: { click: () => undoPerm('control') } }) : null,
+      c.control >= 3),
     row('AI access (kill switch)', c.paused ? 'PAUSED' : 'OPEN', !c.paused,
       c.paused ? 'All AI requests are blocked until you resume.' : 'Connected AIs may talk in this Home.',
       !c.paused ? el('button', { type: 'button', class: 'ghost small', text: 'Pause AI access', on: { click: () => undoPerm('ai_pause') } }) : null),
@@ -1418,10 +1419,12 @@ function drawPermissions() {
       c.selfName ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (turn off)', on: { click: () => undoPerm('self_name') } }) : null),
     row('Old shared key (unverified)', c.legacyKey ? 'ON (high risk)' : 'OFF', c.legacyKey,
       'Legacy unverified shared token (ai-token). Off by default.',
-      c.legacyKey ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (turn off)', on: { click: () => undoPerm('legacy_key') } }) : null),
+      c.legacyKey ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (turn off)', on: { click: () => undoPerm('legacy_key') } }) : null,
+      true),
     row('External config file (Claude Desktop)', c.claudeDesktopWritten.length ? 'WRITTEN' : 'OFF', c.claudeDesktopWritten.length > 0,
       c.claudeDesktopWritten.length ? `Written: ${c.claudeDesktopWritten.map(w => w.file).join(', ')}` : `Not written. Target if enabled: ${c.claudeDesktopTargets.join(', ')}`,
-      c.claudeDesktopWritten.length ? el('button', { type: 'button', class: 'ghost small', text: 'Undo external write', on: { click: () => undoPerm('claude_desktop_config') } }) : null),
+      c.claudeDesktopWritten.length ? el('button', { type: 'button', class: 'ghost small', text: 'Undo external write', on: { click: () => undoPerm('claude_desktop_config') } }) : null,
+      true),
     row('Files outside Haus\'s data folder', 'OFF', false, 'AIs have no file read/write scope outside Haus\'s own data folder.'),
     row('Outside / network access', 'OFF', false, 'Local computer only (127.0.0.1). Vault guardrails always require your tap.'),
   ];
@@ -1432,7 +1435,8 @@ function drawPermissions() {
   }
   sum.replaceChildren(...rows);
   const logs = permsNow.log ?? [];
-  if (!logs.length) { logBox.replaceChildren(el('p', { class: 'hint', text: 'No permission changes logged yet. Everything is at its safe OFF default.' })); return; }
+  const anyOn = c.control > 0 || c.selfName || c.legacyKey || c.claudeDesktopWritten.length > 0;
+  if (!logs.length) { logBox.replaceChildren(el('p', { class: 'hint', text: anyOn ? 'No permission changes logged yet since logging began.' : 'No permission changes logged yet. Everything is at its safe OFF default.' })); return; }
   logBox.replaceChildren(...logs.map(e => el('div', { class: 'perm-log-item' },
     el('strong', { text: PERM_LABELS[e.perm] ?? e.perm }),
     el('span', { class: 'tag', text: e.action }),
@@ -1494,7 +1498,7 @@ function drawMasks() {
     return;
   }
   roster.replaceChildren(...targets.map(t => {
-    const writeHint = t.canWrite ? 'can act (orange write mark filled)' : 'read-only in room (write mark stays outline)';
+    const writeHint = t.canWrite ? 'can act (orange write mark)' : 'read-only (outline write mark)';
     if (!t.hasMask) {
       return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
         el('div', { class: 'mask-card-head' },
@@ -1504,13 +1508,16 @@ function drawMasks() {
             el('div', { class: 'mask-tags' },
               el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? 'connected' : 'off' }),
               el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind })),
-            el('span', { class: 'hint', text: `No frozen mask yet (${writeHint}).` }))),
+            el('span', { class: 'hint', text: `No frozen mask yet · ${writeHint}.` }))),
         el('div', { class: 'mask-actions' },
           el('button', { type: 'button', class: 'solid small', text: `Mint mask for ${t.name}`, on: { click: () => openMintForge(t) } })));
     }
     const stage = el('div', { class: 'mask-stage' });
     const xpStamp = t.experience?.stamp ?? 'xp:fresh:n0';
-    const img = maskImg(t.view?.svg, `${t.name} key mask: ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}:${xpStamp}`);
+    const expr = t.expression ?? { patinaStyle: 'veins', signalChannel: 'none', choreography: 'auto', markerStyle: 'rings' };
+    const exprInfo = t.expressionInfo ?? describeAiExpression(expr);
+    const exprKey = `${expr.patinaStyle}:${expr.signalChannel}:${expr.choreography}:${expr.markerStyle}`;
+    const img = maskImg(t.view?.svg, `${t.name} key mask: ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.traceStamp}:${xpStamp}:${exprKey}`);
     if (img) stage.append(img);
     const xpCount = t.experience?.verifiedCount ?? 0;
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
@@ -1526,6 +1533,11 @@ function drawMasks() {
               ? el('span', { class: 'tag risk-high', text: 'Patina unverified (stripped)' })
               : el('span', { class: 'tag', text: `Patina: ${prettyWord(t.patina?.tier ?? 'fresh')}` })),
           el('span', { class: 'mask-trace', text: `${t.traceStamp} · ${xpStamp} · ${xpCount} verified · Yr ${t.growth?.continuousYearsBig ?? '0'}` }))),
+      el('details', { class: 'mask-expr' },
+        el('summary', { text: `AI expression · ${exprInfo.summary}` }),
+        el('p', { class: 'hint', text: exprInfo.patinaLabel }),
+        el('p', { class: 'hint', text: exprInfo.signalLabel }),
+        el('p', { class: 'hint', text: `Motion: ${exprInfo.choreoLabel} · Continuity: ${exprInfo.markerLabel}. Security anchors (silhouette, 8+12 key glyphs, orange write mark, red alerts) stay locked by Haus.` })),
       t.mask.reflectionNote ? el('p', { class: 'hint', text: `“${t.mask.reflectionNote}”` }) : null);
   }));
   if (mintTargetId) {
@@ -1556,9 +1568,12 @@ function openMintForge(target) {
   const rhy = makeSel('mint-rhythm', 'Light rhythm', cat.rhythms, 'breath');
   const mark = makeSel('mint-write-mark', 'Write mark (orange when writing)', cat.writeMarks, 'diamond');
   const orig = makeSel('mint-origin', 'Origin', cat.origins, 'co_designed', v => ORIGIN_LABELS[v] ?? prettyWord(v));
+  const patPreview = makeSel('mint-patina-preview', 'Preview patina style (AI evolves)', cat.patinaStyles ?? ['veins', 'rings', 'constellation', 'prism_facets', 'filaments'], 'veins');
+  const sigPreview = makeSel('mint-signal-preview', 'Preview signal channel (AI evolves)', cat.signalChannels ?? ['none', 'context_arc', 'confidence_halo', 'pace_ticks', 'handoff_beacon'], 'handoff_beacon');
   const noteIn = el('input', { id: 'mint-note', type: 'text', maxlength: '200', placeholder: 'Optional reflection note (frozen with the mask)' });
   const stage = el('div', { class: 'mask-preview-stage' });
   const traceEl = el('span', { class: 'mask-trace', 'aria-live': 'polite', text: 'Preparing preview…' });
+  const exprLegendEl = el('p', { class: 'hint' });
   const colEl = el('p', { class: 'said bad', 'aria-live': 'polite' });
   const statusEl = el('p', { class: 'said', role: 'status' });
   const confirmBox = el('div', { class: 'confirm-box', id: 'mint-confirm-box', hidden: true });
@@ -1575,6 +1590,23 @@ function openMintForge(target) {
     reflectionNote: noteIn.value.trim(),
   });
   const hideConfirm = () => { confirmBox.hidden = true; confirmBox.replaceChildren(); };
+  // Sample cool-spectrum patina DNA for previewing how an AI's chosen patina style looks as it matures.
+  const previewXp = {
+    tampered: false,
+    revoked: false,
+    verifiedCount: 5,
+    experienceStamp: 'xp:preview:n5',
+    hueDeg: 198,
+    veinColor: 'hsl(198, 62%, 68%)',
+    ringPhaseDeg: 28,
+    chimeOvertoneRatio: 1.18,
+    veins: [
+      { angleDeg: 22, rStart: 56, rEnd: 69, bendRad: 0.08 },
+      { angleDeg: 112, rStart: 57, rEnd: 70, bendRad: -0.06 },
+      { angleDeg: 205, rStart: 56, rEnd: 68, bendRad: 0.07 },
+      { angleDeg: 296, rStart: 58, rEnd: 71, bendRad: -0.05 },
+    ],
+  };
   const updatePreview = () => {
     hideConfirm();
     const occ = occupiedNow();
@@ -1602,19 +1634,26 @@ function openMintForge(target) {
       .filter(t => t.hasMask && !t.revoked && t.aiKeyId !== target.aiKeyId && t.mask)
       .map(t => t.mask);
     const collision = enforceRoomCollision({ aiKeyId: target.aiKeyId, archetype: draft.archetype }, activeMasks);
+    const previewExpr = { patinaStyle: patPreview.sel.value, signalChannel: sigPreview.sel.value };
     const view = renderMaskView(draft, {
       authenticatedOwnerKeyId: masksNow.ownerKeyId,
       authenticatedAiKeyId: target.aiKeyId,
       verdict: 'new_to_you',
       canWrite: !!target.canWrite,
       emotive: 'ready',
+      patina: { level: 0.45, tier: 'seasoned' },
+      experiencePatina: previewXp,
+      expression: previewExpr,
+      signalLevel: 0.72,
       size: 140,
     });
     const dna = deriveMaskDNA(draft);
+    const exprInfo = describeAiExpression(previewExpr);
     const alt = `${target.name} mask preview: ${prettyWord(draft.archetype)}, ${prettyWord(draft.material)}, ${prettyWord(draft.writeMark)} write mark`;
     const img = maskImg(view.svg, alt, 140);
     stage.replaceChildren(...(img ? [img] : []));
     traceEl.textContent = `${formatTraceStamp(dna, 0)} · 8 owner + 12 key glyphs`;
+    exprLegendEl.textContent = `${exprInfo.patinaLabel}. ${exprInfo.signalLabel}.`;
     if (!collision.ok) {
       colEl.textContent = collision.suggestedArchetype ? `${collision.reason} (try ${prettyWord(collision.suggestedArchetype)})` : collision.reason;
       mintBtn.disabled = true;
@@ -1623,7 +1662,7 @@ function openMintForge(target) {
       mintBtn.disabled = false;
     }
   };
-  for (const s of [arch.sel, mat.sel, rhy.sel, mark.sel, orig.sel]) s.addEventListener('change', updatePreview);
+  for (const s of [arch.sel, mat.sel, rhy.sel, mark.sel, orig.sel, patPreview.sel, sigPreview.sel]) s.addEventListener('change', updatePreview);
   noteIn.addEventListener('input', updatePreview);
 
   const commitMint = async () => {
@@ -1656,10 +1695,11 @@ function openMintForge(target) {
       el('div', { class: 'mask-preview-box' },
         stage,
         traceEl,
-        el('p', { class: 'hint', text: 'Visual identity bound to this AI\'s key. Permanent once frozen.' })),
+        exprLegendEl,
+        el('p', { class: 'hint', text: 'Silhouette & key seal freeze on Day 1. Your AI can freely evolve its cool-spectrum patina style & signal channel as it learns.' })),
       el('div', {},
         el('div', { class: 'mask-controls' },
-          arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap,
+          arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap, patPreview.wrap, sigPreview.wrap,
           el('label', { class: 'full' }, el('span', { text: 'Reflection note (optional, <=200 chars)' }), noteIn)),
         colEl,
         confirmBox,

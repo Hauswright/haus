@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Haus: set up your Home</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 <script type="module" src="/app.js"></script>
 </head>
@@ -11,14 +12,20 @@
 <div class="frame">
   <main class="setup" id="setup" aria-label="Set up your Home in Haus">
     <header class="intro">
-      <p class="brand">Haus <a class="back" href="/">Back to your room</a></p>
+      <nav class="setup-nav" aria-label="Haus sections">
+        <span class="brand">Haus</span>
+        <a class="back" href="/">Room</a>
+        <a class="back" href="/#masks">Masks</a>
+        <a class="back" href="/#permissions">Permissions</a>
+      </nav>
       <h1 id="title">Let's make your Home yours.</h1>
-      <p class="lede">Home is your own space in Haus, where your AIs work with you. A few questions about how you work. Pick a card or answer in your own words. Everything here can change later, and your AIs can keep tuning it with you.</p>
+      <p class="lede">Home is your own space in Haus, where you decide how much your AIs do vs yourself. Pick a look, shape how your crew shows up, and tune how freely your AIs can customize alongside you.</p>
+      <section class="balance-card" id="balance-card" aria-label="You vs Your AI customization balance"></section>
     </header>
     <ol class="steps" id="steps"></ol>
   </main>
   <aside class="preview" aria-label="Preview of your starting thread">
-    <div class="preview-label"><span>Your starting thread</span><button class="ghost" id="undo" type="button" disabled>Undo</button></div>
+    <div class="preview-label"><span>Your starting thread <small id="save-state" class="save-state"></small></span><button class="ghost" id="undo" type="button" disabled>Undo</button></div>
     <div class="room" id="room">
       <nav class="members" aria-label="Who is here">
         <div class="member" data-who="you"><span class="mark you"><span class="face">Y</span></span><span class="who-t"><span class="nm">You</span><small>here</small></span></div>
