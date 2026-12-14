@@ -28,6 +28,7 @@
    - **AI Full Choreography (`auto | hybrid | orbit | anatomy | shield | beam | web`):** AI controls glyph choreography when healthy (`auto` picks `hybrid` normally, `shield` on Tainted/Unsure), and Haus **hard-overrides** to `verify_lock` / `dead_freeze` on breach or revoke.
    - **Context Headroom (`>= 85%`):** Fires `contextStuffingWarning` (handoff readiness + prompt-injection context-stuffing alert).
 5. **`verifyMaskEnvelope()` (`[ANTIGRAVITY]` design):** Single fail-closed verifier checking frozen recipe integrity, Design + Motion DNA tamper/drift, and hardened continuity chain in one call.
+6. **Multi-Year Continuity Growth (`computeContinuityGrowth()`, `[HIS]` idea, `[ANTIGRAVITY]` design):** Tracks unbroken owner-signed lineage age across **years and decades (`Year 1 → Year 10+`)** as a long-term, unforgeable anti-spoofing trust signal (time cannot be farmed). Each AI picks how to display its server-verified year count (`rings | beads | spires | constellation`); any revocation or broken voucher chain immediately strips `continuousYears` to `0`.
 
 ## 4. Data & Security Line
 
@@ -43,3 +44,4 @@
 5. `orange-channel-leak` — Exhaustive check across all archetypes × materials × rhythms × emotive states proves `#f97316` never leaks outside the single Write Mark.
 6. `server-room-collision-enforce` — Server-side `enforceRoomCollision()` authoritatively rejects duplicate active silhouettes and proposes an unused alternative.
 7. `visual-security-contract-and-choreo-override` — Proves 3 distinct alert channels (`amber_review` vs `crimson_breach` vs `dead_tombstone`), `shakeAllowed === false`, `motionAllowed === false` when paused/revoked, AI choreography hard-override on breach/revoke, and `contextStuffingWarning` at `>= 85%`.
+8. `spoof-yearly-continuity` — Broken voucher chain, revoked lineage, or future-dated mint always returns `0` years (`stripped`); unbroken 10-year lineage earns `decade_legacy` (`10` bounded markers + `1` decade crest).

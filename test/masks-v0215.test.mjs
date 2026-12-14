@@ -5,9 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
-  ARCHETYPES, MATERIALS, RHYTHMS, EMOTIVE_STATES, WRITE_ORANGE, VERDICT_RED, MAX_VOUCHER_MS,
+  ARCHETYPES, MATERIALS, RHYTHMS, EMOTIVE_STATES, WRITE_ORANGE, VERDICT_RED, MAX_VOUCHER_MS, YEAR_MS,
   freezeMask, deriveMaskDNA, formatTraceStamp, voucherSigningPayload, verifyContinuityChain,
-  verifyMaskEnvelope, checkRoomCollision, enforceRoomCollision, resolveMaskPresentation, computePatina, renderMaskView,
+  verifyMaskEnvelope, checkRoomCollision, enforceRoomCollision, resolveMaskPresentation, computeContinuityGrowth, computePatina, renderMaskView,
 } from '../dist/masks.js';
 
 const OWNER_SECRETS = { owner_hauswright_01: 'owner-secret-alpha', owner_other_99: 'owner-secret-beta' };
@@ -201,4 +201,38 @@ test('visual-security-contract: 3 distinct non-shaking alert channels, Motion=Li
   const taintedAuto = resolveMaskPresentation({ verdict: 'known', tainted: true, requestedChoreo: 'auto', contextLoadPct: 86 });
   assert.equal(taintedAuto.effectiveChoreo, 'shield');
   assert.equal(taintedAuto.contextStuffingWarning, true);
+});
+
+test('attack: spoof-yearly-continuity — broken chain, revoked lineage, or future mint returns 0 years; unbroken 10-year lineage earns decade_legacy', () => {
+  const now = 2_000_000_000_000;
+  const tenYearsAgo = now - 10 * YEAR_MS - 5 * 86_400_000;
+
+  const legit = computeContinuityGrowth({ firstMintedAt: tenYearsAgo, now, unbrokenChain: true, preferredStyle: 'spires' });
+  assert.equal(legit.continuousYears, 10);
+  assert.equal(legit.decadeCrests, 1);
+  assert.equal(legit.yearlyMarkers, 10);
+  assert.equal(legit.tier, 'decade_legacy');
+  assert.equal(legit.markerStyle, 'spires');
+
+  // Broken voucher chain -> immediately stripped to 0
+  const broken = computeContinuityGrowth({ firstMintedAt: tenYearsAgo, now, unbrokenChain: false });
+  assert.equal(broken.continuousYears, 0);
+  assert.equal(broken.yearlyMarkers, 0);
+  assert.equal(broken.tier, 'stripped');
+
+  // Revoked lineage -> immediately stripped to 0
+  const revoked = computeContinuityGrowth({ firstMintedAt: tenYearsAgo, now, unbrokenChain: true, revoked: true });
+  assert.equal(revoked.continuousYears, 0);
+  assert.equal(revoked.tier, 'stripped');
+
+  // Future-dated spoofed mint -> stripped to 0
+  const future = computeContinuityGrowth({ firstMintedAt: now + 86_400_000, now, unbrokenChain: true });
+  assert.equal(future.continuousYears, 0);
+  assert.equal(future.tier, 'stripped');
+
+  // 25-year lineage stays bounded at 10 visual yearlyMarkers + 2 decadeCrests (never bloats rendering)
+  const veteran25 = computeContinuityGrowth({ firstMintedAt: now - 25 * YEAR_MS, now, unbrokenChain: true });
+  assert.equal(veteran25.continuousYears, 25);
+  assert.equal(veteran25.yearlyMarkers, 10);
+  assert.equal(veteran25.decadeCrests, 2);
 });

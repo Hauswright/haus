@@ -688,3 +688,54 @@ export function resolveMaskPresentation(input: MaskPresentationInput): MaskPrese
     : req;
   return { alertChannel: 'none', shakeAllowed: false, motionAllowed: true, revocationCollapse: false, contextStuffingWarning, effectiveChoreo };
 }
+
+export const YEAR_MS = 365 * 86_400_000;
+export type ContinuityMarkerStyle = 'rings' | 'beads' | 'spires' | 'constellation';
+export type ContinuityTier = 'stripped' | 'new' | 'established' | 'veteran' | 'decade_legacy';
+
+export interface ContinuityGrowthInput {
+  /** Timestamp (ms) when the Day-1 frozen mask was minted (from signed audit log). */
+  firstMintedAt: number;
+  now?: number;
+  /** True ONLY if verifyContinuityChain() proved an unbroken owner-signed chain to current key. */
+  unbrokenChain: boolean;
+  revoked?: boolean;
+  /** Open AI expression: the AI chooses how to visually represent its server-verified year count. */
+  preferredStyle?: ContinuityMarkerStyle;
+}
+
+export interface ContinuityGrowth {
+  continuousDays: number;
+  continuousYears: number;
+  decadeCrests: number;
+  /** Bounded visual markers (0..10 yearly marks) so rendering stays ultra-light even 20+ years from now. */
+  yearlyMarkers: number;
+  tier: ContinuityTier;
+  markerStyle: ContinuityMarkerStyle;
+}
+
+const VALID_MARKER_STYLES: readonly ContinuityMarkerStyle[] = ['rings', 'beads', 'spires', 'constellation'];
+
+/** Computes unforgeable multi-year continuity growth (Year 1..10+) strictly from unbroken owner-signed history. */
+export function computeContinuityGrowth(input: ContinuityGrowthInput): ContinuityGrowth {
+  const markerStyle: ContinuityMarkerStyle = input.preferredStyle && VALID_MARKER_STYLES.includes(input.preferredStyle)
+    ? input.preferredStyle
+    : 'rings';
+  const now = input.now ?? Date.now();
+  if (input.revoked || !input.unbrokenChain || !Number.isFinite(input.firstMintedAt) || !Number.isFinite(now) || input.firstMintedAt > now) {
+    return { continuousDays: 0, continuousYears: 0, decadeCrests: 0, yearlyMarkers: 0, tier: 'stripped', markerStyle };
+  }
+  const elapsedMs = now - input.firstMintedAt;
+  const continuousDays = Math.floor(elapsedMs / 86_400_000);
+  const continuousYears = Math.floor(elapsedMs / YEAR_MS);
+  const decadeCrests = Math.floor(continuousYears / 10);
+  const yearlyMarkers = Math.min(10, continuousYears);
+  const tier: ContinuityTier = continuousYears >= 10
+    ? 'decade_legacy'
+    : continuousYears >= 3
+      ? 'veteran'
+      : continuousYears >= 1
+        ? 'established'
+        : 'new';
+  return { continuousDays, continuousYears, decadeCrests, yearlyMarkers, tier, markerStyle };
+}
