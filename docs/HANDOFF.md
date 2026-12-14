@@ -36,7 +36,7 @@
 ## 2. Current State (What Runs, Latest Test Log, Windows Status)
 
 - **What runs (`verified: 2026-12-14`):**
-  - Live Linux Haus daemon (`v0.2.15`, `1b825c9`) running on `127.0.0.1:4317` with `0700` data dir (`/home/antigravity/.haus`), `Old shared key` OFF, **Antigravity (`Vesper`)** and **Claude (API) (`Celadon`)** masks frozen, and **Gemini Web** connected & unminted.
+  - Live Linux Haus daemon (`v0.2.15`, `1b825c9`) running on `127.0.0.1:4317` with `0700` data dir (`~/.haus`), `Old shared key` OFF, **Antigravity (`Vesper`)** and **Claude (API) (`Celadon`)** masks frozen, and **Gemini Web** connected & unminted.
 - **Latest full test log (`verified: 2026-12-14` on `1b825c9`):**
   - `npm test`: **`394/394` PASS**, `0` fail, `0` skipped (`duration_ms: 110536`).
   - `npm run build:exe`: **`BUILT v0.2.15` PASS** — Linux SEA binary (`120.0 MB`) passed end-to-end self-test (`--version`, `:4471`, 15 embedded assets byte-for-byte, 22 MCP tools, friction log, 10 model cards, full-freedom vault hold, keyless fail-closed, Quit Haus exit 0); Node `v22.23.5` win-x64 verified via GPG + `SHASUMS256.txt`; PE headers verified via `objdump`.
