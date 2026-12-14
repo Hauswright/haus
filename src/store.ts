@@ -2,7 +2,7 @@
 // Windows %APPDATA%\Haus, elsewhere ~/.haus. Written whole to a temp file and renamed, so a crash never leaves half a
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -158,6 +158,41 @@ export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; dat
   | { kind: 'permissions'; data: { firstRun: FirstRunState; log: PermissionEvent[] } }
   | { kind: 'masks'; data: Record<string, StoredMask> }
   | { kind: 'handoff'; data: HandoffCard };
+
+let atomicTmpSeq = 0;
+const WIN_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const WAIT_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+/** Retries atomic rename across transient Windows 10 Defender / Search Indexer file locks without leaving orphan .tmp files. */
+export function atomicRenameSync(tmp: string, dest: string, renameFn: (a: string, b: string) => void = renameSync): void {
+  const delays = [5, 10, 20, 40, 80];
+  for (let i = 0; ; i++) {
+    try {
+      renameFn(tmp, dest);
+      return;
+    } catch (e) {
+      const code = String((e as NodeJS.ErrnoException)?.code ?? '');
+      if (i < delays.length && WIN_RETRY_CODES.has(code)) {
+        try { Atomics.wait(WAIT_BUF, 0, 0, delays[i]); } catch { /* main thread fallback */ }
+        continue;
+      }
+      try { unlinkSync(tmp); } catch { /* ignore */ }
+      throw e;
+    }
+  }
+}
+
+export function atomicWriteSync(dest: string, content: string, mode = 0o600): void {
+  const tmp = `${dest}.${process.pid}.${++atomicTmpSeq}.tmp`;
+  writeFileSync(tmp, content, { mode });
+  if (process.platform !== 'win32') {
+    try { chmodSync(tmp, mode); } catch { /* ignore */ }
+  }
+  atomicRenameSync(tmp, dest);
+  if (process.platform !== 'win32') {
+    try { chmodSync(dest, mode); } catch { /* ignore */ }
+  }
+}
 
 const hardenedDirs = new Set<string>();
 export function hardenDataDirAcl(dir: string): void {
@@ -393,9 +428,7 @@ export class Room {
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
   #save() {
     if (this.#later) { clearTimeout(this.#later); this.#later = null; }
-    const tmp = this.#file + '.tmp';
-    writeFileSync(tmp, JSON.stringify(this.#s), { mode: 0o600 });
-    renameSync(tmp, this.#file);
+    atomicWriteSync(this.#file, JSON.stringify(this.#s), 0o600);
   }
   /** Writes what is still waiting (read marks). Called when the service closes and when the program ends. */
   flush() { if (this.#later) this.#save(); }

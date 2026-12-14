@@ -12,6 +12,8 @@ export type Build = ReadonlyMap<string, Buffer>; // path -> file bytes
 export interface Approval { installId: string; buildHash: string; nonce: string; expiresAt: number; admin: string; touchesProtected: boolean; sig: string }
 export const MAX_APPROVAL_LIFE_MS = 15 * 60 * 1000;
 
+const WIN_DOS_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
 // Paths are compared in one normal form: forward slashes, no ./ or //, lower case. Anything that leaves the build
 // root or is absolute counts as protected.
 export function normalisePath(p: string): string | null {
@@ -19,7 +21,7 @@ export function normalisePath(p: string): string | null {
   if (raw.includes(':') || raw.includes('\0')) return null; // drive letters, Windows streams (x::$DATA)
   let n = posix.normalize(raw.replace(/\\/g, '/')).replace(/^(\.\/)+/, '').toLowerCase();
   n = n.split('/').map(seg => seg.replace(/[. ]+$/, '')).join('/'); // Windows ignores trailing dots and spaces
-  if (n.startsWith('/') || n.startsWith('..') || n.split('/').some(seg => seg === '' || seg === '..')) return null;
+  if (n.startsWith('/') || n.startsWith('..') || n.split('/').some(seg => seg === '' || seg === '..' || WIN_DOS_DEVICE.test(seg))) return null;
   return n;
 }
 
@@ -54,9 +56,13 @@ export class FileNonceStore implements NonceStore {
     let fd: number;
     try { fd = openSync(join(this.dir, sha256(n)), 'wx'); } catch { return false; } // exists: already used
     try { writeSync(fd, n); fsyncSync(fd); } finally { closeSync(fd); }
-    // Sync the folder too, so the new file's entry survives a power cut.
-    const dfd = openSync(this.dir, constants.O_RDONLY);
-    try { fsyncSync(dfd); } finally { closeSync(dfd); }
+    // Sync the folder too on POSIX, so the new file's entry survives a power cut (Windows refuses O_RDONLY on directories).
+    if (process.platform !== 'win32') {
+      try {
+        const dfd = openSync(this.dir, constants.O_RDONLY);
+        try { fsyncSync(dfd); } finally { closeSync(dfd); }
+      } catch { /* ignore filesystems without directory fsync */ }
+    }
     return true;
   }
 }

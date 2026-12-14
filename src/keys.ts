@@ -13,10 +13,10 @@
 // revoke makes a new connection under the next free name ("Claude 2"): a new key is a new member of the room.
 // The file ai-keys.json sits in the data folder (0600 off Windows), written whole to a temp file and renamed.
 // A key reads `<id>.<secret>`: 16 hex characters that name it (not secret) and 64 that are.
-import { readFileSync, writeFileSync, renameSync, chmodSync, statSync } from 'node:fs';
+import { readFileSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { dataDir, plain, fold, reservedName } from './store.js';
+import { dataDir, plain, fold, reservedName, atomicWriteSync } from './store.js';
 
 export const KEYS = { max: 16, maxName: 40, maxOwnName: 24, maxOwnWords: 3, formerlyDays: 30, maxWas: 20 } as const;
 /** The connections Home offers by name, and what each AI is called. */
@@ -120,10 +120,7 @@ export class AiKeys {
   /** Another Haus program on the same folder (the tool, when it opened Home itself) may have written the file. */
   #fresh() { if (this.#stat() !== this.#stamp) this.#load(); }
   #save() {
-    const tmp = this.#file + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }, null, 1), { mode: 0o600 });
-    try { chmodSync(tmp, 0o600); } catch { /* Windows: the profile folder is already the user's own */ }
-    renameSync(tmp, this.#file);
+    atomicWriteSync(this.#file, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }, null, 1), 0o600);
     this.#stamp = this.#stat();
   }
 

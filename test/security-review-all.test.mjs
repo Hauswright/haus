@@ -326,3 +326,60 @@ test('attack: Sec-Fetch-Site blocks cross-site browser requests, dataDir sets 07
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('attack (Windows 10 EOL hardening): System32 full-path pinning blocks CWD/UNC hijacking, zero cmd.exe stops BatBadBut, whoami SID handles COMPUTERNAME===USERNAME, DOS device paths blocked, and Defender EPERM rename retries succeed', async () => {
+  const { winSystemExe, parseWhoamiSid, windowsOpenWays } = await import('../dist/connect.js');
+  const { atomicRenameSync } = await import('../dist/store.js');
+  const { normalisePath, isProtectedPath } = await import('../dist/deployer.js');
+  const { writeFileSync, readFileSync, existsSync } = await import('node:fs');
+
+  // 1. System32 pinning + poisoned SystemRoot (relative CWD or remote UNC SMB share) fallback
+  assert.equal(winSystemExe('icacls.exe', { SystemRoot: 'C:\\Windows' }), 'C:\\Windows\\System32\\icacls.exe');
+  assert.equal(winSystemExe('explorer.exe', { SystemRoot: 'D:\\WINNT\\' }), 'D:\\WINNT\\explorer.exe');
+  assert.equal(winSystemExe('whoami.exe', { SystemRoot: '\\\\evil.example\\share' }), 'C:\\Windows\\System32\\whoami.exe', 'UNC SystemRoot must fall back to local C:\\Windows');
+  assert.equal(winSystemExe('rundll32.exe', { SystemRoot: '.\\Downloads' }), 'C:\\Windows\\System32\\rundll32.exe', 'Relative SystemRoot must fall back to local C:\\Windows');
+  assert.equal(winSystemExe('notepad.exe', { SystemRoot: 'C:\\Windows\\..\\Temp' }), 'C:\\Windows\\System32\\notepad.exe');
+
+  // 2. Zero cmd.exe (CVE-2024-24576 BatBadBut) + strict target allowlist
+  const urlWays = windowsOpenWays('http://127.0.0.1:4317/', { SystemRoot: 'C:\\Windows' });
+  assert.equal(urlWays.length, 2);
+  assert.equal(urlWays[0][0], 'C:\\Windows\\System32\\rundll32.exe');
+  assert.ok(!urlWays.some(([bin]) => /cmd/i.test(bin)), 'must never spawn cmd.exe on Windows');
+  const errWays = windowsOpenWays('C:\\Users\\Web&Anx\\AppData\\Roaming\\Haus\\last-error.txt', { SystemRoot: 'C:\\Windows' });
+  assert.equal(errWays[0][0], 'C:\\Windows\\System32\\notepad.exe', 'path with & opens safely via System32\\notepad.exe without cmd.exe shell parsing');
+  assert.deepEqual(windowsOpenWays('http://evil.example/payload'), [], 'non-loopback URLs refused');
+  assert.deepEqual(windowsOpenWays('C:\\Users\\Hauswright\\AppData\\Roaming\\Haus\\payload.bat'), [], 'non-.txt local files refused');
+  assert.deepEqual(windowsOpenWays('http://127.0.0.1:4317/\r\ncalc.exe'), [], 'CRLF control characters refused');
+
+  // 3. Exact numeric SID parsing for Windows 10 Home (COMPUTERNAME === USERNAME, Microsoft Account, non-English)
+  assert.equal(parseWhoamiSid('"Hauswright\\Hauswright","S-1-5-21-3623811015-3361044348-30300820-1013"\r\n'), 'S-1-5-21-3623811015-3361044348-30300820-1013');
+  assert.equal(parseWhoamiSid('invalid output'), null);
+
+  // 4. Windows 10 DOS device stream names rejected in deployer normalisePath
+  assert.equal(normalisePath('assets/aux.js'), null);
+  assert.equal(normalisePath('src/ui/CON'), null);
+  assert.equal(normalisePath('docs/lpt1.md'), null);
+  assert.equal(isProtectedPath('assets/nul.txt'), true);
+
+  // 5. Windows 10 Defender / Search Indexer transient EPERM/EBUSY lock retry
+  const dir = mkdtempSync(join(tmpdir(), 'haus-win10-lock-'));
+  try {
+    const tmp = join(dir, 'room.json.tmp');
+    const dest = join(dir, 'room.json');
+    writeFileSync(tmp, '{"ok":true}');
+    let attempts = 0;
+    atomicRenameSync(tmp, dest, (a, b) => {
+      attempts++;
+      if (attempts <= 2) {
+        const err = new Error('Windows Defender transient scan lock');
+        err.code = attempts === 1 ? 'EPERM' : 'EBUSY';
+        throw err;
+      }
+      writeFileSync(b, readFileSync(a));
+    });
+    assert.equal(attempts, 3, 'atomicRenameSync retries transient EPERM/EBUSY locks');
+    assert.equal(existsSync(dest), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

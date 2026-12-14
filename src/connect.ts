@@ -2,8 +2,35 @@
 // Only the one entry mcpServers.haus is written. Every other key stays as it was, the old file is copied aside first,
 // and a file that isn't valid JSON is left untouched (the person is told instead).
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, copyFileSync, readdirSync, unlinkSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, win32 } from 'node:path';
 import { homedir } from 'node:os';
+
+export type WinSystemBinary = 'icacls.exe' | 'whoami.exe' | 'rundll32.exe' | 'notepad.exe' | 'explorer.exe';
+
+/** Resolves a Windows system binary strictly inside local SystemRoot (never CWD/Downloads or a UNC share). */
+export function winSystemExe(exe: WinSystemBinary, env: NodeJS.ProcessEnv = process.env): string {
+  const raw = String(env.SystemRoot || env.windir || 'C:\\Windows').trim().replace(/\\+$/, '');
+  const root = /^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+$/.test(raw) && !raw.includes('..') ? raw : 'C:\\Windows';
+  return exe === 'explorer.exe' ? win32.join(root, 'explorer.exe') : win32.join(root, 'System32', exe);
+}
+
+/** Extracts the exact numeric user SID (S-1-5-...) from `whoami.exe /user /fo csv /nh` so icacls works on Win10 Home PCs where COMPUTERNAME === USERNAME, Microsoft Accounts, and non-English locales. */
+export function parseWhoamiSid(csvOutput: string): string | null {
+  const m = /"(S-1-5-\d+(?:-\d+)+)"/.exec(String(csvOutput ?? ''));
+  return m ? m[1] : null;
+}
+
+/** Builds safe, cmd.exe-free Windows launch commands (preventing CVE-2024-24576 BatBadBut & Downloads CWD hijacking). */
+export function windowsOpenWays(target: string, env: NodeJS.ProcessEnv = process.env): [string, string[]][] {
+  if (!target || /[\x00-\x1f\x7f]/.test(target)) return [];
+  if (/^http:\/\/127\.0\.0\.1:\d{1,5}(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?$/.test(target)) {
+    return [[winSystemExe('rundll32.exe', env), ['url.dll,FileProtocolHandler', target]], [winSystemExe('explorer.exe', env), [target]]];
+  }
+  if (/^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+\.txt$/i.test(target)) {
+    return [[winSystemExe('notepad.exe', env), [target]], [winSystemExe('explorer.exe', env), [target]]];
+  }
+  return [];
+}
 
 export interface McpEntry { command: string; args: string[]; env?: Record<string, string> }
 export type AddResult =

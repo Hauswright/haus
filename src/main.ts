@@ -3,7 +3,7 @@
 // On Windows Haus.exe is a windowless program (v0.2): no black console. It runs until "Quit Haus" in Home; starting
 // it again while it runs only opens Home in the browser.
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { startServer, PORT, isExe, type HausServer } from './server.js';
@@ -13,30 +13,44 @@ import { whoAnswers } from './hello.js';
 import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
 import { log } from './log.js';
-import { dataDir, aiToken } from './store.js';
+import { dataDir, aiToken, atomicWriteSync } from './store.js';
+import { winSystemExe, parseWhoamiSid, windowsOpenWays } from './connect.js';
 
 function hardenWindowsDataDir(dir: string) {
   if (process.platform !== 'win32') return;
   try {
-    const u = userInfo().username;
-    if (u && !/["\r\n]/.test(u)) {
-      execFileSync('icacls', [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `${u}:(OI)(CI)F`], { windowsHide: true, stdio: 'ignore' });
+    let principal = '';
+    try {
+      const csv = execFileSync(winSystemExe('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
+        windowsHide: true, encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const sid = parseWhoamiSid(csv);
+      if (sid) principal = `*${sid}:(OI)(CI)F`;
+    } catch { /* fallback to qualified domain\user */ }
+    if (!principal) {
+      const u = userInfo().username;
+      const dom = String(process.env.USERDOMAIN || '').trim();
+      if (u && !/["\r\n\\/]/.test(u)) {
+        const qual = dom && !/["\r\n\\/]/.test(dom) ? `${dom}\\${u}` : u;
+        principal = `${qual}:(OI)(CI)F`;
+      }
     }
-  } catch { /* best-effort on Windows hosts without icacls */ }
+    if (principal) {
+      execFileSync(winSystemExe('icacls.exe'), [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', principal], {
+        windowsHide: true, timeout: 5000, stdio: 'ignore',
+      });
+    }
+  } catch { /* best-effort on restricted Windows hosts */ }
 }
 
 function saveSecretFile(file: string, secret: string) {
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, `${secret}\n`, { mode: 0o600 });
-  if (process.platform !== 'win32') chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
-  if (process.platform !== 'win32') chmodSync(file, 0o600);
+  atomicWriteSync(file, `${secret}\n`, 0o600);
 }
 
 // Opens an address or a file with whatever this computer uses for it. With no Haus window, the browser opening is the
 // only sign that Haus started: a first way that fails falls back to a second, and never takes Haus down with it.
 function open(target: string) {
-  const ways: [string, string[]][] = process.platform === 'win32' ? [['cmd', ['/c', 'start', '', target]], ['explorer.exe', [target]]]
+  const ways: [string, string[]][] = process.platform === 'win32' ? windowsOpenWays(target)
     : process.platform === 'darwin' ? [['open', [target]]] : [['xdg-open', [target]]];
   const tryWay = (i: number) => {
     if (i >= ways.length) { log('open-failed', { what: /^http/.test(target) ? 'browser' : 'file' }); return; }
