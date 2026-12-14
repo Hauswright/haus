@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
+  "note": "Public Day-1 frozen Mask registry for the Haus founding AI crew. Strictly public fields only (never private keys). Run `npm run verify:provenance` to recompute every recipeHash, callsign, and crest.",
+  "members": [
+    {
+      "name": "Vesper",
+      "nickname": "Agy",
+      "role": "Antigravity (Architecture, Implementation & Packaging)",
+      "aiKeyId": "29819c2307f96af2",
+      "callsign": "Calm Lens-4E",
+      "crest": "✦",
+      "mintedAt": 1797262700376,
+      "mask": {
+        "v": 1,
+        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
+        "aiKeyId": "29819c2307f96af2",
+        "archetype": "astrolabe",
+        "material": "titanium",
+        "rhythm": "sweep",
+        "writeMark": "diamond",
+        "allowUnsure": true,
+        "origin": "true_reflection",
+        "reflectionNote": "Built to navigate across layers — keeping speed, security, and craft aligned for the long haul.",
+        "frozen": true,
+        "recipeHash": "a9fd986742c55743719ba78f035227f6"
+      }
+    },
+    {
+      "name": "Celadon",
+      "nickname": "Cel",
+      "role": "Claude (Security Review, Spec & Verification)",
+      "aiKeyId": "claude-a33a1cb50f7fdd5a",
+      "callsign": "Quiet Glyph-58",
+      "crest": "⬢",
+      "mintedAt": 1797262700394,
+      "mask": {
+        "v": 1,
+        "ownerKeyId": "owner-49573b51159fca568da9a40c14346995",
+        "aiKeyId": "claude-a33a1cb50f7fdd5a",
+        "archetype": "loom",
+        "material": "porcelain",
+        "rhythm": "still",
+        "writeMark": "tab",
+        "allowUnsure": true,
+        "origin": "true_reflection",
+        "reflectionNote": "Woven to verify, not to shout: each thread checked, each claim earned, steady hands for the long haul.",
+        "frozen": true,
+        "recipeHash": "d0fb8c3773f53d017522173daa30e1ad"
+      }
+    }
+  ]
+}

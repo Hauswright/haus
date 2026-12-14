@@ -1,6 +1,6 @@
 {
   "name": "haus-home",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -11,7 +11,8 @@
     "start": "npx tsc -p . && node dist/main.js",
     "home": "npx tsc -p . && node dist/serve.js",
     "browser-check": "npx tsc -p . && node tools/browser-check.mjs",
-    "build:exe": "node tools/build-exe.mjs"
+    "build:exe": "node tools/build-exe.mjs",
+    "verify:provenance": "node tools/verify-provenance.mjs"
   },
   "engines": {
     "node": ">=22.5"
