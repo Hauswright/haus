@@ -17,6 +17,7 @@ import {
   parseClaudeStartup,
   readKeyFile,
   readKeyStream,
+  summarizeUsage,
   validateApiKey,
 } from '../dist/claude-api.js';
 
@@ -506,3 +507,56 @@ test('friendly error messages redact keys on upstream 401, low-balance 400, 429,
     assert.ok(!(api.status().lastError || '').includes(SECRET_KEY), `${c.name}: lastError must never leak API key`);
   }
 });
+
+test('token meter & hourly trajectory: daily totals, rolling 60m pace, hours-to-cap, and bounded recent calls', async () => {
+  const DAY = 24 * 3600 * 1000;
+  const HOUR = 3600 * 1000;
+  const now = 100 * DAY + 12 * HOUR; // midday on day 100
+  const calls = [
+    { model: 'claude-sonnet-5-5', inputTokens: 900, outputTokens: 100, totalTokens: 1000, costCents: 1, chargedCents: 2, at: now - 25 * HOUR }, // yesterday
+    { model: 'claude-sonnet-5-5', inputTokens: 2000, outputTokens: 500, totalTokens: 2500, costCents: 1, chargedCents: 10, at: now - 3 * HOUR }, // earlier today
+    { model: 'claude-opus-5-5', inputTokens: 3000, outputTokens: 1000, totalTokens: 4000, costCents: 4, chargedCents: 50, at: now - 40 * 60 * 1000 }, // last hour
+    { model: 'claude-sonnet-5-5', inputTokens: 1500, outputTokens: 500, totalTokens: 2000, costCents: 1, chargedCents: 50, at: now - 10 * 60 * 1000 }, // last hour
+  ];
+  const s = summarizeUsage(calls, now, 110, 510);
+  assert.equal(s.todayInput, 6500);
+  assert.equal(s.todayOutput, 2000);
+  assert.equal(s.todayTotal, 8500);
+  assert.equal(s.callsToday, 3);
+  assert.equal(s.lastHourInput, 4500);
+  assert.equal(s.lastHourOutput, 1500);
+  assert.equal(s.lastHourTotal, 6000);
+  assert.equal(s.lastHourCalls, 2);
+  assert.equal(s.lastHourCents, 100);
+  assert.equal(s.remainingCents, 400);
+  assert.equal(s.capPct, 22);
+  assert.equal(s.hoursToCapAtPace, 4);
+  assert.equal(s.last.model, 'claude-sonnet-5-5');
+  assert.equal(s.recent.length, 4);
+
+  // At cap -> 0 hours left; idle in last hour -> null hours left
+  assert.equal(summarizeUsage(calls, now, 510, 510).hoursToCapAtPace, 0);
+  assert.equal(summarizeUsage([calls[1]], now, 10, 500).hoursToCapAtPace, null);
+
+  // Live integration through ClaudeApi.reply() records usage & updates status().tokens
+  const api = new ClaudeApi({
+    apiKey: SECRET_KEY,
+    enabled: true,
+    send: async () => ({
+      status: 200,
+      body: { content: [{ type: 'text', text: 'Tracked reply' }], usage: { input_tokens: 1200, output_tokens: 300 } },
+    }),
+  });
+  const r = await api.reply([{ id: 1, who: 'you', ai: false, text: 'hello', at: now }], 'Hauswright', now);
+  assert.ok(!('error' in r));
+  const st = api.status(now);
+  assert.equal(st.tokens.todayInput, 1200);
+  assert.equal(st.tokens.todayOutput, 300);
+  assert.equal(st.tokens.todayTotal, 1500);
+  assert.equal(st.tokens.callsToday, 1);
+  assert.equal(st.tokens.lastHourTotal, 1500);
+  assert.ok(st.tokens.lastHourCents >= 1);
+  assert.ok(typeof st.tokens.hoursToCapAtPace === 'number' && st.tokens.hoursToCapAtPace > 0);
+  assert.ok(!JSON.stringify(st.tokens).includes(SECRET_KEY));
+});
+

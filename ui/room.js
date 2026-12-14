@@ -541,14 +541,15 @@ function appear(node, on, words) {
   if (on && !was && loaded && words) announce(words);
 }
 function calm() {
-  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled), totalAis = list.length + (apiOn ? 1 : 0), anyAi = totalAis > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
+  const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled), hasTokens = (claudeApi?.tokens?.todayTotal ?? 0) > 0, totalAis = list.length + (apiOn ? 1 : 0), anyAi = totalAis > 0 || !!lastAi, all = [...tasks.values()], active = all.some(t => t.status !== 'done');
   appear($('#board-tab'), all.length > 0 || notes.size > 0 || list.length > 0, 'The Board tab is here now: the tasks you and your AIs share.');
-  appear($('#bar'), anyAi || paused || active || control > 0);
+  appear($('#bar'), anyAi || paused || active || control > 0 || hasTokens);
   $('#presence').hidden = !lastAi;
   $('#pause').hidden = !(anyAi || paused);
   appear($('#here'), totalAis > 0, 'Above the room: who is here.');
   appear($('#to'), totalAis > 1, 'Next to the message box you can now choose one AI to write to alone.');
   $('#connect-nudge').hidden = anyAi;
+  drawTokens();
   appear($('#connected'), list.length > 0 || !!aisNow?.legacy?.last || aisNow?.legacy?.allowed === false);
   appear($('#levels'), list.length > 0 || control > 0);
   appear($('#notes-part'), notes.size > 0);
@@ -784,6 +785,65 @@ $('#other-form').addEventListener('submit', async (e) => {
 // ---- direct Claude API (starts OFF by default; session-only or automated env/file/stdin key) ----
 let claudeApi = null;
 const API_SOURCE_LABEL = { env: 'from ANTHROPIC_API_KEY', file: 'from key file', stdin: 'from stdin', session: 'session key in memory', none: '' };
+const fmtTok = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return String(v);
+};
+const fmtCents = (c) => `$${((Number(c) || 0) / 100).toFixed(2)}`;
+function drawTokens() {
+  const chip = $('#token-chip'), panel = $('#token-panel');
+  if (!chip || !panel) return;
+  const st = claudeApi, t = st?.tokens;
+  const showMeter = !!(st && t && ((st.configured && st.enabled) || t.todayTotal > 0));
+  chip.hidden = !showMeter;
+  if (!showMeter) {
+    panel.hidden = true;
+    chip.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const over = t.remainingCents <= 0;
+  const warn = !over && (t.capPct >= 75 || (t.hoursToCapAtPace !== null && t.hoursToCapAtPace <= 1));
+  chip.className = `tab board-line token-chip${over ? ' over' : warn ? ' warn' : ''}`;
+  panel.className = `token-panel${over ? ' over' : warn ? ' warn' : ''}`;
+  const paceBit = t.lastHourTotal > 0 ? ` (${fmtTok(t.lastHourTotal)}/hr)` : '';
+  const trajBit = over ? ' cap reached' : t.hoursToCapAtPace !== null ? ` · ~${t.hoursToCapAtPace}h left` : '';
+  chip.textContent = `Tokens: ${fmtTok(t.todayTotal)}${paceBit} · ${fmtCents(st.spentTodayCents)}/${fmtCents(st.dailyCapCents)}${trajBit}`;
+  chip.title = `Today: ${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out (${t.callsToday} calls). Click for hourly trajectory & breakdown.`;
+  const modelLabel = (id) => (st.models ?? []).find(x => x.id === id)?.label ?? id;
+  const adjust = el('button', { type: 'button', class: 'ghost small', text: 'Adjust model or cap' });
+  adjust.addEventListener('click', () => { show('connect'); $('#claude-api-way')?.scrollIntoView({ block: 'nearest' }); });
+  const trajWords = over
+    ? 'Daily cap reached — raise the cap or wait until tomorrow.'
+    : t.lastHourCalls === 0
+      ? 'Idle in the last hour.'
+      : t.hoursToCapAtPace !== null
+        ? `At this pace (${fmtCents(t.lastHourCents)}/hr): ~${t.hoursToCapAtPace} hrs until your ${fmtCents(st.dailyCapCents)} daily cap.`
+        : 'Well within your daily cap at this pace.';
+  const kids = [
+    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
+    el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
+    el('p', { text: `Daily cap: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} used (${fmtCents(t.remainingCents)} left · ${t.capPct}%).` }),
+    el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
+    el('p', { text: `Today: ${t.todayTotal.toLocaleString()} tok (${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out) across ${t.callsToday} ${t.callsToday === 1 ? 'call' : 'calls'}.` }),
+  ];
+  if (t.last) {
+    kids.push(el('p', { text: `Last reply (${modelLabel(t.last.model)}): ${t.last.inputTokens.toLocaleString()} in · ${t.last.outputTokens.toLocaleString()} out (${t.last.totalTokens.toLocaleString()} tok) · ${fmtCents(t.last.chargedCents)}.` }));
+  }
+  if (t.recent?.length > 1) {
+    kids.push(el('ul', {}, ...t.recent.map(c => el('li', { text: `${clock(c.at)} · ${modelLabel(c.model)} · ${c.inputTokens.toLocaleString()} in / ${c.outputTokens.toLocaleString()} out · ${fmtCents(c.chargedCents)}` }))));
+  }
+  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. MCP apps (Claude Desktop, Antigravity) and org-level limits are tracked in their own app or Claude Console.' }));
+  panel.replaceChildren(...kids);
+}
+$('#token-chip')?.addEventListener('click', () => {
+  const panel = $('#token-panel'), chip = $('#token-chip');
+  if (!panel || !chip) return;
+  panel.hidden = !panel.hidden;
+  chip.setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) drawTokens();
+});
 function syncToOptions() {
   const list = aisNow?.list ?? [], apiOn = !!(claudeApi?.configured && claudeApi?.enabled);
   const names = [...list.map(k => k.name), ...(apiOn ? ['Claude (API)'] : [])];
@@ -841,10 +901,11 @@ function drawClaudeApi(st) {
     const spent = (st.spentTodayCents / 100).toFixed(2);
     const lim = (st.dailyCapCents / 100).toFixed(2);
     const src = API_SOURCE_LABEL[st.source] || st.source;
+    const tok = st.tokens ? ` · ${fmtTok(st.tokens.todayTotal)} tok today (${fmtTok(st.tokens.lastHourTotal)}/hr)` : '';
     status.textContent = st.configured && st.enabled
-      ? `On (${src}) · ${m?.label ?? st.model} · Today's spend: $${spent} / $${lim} cap${st.inFlight ? ' · replying…' : ''}`
+      ? `On (${src}) · ${m?.label ?? st.model}${tok} · $${spent} / $${lim} cap${st.inFlight ? ' · replying…' : ''}`
       : st.configured
-        ? `Off (key ready ${src} — starts off by default for safety) · Today's spend: $${spent} / $${lim} cap.`
+        ? `Off (key ready ${src} — starts off by default for safety)${tok} · $${spent} / $${lim} cap.`
         : `Off (no key loaded). Today's spend: $${spent} / $${lim} cap.`;
   }
   syncToOptions(); drawHere(); calm();

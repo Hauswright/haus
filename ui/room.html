@@ -30,8 +30,10 @@
       <p id="presence" class="presence" role="status">No AI has checked in since Haus started.</p>
       <button type="button" class="tab board-line" id="board-line" hidden></button>
       <button type="button" class="tab board-line" id="level-chip" hidden></button>
+      <button type="button" class="tab board-line token-chip" id="token-chip" aria-expanded="false" hidden></button>
       <button type="button" class="ghost small" id="pause" aria-pressed="false">Pause AI access</button>
     </div>
+    <section class="token-panel" id="token-panel" aria-label="Token usage and hourly trajectory" hidden></section>
     <div class="here" id="here" aria-label="Who is here" hidden></div>
     <form class="add me-form" id="me-form" hidden>
       <label class="sr" for="me-name">The name you go by in the room</label>

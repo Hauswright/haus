@@ -50,6 +50,33 @@ export const DEFAULT_CLAUDE_MODEL = CLAUDE_API_MODELS[0].id;
 
 export type KeySource = 'none' | 'env' | 'file' | 'stdin' | 'session';
 
+export interface ClaudeCallUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costCents: number;
+  chargedCents: number;
+  at: number;
+}
+
+export interface ClaudeUsageSummary {
+  todayInput: number;
+  todayOutput: number;
+  todayTotal: number;
+  callsToday: number;
+  lastHourInput: number;
+  lastHourOutput: number;
+  lastHourTotal: number;
+  lastHourCalls: number;
+  lastHourCents: number;
+  remainingCents: number;
+  capPct: number;
+  hoursToCapAtPace: number | null;
+  last: ClaudeCallUsage | null;
+  recent: ClaudeCallUsage[];
+}
+
 export interface ClaudeApiStatus {
   configured: boolean;
   enabled: boolean;
@@ -61,6 +88,7 @@ export interface ClaudeApiStatus {
   maxOutputTokens: number;
   inFlight: boolean;
   lastError: string | null;
+  tokens: ClaudeUsageSummary;
 }
 
 export interface ClaudeReplyResult {
@@ -406,6 +434,50 @@ export function feedAnthropicSse(state: AnthropicSseState, chunk: string, onDelt
   }
 }
 
+const DAY_MS = 24 * 3600 * 1000;
+const HOUR_MS = 3600 * 1000;
+const MAX_CALL_HISTORY = 500;
+
+/** Summarizes today's token usage, rolling 1-hour pace, and hours remaining before the daily cap at that pace. */
+export function summarizeUsage(calls: readonly ClaudeCallUsage[], now: number, spentTodayCents: number, dailyCapCents: number): ClaudeUsageSummary {
+  const dayBucket = Math.floor(now / DAY_MS);
+  let todayInput = 0, todayOutput = 0, callsToday = 0;
+  let lastHourInput = 0, lastHourOutput = 0, lastHourCalls = 0, lastHourCents = 0;
+  for (const c of calls) {
+    if (Math.floor(c.at / DAY_MS) === dayBucket) {
+      todayInput += c.inputTokens;
+      todayOutput += c.outputTokens;
+      callsToday++;
+    }
+    if (c.at <= now && now - c.at <= HOUR_MS) {
+      lastHourInput += c.inputTokens;
+      lastHourOutput += c.outputTokens;
+      lastHourCalls++;
+      lastHourCents += c.chargedCents;
+    }
+  }
+  const remainingCents = Math.max(0, dailyCapCents - spentTodayCents);
+  const capPct = dailyCapCents > 0 ? Math.min(100, Math.round((spentTodayCents / dailyCapCents) * 100)) : 100;
+  const hoursToCapAtPace = remainingCents <= 0 ? 0 : lastHourCents > 0 ? Math.round((remainingCents / lastHourCents) * 10) / 10 : null;
+  const recent = calls.slice(-5).reverse().map(c => ({ ...c }));
+  return {
+    todayInput,
+    todayOutput,
+    todayTotal: todayInput + todayOutput,
+    callsToday,
+    lastHourInput,
+    lastHourOutput,
+    lastHourTotal: lastHourInput + lastHourOutput,
+    lastHourCalls,
+    lastHourCents,
+    remainingCents,
+    capPct,
+    hoursToCapAtPace,
+    last: recent[0] ?? null,
+    recent,
+  };
+}
+
 export class ClaudeApi {
   #broker: KeyBroker;
   #source: KeySource = 'none';
@@ -417,6 +489,7 @@ export class ClaudeApi {
   #activeModel: ClaudeModelSpec | null = null;
   #activeAbort: AbortController | null = null;
   #activeOnDelta: ((delta: string, fullText: string) => void) | null = null;
+  #calls: ClaudeCallUsage[] = [];
   #lastError: string | null = null;
   #sendOverride?: Send;
 
@@ -577,6 +650,7 @@ export class ClaudeApi {
   }
 
   status(now = Date.now()): ClaudeApiStatus {
+    const spentTodayCents = this.#broker.spentToday('r', 'home', now);
     return {
       configured: this.#broker.hasKey('claude'),
       enabled: this.enabled(),
@@ -584,10 +658,11 @@ export class ClaudeApi {
       model: this.#model.id,
       models: CLAUDE_API_MODELS.map(m => ({ id: m.id, label: m.label, summary: m.summary, inPerMTokCents: m.price.inPerMTokCents, outPerMTokCents: m.price.outPerMTokCents })),
       dailyCapCents: this.#dailyCapCents,
-      spentTodayCents: this.#broker.spentToday('r', 'home', now),
+      spentTodayCents,
       maxOutputTokens: this.#maxOutputTokens,
       inFlight: this.#inFlight,
       lastError: this.#lastError,
+      tokens: summarizeUsage(this.#calls, now, spentTodayCents, this.#dailyCapCents),
     };
   }
 
@@ -608,6 +683,7 @@ export class ClaudeApi {
     const req: Request = { system: prompt.system, messages: prompt.messages, maxOutputTokens: this.#maxOutputTokens };
     const modelAtCall = this.#model;
     const ac = new AbortController();
+    const spentBefore = this.#broker.spentToday('r', 'home', now);
 
     this.#inFlight = true;
     this.#activeModel = modelAtCall;
@@ -628,6 +704,22 @@ export class ClaudeApi {
         return { error: err, status: 502 };
       }
       const usage = computeUsageCents((res.body as { usage?: unknown } | undefined)?.usage, modelAtCall.price);
+      const spentAfter = this.#broker.spentToday('r', 'home', now);
+      const chargedCents = Math.max(0, spentAfter - spentBefore);
+      this.#calls.push({
+        model: modelAtCall.id,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.inputTokens + usage.outputTokens,
+        costCents: usage.costCents,
+        chargedCents,
+        at: now,
+      });
+      // Keep only the last 24h (and cap at MAX_CALL_HISTORY) so memory stays bounded.
+      const cutoff = now - DAY_MS;
+      while (this.#calls.length > MAX_CALL_HISTORY || (this.#calls.length > 0 && this.#calls[0].at < cutoff)) {
+        this.#calls.shift();
+      }
       return { text, model: modelAtCall.id, usage, included: prompt.included };
     } catch (e: unknown) {
       if (ac.signal.aborted) {
