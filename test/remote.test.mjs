@@ -320,3 +320,123 @@ test('Remote admin secret: rejects short/weak secret, rate-limits brute force, r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('security regression (Opus PR #3 H1–H4, M2–M5): blocks backslash/non-ASCII safeNext, non-loopback bind, /ai/* on publicHost, proxy lockout, OAuth key sprawl, and enforces rotating refresh tokens & per-login sessions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-rem-opus-'));
+  const port = nextPort++;
+  const publicUrl = 'https://haus.example.test';
+  const publicHost = 'haus.example.test';
+
+  // H2: non-loopback bind is refused (must bind 127.0.0.1 / ::1 behind TLS reverse proxy)
+  assert.throws(() => startServer({ port, dir, remote: { publicUrl, bind: '0.0.0.0' } }), /loopback/i);
+
+  const h = await startServer({ port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1', '::1', '::ffff:127.0.0.1'] } });
+  try {
+    // H1: /\evil.com, non-ASCII, and control chars in `next` neutralize to `/` without throwing ERR_INVALID_CHAR
+    for (const evilNext of ['/\\evil.com', '/\u4e2d', '/\x00bad', '/random-path']) {
+      const r = await rawReq(port, {
+        method: 'POST', path: '/remote/login', host: publicHost,
+        headers: { origin: publicUrl, 'x-forwarded-for': '203.0.113.10', 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ secret: h.remote.adminSecret, next: evilNext }).toString(),
+      });
+      assert.equal(r.status, 302, `evil next ${JSON.stringify(evilNext)} must not crash`);
+      assert.equal(r.headers.location, '/', `evil next ${JSON.stringify(evilNext)} must redirect to /`);
+    }
+
+    // M5: Login page carries explicit X-Frame-Options: DENY and CSP frame-ancestors 'none'
+    const lp = await rawReq(port, { path: '/remote/login', host: publicHost });
+    assert.equal(lp.headers['x-frame-options'], 'DENY');
+    assert.match(String(lp.headers['content-security-policy']), /frame-ancestors 'none'/);
+
+    // H2: /ai/* routes return 404 on publicHost; local Host with X-Forwarded-For is refused (421)
+    const pubAi = await rawReq(port, { path: '/ai/hello?nonce=' + 'a'.repeat(32), host: publicHost });
+    assert.equal(pubAi.status, 404, '/ai/* must never be exposed on publicHost');
+    const fwdLocal = await rawReq(port, { path: '/remote/login', host: `127.0.0.1:${port}`, headers: { 'x-forwarded-for': '198.51.100.2' } });
+    assert.equal(fwdLocal.status, 421, 'local Host must be rejected when forwarded headers are present');
+
+    // H3: Trusted proxy isolates attacker IP (198.51.100.9) from real client IP (203.0.113.55) AND never locks out direct loopback admin
+    for (let i = 0; i < 6; i++) {
+      await rawReq(port, {
+        method: 'POST', path: '/remote/login', host: publicHost,
+        headers: { origin: publicUrl, 'x-forwarded-for': '198.51.100.9', 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ secret: 'wrong-pass', next: '/' }).toString(),
+      });
+    }
+    const otherClient = await rawReq(port, {
+      method: 'POST', path: '/remote/login', host: publicHost,
+      headers: { origin: publicUrl, 'x-forwarded-for': '203.0.113.55', 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: h.remote.adminSecret, next: '/' }).toString(),
+    });
+    assert.equal(otherClient.status, 302, 'trusted-proxy XFF isolates admin IP from attacker IP');
+    const cookieA = String(otherClient.headers['set-cookie']).split(';')[0];
+
+    // M3: Per-login sessions — second login gets a distinct cookie, and logging out A leaves B signed in!
+    const loginB = await rawReq(port, {
+      method: 'POST', path: '/remote/login', host: `127.0.0.1:${port}`,
+      headers: { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: h.remote.adminSecret, next: '/' }).toString(),
+    });
+    assert.equal(loginB.status, 302, 'direct non-proxied loopback login succeeds');
+    const cookieB = String(loginB.headers['set-cookie']).split(';')[0];
+    assert.notEqual(cookieA, cookieB, 'each login must mint a unique session cookie');
+    const csrfA = JSON.parse((await rawReq(port, { path: '/api/room', host: publicHost, headers: { cookie: cookieA } })).text).csrf;
+    assert.equal((await rawReq(port, { method: 'POST', path: '/remote/logout', host: publicHost, headers: { cookie: cookieA, origin: publicUrl, 'x-haus-csrf': csrfA } })).status, 200);
+    assert.equal((await rawReq(port, { path: '/api/room', host: publicHost, headers: { cookie: cookieA } })).status, 401);
+    assert.equal((await rawReq(port, { path: '/api/room', host: `127.0.0.1:${port}`, headers: { cookie: cookieB } })).status, 200, 'logging out session A must not log out session B');
+
+    // H4: Approve does NOT mint orphan keys; re-auth reuses client key (taint preserved); refresh_token rotates single-use & is killed by Kill Switch
+    const csrfB = JSON.parse((await rawReq(port, { path: '/api/room', host: `127.0.0.1:${port}`, headers: { cookie: cookieB } })).text).csrf;
+    const claudeCb = 'https://claude.ai/api/mcp/auth_callback';
+    const reg = await rawReq(port, { method: 'POST', path: '/oauth/register', host: publicHost, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude H4', redirect_uris: [claudeCb] }) });
+    const cid = JSON.parse(reg.text).client_id;
+    const verifier = 'k'.repeat(48), challenge = s256(verifier);
+    const approve = () => rawReq(port, {
+      method: 'POST', path: '/oauth/authorize', host: publicHost,
+      headers: { cookie: cookieB, origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ response_type: 'code', client_id: cid, redirect_uri: claudeCb, code_challenge: challenge, code_challenge_method: 'S256', csrf: csrfB, ai_name: 'Claude H4', decision: 'approve' }).toString(),
+    });
+    const a1 = await approve();
+    assert.equal(h.keys.list().length, 0, 'H4: approving without exchanging code must not mint an orphan key');
+    const code1 = new URL(String(a1.headers.location)).searchParams.get('code');
+    const t1 = JSON.parse((await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost, headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: code1, client_id: cid, redirect_uri: claudeCb, code_verifier: verifier }).toString(),
+    })).text);
+    assert.equal(h.keys.list().length, 1, 'key minted at token exchange');
+    assert.ok(t1.refresh_token?.startsWith('haus_rf_'), 'refresh_token issued');
+
+    // Re-authorizing the same client reuses its single key (no key sprawl!)
+    const code2 = new URL(String((await approve()).headers.location)).searchParams.get('code');
+    const t2 = JSON.parse((await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost, headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: code2, client_id: cid, redirect_uri: claudeCb, code_verifier: verifier }).toString(),
+    })).text);
+    assert.equal(h.keys.list().length, 1, 'H4: re-auth must reuse existing client key, never sprawl');
+
+    // Refresh token rotates single-use
+    const refRes = await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost, headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t2.refresh_token, client_id: cid }).toString(),
+    });
+    assert.equal(refRes.status, 200);
+    const t3 = JSON.parse(refRes.text);
+    assert.ok(t3.access_token.startsWith('haus_rt_') && t3.refresh_token !== t2.refresh_token);
+    // Replaying old refresh token fails (single-use rotation)
+    const replay = await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost, headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t2.refresh_token, client_id: cid }).toString(),
+    });
+    assert.equal(replay.status, 400);
+
+    // Kill switch revokes both access and refresh tokens!
+    await rawReq(port, { method: 'POST', path: '/api/pause', host: publicHost, headers: { cookie: cookieB, origin: publicUrl, 'x-haus-csrf': csrfB, 'content-type': 'application/json' }, body: JSON.stringify({ paused: true }) });
+    const refAfterKill = await rawReq(port, {
+      method: 'POST', path: '/oauth/token', host: publicHost, headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t3.refresh_token, client_id: cid }).toString(),
+    });
+    assert.equal(refAfterKill.status, 400, 'Kill Switch must revoke refresh tokens too');
+  } finally {
+    await h.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -55,15 +55,16 @@ async function main() {
   const argv = process.argv.slice(2);   // the same in Haus.exe: Node repeats the exe path where the script path would be
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
   if (argv.includes('--mcp')) { runMcp(); return; }
-  const argVal = (flag: string) => { const i = argv.indexOf(flag); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; };
+  const argVal = (flag: string) => { const i = argv.indexOf(flag); const v = i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; return v.startsWith('--') ? '' : v; };
   const isRemote = argv.includes('--remote');
-  let remote: { publicUrl: string; bind?: string; redirectAllowlist?: string[]; adminSecret?: string; onSecretRotated?: (s: string) => void } | undefined;
+  let remote: { publicUrl: string; bind?: string; trustedProxies?: string[]; redirectAllowlist?: string[]; adminSecret?: string; secretFromEnv?: boolean; onSecretRotated?: (s: string) => void } | undefined;
   let secretFile: string | undefined;
   if (isRemote) {
     if (argv.includes('--remote-secret')) { fail('Pass remote secrets via HAUS_REMOTE_SECRET (env) or the 0600 file — never as a CLI flag.'); return; }
     const publicUrl = (argVal('--public-url') || process.env.HAUS_PUBLIC_URL || '').trim();
     if (!publicUrl || !/^https:\/\/[^/\s]+$/i.test(publicUrl)) { fail('--remote requires a clean HTTPS origin via --public-url https://... or HAUS_PUBLIC_URL.'); return; }
     const bind = (argVal('--bind') || process.env.HAUS_BIND || '').trim() || undefined;
+    const trustedProxies = (argVal('--trust-proxy') || process.env.HAUS_TRUST_PROXY || '').split(',').map(s => s.trim()).filter(Boolean);
     const extra = (argVal('--remote-redirect') || process.env.HAUS_REMOTE_REDIRECTS || '').split(',').map(s => s.trim()).filter(Boolean);
     const envSecret = (process.env.HAUS_REMOTE_SECRET || '').trim();
     let adminSecret: string;
@@ -77,13 +78,18 @@ async function main() {
       const existing = existsSync(secretFile) ? readFileSync(secretFile, 'utf8').trim() : '';
       if (existing.length >= MIN_ADMIN_SECRET_LEN && !/\s/.test(existing)) {
         adminSecret = existing;
+        try { chmodSync(secretFile, 0o600); } catch { /* Windows ignores POSIX mode */ }
       } else {
         adminSecret = generateAdminSecret();
         saveSecretFile(secretFile, adminSecret);
       }
     }
     remote = {
-      publicUrl, bind, ...(extra.length ? { redirectAllowlist: extra } : {}), adminSecret,
+      publicUrl, bind,
+      ...(trustedProxies.length ? { trustedProxies } : {}),
+      ...(extra.length ? { redirectAllowlist: extra } : {}),
+      adminSecret,
+      secretFromEnv: !!envSecret,
       ...(secretFile ? { onSecretRotated: (next) => saveSecretFile(secretFile!, next) } : {}),
     };
   }
@@ -105,11 +111,11 @@ async function main() {
     return;
   }
   log('home-open', { version: VERSION, port: PORT, remote: isRemote });
-  console.log(`Haus ${VERSION}\nYour Home is open at ${remote ? remote.publicUrl : url} (${remote ? 'remote mode ON' : 'this computer only'}).\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
+  console.log(`Haus ${VERSION}\nYour Home is open at ${remote ? `${remote.publicUrl} (and ${url} — admin passphrase required on both)` : `${url} (this computer only)`}.\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
   if (home.remote) {
     console.log(secretFile
       ? `Remote admin passphrase stored (0600, never logged): ${secretFile}`
-      : 'Remote admin passphrase loaded from HAUS_REMOTE_SECRET (never logged).');
+      : 'Remote admin passphrase loaded from HAUS_REMOTE_SECRET (never logged; update env & restart to rotate).');
   }
   if (!argv.includes('--no-open') && !remote) openBrowser(url);
 }

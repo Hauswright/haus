@@ -1,8 +1,10 @@
 // Thin opt-in Remote Mode (`--remote`, OFF by default; without it Haus stays strictly 127.0.0.1-only).
 // Lets claude.ai and gemini.google.com connect natively over HTTPS via Streamable HTTP `/mcp`:
-//   - Minimal OAuth 2.1: S256 PKCE, exact redirect URI allowlist, Dynamic Client Registration (DCR), and `.well-known` metadata.
-//   - Every OAuth Bearer token maps to a dedicated per-AI `key_id` in `AiKeys`, so all Haus identity, taint, and vault rules apply.
-//   - Instant Kill Switch: pausing Haus immediately revokes all active OAuth tokens (and revoking a key revokes its tokens).
+//   - Minimal OAuth 2.1: S256 PKCE, exact redirect URI allowlist, Dynamic Client Registration (DCR),
+//     rotating single-use refresh tokens, and `.well-known` metadata.
+//   - Every OAuth client binds to ONE per-AI `key_id` minted at token exchange (reused across re-auth so taint,
+//     notes, and identity never reset, and abandoned auth codes never leave orphan keys).
+//   - Instant Kill Switch: pausing Haus immediately revokes all active access & refresh tokens and auth codes.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { VERSION } from './version.js';
@@ -12,13 +14,17 @@ import type { Room } from './store.js';
 export interface RemoteOptions {
   /** Public HTTPS origin (e.g. https://haus.example.com) advertised in OAuth metadata and allowed in Host/Origin. */
   publicUrl: string;
-  /** Optional bind IP when running `--remote` (defaults to 127.0.0.1 behind a TLS reverse proxy). */
+  /** Optional loopback bind IP when running `--remote` (strictly 127.0.0.1 or ::1; TLS reverse proxy sits in front). */
   bind?: string;
+  /** Optional trusted reverse-proxy peer IPs (OFF by default — X-Forwarded-For is ignored unless peer is listed here). */
+  trustedProxies?: string[];
   /** Optional extra exact redirect URIs added to the default Claude/Gemini allowlist. */
   redirectAllowlist?: string[];
   /** Human admin sign-in secret for Remote Mode (>= 32 chars; auto-generated 256-bit secret if omitted). */
   adminSecret?: string;
-  /** Optional persistence hook invoked whenever the admin secret is rotated (never logged). */
+  /** True when loaded from HAUS_REMOTE_SECRET env var (live rotation refused so restart cannot silently revert). */
+  secretFromEnv?: boolean;
+  /** Optional persistence hook invoked BEFORE swapping the rotated secret in memory (never logged). */
   onSecretRotated?: (nextSecret: string) => void;
 }
 
@@ -32,6 +38,11 @@ const validateAdminSecret = (raw: string): string => {
   return s;
 };
 
+export const isLoopbackIp = (raw: string | undefined): boolean => {
+  const ip = String(raw ?? '').trim().toLowerCase();
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+};
+
 export const DEFAULT_REDIRECT_ALLOWLIST: readonly string[] = [
   'https://claude.ai/api/mcp/auth_callback',
   'https://claude.com/api/mcp/auth_callback',
@@ -39,16 +50,20 @@ export const DEFAULT_REDIRECT_ALLOWLIST: readonly string[] = [
 ];
 
 const CODE_TTL_MS = 60_000;
-/** Haus security rule: AI tokens last 15 minutes at most. */
+/** Haus security rule: AI access tokens last 15 minutes at most. */
 export const TOKEN_TTL_MS = 15 * 60_000;
+/** Rotating single-use refresh tokens allow seamless re-issue without re-consent sprawl (revoked by kill switch). */
+export const REFRESH_TTL_MS = 7 * 24 * 60 * 60_000;
 const MAX_CLIENTS = 32;
 const MAX_CODES = 64;
 const MAX_TOKENS = 64;
+const MAX_REFRESH = 64;
 const PKCE_RE = /^[A-Za-z0-9_-]{43,128}$/;
 
-interface Client { id: string; name: string; redirectUris: string[]; at: number }
-interface AuthCode { code: string; clientId: string; redirectUri: string; challenge: string; keyId: string; exp: number }
+interface Client { id: string; name: string; redirectUris: string[]; keyId?: string; at: number }
+interface AuthCode { code: string; clientId: string; redirectUri: string; challenge: string; aiName: string; exp: number }
 interface AccessToken { token: string; keyId: string; clientId: string; exp: number }
+interface RefreshToken { token: string; keyId: string; clientId: string; exp: number }
 
 const same = (a: string, b: string) => {
   const x = Buffer.from(a), y = Buffer.from(b);
@@ -60,8 +75,15 @@ export const s256 = (verifier: string): string =>
 
 const escHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-/** Validates a post-login redirect target is strictly same-origin relative (prevents open redirects). */
-export const safeNext = (raw: string): string => (/^\/(?!\/)[^\r\n]*$/.test(raw) ? raw : '/');
+/** Strictly allowlists post-login redirect targets to printable-ASCII '/', '/setup', or '/oauth/authorize?...' (blocks /\evil.com, //evil, control & non-ASCII chars). */
+export const safeNext = (raw: string): string => {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return '/';
+  if (!/^[\x21-\x7e]+$/.test(raw)) return '/';
+  if (raw.includes('\\') || raw.startsWith('//')) return '/';
+  if (raw === '/' || raw === '/setup') return raw;
+  if (raw.startsWith('/oauth/authorize?')) return raw;
+  return '/';
+};
 
 export const WRITE_MCP_TOOLS = new Set(['haus_post', 'haus_task_add', 'haus_propose_plan', 'haus_notes_write']);
 
@@ -76,19 +98,30 @@ const REMOTE_TOOLS = [
 ];
 
 export const NO_STORE = { 'Cache-Control': 'no-store', Pragma: 'no-cache' } as const;
+export const REMOTE_HTML_HEADERS = {
+  ...NO_STORE,
+  'Content-Type': 'text/html; charset=utf-8',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+} as const;
 
 export class RemoteGate {
   readonly publicOrigin: string;
   readonly publicHost: string;
+  readonly bind: string;
   readonly secureCookie: boolean;
   readonly allowlist: Set<string>;
+  readonly trustedProxies: Set<string>;
+  readonly secretFromEnv: boolean;
   #adminSecret: string;
   #onSecretRotated?: (nextSecret: string) => void;
   #clients = new Map<string, Client>();
   #codes = new Map<string, AuthCode>();
   #tokens = new Map<string, AccessToken>();
+  #refresh = new Map<string, RefreshToken>();
   #loginHitsByIp = new Map<string, number[]>();
-  #oauthHits: number[] = [];
+  #dcrHits: number[] = [];
+  #tokenHits: number[] = [];
 
   constructor(opts: RemoteOptions) {
     const u = new URL(opts.publicUrl);
@@ -99,22 +132,46 @@ export class RemoteGate {
     if (u.protocol !== 'https:' && !isLocal) {
       throw new Error('publicUrl must use https:// for non-local remote hosts');
     }
+    const bind = (opts.bind ?? '127.0.0.1').trim();
+    if (!isLoopbackIp(bind)) {
+      throw new Error('Remote mode must bind to loopback (127.0.0.1 or ::1) behind a TLS reverse proxy');
+    }
     this.publicOrigin = u.origin;
     this.publicHost = u.host;
+    this.bind = bind;
     this.secureCookie = u.protocol === 'https:';
     this.allowlist = new Set([...DEFAULT_REDIRECT_ALLOWLIST, ...(opts.redirectAllowlist ?? [])]);
+    this.trustedProxies = new Set((opts.trustedProxies ?? []).map(p => p.trim().toLowerCase()).filter(Boolean));
+    this.secretFromEnv = opts.secretFromEnv === true;
     this.#adminSecret = opts.adminSecret !== undefined ? validateAdminSecret(opts.adminSecret) : generateAdminSecret();
     this.#onSecretRotated = opts.onSecretRotated;
   }
 
   get adminSecret(): string { return this.#adminSecret; }
 
-  /** Rotates the human admin secret immediately (validates >= 32 chars if supplied; generates 256-bit secret otherwise). */
+  /** Resolves client IP safely: honors X-Forwarded-For ONLY when socket peer is in configured trustedProxies. */
+  clientIp(req: IncomingMessage): string {
+    const peer = String(req.socket.remoteAddress ?? 'unknown').trim().toLowerCase();
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim() && this.trustedProxies.has(peer)) {
+      const hops = xff.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      for (let i = hops.length - 1; i >= 0; i--) {
+        if (!this.trustedProxies.has(hops[i])) return hops[i].slice(0, 64);
+      }
+      if (hops.length) return hops[0].slice(0, 64);
+    }
+    return peer.slice(0, 64);
+  }
+
+  /** Persists first, then swaps the admin secret in memory; refuses in env mode so restarts never silently revert. */
   rotateAdminSecret(nextSecret?: string): string {
+    if (this.secretFromEnv) {
+      throw new Error('Admin secret is loaded from HAUS_REMOTE_SECRET; update the environment variable and restart Haus to rotate.');
+    }
     const fresh = nextSecret !== undefined ? validateAdminSecret(nextSecret) : generateAdminSecret();
+    this.#onSecretRotated?.(fresh);
     this.#adminSecret = fresh;
     this.#loginHitsByIp.clear();
-    this.#onSecretRotated?.(fresh);
     return fresh;
   }
 
@@ -126,19 +183,21 @@ export class RemoteGate {
     return true;
   }
 
-  /** Verifies the human admin passphrase with constant-time compare + per-IP brute-force rate limit (5/min per IP). */
-  verifyAdmin(secret: string, clientIp = 'unknown'): 'ok' | 'bad' | 'rate_limited' {
-    const ip = String(clientIp || 'unknown').slice(0, 64);
-    let bucket = this.#loginHitsByIp.get(ip);
-    if (!bucket) {
-      if (this.#loginHitsByIp.size >= 256) {
-        const oldest = this.#loginHitsByIp.keys().next().value;
-        if (oldest !== undefined) this.#loginHitsByIp.delete(oldest);
+  /** Verifies admin passphrase with constant-time compare + per-IP rate limit (true non-proxied loopback can exempt lockout). */
+  verifyAdmin(secret: string, clientIp = 'unknown', exemptLockout = false): 'ok' | 'bad' | 'rate_limited' {
+    if (!exemptLockout) {
+      const ip = String(clientIp || 'unknown').slice(0, 64);
+      let bucket = this.#loginHitsByIp.get(ip);
+      if (!bucket) {
+        if (this.#loginHitsByIp.size >= 256) {
+          const oldest = this.#loginHitsByIp.keys().next().value;
+          if (oldest !== undefined) this.#loginHitsByIp.delete(oldest);
+        }
+        bucket = [];
+        this.#loginHitsByIp.set(ip, bucket);
       }
-      bucket = [];
-      this.#loginHitsByIp.set(ip, bucket);
+      if (!this.#allowRate(bucket, 5)) return 'rate_limited';
     }
-    if (!this.#allowRate(bucket, 5)) return 'rate_limited';
     return secret && same(secret, this.#adminSecret) ? 'ok' : 'bad';
   }
 
@@ -156,25 +215,29 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
 </form></body>`;
   }
 
-  /** Instant Kill Switch: revokes every active OAuth token and pending auth code immediately. */
+  /** Instant Kill Switch: revokes every active access token, refresh token, and pending auth code immediately. */
   revokeAll(): number {
-    const n = this.#tokens.size;
+    const n = this.#tokens.size + this.#refresh.size;
     this.#tokens.clear();
+    this.#refresh.clear();
     this.#codes.clear();
     return n;
   }
 
-  /** Revokes all OAuth tokens bound to a single revoked AI key. */
+  /** Revokes all OAuth access tokens, refresh tokens, and pending codes bound to a single revoked AI key. */
   revokeForKey(keyId: string): number {
     let n = 0;
     for (const [t, rec] of this.#tokens) if (rec.keyId === keyId) { this.#tokens.delete(t); n++; }
-    for (const [c, rec] of this.#codes) if (rec.keyId === keyId) this.#codes.delete(c);
+    for (const [r, rec] of this.#refresh) if (rec.keyId === keyId) { this.#refresh.delete(r); n++; }
+    for (const c of this.#clients.values()) if (c.keyId === keyId) delete c.keyId;
     return n;
   }
 
   activeTokens(): number {
     const now = Date.now();
     for (const [t, rec] of this.#tokens) if (rec.exp <= now) this.#tokens.delete(t);
+    for (const [r, rec] of this.#refresh) if (rec.exp <= now) this.#refresh.delete(r);
+    for (const [c, rec] of this.#codes) if (rec.exp <= now) this.#codes.delete(c);
     return this.#tokens.size;
   }
 
@@ -193,15 +256,15 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
       token_endpoint: `${this.publicOrigin}/oauth/token`,
       registration_endpoint: `${this.publicOrigin}/oauth/register`,
       response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
     };
   }
 
   registerClient(body: unknown): { status: number; body: unknown } {
-    if (!this.#allowRate(this.#oauthHits, 15)) {
-      return { status: 429, body: { error: 'slow_down', error_description: 'too many OAuth requests' } };
+    if (!this.#allowRate(this.#dcrHits, 15)) {
+      return { status: 429, body: { error: 'slow_down', error_description: 'too many client registrations' } };
     }
     const j = body as { client_name?: unknown; redirect_uris?: unknown } | undefined;
     if (!j || !Array.isArray(j.redirect_uris) || !j.redirect_uris.length || j.redirect_uris.length > 8) {
@@ -215,10 +278,14 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
       uris.push(raw);
     }
     if (this.#clients.size >= MAX_CLIENTS) {
-      // Never evict a client that holds an active access token (prevents unauthenticated DCR eviction DoS).
+      // Never evict a client with an active token, refresh token, pending auth code, or bound AI key.
       this.activeTokens();
-      const pinned = new Set([...this.#tokens.values()].map(t => t.clientId));
-      const victim = [...this.#clients.keys()].find(id => !pinned.has(id));
+      const pinned = new Set<string>([
+        ...[...this.#tokens.values()].map(t => t.clientId),
+        ...[...this.#refresh.values()].map(r => r.clientId),
+        ...[...this.#codes.values()].map(c => c.clientId),
+      ]);
+      const victim = [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId)?.[0];
       if (!victim) return { status: 429, body: { error: 'too_many_clients', error_description: 'active client slots full' } };
       this.#clients.delete(victim);
     }
@@ -228,7 +295,7 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     this.#clients.set(id, c);
     return {
       status: 201,
-      body: { client_id: id, client_name: name, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'] },
+      body: { client_id: id, client_name: name, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] },
     };
   }
 
@@ -250,8 +317,9 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     const html = `<!doctype html><meta charset="utf-8"><title>Connect to Haus</title>
 <body style="font-family:system-ui;max-width:460px;margin:40px auto;padding:20px">
 <h2>Connect ${escHtml(v.client.name)} to Haus?</h2>
+<p style="font-size:13px;color:#555">Self-reported client name (unverified). Verify the redirect URI below before approving:</p>
 <p>Redirect: <code>${escHtml(v.redirectUri)}</code></p>
-<p>Access token lifetime: <strong>15 minutes max</strong>. You can revoke or kill-switch at any time.</p>
+<p>Access token lifetime: <strong>15 minutes max</strong> (rotating refresh token revoked on Kill Switch).</p>
 <form method="POST" action="/oauth/authorize">
 <input type="hidden" name="csrf" value="${escHtml(csrf)}">
 <input type="hidden" name="response_type" value="code">
@@ -267,7 +335,7 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     return { status: 200, html };
   }
 
-  approveAuthorize(params: URLSearchParams, keys: AiKeys): { redirect: string } | { error: string; status: number } {
+  approveAuthorize(params: URLSearchParams): { redirect: string } | { error: string; status: number } {
     const v = this.validateAuthorize(params);
     if (typeof v === 'string') return { error: v, status: 400 };
     const u = new URL(v.redirectUri);
@@ -276,39 +344,71 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
       if (v.state) u.searchParams.set('state', v.state);
       return { redirect: u.toString() };
     }
+    // Defer key minting until token exchange so abandoned/expired codes never leave orphan keys (H4).
     const aiName = (params.get('ai_name') || v.client.name || 'Remote AI').trim();
-    const minted = keys.mint('other', aiName);
-    if (typeof minted === 'string') return { error: minted, status: 400 };
     if (this.#codes.size >= MAX_CODES) {
       const oldest = this.#codes.keys().next().value;
       if (oldest) this.#codes.delete(oldest);
     }
     const code = randomBytes(24).toString('hex');
-    this.#codes.set(code, { code, clientId: v.client.id, redirectUri: v.redirectUri, challenge: v.challenge, keyId: minted.key.id, exp: Date.now() + CODE_TTL_MS });
+    this.#codes.set(code, { code, clientId: v.client.id, redirectUri: v.redirectUri, challenge: v.challenge, aiName, exp: Date.now() + CODE_TTL_MS });
     u.searchParams.set('code', code);
     if (v.state) u.searchParams.set('state', v.state);
     return { redirect: u.toString() };
   }
 
-  exchangeToken(params: Record<string, string>, keys: AiKeys): { status: number; body: unknown } {
-    if (!this.#allowRate(this.#oauthHits, 20)) {
-      return { status: 429, body: { error: 'slow_down', error_description: 'too many OAuth requests' } };
+  #issueTokenPair(keyId: string, clientId: string): { access_token: string; refresh_token: string; token_type: 'Bearer'; expires_in: number } {
+    if (this.#tokens.size >= MAX_TOKENS) {
+      const oldest = this.#tokens.keys().next().value;
+      if (oldest) this.#tokens.delete(oldest);
     }
-    if (params.grant_type !== 'authorization_code') return { status: 400, body: { error: 'unsupported_grant_type' } };
+    if (this.#refresh.size >= MAX_REFRESH) {
+      const oldest = this.#refresh.keys().next().value;
+      if (oldest) this.#refresh.delete(oldest);
+    }
+    const now = Date.now();
+    const token = 'haus_rt_' + randomBytes(32).toString('hex');
+    const refresh = 'haus_rf_' + randomBytes(32).toString('hex');
+    this.#tokens.set(token, { token, keyId, clientId, exp: now + TOKEN_TTL_MS });
+    this.#refresh.set(refresh, { token: refresh, keyId, clientId, exp: now + REFRESH_TTL_MS });
+    return { access_token: token, refresh_token: refresh, token_type: 'Bearer', expires_in: Math.floor(TOKEN_TTL_MS / 1000) };
+  }
+
+  exchangeToken(params: Record<string, string>, keys: AiKeys): { status: number; body: unknown; mintedKey?: boolean } {
+    if (!this.#allowRate(this.#tokenHits, 30)) {
+      return { status: 429, body: { error: 'slow_down', error_description: 'too many token requests' } };
+    }
+    const grant = params.grant_type;
+    if (grant === 'refresh_token') {
+      const rt = params.refresh_token ?? '', cid = params.client_id ?? '';
+      const rec = this.#refresh.get(rt);
+      if (rec) this.#refresh.delete(rt); // single-use rotation
+      if (!rec || rec.exp <= Date.now()) return { status: 400, body: { error: 'invalid_grant' } };
+      if (!same(rec.clientId, cid)) return { status: 400, body: { error: 'invalid_grant' } };
+      if (!keys.byId(rec.keyId)) return { status: 400, body: { error: 'invalid_grant', error_description: 'AI key was revoked' } };
+      return { status: 200, body: this.#issueTokenPair(rec.keyId, rec.clientId) };
+    }
+    if (grant !== 'authorization_code') return { status: 400, body: { error: 'unsupported_grant_type' } };
     const code = params.code ?? '', verifier = params.code_verifier ?? '', cid = params.client_id ?? '', uri = params.redirect_uri ?? '';
     const rec = this.#codes.get(code);
     if (rec) this.#codes.delete(code); // single-use
     if (!rec || rec.exp <= Date.now()) return { status: 400, body: { error: 'invalid_grant' } };
     if (!same(rec.clientId, cid) || rec.redirectUri !== uri) return { status: 400, body: { error: 'invalid_grant' } };
     if (!PKCE_RE.test(verifier) || !same(s256(verifier), rec.challenge)) return { status: 400, body: { error: 'invalid_grant', error_description: 'PKCE S256 check failed' } };
-    if (!keys.byId(rec.keyId)) return { status: 400, body: { error: 'invalid_grant', error_description: 'AI key was revoked' } };
-    if (this.#tokens.size >= MAX_TOKENS) {
-      const oldest = this.#tokens.keys().next().value;
-      if (oldest) this.#tokens.delete(oldest);
+
+    const client = this.#clients.get(rec.clientId);
+    if (!client) return { status: 400, body: { error: 'invalid_grant' } };
+    // Reuse the client's existing bound key across re-auth so identity, notes, and taint never reset (H4).
+    let keyId = client.keyId && keys.byId(client.keyId) ? client.keyId : undefined;
+    let mintedKey = false;
+    if (!keyId) {
+      const minted = keys.mint('other', rec.aiName);
+      if (typeof minted === 'string') return { status: 400, body: { error: 'invalid_grant', error_description: minted } };
+      keyId = minted.key.id;
+      client.keyId = keyId;
+      mintedKey = true;
     }
-    const token = 'haus_rt_' + randomBytes(32).toString('hex');
-    this.#tokens.set(token, { token, keyId: rec.keyId, clientId: rec.clientId, exp: Date.now() + TOKEN_TTL_MS });
-    return { status: 200, body: { access_token: token, token_type: 'Bearer', expires_in: Math.floor(TOKEN_TTL_MS / 1000) } };
+    return { status: 200, body: this.#issueTokenPair(keyId, rec.clientId), mintedKey };
   }
 
   /** Resolves an OAuth Bearer token to its active per-AI key (or undefined if missing/expired/revoked). */
@@ -329,9 +429,10 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
       return { status: 400, body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'invalid JSON-RPC request' } } };
     }
     const id = req.id;
+    // JSON-RPC notifications (no id, or notifications/*) must never get a response body (202 Accepted).
+    if (req.method.startsWith('notifications/') || (id === undefined && req.method !== 'initialize')) return { status: 202 };
     const ok = (result: unknown) => ({ status: 200, body: { jsonrpc: '2.0', id, result } });
     const err = (code: number, message: string) => ({ status: 200, body: { jsonrpc: '2.0', id, error: { code, message } } });
-    if (req.method === 'notifications/initialized') return { status: 202 };
     if (req.method === 'ping') return ok({});
     if (req.method === 'initialize') {
       return ok({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'haus', version: VERSION }, instructions: `You are ${key.name} (key ${key.id}) in Haus.` });
