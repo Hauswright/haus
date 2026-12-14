@@ -159,16 +159,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   process.on('exit', flushOnExit);
   const waiting = (slot: string) => [...waiters].some(w => w.slot === slot);
   const ais = () => ({ list: keys.list().map(k => ({ ...k, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } });
-  const revokeConnection = (id: string) => {
-    const gone = keys.revoke(id);
-    if (!gone) return null;
-    remote?.revokeForKey(gone.id);
-    statuses.delete(gone.name);
-    for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
-    used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
-    log('key-revoked', { kind: gone.kind, id: gone.id });
-    return gone;
-  };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
     current: {
@@ -675,6 +665,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (isPerson(n)) return { owner: 'you' };
         const k = named(n);
         return typeof k === 'string' ? `${k} owner is "me", "" (nobody) or a connected AI's name.` : { owner: k.name };
+      };
+      const revokeConnection = (id: string) => {
+        const gone = keys.revoke(id);
+        if (!gone) return null;
+        remote?.revokeForKey(gone.id);
+        statuses.delete(gone.name);
+        for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
+        used.delete(gone.id); aiReads.delete(gone.id); aiSearches.delete(gone.id); aiRefused.delete(gone.id); aiWrites.delete(gone.id); canTold.delete(gone.id); toldAis.delete(gone.id);
+        log('key-revoked', { kind: gone.kind, id: gone.id });
+        return gone;
       };
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
