@@ -890,19 +890,19 @@ function drawTokens() {
   const adjust = el('button', { type: 'button', class: 'ghost small', text: 'Adjust model or cap' });
   adjust.addEventListener('click', () => { show('connect'); $('#claude-api-way')?.scrollIntoView({ block: 'nearest' }); });
   const trajWords = over
-    ? 'Per-run cap reached — raise the cap or restart Haus to reset.'
+    ? 'Daily cap reached — raise the cap, wait until the next UTC day, or restart Haus.'
     : t.lastHourCalls === 0
       ? 'Idle in the last hour.'
       : t.hoursToCapAtPace !== null
-        ? `At this pace (${fmtCents(t.lastHourCents)}/hr): ~${t.hoursToCapAtPace} hrs until your ${fmtCents(st.dailyCapCents)} per-run cap.`
-        : 'Well within your per-run cap at this pace.';
+        ? `At this pace (${fmtCents(t.lastHourCents)}/hr): ~${t.hoursToCapAtPace} hrs until your ${fmtCents(st.dailyCapCents)} daily cap.`
+        : 'Well within your daily cap at this pace.';
   const estBit = typeof t.todayEstCostCents === 'number' && t.todayTotal > 0
     ? ` · est. actual API cost ${t.todayEstCostCents < 1 ? `<$0.01 (${t.todayEstCostCents.toFixed(2)}¢)` : fmtCents(t.todayEstCostCents)}`
     : '';
   const kids = [
     el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
     el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
-    el('p', { text: `Per-run cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}. Restarting Haus resets this count.` }),
+    el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}. Resets each day (UTC) and whenever Haus restarts.` }),
     el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
     el('p', { text: `Today: ${t.todayTotal.toLocaleString()} tok (${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out) across ${t.callsToday} ${t.callsToday === 1 ? 'call' : 'calls'}.` }),
   ];
@@ -1045,12 +1045,12 @@ $('#claude-api-opts-save')?.addEventListener('click', async () => {
   const dollars = Number($('#claude-api-cap').value);
   const maxOutputTokens = Number($('#claude-api-max-out')?.value || 2048);
   if (!Number.isFinite(dollars) || dollars < 0.10 || dollars > 100) {
-    said.className = 'said bad'; said.textContent = 'Per-run cap must be between $0.10 and $100.00.'; return;
+    said.className = 'said bad'; said.textContent = 'Daily cap must be between $0.10 and $100.00.'; return;
   }
   btn.disabled = true; said.className = 'said';
   try {
     drawClaudeApi(await api('/api/claude/config', { model, dailyCapCents: Math.round(dollars * 100), maxOutputTokens }));
-    said.textContent = 'Saved Claude API model, per-run cap, and max output tokens.';
+    said.textContent = 'Saved Claude API model, daily cap, and max output tokens.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }

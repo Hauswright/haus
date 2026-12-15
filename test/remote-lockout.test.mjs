@@ -106,19 +106,13 @@ test('Issue #33 (B4/B5 + N1 + B17 + N2/N3): fresh-IP owner passes global flood, 
     assert.equal(b17.status, 200, 'B17: owner client must not be evicted within 5-minute grace window');
     assert.match(b17.text, /Owner Claude/);
 
-    // N2/N3: even when all stranger slots are full, owner opens 5-minute registration window -> new AI registers 201 + consent 200
-    const openWin = await rawReq(port, {
-      method: 'POST', path: '/api/remote/open-registration', host: publicHost,
-      headers: { cookie, origin: publicUrl, 'x-haus-csrf': csrf, 'x-forwarded-for': '198.51.100.42', 'content-type': 'application/json' },
-      body: '{}',
-    });
-    assert.equal(openWin.status, 200);
+    // N2/N3: even when all 28 stranger slots are full, a signed-in owner request uses the 4 reserved owner slots -> 201 + consent 200
     const regNew = await rawReq(port, {
       method: 'POST', path: '/oauth/register', host: publicHost,
-      headers: { 'x-forwarded-for': '198.51.100.77', 'content-type': 'application/json' },
+      headers: { cookie, origin: publicUrl, 'x-forwarded-for': '198.51.100.42', 'content-type': 'application/json' },
       body: JSON.stringify({ client_name: 'Owner New AI', redirect_uris: [REDIRECT_URI] }),
     });
-    assert.equal(regNew.status, 201, 'N2/N3: owner registration window must allow new AI registration even during stranger flood');
+    assert.equal(regNew.status, 201, 'signed-in owner must be able to use the 4 reserved DCR slots even during stranger flood');
     const newId = JSON.parse(regNew.text).client_id;
     const consentNew = await rawReq(port, {
       path: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(newId)}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&code_challenge=${challenge}&code_challenge_method=S256&state=ok2`,

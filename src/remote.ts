@@ -311,17 +311,8 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     };
   }
 
-  #registrationWindowUntil = 0;
-
-  /** Opens a 5-minute owner-approved registration window so new AI apps can use reserved owner slots even during a stranger DCR flood (#33 N2/N3). */
-  openRegistrationWindow(ms = 5 * 60_000): number {
-    this.#registrationWindowUntil = Date.now() + Math.max(10_000, Math.min(ms, 15 * 60_000));
-    return this.#registrationWindowUntil;
-  }
-
   registerClient(body: unknown, clientIp = 'unknown', isOwner = false): { status: number; body: unknown } {
-    const ownerPriority = isOwner || Date.now() < this.#registrationWindowUntil;
-    if (!ownerPriority && !this.#allowIpRate(this.#dcrHitsByIp, clientIp, 8)) {
+    if (!isOwner && !this.#allowIpRate(this.#dcrHitsByIp, clientIp, 8)) {
       return { status: 429, body: { error: 'slow_down', error_description: 'too many client registrations from this IP' } };
     }
     const j = body as { client_name?: unknown; redirect_uris?: unknown } | undefined;
@@ -342,21 +333,18 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
       ...[...this.#refresh.values()].map(r => r.clientId),
       ...[...this.#codes.values()].map(c => c.clientId),
     ]);
-    // Issue #33: reserve 4 slots for owner-authenticated or owner-window registrations; never evict a client
-    // registered in the last 5 minutes for strangers, and allow owner priority to use the reserved 4 slots.
+    // Issue #33: reserve 4 slots for signed-in owner requests; never evict a client registered in the last 5 minutes.
     const now = Date.now();
     const DCR_GRACE_MS = 5 * 60_000;
     const OWNER_RESERVE = 4;
-    const capForCaller = ownerPriority ? MAX_CLIENTS : (MAX_CLIENTS - OWNER_RESERVE);
+    const capForCaller = isOwner ? MAX_CLIENTS : (MAX_CLIENTS - OWNER_RESERVE);
     const sameIpUnpinned = [...this.#clients.entries()].filter(([id, c]) => !pinned.has(id) && !c.keyId && c.ipBucket === ipBucket);
-    if (!ownerPriority && sameIpUnpinned.length >= MAX_UNPINNED_PER_IP) {
+    if (!isOwner && sameIpUnpinned.length >= MAX_UNPINNED_PER_IP) {
       const oldSameIp = sameIpUnpinned.find(([, c]) => now - c.at >= DCR_GRACE_MS);
       if (!oldSameIp) return { status: 429, body: { error: 'too_many_clients', error_description: 'too many pending clients from this IP' } };
       this.#clients.delete(oldSameIp[0]);
     } else if (this.#clients.size >= capForCaller) {
-      const victim = ownerPriority
-        ? [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId)?.[0]
-        : [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId && (now - c.at) >= DCR_GRACE_MS)?.[0];
+      const victim = [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId && (now - c.at) >= DCR_GRACE_MS)?.[0];
       if (!victim) return { status: 429, body: { error: 'too_many_clients', error_description: 'active client slots full' } };
       this.#clients.delete(victim);
     }

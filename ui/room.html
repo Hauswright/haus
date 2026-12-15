@@ -135,9 +135,9 @@
         <label for="claude-api-model">Model
           <select id="claude-api-model"></select>
         </label>
-        <label for="claude-api-cap">Per-run cap ($)
+        <label for="claude-api-cap">Daily cap ($)
           <input id="claude-api-cap" type="number" min="0.10" max="100" step="0.50" value="5.00">
-          <span class="hint">Restarting Haus resets this count.</span>
+          <span class="hint">Resets each day (UTC) and whenever Haus restarts.</span>
         </label>
         <label for="claude-api-max-out">Max output tokens
           <select id="claude-api-max-out">

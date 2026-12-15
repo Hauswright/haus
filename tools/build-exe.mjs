@@ -338,19 +338,37 @@ async function selfTest(exe) {
   try {
     for (let i = 0; i < 50 && !out.includes('Your Home is open'); i++) await new Promise(r => setTimeout(r, 100));
     if (!out.includes(`Your Home is open at ${B}/`)) throw new Error(`the service did not start: ${out}`);
+    // Authenticate via the 0600 open-home.html launch file (#29 + #43): bare GET / returns 401 and sets no cookie.
+    const bareRes = await fetch(B + '/', { redirect: 'manual' });
+    if (bareRes.status !== 401 || bareRes.headers.get('set-cookie')) throw new Error(`bare GET / must return 401 with no cookie (got ${bareRes.status})`);
+    const launchHtml = readFileSync(join(home, 'open-home.html'), 'utf8');
+    const launchSecret = /\?t=([a-f0-9]{64})/.exec(launchHtml)?.[1];
+    if (!launchSecret) throw new Error('open-home.html missing 256-bit launch secret');
+    const launchRes = await fetch(`${B}/?t=${launchSecret}`, { redirect: 'manual' });
+    if (launchRes.status !== 200) throw new Error(`/?t=<secret> failed (${launchRes.status})`);
+    const cookie = String(launchRes.headers.get('set-cookie')).split(';')[0];
+    const localToken = /#s=([a-f0-9]{64})/.exec(await launchRes.text())?.[1];
+    if (!cookie || !localToken) throw new Error('launch exchange missing cookie or port-scoped localToken');
+    const hdr = { cookie, 'x-haus-session': localToken };
+    const postHdr = { ...hdr, origin: B, 'content-type': 'application/json' };
     for (const [path, name] of Object.entries(ASSETS)) {
-      const r = await fetch(B + path);
+      const r = await fetch(B + path, { headers: { cookie } });
       if (r.status !== 200 || (await r.text()) !== readFileSync(join(ROOT, name), 'utf8')) throw new Error(`${path} is not ${name} (${r.status})`);
     }
-    const page = await fetch(B + '/');
-    const cookie = String(page.headers.get('set-cookie')).split(';')[0];
-    const room = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
+    const room = await (await fetch(B + '/api/room', { headers: hdr })).json();
     // the person's Connect action for Claude Desktop ("Do it by hand"): it makes that connection's own key
     // the person reads the Claude card first: Connect is refused from an unread card, named or not (round 11, Low e)
-    await fetch(B + '/api/models/claude', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{"read":true}' });
-    const shown = await (await fetch(B + '/api/connect/show', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{"kind":"claude-desktop"}' })).json();
+    await fetch(B + '/api/models/claude', { method: 'POST', headers: postHdr, body: '{"read":true}' });
+    const shown = await (await fetch(B + '/api/connect/show', { method: 'POST', headers: postHdr, body: '{"kind":"claude-desktop"}' })).json();
     const entry = shown.desktop?.mcpServers.haus;
     if (room.version !== VERSION || entry?.command !== exe || entry.args.join(' ') !== '--mcp' || !/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(entry.env?.HAUS_AI_KEY ?? '') || shown.ai?.name !== 'Claude') throw new Error(`/api/connect/show: ${JSON.stringify({ ...shown, desktop: '(not printed: it holds a key)' })}`);
+    // Mandatory mask gate (#28): mint a frozen Day-1 mask for the new AI key before MCP calls.
+    const aiKeyId = entry.env.HAUS_AI_KEY.split('.')[0];
+    const mintRes = await fetch(B + '/api/masks/mint', {
+      method: 'POST', headers: postHdr,
+      body: JSON.stringify({ aiKeyId, archetype: 'slab', material: 'gunmetal', rhythm: 'still', writeMark: 'tab', origin: 'true_reflection', reflectionNote: 'Built EXE self-test mask.' }),
+    });
+    if (mintRes.status !== 200) throw new Error(`/api/masks/mint failed (${mintRes.status}): ${await mintRes.text()}`);
     // the MCP handshake, started the way the Connect tab tells an AI app to start it: with the connection's key and
     // under a client name that is NOT Claude, so the name in the room can only have come from the key
     const tool = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -373,7 +391,7 @@ async function selfTest(exe) {
     // v0.2.10: no step of a plan moves before the person signs; their signature and their answer to a question reach
     // the tool by themselves, once; search finds the first post; a status is taken
     const use = (name, args) => ask('tools/call', { name, arguments: args });
-    const person = (path, body) => fetch(B + path, { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const person = (path, body) => fetch(B + path, { method: 'POST', headers: postHdr, body: JSON.stringify(body) });
     const planned = await use('haus_propose_plan', { title: 'Check the build', steps: ['run it', 'read it'] });
     const pid = /plan ([a-f0-9]{12})/.exec(planned.content[0].text)?.[1];
     const early = await use('haus_plan_step', { id: pid, step: 1, state: 'done' });
@@ -415,9 +433,9 @@ async function selfTest(exe) {
     // read, from the state of that moment); the friction log (an AI notes, the person reads and saves it); the model
     // cards, and no connection from a card that was not read
     const noted = await use('haus_friction', { what: 'The built Haus was checked', tried: 'Ran the self-test', wished: 'Nothing more', severity: 1 });
-    const flist = await (await fetch(B + '/api/friction', { headers: { cookie } })).json();
-    const fmd = await (await fetch(B + '/api/friction?format=md', { headers: { cookie } })).text();
-    const cards = await (await fetch(B + '/api/models', { headers: { cookie } })).json();
+    const flist = await (await fetch(B + '/api/friction', { headers: hdr })).json();
+    const fmd = await (await fetch(B + '/api/friction?format=md', { headers: hdr })).text();
+    const cards = await (await fetch(B + '/api/models', { headers: hdr })).json();
     const local = cards.options?.find(o => o.runs === 'local');
     const unread = await person('/api/connect/show', { kind: 'other', name: 'Check model', model: local?.id });
     await person(`/api/models/${local?.id}`, { read: true, limit: 1 });
@@ -429,7 +447,7 @@ async function selfTest(exe) {
       || !(cards.options?.length >= 8) || cards.fields?.length !== 6 || !cards.options.every(o => cards.fields.every(f => o.card?.[f]?.text)) || !['claude', 'gemini'].includes(cards.recommend?.first) || typeof cards.pcLine !== 'string'
       || unread.status !== 409 || readCard.ai?.name !== 'Check model' || readCard.ai?.cap !== 1) throw new Error(`v0.2.10 friction, capability or model-card check failed: ${JSON.stringify(v4)}`);
     tool.stdin.end();
-    const seen = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
+    const seen = await (await fetch(B + '/api/room', { headers: hdr })).json();
     if (seen.auto?.length !== 2 || seen.control !== 0) throw new Error(`what Haus signed for the person is not listed: ${JSON.stringify(seen.auto)}`);
     if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== TOOL_COUNT || posted.content[0].text !== 'posted #1'
       || !/#1 Claude \(AI, you\): Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text) || !/its own key, known to Haus as Claude/.test(diag.content[0].text)
@@ -463,15 +481,16 @@ async function selfTest(exe) {
     const oldNotes = await askOld('tools/call', { name: 'haus_notes_write', arguments: { text: 'Overwritten?' } });
     old.stdin.end();
     await person('/api/legacy', { allow: false });
-    const after = await (await fetch(B + '/api/room', { headers: { cookie } })).json();
-    if (!/^posted #\d+ as Claude \(unverified\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/reconnect you/.test(oldNotes.content[0].text)
-      || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.' || after.messages.at(-1)?.who !== 'Claude (unverified)') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
+    const after = await (await fetch(B + '/api/room', { headers: hdr })).json();
+    // Mandatory mask gate (#28): even with legacy key enabled, a keyless/unverified connection has no minted mask and fails closed.
+    if (oldPost.isError !== true || !/frozen Day-1 mask/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/frozen Day-1 mask/.test(oldNotes.content[0].text)
+      || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
     // Quit Haus, as the page does it: the program itself must end.
     const gone = new Promise(resolve => server.once('exit', code => resolve(code)));
-    const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{}' });
+    const quit = await fetch(B + '/api/quit', { method: 'POST', headers: postHdr, body: '{}' });
     const code = await Promise.race([gone, new Promise(r => setTimeout(() => r('still running'), 8000))]);
     if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
-    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(catchup)} bytes and what this AI can do here in ${Buffer.byteLength(pro.can)} bytes, also in the instructions; a friction note kept and given to the person as a work list; ${cards.options.length} model cards with all six answers, no connection from an unread card, the card's limit on the one made after; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start is unverified and can't write notes; Quit Haus ended the program (exit 0)`);
+    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(catchup)} bytes and what this AI can do here in ${Buffer.byteLength(pro.can)} bytes, also in the instructions; a friction note kept and given to the person as a work list; ${cards.options.length} model cards with all six answers, no connection from an unread card, the card's limit on the one made after; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start fails closed under the mandatory mask gate; Quit Haus ended the program (exit 0)`);
   } finally {
     server.kill();
     rmSync(home, { recursive: true, force: true });
