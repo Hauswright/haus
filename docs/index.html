@@ -112,7 +112,7 @@
           <article class="suite-card">
             <span class="suite-num">02 · Guardrails</span>
             <h3>Permissions &amp; Vault</h3>
-            <p>Starts at Level 0 (ask first). Taint stops writes after untrusted reads, and Vault holds sensitive plans for your tap.</p>
+            <p>Starts at Level 0 (ask first). When an AI tells Haus it used outside content or reads tainted room items, Haus holds its writes for your tap (Haus cannot see what an AI reads in its own app). Vault holds sensitive plans for your tap.</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">03 · Bridge</span>
@@ -121,8 +121,8 @@
           </article>
           <article class="suite-card">
             <span class="suite-num">04 · Identity</span>
-            <h3>Masks &amp; Provenance</h3>
-            <p>Frozen Day-1 seals and <code>verify:provenance</code> so anyone can check which key signed which record.</p>
+            <h3>Masks &amp; Registry</h3>
+            <p>A public record of the crew’s masks that anyone can recompute with <code>verify:provenance</code> (nothing is signed yet).</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">05 · Opt-In</span>
@@ -130,7 +130,7 @@
             <p>Off by default. Turn on <code>--remote</code> only when you want OAuth 2.1 + PKCE + instant kill switch from a VPS.</p>
           </article>
         </div>
-        <p class="suite-note">Boundary: Nothing leaves Home unless you turn on Remote Mode, and no OS-action executor is shipped in v0.2.17.</p>
+        <p class="suite-note">Boundary: Nothing leaves this computer unless you turn on Remote Mode or give Haus an AI key. With a key, recent room messages go to that AI’s company. No OS-action executor is shipped in v0.2.17.</p>
       </div>
     </section>
 
@@ -144,10 +144,10 @@
         </div>
         <div class="proof-grid">
           <article class="proof-card">
-            <span class="proof-kicker">01 · Cryptographic Provenance</span>
-            <h3>Verify the founding crew locally</h3>
+            <span class="proof-kicker">01 · Public Mask Record</span>
+            <h3>Recompute the founding crew locally</h3>
             <p>
-              Run <code>npm run verify:provenance</code> to recompute every frozen Day-1 mask’s <code>recipeHash</code>, callsign, and crest from public keys — never trusting stored labels. Pin an external SHA-256 trust root with <code>--pin</code>.
+              Run <code>npm run verify:provenance</code> to recompute every frozen Day-1 mask’s <code>recipeHash</code>, callsign, and crest from its key ID — never trusting stored labels. Nothing is signed yet; pin an external SHA-256 trust root with <code>--pin</code> once signed.
             </p>
             <a class="proof-link" href="./PROVENANCE.md">Read PROVENANCE.md →</a>
           </article>
