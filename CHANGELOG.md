@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.19 (2026-12-15): Gate build — #50 unwired inventory, route ownership, and #49 repo checks
+Gate release on top of `v0.2.18` (PR #47) with small reviewable commits:
+- **Wire-or-cut inventory & bidirectional reachability gate (#50):** Added `docs/unwired.md` cataloguing all 27 `src/*.ts` files not imported from `src/main.ts` (2 standalone entry points + 25 library-only modules, including `src/audit.ts` which is held for post-gate on-disk wiring), marked unwired library claims as planned/library-only in `SPEC.md`, `docs/PROVENANCE.md`, `docs/HANDOFF.md`, and `docs/MASK-SPEC.md`, and added bidirectional reachability enforcement in `test/unwired-reachability.test.mjs`.
+- **Per-AI route ownership (#46 task #6 + #47 Lows):** Enforced `r.ai === ai` on `POST /ai/route/done`, `GET /ai/route?task=`, and `POST /ai/route/up`, returning `403` on cross-AI attempts (`test/route-done-auth.test.mjs`).
+- **Repo truth & review checks (#49):** Added `test/docs-vs-code.test.mjs`, `npm run check:session` (non-zero exit if Chrome/Chromium is missing), `tools/history-scan.sh` (refuses shallow clones, runs from repo root, scans merge diffs across 5 secret patterns), and updated the `tools/start-here.txt` feature heading.
+
 ## v0.2.18 (2026-12-15): Pre-launch security gate hardening
 Security-gate release preparing for Windows 10 live verification (PR #47, integrating PRs #22, #39, #40, #41, #42).
 
