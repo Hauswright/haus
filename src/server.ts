@@ -32,7 +32,7 @@ import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
 import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, computeDeepTimeGravitas, enforceRoomCollision, normalizeAiExpression, describeAiExpression, deriveSignatureName, type SignatureNameDNA, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, verifyFrozenMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, computeDeepTimeGravitas, enforceRoomCollision, normalizeAiExpression, describeAiExpression, deriveSignatureName, type SignatureNameDNA, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -542,6 +542,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
         const key = remote.authenticate(bearer, keys);
         if (!key) { wwwAuth(res, remote.publicOrigin, base); return; }
+        const mcpMask = room.masks()[key.id];
+        if (!mcpMask || mcpMask.revokedAt || mcpMask.mask.aiKeyId !== key.id || !verifyFrozenMask(mcpMask.mask)) {
+          json(res, 403, { error: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.', code: 'mask_required' }, NO_STORE); return;
+        }
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
         if (req.method !== 'POST') { res.writeHead(405, { ...base, Allow: 'POST' }).end(); return; }
         const b = await body(req);
@@ -589,6 +593,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         lastLegacyDenied = { who, at: now };
         if (shouldTell) tell('ais', ais());
         send(res, 401, { error: LEGACY_OFF }); return;
+      }
+      // Mandatory mask gate (Stage 1a): bind active, unrevoked frozen mask strictly to the authenticated credential's key.id.
+      const aiMask = key ? room.masks()[key.id] : undefined;
+      if (!key || !aiMask || aiMask.revokedAt || aiMask.mask.aiKeyId !== key.id || !verifyFrozenMask(aiMask.mask)) {
+        send(res, 403, { error: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.', code: 'mask_required' }); return;
       }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
