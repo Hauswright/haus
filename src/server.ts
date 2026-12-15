@@ -776,7 +776,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/ai/route') {
         const q = url.searchParams, task = q.get('task');
         const r = room.route({ kind: q.get('kind') ?? undefined, text: q.get('text') ?? undefined, sorted: q.get('sorted') ?? undefined, confidence: q.get('confidence') ?? undefined, task: task === null ? undefined : Number(task) }, verified && !room.taintOf(me), verified ? slot : '');
-        if (typeof r === 'string') { json(res, 400, { error: r }); return; }
+        if (typeof r === 'string') { json(res, r.startsWith('only the AI that routed') ? 403 : 400, { error: r }); return; }
         json(res, 200, { you: me, ...r }); return;
       }
       // Search: every word must be in a message, a task or a plan. Never a message meant for another AI alone.
@@ -891,7 +891,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && (path === '/ai/route/up' || path === '/ai/route/done')) {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
         const j = b as { task?: unknown; kind?: unknown; evidence?: unknown } | undefined;
-        const r = !j ? 'send JSON' : path.endsWith('/up') ? room.escalate(me, j) : room.routeDone(me, j, slot);
+        const r = !j ? 'send JSON' : path.endsWith('/up') ? room.escalate(me, j, slot) : room.routeDone(me, j, slot);
         answer(res, r, r === 'no such task' ? 404 : typeof r === 'string' && r.startsWith('only the AI that routed') ? 403 : 400); return;
       }
       if (req.method === 'POST' && path === '/ai/notes') {

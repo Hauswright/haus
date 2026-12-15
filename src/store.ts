@@ -662,6 +662,8 @@ export class Room {
     // Words are only learned in routeDone() into that AI's own key-scoped bucket when a task finishes without escalating.
     const sure = keep && a.by === 'light-model' && Number(j.confidence) >= CONFIDENT;
     if (keep && j.task !== undefined && a.tier && Number.isInteger(Number(j.task))) {
+      const existing = this.#s.routed?.[String(j.task)];
+      if (existing?.ai && existing.ai !== ai) return 'only the AI that routed this task can update its route';
       const words = a.by === 'learned' ? a.words : sure && text ? wordsOf(text) : undefined;
       this.#s.routed = { ...(this.#s.routed ?? {}), [String(j.task)]: { by: a.by, kind: a.kind, tier: a.tier, ...(ai ? { ai } : {}), ...(words ? { words } : {}) } };
       const keys = Object.keys(this.#s.routed); if (keys.length > 500) delete this.#s.routed[keys[0]];
@@ -672,10 +674,11 @@ export class Room {
     return a;
   }
   /** Evidence moves a task up one tier: tests failed, a reviewer's High, or the AI is stuck. */
-  escalate(by: string, j: { task?: unknown; kind?: unknown; evidence?: unknown }): Move | string {
+  escalate(by: string, j: { task?: unknown; kind?: unknown; evidence?: unknown }, ai = ''): Move | string {
     const task = j.task === undefined ? undefined : Number(j.task);
     if (task !== undefined && !this.#s.tasks.some(t => t.id === task)) return 'no such task';
     const routedAs = task !== undefined ? this.#s.routed?.[String(task)] : undefined;
+    if (routedAs?.ai && routedAs.ai !== ai) return 'only the AI that routed this task can escalate its route';
     const kind = j.kind === undefined ? routedAs?.kind ?? 'unsorted' : j.kind as Kind;
     if (kind !== 'unsorted' && !KINDS.includes(kind)) return `kind is one of: ${KINDS.join(', ')}`;
     const table = this.#s.routing ?? DEFAULT_TABLE;

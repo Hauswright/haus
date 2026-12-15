@@ -27,7 +27,17 @@ test('Task #6: /ai/route/done rejects cross-AI completion with 403 and preserves
     const routeRes = await fetch(`${base}/ai/route?task=${taskId}&text=summarize+notes&sorted=question&confidence=1`, { headers: { authorization: `Bearer ${keyA}` } });
     assert.equal(routeRes.status, 200);
 
-    // Attack: AI B attempts to call /ai/route/done on AI A's routed task -> must be 403
+    // Attack 1: AI B attempts to overwrite/take over AI A's route record via GET /ai/route?task= -> 403
+    const crossRoute = await fetch(`${base}/ai/route?task=${taskId}&text=hijack&sorted=question&confidence=1`, { headers: { authorization: `Bearer ${keyB}` } });
+    assert.equal(crossRoute.status, 403, 'another AI must be refused GET /ai/route?task= takeover with 403');
+    assert.match((await crossRoute.json()).error, /only the AI that routed/i);
+
+    // Attack 2: AI B attempts to escalate/unlearn AI A's routed task via POST /ai/route/up -> 403
+    const crossUp = await fetch(`${base}/ai/route/up`, { method: 'POST', headers: hdrB, body: JSON.stringify({ task: taskId, evidence: 'stuck' }) });
+    assert.equal(crossUp.status, 403, 'another AI must be refused POST /ai/route/up with 403');
+    assert.match((await crossUp.json()).error, /only the AI that routed/i);
+
+    // Attack 3: AI B attempts to call /ai/route/done on AI A's routed task -> must be 403
     const crossDone = await fetch(`${base}/ai/route/done`, { method: 'POST', headers: hdrB, body: JSON.stringify({ task: taskId }) });
     assert.equal(crossDone.status, 403, 'another AI must be refused /ai/route/done with 403');
     const crossBody = await crossDone.json();
