@@ -228,13 +228,15 @@ export class RemoteGate {
     return this.#allowRate(bucket, limit, windowMs);
   }
 
-  /** Verifies admin passphrase with constant-time compare + per-IP/subnet rate limit + global distributed ceiling. */
+  /** Verifies admin passphrase with constant-time compare first so a bad-login flood never locks out the owner (#33).
+   *  Only failed attempts consume per-IP and global rate-limit buckets. */
   verifyAdmin(secret: string, clientIp = 'unknown', exemptLockout = false): 'ok' | 'bad' | 'rate_limited' {
+    if (secret && same(secret, this.#adminSecret)) return 'ok';
     if (!exemptLockout) {
       if (!this.#allowIpRate(this.#loginHitsByIp, clientIp, 5)) return 'rate_limited';
       if (!this.#allowRate(this.#globalLoginHits, 60)) return 'rate_limited';
     }
-    return secret && same(secret, this.#adminSecret) ? 'ok' : 'bad';
+    return 'bad';
   }
 
   loginPage(nextPath: string, error?: string): string {
@@ -334,11 +336,16 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
       ...[...this.#codes.values()].map(c => c.clientId),
     ]);
     // Per-IP unapproved DCR cap so one scanner cannot evict another IP's in-progress OAuth registration.
+    // Issue #33: never evict a client registered in the last 5 minutes; refuse newcomers when full instead.
+    const now = Date.now();
+    const DCR_GRACE_MS = 5 * 60_000;
     const sameIpUnpinned = [...this.#clients.entries()].filter(([id, c]) => !pinned.has(id) && !c.keyId && c.ipBucket === ipBucket);
     if (sameIpUnpinned.length >= MAX_UNPINNED_PER_IP) {
-      this.#clients.delete(sameIpUnpinned[0][0]);
+      const oldSameIp = sameIpUnpinned.find(([, c]) => now - c.at >= DCR_GRACE_MS);
+      if (!oldSameIp) return { status: 429, body: { error: 'too_many_clients', error_description: 'too many pending clients from this IP' } };
+      this.#clients.delete(oldSameIp[0]);
     } else if (this.#clients.size >= MAX_CLIENTS) {
-      const victim = [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId)?.[0];
+      const victim = [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId && (now - c.at) >= DCR_GRACE_MS)?.[0];
       if (!victim) return { status: 429, body: { error: 'too_many_clients', error_description: 'active client slots full' } };
       this.#clients.delete(victim);
     }

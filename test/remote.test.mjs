@@ -295,9 +295,15 @@ test('Remote admin secret: rejects short/weak secret, rate-limits brute force, r
     const throttled = await rawReq(port, {
       method: 'POST', path: '/remote/login', host: publicHost,
       headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: initialSecret, next: '/' }).toString(),
+    });
+    assert.equal(throttled.status, 429, '6th wrong passphrase is rate-limited');
+    const validPasses = await rawReq(port, {
+      method: 'POST', path: '/remote/login', host: publicHost,
+      headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ secret: rotatedSecret, next: '/' }).toString(),
     });
-    assert.equal(throttled.status, 429);
+    assert.equal(validPasses.status, 302, 'valid 256-bit passphrase passes even during bad-login flood (#33)');
 
     // 6. Per-IP isolation: another IP is NOT locked out by the attacker's 429 bucket
     assert.equal(h.remote.verifyAdmin(rotatedSecret, '198.51.100.7'), 'ok');

@@ -111,6 +111,10 @@ async function main() {
         saveSecretFile(secretFile, adminSecret);
       }
     }
+    if (!trustedProxies.length) {
+      console.warn('WARNING: --remote started without --trust-proxy. Behind a reverse proxy, all visitors will share one rate-limit bucket (127.0.0.1). Pass --trust-proxy 127.0.0.1 when running behind Caddy/nginx.');
+      log('remote-no-trust-proxy');
+    }
     remote = {
       publicUrl, bind,
       ...(trustedProxies.length ? { trustedProxies } : {}),
