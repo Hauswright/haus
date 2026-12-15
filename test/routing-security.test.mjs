@@ -55,7 +55,7 @@ test('Issue #30 (HIGH-2): self-certified sorted+confidence cannot poison learned
     for (let i = 0; i < LEARN_AFTER; i++) {
       const t = room.addTask('Alpha', true, `Self task ${i}`);
       room.route({ text: `${neutral} task ${i}`, sorted: 'question', confidence: 1, task: t.id }, true, 'key-alpha');
-      room.routeDone('Alpha', { task: t.id });
+      room.routeDone('Alpha', { task: t.id }, 'key-alpha');
     }
     // AI 1's own bucket learned it, but AI 2 MUST STILL get by: 'sort' (zero cross-AI poisoning!)
     assert.equal(room.route({ text: neutral }, true, 'key-alpha').by, 'learned');

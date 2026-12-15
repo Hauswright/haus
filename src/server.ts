@@ -891,8 +891,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && (path === '/ai/route/up' || path === '/ai/route/done')) {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
         const j = b as { task?: unknown; kind?: unknown; evidence?: unknown } | undefined;
-        const r = !j ? 'send JSON' : path.endsWith('/up') ? room.escalate(me, j) : room.routeDone(me, j);
-        answer(res, r, r === 'no such task' ? 404 : 400); return;
+        const r = !j ? 'send JSON' : path.endsWith('/up') ? room.escalate(me, j) : room.routeDone(me, j, slot);
+        answer(res, r, r === 'no such task' ? 404 : typeof r === 'string' && r.startsWith('only the AI that routed') ? 403 : 400); return;
       }
       if (req.method === 'POST' && path === '/ai/notes') {
         const j = b as { text?: unknown; append?: unknown } | undefined;

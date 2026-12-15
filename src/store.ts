@@ -694,10 +694,11 @@ export class Room {
     return m;
   }
   /** The work on a task finished well at the tier it ran at: counted, and the task's tier and route are let go. */
-  routeDone(by: string, j: { task?: unknown }): Outcome | string {
+  routeDone(by: string, j: { task?: unknown }, ai = ''): Outcome | string {
     const task = String(Number(j.task));
     const r = this.#s.routed?.[task], escalatedTier = this.#s.tiers?.[task], tier = escalatedTier ?? r?.tier;
     if (!r || !tier) return 'Haus has no route for that task: ask haus_route with task first';
+    if (r.ai && r.ai !== ai) return 'only the AI that routed this task can mark its route done';
     this.#s.outcomes = tally(this.#s.outcomes ?? [], r.kind, tier, true);
     if (!escalatedTier && r.by === 'light-model' && r.words?.length && r.kind !== 'unsorted') {
       this.#s.learned = learn(this.#s.learned ?? [], r.words.join(' '), r.kind, r.ai ?? '');
