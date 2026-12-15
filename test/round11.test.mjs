@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const { AiKeys, skel, mixedScripts } = await import('../dist/keys.js');
 const { readPlan, verdict } = await import('../dist/vault.js');
@@ -96,7 +97,7 @@ function req(path, { body, headers = {} } = {}) {
 test('taint: a post drawing on outside content taints its author, then any AI handed it; a tainted AI gets nothing auto-signed until the person signs one of its plans or clears it', async () => {
   const { startServer } = await import('../dist/server.js');
   const dir = tmp(); process.env.HAUS_HOME ??= dir;
-  const home = await startServer({ port: PORT, dir });
+  const home = autoMintKeys(await startServer({ port: PORT, dir }));
   try {
     for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);
     const cookie = (await req('/')).cookie;

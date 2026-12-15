@@ -1,0 +1,57 @@
+// Test-only helper: mints a valid frozen Day-1 mask for a test AI key (zero production bypasses).
+import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, freezeMask } from '../dist/masks.js';
+
+let seq = 0;
+
+export function mintTestMask(srv, aiKeyId) {
+  const activeKeyIds = srv.keys.list().map(k => k.id);
+  const activeSet = new Set(activeKeyIds);
+  const occupied = new Set(
+    Object.values(srv.room.masks())
+      .filter(r => !r.revokedAt && activeSet.has(r.mask.aiKeyId))
+      .map(r => r.mask.archetype),
+  );
+  const archetype = ARCHETYPES.find(a => !occupied.has(a));
+  if (!archetype) return null;
+  const material = MATERIALS[seq % MATERIALS.length];
+  const rhythm = RHYTHMS[seq % RHYTHMS.length];
+  const writeMark = WRITE_MARKS[seq % WRITE_MARKS.length];
+  seq++;
+  const res = srv.room.mintMask({
+    aiKeyId,
+    aiName: srv.keys.byId(aiKeyId)?.name ?? 'AI',
+    archetype,
+    material,
+    rhythm,
+    writeMark,
+    origin: 'true_reflection',
+    reflectionNote: `Test fixture mask for ${aiKeyId}.`,
+    activeKeyIds,
+  });
+  if (typeof res === 'string') throw new Error(`mintTestMask(${aiKeyId}) failed: ${res}`);
+  return res;
+}
+
+export function mintAllTestMasks(srv) {
+  const existing = srv.room.masks();
+  for (const k of srv.keys.list()) {
+    if (!existing[k.id] || existing[k.id].revokedAt) mintTestMask(srv, k.id);
+  }
+  const fp = srv.claudeApi?.keyFingerprint?.();
+  if (fp && (!existing[fp] || existing[fp].revokedAt)) mintTestMask(srv, fp);
+}
+
+/** Wraps srv.keys.mint in legacy test fixtures so newly created keys immediately receive a valid frozen test mask. */
+export function autoMintKeys(srv) {
+  mintAllTestMasks(srv);
+  const origMint = srv.keys.mint.bind(srv.keys);
+  srv.keys.mint = (...args) => {
+    const r = origMint(...args);
+    if (r && typeof r === 'object' && r.key?.id) {
+      const existing = srv.room.masks();
+      if (!existing[r.key.id] || existing[r.key.id].revokedAt) mintTestMask(srv, r.key.id);
+    }
+    return r;
+  };
+  return srv;
+}

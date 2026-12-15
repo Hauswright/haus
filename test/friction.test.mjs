@@ -15,6 +15,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const first = mkdtempSync(join(tmpdir(), 'haus-friction-'));
 process.env.HAUS_HOME = first;
@@ -58,7 +59,7 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-friction-'));
-  home = await startServer({ port: PORT, dir });
+  home = autoMintKeys(await startServer({ port: PORT, dir }));
   cookie = (await req('/')).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
@@ -82,7 +83,7 @@ test('the tool records what, tried, wished and a severity; the entry is in the r
   assert.ok(!JSON.stringify((await me('/api/diagnostics')).json).includes('did not say why'), 'diagnostics hold the count, never the words');
   assert.equal((await me('/api/export')).json.friction.length, 2, 'and it is in the copy of the room the person can save');
   // it survives a restart
-  await home.close(); home = await startServer({ port: PORT, dir }); cookie = (await req('/')).cookie;
+  await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req('/')).cookie;
   assert.deepEqual(home.room.friction().map(f => f.id), [2, 1]);
   assert.equal((await ai('Claude', '/ai/friction', { what: 'after a restart' })).json.id, 3, 'numbers go on after a restart');
 });
@@ -197,13 +198,13 @@ test('the person saves it as a work list: markdown with a box for each, most sev
   assert.equal(frictionJson([], VERSION).entries.length, 0);
 });
 
-test('an unverified connection may record friction too (being unverified is friction); it is named as unverified', async () => {
+test('mandatory mask gate (#28): an unverified legacy connection is refused haus_friction without a minted mask', async () => {
   await open();
   home.keys.setLegacy(true);
   const old = await tool('', { HAUS_AI_KEY: '' });
   const r = await old.use('haus_friction', { what: 'I am told I am unverified and can\'t tell why', severity: 2 });
-  assert.match(r.text, /^noted as friction #1/);
-  assert.equal(home.room.friction()[0].by, 'some-app (unverified)');
+  assert.equal(r.isError, true);
+  assert.match(r.text, /mask/i);
 });
 
 test('nothing leaves the PC: recording, listing and saving the log open no connection except to this Home', async () => {

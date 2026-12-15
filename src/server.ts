@@ -398,6 +398,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     return k ? { name: k.name } : `no connected AI reads as "${s.slice(0, 40)}". ${allNames.length ? `Connected: ${allNames.join(', ')}` : 'No AI is connected yet'}.`;
   };
   const runClaudeReply = async () => {
+    // Mandatory mask gate (Door 3 — Claude API lane): require active, unrevoked frozen mask bound to current API key fingerprint.
+    const apiFpGate = claudeApi.keyFingerprint();
+    const apiMask = apiFpGate ? room.masks()[apiFpGate] : undefined;
+    if (!apiFpGate || !apiMask || apiMask.revokedAt || apiMask.mask.aiKeyId !== apiFpGate || !verifyFrozenMask(apiMask.mask)) {
+      const st = claudeApi.status();
+      return {
+        ok: false as const,
+        status: 403,
+        code: 'mask_required' as const,
+        retryable: false as const,
+        error: 'Claude (API) needs an active frozen Day-1 mask before it can reply. Mint its mask in Home first.',
+        claudeApi: st,
+      };
+    }
     tell('claudeStream', { who: CLAUDE_API_NAME, text: '', done: false });
     const pending = claudeApi.reply(room.messages(0, 300), room.person(), {
       onDelta: (_delta, fullText) => {
@@ -1502,7 +1516,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         const out = await runClaudeReply();
         if (!out.ok) {
-          json(res, out.status, { error: out.error, ...(out.paused ? { paused: true } : {}), ...(userMsg ? { userMessage: userMsg } : {}), claudeApi: out.claudeApi }); return;
+          json(res, out.status, {
+            error: out.error,
+            ...('code' in out && out.code ? { code: out.code } : {}),
+            ...('retryable' in out ? { retryable: out.retryable } : {}),
+            ...('paused' in out && out.paused ? { paused: true } : {}),
+            ...(userMsg ? { userMessage: userMsg } : {}),
+            claudeApi: out.claudeApi,
+          }); return;
         }
         json(res, 200, { message: out.message, ...(userMsg ? { userMessage: userMsg } : {}), usage: out.usage, claudeApi: out.claudeApi }); return;
       }

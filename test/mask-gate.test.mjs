@@ -241,3 +241,75 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('mask-gate Door 3 (Claude API lane): POST /api/claude/ask returns 403 mask_required until Claude (API) mask is minted, then passes gate and re-blocks on revocation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-mask-gate-claude-'));
+  const port = nextPort++;
+  let upstreamCalls = 0;
+  const mockSend = async () => {
+    upstreamCalls++;
+    return {
+      status: 200,
+      body: {
+        content: [{ type: 'text', text: 'Masked reply OK.' }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      },
+    };
+  };
+  const srv = await startServer({
+    port,
+    dir,
+    quiet: true,
+    claudeApi: { apiKey: 'sk-ant-api03-test-key-for-mask-gate-1234567890', enabled: true, send: mockSend },
+  });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const r0 = await rawReq(port, { path: '/' });
+    const cookie = (r0.headers['set-cookie']?.[0] || '').split(';')[0];
+    const uiHdr = { 'content-type': 'application/json', origin: base, cookie };
+
+    // 1. Unminted Claude (API) MUST return 403 mask_required without calling upstream Anthropic API
+    const blocked = await rawReq(port, {
+      method: 'POST', path: '/api/claude/ask', headers: uiHdr,
+      body: JSON.stringify({ prompt: 'hello unminted claude' }),
+    });
+    assert.equal(blocked.status, 403, 'unminted Claude (API) must return 403');
+    assert.equal(JSON.parse(blocked.text).code, 'mask_required');
+    assert.equal(JSON.parse(blocked.text).retryable, false);
+    assert.equal(upstreamCalls, 0, 'unminted Claude (API) must NOT call Anthropic upstream');
+
+    // 2. Mint Day-1 mask for Claude (API)'s exact keyFingerprint
+    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie } })).text);
+    const claudeTarget = masksRes.targets.find(t => t.aiKeyId.startsWith('claude-'));
+    assert.ok(claudeTarget, 'Claude (API) target must appear in /api/masks');
+
+    const mintRes = await rawReq(port, {
+      method: 'POST', path: '/api/masks/mint', headers: uiHdr,
+      body: JSON.stringify({
+        aiKeyId: claudeTarget.aiKeyId, archetype: 'loom', material: 'porcelain', rhythm: 'still', writeMark: 'tab',
+        allowUnsure: true, origin: 'true_reflection', reflectionNote: 'Claude API minted for Door 3 test.',
+      }),
+    });
+    assert.equal(mintRes.status, 200);
+
+    // 3. Minted Claude (API) now passes the mask gate and reaches mockFetch
+    const allowed = await rawReq(port, {
+      method: 'POST', path: '/api/claude/ask', headers: uiHdr,
+      body: JSON.stringify({ prompt: 'hello minted claude' }),
+    });
+    assert.equal(allowed.status, 200, `minted Claude (API) should succeed, got: ${allowed.text}`);
+    assert.equal(upstreamCalls, 1);
+
+    // 4. Revoking Claude (API)'s mask immediately re-blocks with 403 and 0 extra upstream calls
+    srv.room.revokeMask(claudeTarget.aiKeyId, 'revoked in test');
+    const revoked = await rawReq(port, {
+      method: 'POST', path: '/api/claude/ask', headers: uiHdr,
+      body: JSON.stringify({ prompt: 'hello revoked claude' }),
+    });
+    assert.equal(revoked.status, 403, 'revoked Claude (API) mask must return 403');
+    assert.equal(upstreamCalls, 1, 'revoked Claude (API) must not call upstream');
+  } finally {
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-findings-'));
 process.env.HAUS_HOME = dir;
@@ -41,7 +42,7 @@ const settle = async () => { for (const who of Object.keys(keys)) { await ai(who
 // Haus started again on the same folder, and the tools with it: the minute's caps on AI writes and reads start at zero.
 async function fresh() {
   await claude?.stop(); await gemini?.stop(); await home?.close();
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c); home.keys.setLegacy(true);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c); home.keys.setLegacy(true);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   cookie = (await req('/')).cookie;
   claude = tool(keys.Claude); gemini = tool(keys.Gemini);
   await claude.start(); await gemini.start();
@@ -64,7 +65,7 @@ function tool(key) {
 let claude, gemini;
 
 before(async () => {
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key, 'Claude Code': home.keys.mint('claude-code').key.key };
   await fresh();
 });
@@ -95,8 +96,8 @@ test('1: a wait with no `since` starts at the AI\'s own read mark and never hand
   home.room.post('you', false, 'third');
   assert.match((await claude.use('haus_wait_for_message', { seconds: 1 })).text, /^\[just now\] \[new\] #\d+ the person: third\n\nlast id: \d+$/);
   assert.match((await claude.use('haus_wait_for_message', { seconds: 1 })).text, /^\(they stayed quiet\)/);
-  // an unverified connection has no mark: a wait of its hands over only what comes from now on
-  assert.deepEqual((await old('/ai/wait?timeout=1000')).json.messages, []);
+  // mandatory mask gate (#28): an unverified legacy shared-token connection has no minted mask and gets 403
+  assert.equal((await old('/ai/wait?timeout=1000')).status, 403);
 });
 
 // ---- finding 2 ----

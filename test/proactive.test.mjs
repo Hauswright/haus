@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const first = mkdtempSync(join(tmpdir(), 'haus-proactive-'));
 process.env.HAUS_HOME = first;                    // the event log (haus.log) of this file's services
@@ -58,7 +59,7 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-proactive-'));
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   cookie = (await req('/')).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
@@ -134,11 +135,12 @@ test('E: under full freedom Haus signs a normal plan for the person and writes i
     assert.equal((await ai('Gemini', `/ai/plans/${v.id}/steps`, { step: 1, state: 'done' })).status, 409, 'and no step of it moves');
   }
   assert.equal(home.room.autoLog().length, 1, 'nothing but the one normal plan was signed for the person');
-  // a connection on the old shared key (Haus can't tell which AI it is) gets nothing signed for it
+  // mandatory mask gate (#28): a connection on the old shared key has no minted mask and gets 403
   await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const oldKey = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
-  const un = (await req('/ai/plans', { body: { title: 'Tidy the board', steps: ['Group the open tasks'] }, headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } })).json;
-  assert.deepEqual([un.by, un.state, un.auto], ['Claude (unverified)', 'waiting', undefined]);
+  const unRes = await req('/ai/plans', { body: { title: 'Tidy the board', steps: ['Group the open tasks'] }, headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } });
+  assert.equal(unRes.status, 403);
+  assert.equal(unRes.json.code, 'mask_required');
   assert.equal(home.room.autoLog().length, 1);
   // a vault plan is still theirs to sign, by their own tap
   assert.equal((await me(`/api/plans/${flagged.id}`, { sign: true })).json.state, 'signed'); assert.equal(home.room.plan(flagged.id).auto, undefined);
@@ -181,7 +183,7 @@ test('E: no AI can raise the level; a setup suggestion that names level 4 change
   assert.equal(home.room.plan(kept.id).state, 'signed');
   assert.equal((await me('/api/control', { level: 5 })).status, 400); assert.equal((await me('/api/control', { level: '4' })).status, 400);
   // the level is kept across a restart, and a level the file should not hold is not taken
-  await level(4); await home.close(); home = await startServer({ port: PORT, dir }); cookie = (await req('/')).cookie;
+  await level(4); await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req('/')).cookie;
   assert.equal(home.room.control(), 4);
   const odd = mkdtempSync(join(tmpdir(), 'haus-proactive-odd-'));
   new Room(odd).post('you', false, 'x');

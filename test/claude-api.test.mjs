@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { startServer } from '../dist/server.js';
+import { autoMintKeys, mintAllTestMasks } from './_mask-helper.mjs';
 import {
   buildRoomPrompt,
   CLAUDE_API_MODELS,
@@ -35,14 +36,18 @@ let nextPort = 4471;
 async function setupServer(opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-claude-api-'));
   const port = nextPort++;
-  const srv = await startServer({ port, dir, ...opts });
+  const srv = autoMintKeys(await startServer({ port, dir, ...opts }));
   const base = `http://127.0.0.1:${port}`;
   const cookie = await openCookie(base);
-  const person = (path, body) => fetch(base + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { cookie, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const person = async (path, body) => {
+    const r = await fetch(base + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { cookie, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (path === '/api/claude/config' || path === '/api/connect/show') mintAllTestMasks(srv);
+    return r;
+  };
   return {
     dir, srv, base, cookie, person,
     async cleanup() {

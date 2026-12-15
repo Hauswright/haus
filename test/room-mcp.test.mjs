@@ -8,11 +8,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-mcp-'));
 process.env.HAUS_HOME = dir;
 const { startServer } = await import('../dist/server.js');
 const { AiKeys } = await import('../dist/keys.js');
+const { Room } = await import('../dist/store.js');
 const { VERSION } = await import('../dist/version.js');
 const MAIN = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const PORT = 4402;
@@ -42,7 +44,7 @@ function client(port, home, key, command = process.execPath, args = [MAIN, '--mc
 
 let home, c, claudeKey, geminiKey;
 before(async () => {
-  home = await startServer({ port: PORT, dir });
+  home = autoMintKeys(await startServer({ port: PORT, dir }));
   claudeKey = home.keys.mint('claude-desktop').key.key; geminiKey = home.keys.mint('gemini').key.key;
   c = client(PORT, dir, claudeKey);
 });
@@ -119,7 +121,9 @@ test('diagnostics carry the version and events, never what was written; bad call
 
 test('with no Home open, the tool opens it itself and the room is there', async () => {
   const dir2 = mkdtempSync(join(tmpdir(), 'haus-mcp2-')), port2 = PORT + 10;
-  const c2 = client(port2, dir2, new AiKeys(dir2).mint('gemini').key.key);     // the key file is all the tool's own Home needs
+  const minted = new AiKeys(dir2).mint('gemini').key;
+  new Room(dir2).mintMask({ aiKeyId: minted.id, aiName: 'Gemini', archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });
+  const c2 = client(port2, dir2, minted.key);     // the key + frozen mask files are all the tool's own Home needs
   try {
     await c2.ask('initialize', { protocolVersion: '2030-01-01', clientInfo: { name: 'gemini-cli' } }).then(r => assert.equal(r.result.protocolVersion, '2025-11-25', 'an unknown version gets the newest we speak'));
     assert.equal((await c2.tool('haus_post', { text: 'first in' })).content[0].text, 'posted #1');

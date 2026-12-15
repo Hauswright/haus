@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-board-'));
 process.env.HAUS_HOME = dir;
@@ -127,7 +128,7 @@ const ai = (path, body, who = 'Claude') => fetch(B + path, { method: body ? 'POS
 const me = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { cookie, ...(body ? { origin: B, 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => ({ status: r.status, json: await r.json() }));
 before(async () => {
-  home = await startServer({ port: PORT, dir, onQuit: () => { quits++; } });
+  home = autoMintKeys(await startServer({ port: PORT, dir, onQuit: () => { quits++; } }));
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   keys.Claude = home.keys.mint('claude-desktop').key.key; keys.Gemini = home.keys.mint('gemini').key.key;
   cookie = String((await fetch(B + '/')).headers.get('set-cookie')).split(';')[0];

@@ -17,6 +17,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir, totalmem, cpus, platform, arch } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-models-'));
 process.env.HAUS_HOME = dir;
@@ -25,7 +26,7 @@ const { OPTIONS, SOURCES, CARD_FIELDS, CARD_LABELS, MODELS_READ, FIT, pcFacts, p
 const { CONTROL_WORDS } = await import('../dist/store.js');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PORT = 4531, B = `http://127.0.0.1:${PORT}`;
-const home = await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] });
+const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }));
 after(() => home.close());
 
 function req(path, { body, headers = {}, method } = {}) {

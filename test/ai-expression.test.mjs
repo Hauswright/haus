@@ -120,13 +120,13 @@ test('GET/POST /ai/expression lets verified AI evolve ONLY its own mask without 
     const keyA = a.key.key, idA = a.key.id;
     const keyB = b.key.key, idB = b.key.id;
 
-    // 1. Unminted AI gets 409 on POST /ai/expression
+    // 1. Unminted AI gets 403 mask_required on POST /ai/expression (mandatory mask gate, #28)
     const unminted = await fetch(`${base}/ai/expression`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${keyA}` },
       body: JSON.stringify({ patinaStyle: 'constellation' }),
     });
-    assert.equal(unminted.status, 409);
+    assert.equal(unminted.status, 403);
 
     // 2. Legacy unverified key gets 403
     home.keys.setLegacy(true);
@@ -199,7 +199,7 @@ test('GET/POST /ai/expression lets verified AI evolve ONLY its own mask without 
       headers: { 'content-type': 'application/json', authorization: `Bearer ${keyA}` },
       body: JSON.stringify({ patinaStyle: 'rings' }),
     });
-    assert.equal(revRes.status, 409);
+    assert.equal(revRes.status, 403);
   } finally {
     await home.close();
     rmSync(dir, { recursive: true, force: true });

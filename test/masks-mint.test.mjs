@@ -51,7 +51,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // 1. Security: AI bearer cannot reach /api/masks* and /ai/masks does not exist
     assert.equal((await req('GET', '/api/masks', { headers: { Authorization: `Bearer ${agBearer}` } })).status, 401);
     assert.equal((await req('POST', '/api/masks/mint', { headers: { Authorization: `Bearer ${agBearer}`, Origin: ORIGIN }, body: { aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' } })).status, 401);
-    assert.equal((await req('POST', '/ai/masks', { headers: { Authorization: `Bearer ${agBearer}` }, body: {} })).status, 404);
+    assert.equal((await req('POST', '/ai/masks', { headers: { Authorization: `Bearer ${agBearer}` }, body: {} })).status, 403);
     // Cross-origin browser request blocked (403)
     assert.equal((await req('POST', '/api/masks/mint', { headers: { Cookie: cookie, Origin: 'https://evil.example' }, body: { aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' } })).status, 403);
 

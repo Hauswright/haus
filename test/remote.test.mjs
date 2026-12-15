@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import { startServer } from '../dist/server.js';
+import { autoMintKeys } from './_mask-helper.mjs';
 import { s256 } from '../dist/remote.js';
 
 const PORT_BASE = 4650;
@@ -29,7 +30,7 @@ function rawReq(port, { method = 'GET', path = '/', host, headers = {}, body } =
 test('Remote mode is OFF by default: no OAuth or /mcp routes exposed without --remote', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-rem-off-'));
   const port = nextPort++;
-  const h = await startServer({ port, dir });
+  const h = autoMintKeys(await startServer({ port, dir }));
   try {
     for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server', '/oauth/register', '/mcp']) {
       const r = await rawReq(port, { method: path.startsWith('/.well') ? 'GET' : 'POST', path });
@@ -48,7 +49,7 @@ test('Remote mode: discovery, DCR exact redirect allowlist, Host/Origin/Cookie/C
   const port = nextPort++;
   const publicUrl = 'https://haus.example.test';
   const publicHost = 'haus.example.test';
-  const h = await startServer({ port, dir, remote: { publicUrl } });
+  const h = autoMintKeys(await startServer({ port, dir, remote: { publicUrl } }));
   try {
     // 1. Host allowlist rejects unknown Host
     const badHost = await rawReq(port, { path: '/.well-known/oauth-protected-resource', host: 'evil.example.test' });
@@ -330,7 +331,7 @@ test('security regression (Opus PR #3 H1–H4, M2–M5): blocks backslash/non-AS
   // H2: non-loopback bind is refused (must bind 127.0.0.1 / ::1 behind TLS reverse proxy)
   assert.throws(() => startServer({ port, dir, remote: { publicUrl, bind: '0.0.0.0' } }), /loopback/i);
 
-  const h = await startServer({ port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1', '::1', '::ffff:127.0.0.1'] } });
+  const h = autoMintKeys(await startServer({ port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1', '::1', '::ffff:127.0.0.1'] } }));
   try {
     // H1: /\evil.com, non-ASCII, and control chars in `next` neutralize to `/` without throwing ERR_INVALID_CHAR
     for (const evilNext of ['/\\evil.com', '/\u4e2d', '/\x00bad', '/random-path']) {

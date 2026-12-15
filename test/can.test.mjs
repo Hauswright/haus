@@ -16,6 +16,7 @@ import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const first = mkdtempSync(join(tmpdir(), 'haus-can-'));
 process.env.HAUS_HOME = first;
@@ -60,7 +61,7 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-can-'));
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   cookie = (await req('/')).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
@@ -170,25 +171,12 @@ test('it names every tool the program offers; an unverified connection is told o
   for (const name of TOOL_NAMES) assert.ok(new RegExp(`[ (]${name.slice(5)}[,.;) ]`).test(text), `${name} is named`);
   assert.ok(!canText({ ...base }).includes('choose_name'));
   assert.match(text, /^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\nTools \(haus_ \+ word\)\. Read: read_room, wait_for_message, changes, search, route\. Speak: post\. /m);
-  // unverified: the tool run with no key (after the person explicitly allows the old shared key)
+  // mandatory mask gate (#28): unverified legacy connection has no minted mask and is refused all room tools
   await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const old = await tool('', 'claude-ai');
-  const can = canPart((await old.use('haus_read_room')).text);
-  assert.match(can, /\nYou are Claude \(unverified\): the name your app gave, marked by Haus, because this connection has no key of its own\.\n/);
-  assert.match(can, /\nTools you can use \(haus_ \+ word\): ([a-z_, ]+)\. The board, notes, questions, drafts, status and plan steps open once the person reconnects you \(Haus, "Connect your AI"\)\.\n/);
-  assert.deepEqual(/Tools you can use \(haus_ \+ word\): ([a-z_, ]+)\./.exec(can)[1].split(', '), [...CAN_UNVERIFIED]);
-  const line = (await me('/api/messages', { text: 'hello' })).json;
-  const plan = (await ai('Gemini', '/ai/plans', { title: 'A plan', steps: ['one'] })).json;
-  const args = { haus_post: { text: 'hi' }, haus_propose_plan: { title: 'T', steps: ['s'] }, haus_check_plan: { id: plan.id }, haus_search: { q: 'hello' }, haus_wait_for_message: { seconds: 1 },
-    haus_propose_setup: { look: { name: 'Mine' }, control: 0, why: 'x' }, haus_friction: { what: 'x' }, haus_ask: { question: 'Q?', options: ['a', 'b'] }, haus_plan_step: { id: plan.id, step: 1, state: 'done' },
-    haus_draft_from_talk: { from: line.id, to: line.id, tasks: [{ title: 't', source: [line.id] }] }, haus_task_add: { title: 't' }, haus_task_update: { id: 1, notes: 'n' }, haus_notes_write: { text: 'n' },
-    haus_status: { text: 's' }, haus_choose_name: { name: 'Sol' } };
-  for (const name of TOOL_NAMES) {
-    const r = await old.use(name, args[name] ?? {});
-    const listed = CAN_UNVERIFIED.includes(name.slice(5));
-    assert.equal(r.isError === true, !listed, `${name}: ${listed ? 'answers' : 'is refused'} (${r.text.slice(0, 80)})`);
-    if (!listed) assert.ok(r.text.includes('unverified') || r.text.includes('reconnect') || name === 'haus_choose_name', `${name} says why: ${r.text.slice(0, 120)}`);
-  }
+  const oldRead = await old.use('haus_read_room');
+  assert.equal(oldRead.isError, true);
+  assert.match(oldRead.text, /mask/i);
   assert.ok(!canText({ ...base }).includes('unverified'), 'a connection with its own key is never called unverified');
 });
 
@@ -251,7 +239,7 @@ test('a limit on one AI: optional, only the person sets it, and that AI then act
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, undefined);
   // it is kept with the connection across a restart
   await me(`/api/keys/${idOf('Gemini')}`, { limit: 2 });
-  await home.close(); home = await startServer({ port: PORT, dir }); cookie = (await req('/')).cookie;
+  await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req('/')).cookie;
   assert.equal(home.keys.list().find(k => k.name === 'Gemini').cap, 2);
   const src = readFileSync(join(ROOT, 'src', 'server.ts'), 'utf8'), aiPart = src.slice(src.indexOf('// ---- your AI (the Haus tool) ----'), src.indexOf('// ---- you, in the browser ----'));
   assert.ok(!aiPart.includes('keys.setCap(') && src.includes('keys.setCap('), 'read from the code: the AI part never sets a limit');
@@ -267,10 +255,10 @@ test('the MCP instructions say it live when Home is already open, and in general
   // what the instructions said is not said again by the first read; a change after them is
   // (the first read of a session always carries it: the app may not show instructions to the model)
   assert.equal(canPart((await claude.use('haus_read_room')).text), canText({ ...base, level: 2, room: 2 }));
-  // an unverified connection: the live text names it as such, and the reconnect note still ends the instructions
+  // mandatory mask gate (#28): unverified legacy connection still gets the reconnect note in instructions
   await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const old = await tool('', 'claude-ai');
-  assert.match(old.instructions, /You are Claude \(unverified\): the name your app gave/); assert.ok(old.instructions.endsWith(RECONNECT));
+  assert.ok(old.instructions.endsWith(RECONNECT));
   // no Home open: the general words, quickly, and no Home is started by saying hello
   for (const t of tools.splice(0)) await t.stop();
   await home.close(); home = undefined;
