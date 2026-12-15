@@ -1,5 +1,6 @@
-// Docs-vs-code literal-truth test (#49 / #34 / #50):
-// Fails automatically if public docs or UI drift away from what the shipping build actually does.
+// Docs-vs-code spot checks (#49 / #34):
+// Checks specific high-risk wording invariants (version sync, open-home.html, mandatory masks,
+// Daily cap UTC/restart wording, zero Google Fonts, honest provenance, VPS 429 note) against docs and UI.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -49,7 +50,7 @@ test('Docs-vs-code: Daily cap (UTC + restart) wording matches src/broker.ts acro
   assert.match(read('ui', 'room.html'), /Resets each day \(UTC\) and whenever Haus restarts\./, 'ui/room.html must state UTC + restart reset');
 });
 
-test('Docs-vs-code: zero external Google Fonts, honest provenance, honest VPS DCR flood note, and unwired SPEC disclaimer', () => {
+test('Docs-vs-code: zero external Google Fonts, honest provenance, and honest VPS DCR flood note', () => {
   const indexHtml = read('docs', 'index.html');
   assert.doesNotMatch(indexHtml, /fonts\.googleapis\.com|fonts\.gstatic\.com/i, 'docs/index.html must not load external Google Fonts');
 
