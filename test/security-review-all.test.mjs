@@ -423,7 +423,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     // Mint Beta's mask so Beta can reach /ai/name to test callsign anti-impersonation (#28)
     const mintBeta = await rawReq(port, {
       method: 'POST', path: '/api/masks/mint',
-      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
       body: JSON.stringify({ aiKeyId: k2.id, archetype: 'slab', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' }),
     });
     assert.equal(mintBeta.status, 200);

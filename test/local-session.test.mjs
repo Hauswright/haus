@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../dist/server.js';
 import { windowsOpenWays } from '../dist/connect.js';
+import { mintTestMask } from './_mask-helper.mjs';
 
 test('Issue #29 + #43: bare GET / fails, file:// cross-site ?t= succeeds -> /#s=<localToken>, and cookie-only fails 401 on /api/*', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-issue29-43-'));
@@ -18,7 +19,9 @@ test('Issue #29 + #43: bare GET / fails, file:// cross-site ?t= succeeds -> /#s=
   const base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ port, dir });
   try {
-    const aiKey = srv.keys.mint('claude-code', 'Claude').key.key;
+    const minted = srv.keys.mint('claude-code', 'Claude').key;
+    mintTestMask(srv, minted.id);
+    const aiKey = minted.key;
 
     // A1: AI proposes a vault plan ("Wire the savings...")
     const a1 = await fetch(`${base}/ai/plans`, {

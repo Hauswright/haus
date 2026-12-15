@@ -31,9 +31,9 @@ test('mask-gate: unminted AI gets 403 on all /ai/* routes, minted AI A cannot co
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    const r0 = await rawReq(port, { path: '/' });
+    const r0 = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = (r0.headers['set-cookie']?.[0] || '').split(';')[0];
-    const uiHdr = { 'content-type': 'application/json', origin: base, cookie };
+    const uiHdr = { 'content-type': 'application/json', origin: base, cookie, 'x-haus-session': srv.localToken };
 
     const mA = srv.keys.mint('other', 'AlphaAI');
     const mB = srv.keys.mint('other', 'BetaAI');
@@ -264,9 +264,9 @@ test('mask-gate Door 3 (Claude API lane): POST /api/claude/ask returns 403 mask_
   });
   const base = `http://127.0.0.1:${port}`;
   try {
-    const r0 = await rawReq(port, { path: '/' });
+    const r0 = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = (r0.headers['set-cookie']?.[0] || '').split(';')[0];
-    const uiHdr = { 'content-type': 'application/json', origin: base, cookie };
+    const uiHdr = { 'content-type': 'application/json', origin: base, cookie, 'x-haus-session': srv.localToken };
 
     // 1. Unminted Claude (API) MUST return 403 mask_required without calling upstream Anthropic API
     const blocked = await rawReq(port, {
@@ -279,7 +279,7 @@ test('mask-gate Door 3 (Claude API lane): POST /api/claude/ask returns 403 mask_
     assert.equal(upstreamCalls, 0, 'unminted Claude (API) must NOT call Anthropic upstream');
 
     // 2. Mint Day-1 mask for Claude (API)'s exact keyFingerprint
-    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie } })).text);
+    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie, 'x-haus-session': srv.localToken } })).text);
     const claudeTarget = masksRes.targets.find(t => t.aiKeyId.startsWith('claude-'));
     assert.ok(claudeTarget, 'Claude (API) target must appear in /api/masks');
 
