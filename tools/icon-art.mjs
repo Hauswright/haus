@@ -7,7 +7,7 @@
 
 export const MARK = {
   body: '#15141b', rim: '#e9e2da', key: '#0a090d', spine: '#3fd9e8', door: '#b5aca2',
-  slab: { fill: '#55606f', rim: '#a3adbb', line: '#2a3039' },     // gunmetal
+  slab: { fill: '#6a7586', rim: '#b3bcc8', line: '#2a3039' },     // gunmetal
   glass: { fill: '#2f86a0', rim: '#a6e6f2', line: '#0f3a47' },    // glass: brighter than the mask palette, still bluer than the spine
   ti: { fill: '#b4bfcd', rim: '#e6ebf1', line: '#5f6b7c' },       // titanium
   porc: { fill: '#e3ebe2', rim: '#fbfdf8', line: '#9fb3a3' },     // porcelain with a celadon glaze
@@ -56,7 +56,7 @@ const LEFT = '28.6,3 28.6,62 6,62 2,58 2,30', RIGHT = '35.4,3 35.4,62 58,62 62,5
 /** The mark at a level of detail: 'full' | 'small' | 'pip'. */
 export function hausMarkSvg(level = 'full') {
   if (level === 'pip') return pipSvg();
-  const d = level === 'full', s = d ? 6.4 : 7, y1 = d ? 35 : 35, y2 = d ? 51 : 52.5;
+  const d = level === 'full', s = d ? 6.4 : 6, y1 = d ? 35 : 33.5, y2 = d ? 51 : 51;
   const rim = d ? 2.4 : 3.4, key = d ? 4.4 : 5, spine = d ? 2 : 3.4;     // small sizes get thicker lines so they keep a full pixel
   const half = p => `<polygon points="${p}" fill="none" stroke="${MARK.key}" stroke-width="${key}" stroke-linejoin="miter"/>` +
     `<polygon points="${p}" fill="${MARK.body}" stroke="${MARK.rim}" stroke-width="${rim}" stroke-linejoin="miter"/>`;
