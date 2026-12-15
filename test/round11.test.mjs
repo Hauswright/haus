@@ -228,8 +228,12 @@ test('routing: rules first; unclear work is sorted by a light model with its con
   r = room.route({ text: 'Reconcile the quarterly ledger figures', sorted: 'tidy', confidence: 0.5 });
   assert.deepEqual([r.by, r.tier], ['light-model', 'standard'], 'unsure: one tier up from light');
   assert.equal(typeof room.route({ sorted: 'tidy' }), 'string', 'a sort needs its confidence');
-  // learning: sure sorts teach their words; after LEARN_AFTER, Haus routes by them without a model
-  for (let i = 0; i < LEARN_AFTER; i++) room.route({ text: `Reconcile the ledger ${i}`, sorted: 'tidy', confidence: 0.9 });
+  // learning (#30 HIGH-2): bare self-certified sorts do NOT teach; learning happens only when a routed task completes cleanly (routeDone)
+  for (let i = 0; i < LEARN_AFTER; i++) {
+    const lt = room.addTask('A', true, `Ledger ${i}`);
+    room.route({ text: `Reconcile the ledger ${i}`, sorted: 'tidy', confidence: 0.9, task: lt.id });
+    room.routeDone('A', { task: lt.id });
+  }
   r = room.route({ text: 'Reconcile the ledger for March' });
   assert.deepEqual([r.by, r.kind], ['learned', 'tidy']);
   // 3 evidence: a task moves up and stays up

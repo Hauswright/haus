@@ -124,7 +124,7 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
   friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[];
   /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
-  /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; words?: string[] }>;
+  /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; ai?: string; words?: string[] }>;
   /** v0.2.12: first-launch setup state, structured permission grant log, and external config backups for one-tap undo */
   firstRun?: FirstRunState; permissionsLog?: PermissionEvent[]; externalWrites?: ExternalConfigWrite[];
   /** v0.2.15: stable Home owner key fingerprint (non-secret), owner-minted frozen AI masks, and structured AI handoffs */
@@ -654,20 +654,19 @@ export class Room {
     return t;
   }
   /** Advice for one piece of work. A task that already moved up keeps its tier: never down while it is open. */
-  route(j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown; task?: unknown }, keep = true): (Advice & { held?: Tier }) | string {
+  route(j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown; task?: unknown }, keep = true, ai = ''): (Advice & { held?: Tier }) | string {
     const table = this.#s.routing ?? DEFAULT_TABLE, text = typeof j.text === 'string' ? j.text : '';
-    const a = advise(table, j, this.#s.learned ?? []);
+    const a = advise(table, j, this.#s.learned ?? [], ai);
     if (typeof a === 'string') return a;
-    // learning: a sure sort by the AI's light model teaches its words; the route of a task is kept for its outcome
-    // a connection Haus can't tell apart, or a tainted AI, teaches nothing and keeps no route
+    // Issue #30 (HIGH-2): self-certified sorted+confidence NEVER teaches the room's learned table directly.
+    // Words are only learned in routeDone() into that AI's own key-scoped bucket when a task finishes without escalating.
     const sure = keep && a.by === 'light-model' && Number(j.confidence) >= CONFIDENT;
-    if (sure && text) this.#s.learned = learn(this.#s.learned ?? [], text, a.kind as Kind);
     if (keep && j.task !== undefined && a.tier && Number.isInteger(Number(j.task))) {
       const words = a.by === 'learned' ? a.words : sure && text ? wordsOf(text) : undefined;
-      this.#s.routed = { ...(this.#s.routed ?? {}), [String(j.task)]: { by: a.by, kind: a.kind, tier: a.tier, ...(words ? { words } : {}) } };
+      this.#s.routed = { ...(this.#s.routed ?? {}), [String(j.task)]: { by: a.by, kind: a.kind, tier: a.tier, ...(ai ? { ai } : {}), ...(words ? { words } : {}) } };
       const keys = Object.keys(this.#s.routed); if (keys.length > 500) delete this.#s.routed[keys[0]];
+      this.#save();
     }
-    if (sure || j.task !== undefined) this.#save();
     const now = j.task !== undefined ? this.#s.tiers?.[String(j.task)] : undefined;
     if (now && a.tier && higher(now, a.tier) !== a.tier) return { ...a, tier: now, held: now, why: `${a.why}; but task ${String(j.task)} already moved up to ${now} on evidence, and work never moves down while it is open` };
     return a;
@@ -689,7 +688,7 @@ export class Room {
     this.#s.outcomes = tally(this.#s.outcomes ?? [], kind, from, false);
     // work routed by learned or sorted words had to move up: those words are not trusted for that kind again
     const r = task !== undefined ? this.#s.routed?.[String(task)] : undefined;
-    if (r?.words?.length && r.kind !== 'unsorted') this.#s.learned = unlearn(this.#s.learned ?? [], r.words, r.kind);
+    if (r?.words?.length && r.kind !== 'unsorted') this.#s.learned = unlearn(this.#s.learned ?? [], r.words, r.kind, r.ai ?? '');
     if (task !== undefined) this.#s.tiers = { ...(this.#s.tiers ?? {}), [String(task)]: tier };
     this.#save(); this.#emit({ kind: 'routing', data: { table, suggest: suggestions(table, this.#s.moves) } });
     return m;
@@ -697,9 +696,12 @@ export class Room {
   /** The work on a task finished well at the tier it ran at: counted, and the task's tier and route are let go. */
   routeDone(by: string, j: { task?: unknown }): Outcome | string {
     const task = String(Number(j.task));
-    const r = this.#s.routed?.[task], tier = this.#s.tiers?.[task] ?? r?.tier;
+    const r = this.#s.routed?.[task], escalatedTier = this.#s.tiers?.[task], tier = escalatedTier ?? r?.tier;
     if (!r || !tier) return 'Haus has no route for that task: ask haus_route with task first';
     this.#s.outcomes = tally(this.#s.outcomes ?? [], r.kind, tier, true);
+    if (!escalatedTier && r.by === 'light-model' && r.words?.length && r.kind !== 'unsorted') {
+      this.#s.learned = learn(this.#s.learned ?? [], r.words.join(' '), r.kind, r.ai ?? '');
+    }
     delete this.#s.routed![task]; if (this.#s.tiers) delete this.#s.tiers[task];
     this.#save();
     return this.#s.outcomes.find(o => o.kind === r.kind && o.tier === tier)!;

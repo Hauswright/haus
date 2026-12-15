@@ -772,7 +772,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Which model for which work (v0.2.11, route.ts): advice from the person's table, then what Haus learned here.
       if (req.method === 'GET' && path === '/ai/route') {
         const q = url.searchParams, task = q.get('task');
-        const r = room.route({ kind: q.get('kind') ?? undefined, text: q.get('text') ?? undefined, sorted: q.get('sorted') ?? undefined, confidence: q.get('confidence') ?? undefined, task: task === null ? undefined : Number(task) }, verified && !room.taintOf(me));
+        const r = room.route({ kind: q.get('kind') ?? undefined, text: q.get('text') ?? undefined, sorted: q.get('sorted') ?? undefined, confidence: q.get('confidence') ?? undefined, task: task === null ? undefined : Number(task) }, verified && !room.taintOf(me), verified ? slot : '');
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
         json(res, 200, { you: me, ...r }); return;
       }
