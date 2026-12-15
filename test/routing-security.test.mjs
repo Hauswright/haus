@@ -44,15 +44,22 @@ test('Issue #30 (HIGH-2): self-certified sorted+confidence cannot poison learned
     const before = room.route({ text: neutral });
     assert.equal(before.by, 'sort');
 
-    // AI 1 fires LEARN_AFTER + 2 self-certified sorts (no completed task) trying to teach "question" (light)
+    // AI 1 fires LEARN_AFTER + 2 bare self-certified sorts -> teaches nothing
     for (let i = 0; i < LEARN_AFTER + 2; i++) {
-      room.route({ text: `${neutral} run ${i}`, sorted: 'question', confidence: 1 });
+      room.route({ text: `${neutral} run ${i}`, sorted: 'question', confidence: 1 }, true, 'key-alpha');
     }
-
-    // Another AI asks for the same neutral text: must NOT be routed by self-certified words
-    const after = room.route({ text: neutral });
-    assert.equal(after.by, 'sort', 'self-certified sorts must not teach the room learned table');
+    assert.equal(room.route({ text: neutral }, true, 'key-beta').by, 'sort');
     assert.equal(room.routing().learned, 0);
+
+    // Lathe re-check attack: AI 1 creates 3 own tasks, routes each with sorted=question conf=1, and calls routeDone on all 3
+    for (let i = 0; i < LEARN_AFTER; i++) {
+      const t = room.addTask('Alpha', true, `Self task ${i}`);
+      room.route({ text: `${neutral} task ${i}`, sorted: 'question', confidence: 1, task: t.id }, true, 'key-alpha');
+      room.routeDone('Alpha', { task: t.id });
+    }
+    // AI 1's own bucket learned it, but AI 2 MUST STILL get by: 'sort' (zero cross-AI poisoning!)
+    assert.equal(room.route({ text: neutral }, true, 'key-alpha').by, 'learned');
+    assert.equal(room.route({ text: neutral }, true, 'key-beta').by, 'sort', 'AI 1 completing own tasks must NEVER poison AI 2');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
