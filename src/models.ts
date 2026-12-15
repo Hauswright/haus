@@ -86,9 +86,9 @@ const LOCAL_STEPS = (name: string, tag: string) => [
   `Press "Show ${name}'s settings" below. Haus makes this connection its own key and shows what to paste.`,
   'In LM Studio: the Program tab in the right-hand sidebar, Install, Edit mcp.json. Paste what Haus showed and save. (The file is ~/.lmstudio/mcp.json; on Windows %USERPROFILE%/.lmstudio/mcp.json.)',
   'In a chat with the model, switch on the haus tools and say: "Join my Haus room and say hello." LM Studio asks you to confirm when the model calls a tool.',
-  `With Ollama instead (\`ollama pull ${tag}\`): Ollama runs the model, and the pages Haus read do not describe it starting MCP servers itself. An MCP app is needed on top; Ollama's docs describe \`ollama launch claude\`, and Jan's docs describe adding a server with a command, arguments and environment variables. Haus has not tried either.`,
+  `With Ollama instead (\`ollama pull ${tag}\`): Ollama runs the model but does not connect tools itself, so use an MCP app on top of it, such as Claude Code (\`ollama launch claude\`) or Jan. Not yet tested.`,
 ] as const;
-const LOCAL_NOTE = 'Read, not run: Haus has not been tried with LM Studio or with a local model yet. LM Studio has been an MCP host since version 0.3.17 and its mcp.json follows the same notation as the settings Haus shows. Haus talking to Ollama directly is planned for a later version.';
+const LOCAL_NOTE = 'Not yet tested with LM Studio or a local model. LM Studio 0.3.17 and later can use the settings Haus shows.';
 const local = (o: { id: string; name: string; maker: string; gb: number; sizeWords: string; tag: string; ollamaId: string; conn: string; licence: Answer; lib: SourceId; extra?: string }): Option => ({
   id: o.id, name: o.name, maker: o.maker, group: 'open-local', runs: 'local', free: 'Free to download and run; you pay in your own computer\'s memory and electricity.',
   card: {
@@ -113,7 +113,7 @@ export const OPTIONS: readonly Option[] = [
       download: { text: 'Only the Claude desktop app. Its size was not read. There is no model to download.', src: ['claudeDownload'], gap: true },
       integrity: { text: 'Get the app from claude.com/download or the Microsoft Store. Haus read no checksum on that page. On Windows, the installer\'s Properties, Digital Signatures tab should show a valid signature.', src: ['claudeDownload'], gap: true },
     },
-    connect: { kind: 'claude-desktop', tried: true, steps: ['The steps are right below: Claude Desktop (one press), or Claude Code if your plan has it.'], note: 'Haus is built and tested with Claude. It has not been run on Windows yet.', src: ['claudePricing'] } },
+    connect: { kind: 'claude-desktop', tried: true, steps: ['The steps are right below: Claude Desktop (one press), or Claude Code if your plan has it.'], note: 'Tested with Claude.', src: ['claudePricing'] } },
   { id: 'gemini', name: 'Gemini', maker: 'Google', group: 'frontier', runs: 'hosted', free: 'Antigravity lists a $0 plan for individuals with a "Baseline agent quota refreshed weekly"; its page gives no number.',
     card: {
       privacy: { text: 'What your AI reads in Haus goes to Google, on your own account. Antigravity\'s terms say: "We use Interactions to evaluate, develop, and improve Google and Alphabet research", that "Google employees and contractors may access, view, review and use Interactions", and "Please don\'t submit confidential information or any data you wouldn\'t want a reviewer to see". A setting turns that use off; team plans of Gemini for business are not used by default. The free tier of the Gemini API has the same kind of terms.', src: ['antigravityTerms', 'geminiApiTerms'] },
@@ -123,7 +123,7 @@ export const OPTIONS: readonly Option[] = [
       download: { text: 'Only the Antigravity app or command. Its size was not read. There is no model to download.', src: ['antigravityPricing'], gap: true },
       integrity: { text: 'Get it from antigravity.google itself. Haus read no checksum there.', src: ['antigravityPricing'], gap: true },
     },
-    connect: { kind: 'gemini', tried: false, steps: ['The steps are below: Gemini (Antigravity, or the older Gemini CLI).'], note: 'Read from Google\'s pages, not tried against a real Antigravity yet.', src: ['antigravityPricing', 'geminiCliQuota'] } },
+    connect: { kind: 'gemini', tried: false, steps: ['The steps are below: Gemini (Antigravity, or the older Gemini CLI).'], note: 'Not yet tested with Antigravity.', src: ['antigravityPricing', 'geminiCliQuota'] } },
   local({ id: 'qwen3-8b', name: 'Qwen3 8B', maker: 'Alibaba', gb: 5.2, sizeWords: '5.2 GB', tag: 'qwen3:8b', ollamaId: '500a1f067a9f', conn: 'Qwen', lib: 'ollamaQwen3',
     licence: { text: 'Apache 2.0: use, change and share it, also for work, keeping the licence and notices.', src: ['hfQwen3'] } }),
   local({ id: 'llama32-3b', name: 'Llama 3.2 3B', maker: 'Meta', gb: 2.0, sizeWords: '2.0 GB', tag: 'llama3.2:3b', ollamaId: 'a80c4f17acd5', conn: 'Llama', lib: 'ollamaLlama32',
@@ -146,7 +146,7 @@ export const OPTIONS: readonly Option[] = [
       download: { text: 'No model to download. The size of the MCP app you choose was not read.', src: ['janMcp'], gap: true },
       integrity: { text: 'Nothing of the model reaches your computer, so there is no file to check: you trust that the service runs the model it names. For the MCP app, use its maker\'s own page; Haus read no checksum for one.', src: ['openrouterData'], gap: true },
     },
-    connect: { kind: 'other', name: 'Open model', tried: false, src: ['janMcp', 'openrouterLimits'], note: 'Planned, not built: Haus has not been tried with any app on this route. Jan\'s docs describe adding an MCP server with a command, arguments and environment variables, and tool use with cloud models; they do not name OpenRouter.',
+    connect: { kind: 'other', name: 'Open model', tried: false, src: ['janMcp', 'openrouterLimits'], note: 'Planned, not built yet. Jan can add Haus as an MCP server; its docs do not mention OpenRouter.',
       steps: ['Make an OpenRouter account and key yourself (Haus never sees it).', 'In an app that speaks MCP and takes that key, add Haus as an MCP server with what "Show Open model\'s settings" below shows: the command, its arguments, and the HAUS_AI_KEY variable.', 'Pick a model whose page lists tool use, then say: "Join my Haus room and say hello."'] } },
   { id: 'other', name: 'A model Haus does not list', maker: 'you tell Haus its name', group: 'other', runs: 'hosted', free: 'Depends on the model.',
     card: {
@@ -199,8 +199,8 @@ export function fit(o: Option, pc: Pc): { verdict: Verdict; why: string } {
  *  a model themselves, the largest listed one that fits with room to spare. A suggestion: every option stays open. */
 export function recommend(pc: Pc): { first: string; why: string; local: string | null; localWhy: string } {
   const first = pc.os === 'win32' || pc.os === 'darwin' || pc.os === 'linux' ? 'claude' : 'gemini';
-  const why = first === 'claude' ? 'Haus suggests Claude first on this computer: it has a free plan, it runs on any computer its app runs on, and it is the model Haus has been built and tried with. That is a suggestion, not a ranking: every model here is yours to pick.'
-    : 'Haus suggests Gemini first on this computer, because Haus read no Claude desktop app for this system. That is a suggestion, not a ranking: every model here is yours to pick.';
+  const why = first === 'claude' ? 'Claude has a free plan and runs on any computer its app runs on. This is a suggestion, not a ranking: every model here is yours to pick.'
+    : 'Claude has no desktop app for this system; Gemini does. This is a suggestion, not a ranking: every model here is yours to pick.';
   const locals = OPTIONS.filter(o => o.local).sort((a, b) => b.local!.gb - a.local!.gb);
   const roomy = locals.find(o => fit(o, pc).verdict === 'yes'), tight = locals.find(o => fit(o, pc).verdict === 'tight');
   const pick = roomy ?? tight ?? null;

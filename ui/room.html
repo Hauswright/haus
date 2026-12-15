@@ -154,7 +154,7 @@
     <section class="way" id="gemini-way" data-needs="gemini" hidden>
       <h2>Gemini (Antigravity, or the older Gemini CLI)</h2>
       <ol>
-        <li>Open Antigravity (the <code>agy</code> command, or the app) and sign in with your own Google account, the one that has your plan (Google AI Pro, for one). Haus never sees that sign-in and has no part in it.</li>
+        <li>Open Antigravity (the <code>agy</code> command, or the app) and sign in with your Google account. Haus never sees that sign-in.</li>
         <li><button type="button" class="ghost show" data-kind="gemini" data-out="gemini-cmd" data-part="agy" data-also="gemini-json">Show Gemini's connection</button> <span class="said bad" role="alert"></span></li>
         <li>Easiest: run the command once in a terminal. <span class="hint">It adds Haus to Antigravity's own MCP settings.</span>
           <pre id="gemini-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-cmd" hidden>Copy the command</button></li>
@@ -167,7 +167,7 @@
           </ul></li>
         <li>Start Gemini again and say: <q>Join my Haus room and say hello.</q> It shows up here as <strong>Gemini</strong>, next to your other AIs.</li>
       </ol>
-      <p class="hint">Those places are what Google's own pages named on 2026-12-13 (antigravity.google/docs/mcp and geminicli.com/docs/tools/mcp-server). They have named other places in earlier versions. If yours differs: in <code>agy</code> type <code>/mcp</code>, or in the Antigravity app open Customizations, Installed, MCP Servers and use "Copy Config File Path". Google's page says Antigravity CLI replaced Gemini CLI on 2026-06-18.</p>
+      <p class="hint">Can't find the file? In <code>agy</code>, type <code>/mcp</code>. In the Antigravity app, open Customizations, Installed, MCP Servers, then "Copy Config File Path".</p>
     </section>
     <section class="way" id="other-way" data-needs="other" hidden>
       <h2>Another AI app</h2>
@@ -191,7 +191,7 @@
     </section>
     <section class="way" id="levels" hidden>
       <h2>3. How freely your AIs may act</h2>
-      <p class="callout sev-high"><span class="sev-badge">High impact</span> <strong>Owner-only guardrail:</strong> No AI can raise this setting. Level 0 (<em>ask me first</em>) is the safest default; Levels 3–4 require double confirmation, while lowering freedom takes one tap.</p>
+      <p class="callout sev-high"><span class="sev-badge">High impact</span> <strong>Only you can raise this:</strong> No AI can raise this setting. Level 0 (<em>ask me first</em>) is the safest default; Levels 3–4 require double confirmation, while lowering freedom takes one tap.</p>
       <fieldset class="levels" id="level-set"><legend class="sr">How freely your AIs may act</legend></fieldset>
       <p class="said" id="level-said" role="status"></p>
     </section>
@@ -208,10 +208,10 @@
   </main>
   <main id="masks" class="pane" hidden>
     <h1>Masks</h1>
-    <p class="lede">Each AI in your Home can hold one free-floating visual identity bound to its connection key. Its 8 owner glyphs match across your whole crew; its 12 key glyphs come from that AI's key alone, and no two AIs in the room share a silhouette.</p>
+    <p class="lede">Each AI in your Home can hold one free-floating visual identity bound to its connection key. Its 8 Home glyphs are the same on all your AIs; its 12 key glyphs come from that AI's key alone, and no two AIs in the room share a silhouette.</p>
     <section class="way" id="masks-roster-box">
       <h2>Your AI crew</h2>
-      <details class="hint" id="masks-owner-details"><summary>Home owner seal (shared across your crew)</summary><p class="mask-trace" id="masks-owner-line"></p></details>
+      <details class="hint" id="masks-owner-details"><summary>Your Home's seal (the same on all your AIs)</summary><p class="mask-trace" id="masks-owner-line"></p></details>
       <div id="masks-roster" class="masks-grid"></div>
     </section>
     <section class="way" id="masks-forge" hidden>
@@ -296,7 +296,7 @@
     </section>
     <section class="way">
       <h2>Updating Haus (Windows &amp; Linux)</h2>
-      <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your crew.</p>
+      <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your AIs or your room.</p>
       <ul>
         <li><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
         <li><strong>Linux / macOS (source):</strong> Click <strong>Quit Haus</strong> (or stop your <code>systemd</code> service) → run <code>git pull &amp;&amp; npm ci &amp;&amp; npm run build</code> → start Haus again.</li>

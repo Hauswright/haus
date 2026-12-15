@@ -102,8 +102,8 @@ test('even-handed: the same hard facts on frontier cards as on open ones; no car
   assert.equal(new Set(locals.map(o => o.card.privacy.text)).size, 1); assert.equal(new Set(locals.map(o => o.connect.note)).size, 1);
   // Haus says of itself what it has and has not tried, for frontier and open alike
   assert.deepEqual(OPTIONS.filter(o => o.connect.tried).map(o => o.id), ['claude']);
-  assert.match(gemini.connect.note, /not tried against a real Antigravity/); assert.match(locals[0].connect.note, /Haus has not been tried with LM Studio or with a local model yet/);
-  assert.match(claude.connect.note, /has not been run on Windows yet/);
+  assert.equal(gemini.connect.note, 'Not yet tested with Antigravity.'); assert.match(locals[0].connect.note, /^Not yet tested with LM Studio or a local model\./);
+  assert.equal(claude.connect.note, 'Tested with Claude.');
 });
 
 test('the facts as read on 2026-12-13: sizes and IDs from Ollama\'s library, licences from the makers\' records', () => {
@@ -115,7 +115,7 @@ test('the facts as read on 2026-12-13: sizes and IDs from Ollama\'s library, lic
     assert.ok(o.card.integrity.text.includes(o.local.ollamaId) && /certutil -hashfile <file> SHA256/.test(o.card.integrity.text) && /shasum -a 256/.test(o.card.integrity.text), `${o.id}: how to check the download`);
     assert.match(o.card.hardware.text, /Haus's own rule of thumb, not a maker's figure/); assert.match(o.card.hardware.text, /able to call tools, which Haus needs/);
     assert.equal(o.connect.kind, 'other'); assert.ok(o.connect.name);
-    assert.match(o.connect.steps.join(' '), /Install LM Studio from lmstudio\.ai yourself \(Haus installs nothing\).*Edit mcp\.json.*~\/\.lmstudio\/mcp\.json.*Ollama runs the model, and the pages Haus read do not describe it starting MCP servers itself/);
+    assert.match(o.connect.steps.join(' '), /Install LM Studio from lmstudio\.ai yourself \(Haus installs nothing\).*Edit mcp\.json.*~\/\.lmstudio\/mcp\.json.*Ollama runs the model but does not connect tools itself.*Not yet tested\./);
   }
   assert.match(optionById('openrouter-free').free, /20 requests a minute and 50 a day; 1000 a day once you have bought 10 credits/);
   assert.match(optionById('openrouter-free').connect.note, /^Planned, not built/);
@@ -157,9 +157,9 @@ test('one suggestion per computer, a hosted frontier model first; to run one you
   for (const [over, first] of [[{}, 'claude'], [{ os: 'darwin', osName: 'macOS', arch: 'arm64', appleSilicon: true }, 'claude'], [{ os: 'linux', osName: 'Linux' }, 'claude'], [{ os: 'freebsd', osName: 'freebsd' }, 'gemini'], [{ ramGb: 2 }, 'claude'], [{ ramGb: 128 }, 'claude']]) {
     const r = recommend(pc(over));
     assert.equal(r.first, first); assert.equal(optionById(r.first).group, 'frontier', 'the first suggestion is always a hosted frontier model');
-    assert.match(r.why, /That is a suggestion, not a ranking: every model here is yours to pick\.$/);
+    assert.match(r.why, /This is a suggestion, not a ranking: every model here is yours to pick\.$/);
   }
-  assert.match(recommend(pc()).why, /it has a free plan, it runs on any computer its app runs on, and it is the model Haus has been built and tried with/);
+  assert.match(recommend(pc()).why, /Claude has a free plan and runs on any computer its app runs on/);
   assert.deepEqual([4, 8, 12, 16, 24, 32, 64].map(ram => recommend(pc({ ramGb: ram })).local), [null, 'llama32-3b', 'llama32-3b', 'qwen3-8b', 'gpt-oss-20b', 'gpt-oss-20b', 'gpt-oss-20b']);
   assert.match(recommend(pc({ ramGb: 16 })).localWhy, /^To run one yourself: Qwen3 8B is the largest listed model that fits this computer's 16 GB of memory with room to spare \(an estimate\)\.$/);
   assert.match(recommend(pc({ ramGb: 8 })).localWhy, /Llama 3\.2 3B should load in this computer's 8 GB of memory, tightly \(an estimate\)/);

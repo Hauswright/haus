@@ -1517,7 +1517,7 @@ function drawMasks() {
   if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading masks…' })); return; }
   const targets = masksNow.targets ?? [];
   const hasUnminted = targets.some(t => !t.hasMask);
-  ownerLine.textContent = `${masksNow.ownerKeyId} · generates the 8 shared owner glyphs on every AI in your crew.${hasUnminted ? ' Onboard together (Mint mask now) or apart (Copy async invite and paste into your AI\'s chat).' : ''}`;
+  ownerLine.textContent = `${masksNow.ownerKeyId} · makes the 8 Home glyphs shared by all your AIs.${hasUnminted ? ' Onboard together (Mint mask now) or apart (Copy async invite and paste into your AI\'s chat).' : ''}`;
   if (!targets.length) {
     roster.replaceChildren(el('div', { class: 'mask-card' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),

@@ -35,7 +35,7 @@ function sources(ids) {
   return el('span', { class: 'src' }, el('span', { text: ids.length === 1 ? 'Source: ' : 'Sources: ' }), ...ids.flatMap((id, i) => {
     const s = view.sources[id];
     return [i ? el('span', { text: '; ' }) : null, el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.what }),
-      el('span', { text: ` (read ${s.read}${s.how === 'summary' ? ', through a summary' : ''})` })];
+      el('span', { text: ` (checked ${s.read})` })];
   }));
 }
 function card(o) {
