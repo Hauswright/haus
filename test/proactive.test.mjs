@@ -38,7 +38,7 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const ai = (who, path, body, method) => req(path, { body, method, headers: { authorization: `Bearer ${keys[who]}` } });
 function tool(key) {
   const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: dir, HAUS_PORT: String(PORT), HAUS_AI_KEY: key }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -60,7 +60,7 @@ async function open() {
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-proactive-'));
   home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
-  cookie = (await req('/')).cookie;
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
@@ -183,7 +183,7 @@ test('E: no AI can raise the level; a setup suggestion that names level 4 change
   assert.equal(home.room.plan(kept.id).state, 'signed');
   assert.equal((await me('/api/control', { level: 5 })).status, 400); assert.equal((await me('/api/control', { level: '4' })).status, 400);
   // the level is kept across a restart, and a level the file should not hold is not taken
-  await level(4); await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req('/')).cookie;
+  await level(4); await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   assert.equal(home.room.control(), 4);
   const odd = mkdtempSync(join(tmpdir(), 'haus-proactive-odd-'));
   new Room(odd).post('you', false, 'x');

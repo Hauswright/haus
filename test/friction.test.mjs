@@ -39,7 +39,7 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const ai = (who, path, body, method) => req(path, { body, method, headers: { authorization: `Bearer ${keys[who]}` } });
 function tool(key, env = {}) {
   const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: dir, HAUS_PORT: String(PORT), HAUS_AI_KEY: key, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -60,7 +60,7 @@ async function open() {
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-friction-'));
   home = autoMintKeys(await startServer({ port: PORT, dir }));
-  cookie = (await req('/')).cookie;
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
@@ -83,7 +83,7 @@ test('the tool records what, tried, wished and a severity; the entry is in the r
   assert.ok(!JSON.stringify((await me('/api/diagnostics')).json).includes('did not say why'), 'diagnostics hold the count, never the words');
   assert.equal((await me('/api/export')).json.friction.length, 2, 'and it is in the copy of the room the person can save');
   // it survives a restart
-  await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req('/')).cookie;
+  await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   assert.deepEqual(home.room.friction().map(f => f.id), [2, 1]);
   assert.equal((await ai('Claude', '/ai/friction', { what: 'after a restart' })).json.id, 3, 'numbers go on after a restart');
 });

@@ -14,7 +14,10 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  let tok = '';
+  try { tok = localStorage.getItem('haus_local_token') || ''; } catch { /* ignore */ }
+  const headers = { ...(tok ? { 'x-haus-session': tok } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
+  const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status });
   return j;

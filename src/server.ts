@@ -106,7 +106,7 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; remote?: RemoteGate; close(): Promise<void> }
+export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; launchSecret: string; localToken: string; remote?: RemoteGate; close(): Promise<void> }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
   /** opt-in Remote Mode (--remote); omitted/undefined stays strictly 127.0.0.1-only */ remote?: RemoteOptions;
   /** optional preloaded Claude API options (stays OFF by default unless enabled: true) */ claudeApi?: ClaudeApiOptions;
@@ -126,6 +126,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     ...(opts.claudeApiSend ? { send: opts.claudeApiSend } : {}),
   });
   const localSession = randomBytes(24).toString('hex');
+  const launchSecret = randomBytes(32).toString('hex');          // per-start 256-bit launch secret (#29): bare GET / never gets a cookie
+  const localToken = randomBytes(32).toString('hex');            // per-start 256-bit origin/port-scoped token (#43): required in X-Haus-Session
+  const eventTickets = new Map<string, number>();                // short-lived single-use SSE tickets for EventSource (#43)
   const REMOTE_SESSION_TTL_MS = 8 * 3600_000;
   const REMOTE_IDLE_TTL_MS = 2 * 3600_000;
   const remoteSessions = new Map<string, { csrf: string; exp: number; idleExp: number }>();
@@ -964,6 +967,23 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (sfs && sfs !== 'same-origin' && sfs !== 'none') { json(res, 403, { error: 'cross-site request refused' }); return; }
       const cur = activeSession(req);
       if (!cur) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
+      if (!remote) {
+        const hdrToken = String(req.headers['x-haus-session'] ?? '');
+        const hasHdr = !!hdrToken && same(hdrToken, localToken);
+        if (req.method === 'GET' && path === '/api/events') {
+          let ok = hasHdr;
+          if (!ok) {
+            const tk = url.searchParams.get('ticket') ?? '';
+            const now = Date.now();
+            for (const [k, exp] of eventTickets) if (exp <= now) eventTickets.delete(k);
+            const exp = tk ? eventTickets.get(tk) : undefined;
+            if (exp && exp > now) { eventTickets.delete(tk); ok = true; }
+          }
+          if (!ok) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
+        } else if (!hasHdr) {
+          json(res, 401, { error: 'open Home again from the Haus window' }); return;
+        }
+      }
       if (req.method !== 'GET' && !origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
       if (remote && req.method !== 'GET' && !same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }); return; }
       let b: unknown;
@@ -1165,6 +1185,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           json(res, 200, { undone: 'all_safe', changed, control: room.control(), selfName: room.selfName(), ais: ais(), permissions: permissionsView() }); return;
         }
         json(res, 400, { error: 'target is control, self_name, legacy_key, ai_pause, ai_revoke, claude_desktop_config, or all_safe' }); return;
+      }
+      if (req.method === 'POST' && path === '/api/events/ticket') {
+        const now = Date.now();
+        for (const [k, exp] of eventTickets) if (exp <= now) eventTickets.delete(k);
+        if (eventTickets.size >= 32) {
+          const oldest = eventTickets.keys().next().value;
+          if (oldest) eventTickets.delete(oldest);
+        }
+        const ticket = randomBytes(24).toString('hex');
+        eventTickets.set(ticket, now + 30_000);
+        json(res, 200, { ticket }, NO_STORE); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -1619,9 +1650,27 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     try { text = asset(name); } catch { res.writeHead(500, base).end(); return; }
     const headers: Record<string, string> = { ...base, 'Content-Type': TYPES[name.split('.').pop()!] ?? 'text/plain' };
     if (!remote && (path === '/' || path === '/setup')) {
-      const sfs = String(req.headers['sec-fetch-site'] ?? '');
-      if (!sfs || sfs === 'same-origin' || sfs === 'none') {
-        headers['Set-Cookie'] = `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`;
+      const t = url.searchParams.get('t') ?? '';
+      // Accept a valid 256-bit ?t= regardless of Sec-Fetch-Site (#39): file:// -> http://127.0.0.1 sends Sec-Fetch-Site: cross-site in real browsers.
+      // Redirect with #s=<localToken> (#43) so the page stores a port-scoped token in localStorage; cookie alone is useless to other 127.0.0.1 ports.
+      if (t && same(t, launchSecret)) {
+        res.writeHead(200, {
+          ...base,
+          ...NO_STORE,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Set-Cookie': `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`,
+        }).end(
+          `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${path}#s=${localToken}"><title>Opening Haus…</title>`
+          + `<body><p>Opening Haus…</p></body>`
+        );
+        return;
+      }
+      if (!activeSession(req)) {
+        res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(
+          '<!doctype html><meta charset="utf-8"><title>Haus</title>'
+          + '<body><p>Start Haus again to open your Home.</p></body>'
+        );
+        return;
       }
     }
     res.writeHead(200, headers).end(req.method === 'HEAD' ? undefined : text);
@@ -1638,7 +1687,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
     server.listen(port, bind, () => {
-      resolve({ server, room, keys, claudeApi, port, ...(remote ? { remote } : {}), close: () => new Promise(r => {
+      resolve({ server, room, keys, claudeApi, port, launchSecret, localToken, ...(remote ? { remote } : {}), close: () => new Promise(r => {
         claudeApi.abort();
         for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
         flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now

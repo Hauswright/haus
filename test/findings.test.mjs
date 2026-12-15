@@ -34,7 +34,7 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const ai = (who, path, body, method) => req(path, { body, method, headers: { authorization: `Bearer ${keys[who]}` } });
 const old = (path, body) => req(path, { body, headers: { authorization: `Bearer ${readFileSync(join(dir, 'ai-token'), 'utf8').trim()}`, 'x-haus-ai': 'Old' } });
 // Everything read, for every AI: a quiet room.
@@ -43,7 +43,7 @@ const settle = async () => { for (const who of Object.keys(keys)) { await ai(who
 async function fresh() {
   await claude?.stop(); await gemini?.stop(); await home?.close();
   home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c); home.keys.setLegacy(true);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
-  cookie = (await req('/')).cookie;
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   claude = tool(keys.Claude); gemini = tool(keys.Gemini);
   await claude.start(); await gemini.start();
   await settle();
@@ -430,7 +430,7 @@ test('13: an AI asks the person a question with options; only the person answers
   }
   for (const headers of [{ authorization: `Bearer ${keys.Claude}`, origin: B }, { authorization: `Bearer ${keys.Claude}`, origin: B, cookie: `haus=${keys.Claude}` }, { origin: B }])
     assert.equal((await req(`/api/asks/${q.id}`, { body, headers })).status, 401);
-  assert.equal((await req(`/api/asks/${q.id}`, { body, headers: { cookie, origin: 'http://evil.example' } })).status, 403);
+  assert.equal((await req(`/api/asks/${q.id}`, { body, headers: { cookie, 'x-haus-session': home.localToken, origin: 'http://evil.example' } })).status, 403);
   assert.ok(tried >= 56); assert.deepEqual([home.room.askById(q.id).state, home.room.askById(q.id).answer], ['waiting', undefined]);
   // the person taps; the AI that asked is woken with the answer
   const waiting = ai('Claude', '/ai/wait?timeout=8000&from=mentions');

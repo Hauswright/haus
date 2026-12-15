@@ -36,7 +36,7 @@ test('Remote mode is OFF by default: no OAuth or /mcp routes exposed without --r
       const r = await rawReq(port, { method: path.startsWith('/.well') ? 'GET' : 'POST', path });
       assert.ok(r.status === 404 || r.status === 405, `${path} must be refused (404/405) when remote is off, got ${r.status}`);
     }
-    const home = await rawReq(port, { path: '/' });
+    const home = await rawReq(port, { path: `/?t=${h.launchSecret}` });
     assert.match(String(home.headers['set-cookie']), /SameSite=Strict/);
   } finally {
     await h.close();

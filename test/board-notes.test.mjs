@@ -125,13 +125,13 @@ let home, token, cookie, quits = 0;
 const keys = {};                                      // each AI's own key, from the connection the person made for it
 const ai = (path, body, who = 'Claude') => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${keys[who]}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => ({ status: r.status, json: await r.json(), unread: r.headers.get('x-haus-unread'), mentions: r.headers.get('x-haus-mentions') }));
-const me = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { cookie, ...(body ? { origin: B, 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
+const me = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { cookie, 'x-haus-session': home.localToken, ...(body ? { origin: B, 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => ({ status: r.status, json: await r.json() }));
 before(async () => {
   home = autoMintKeys(await startServer({ port: PORT, dir, onQuit: () => { quits++; } }));
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   keys.Claude = home.keys.mint('claude-desktop').key.key; keys.Gemini = home.keys.mint('gemini').key.key;
-  cookie = String((await fetch(B + '/')).headers.get('set-cookie')).split(';')[0];
+  cookie = String((await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie')).split(';')[0];
 });
 after(async () => { await home.close(); });
 
@@ -153,7 +153,7 @@ test('the board through both doors: an AI adds and takes tasks, a second AI is t
   // the browser cookie is no pass for the AI door, and the AI secret none for the browser's
   assert.equal((await fetch(B + '/ai/tasks', { headers: { cookie } })).status, 401);
   for (const secret of [token, keys.Claude]) assert.equal((await fetch(B + '/api/tasks', { method: 'POST', headers: { authorization: `Bearer ${secret}`, origin: B, 'content-type': 'application/json' }, body: '{"title":"x"}' })).status, 401);
-  assert.equal((await fetch(B + '/api/tasks', { method: 'POST', headers: { cookie, origin: 'http://evil.example', 'content-type': 'application/json' }, body: '{"title":"x"}' })).status, 403);
+  assert.equal((await fetch(B + '/api/tasks', { method: 'POST', headers: { cookie, 'x-haus-session': home.localToken, origin: 'http://evil.example', 'content-type': 'application/json' }, body: '{"title":"x"}' })).status, 403);
 });
 
 test('handoff notes through the service: an AI writes only under its own name; another AI and the person can read them', async () => {
@@ -232,7 +232,7 @@ test('hello: proof for a proper nonce, with no secret asked and nothing of the r
 
 test('Quit Haus: the browser\'s route only, with cookie and Origin; the one who opened the service is told after the answer', async () => {
   assert.equal((await fetch(B + '/api/quit', { method: 'POST', headers: { origin: B, 'content-type': 'application/json' }, body: '{}' })).status, 401);
-  assert.equal((await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: '{}' })).status, 403);
+  assert.equal((await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, 'x-haus-session': home.localToken, 'content-type': 'application/json' }, body: '{}' })).status, 403);
   assert.equal((await ai('/ai/quit', {})).status, 404); assert.equal((await ai('/api/quit', {})).status, 401);
   assert.equal(quits, 0);
   assert.equal((await me('/api/room')).json.canQuit, true);

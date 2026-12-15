@@ -103,13 +103,22 @@ const CARRY_MS = 400;
 let carry = false, carryTimer = 0, csrf = '', roomControl = 0;
 const ROOM_LEVELS = ['Ask me first', 'Suggest', 'Act and tell me', 'Free in my space', 'Full freedom'];
 const setSaveState = (text) => { const s = $('#save-state'); if (s) s.textContent = text; };
+function _readLocalTok() {
+  try {
+    const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
+    if (m) { localStorage.setItem('haus_local_token', m[1]); history.replaceState(null, '', location.pathname + location.search); return m[1]; }
+    return localStorage.getItem('haus_local_token') || '';
+  } catch { return ''; }
+}
+const _localTok = _readLocalTok();
+
 async function saveLook() {
   if (!carry) return;
   setSaveState('· saving…');
   try {
     const r = await fetch('/api/look', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) },
+      headers: { 'content-type': 'application/json', ...(_localTok ? { 'x-haus-session': _localTok } : {}), ...(csrf ? { 'x-haus-csrf': csrf } : {}) },
       body: JSON.stringify({ look: keeper.look }),
     });
     setSaveState(r.ok ? '· saved to Home' : '· save failed');
@@ -563,7 +572,7 @@ void validate;
 
 // Start from the look your room already has (the preview page, opened as a file, has no Home to ask).
 drawBalance();
-fetch('/api/room').then(r => (r.ok ? r.json() : null)).then(j => {
+fetch('/api/room', { headers: _localTok ? { 'x-haus-session': _localTok } : {} }).then(r => (r.ok ? r.json() : null)).then(j => {
   if (!j) return;
   if (typeof j.csrf === 'string') csrf = j.csrf;
   if (typeof j.control === 'number') roomControl = j.control;

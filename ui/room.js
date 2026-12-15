@@ -44,9 +44,26 @@ const FULL = 4;
 let currentLook = null, setupNow = null;
 let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false, csrf = '';
 
+const LOCAL_TOKEN_KEY = 'haus_local_token';
+function readLocalToken() {
+  try {
+    const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
+    if (m) {
+      localStorage.setItem(LOCAL_TOKEN_KEY, m[1]);
+      history.replaceState(null, '', location.pathname + location.search);
+      return m[1];
+    }
+    return localStorage.getItem(LOCAL_TOKEN_KEY) || '';
+  } catch { return ''; }
+}
+const localToken = readLocalToken();
+function localHeaders(extra = {}) {
+  return { ...(localToken ? { 'x-haus-session': localToken } : {}), ...extra };
+}
+
 async function api(path, body) {
-  const headers = { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) };
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers, body: JSON.stringify(body) });
+  const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
+  const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
@@ -486,9 +503,16 @@ async function load() {
   }
 }
 
-function listen() {
+async function listen() {
   stream?.close();
-  const es = stream = new EventSource('/api/events');
+  let sseUrl = '/api/events';
+  if (localToken) {
+    try {
+      const tk = await api('/api/events/ticket', {});
+      if (tk?.ticket) sseUrl = `/api/events?ticket=${encodeURIComponent(tk.ticket)}`;
+    } catch { /* fall through; reconnect loop will retry */ }
+  }
+  const es = stream = new EventSource(sseUrl);
   const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
@@ -510,7 +534,7 @@ function listen() {
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
-  on('routing', () => { fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
+  on('routing', () => { fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
   on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
   on('permissions', () => { refreshPermissions(); });
@@ -1340,7 +1364,23 @@ $('#routing-save').addEventListener('click', () => {
   const table = {}; for (const tr of document.querySelectorAll('#routing-table tbody tr')) { const [t, e] = tr.querySelectorAll('select'); table[tr.dataset.kind] = { tier: t.value, effort: e.value }; }
   void saveRouting(table);
 });
-fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json']]) {
+  const link = $(id);
+  if (link) link.addEventListener('click', async (ev) => {
+    if (!localToken) return;
+    ev.preventDefault();
+    try {
+      const r = await fetch(link.getAttribute('href'), { headers: localHeaders() });
+      if (!r.ok) return;
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fallback; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { /* ignore */ }
+  });
+}
 
 // ---- v0.2.12: safe-by-default first-launch setup & unified Permissions view ----
 let permsRefreshTimer = 0;

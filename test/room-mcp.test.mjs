@@ -127,8 +127,8 @@ test('with no Home open, the tool opens it itself and the room is there', async 
   try {
     await c2.ask('initialize', { protocolVersion: '2030-01-01', clientInfo: { name: 'gemini-cli' } }).then(r => assert.equal(r.result.protocolVersion, '2025-11-25', 'an unknown version gets the newest we speak'));
     assert.equal((await c2.tool('haus_post', { text: 'first in' })).content[0].text, 'posted #1');
-    const page = await fetch(`http://127.0.0.1:${port2}/`);
-    assert.equal(page.status, 200); assert.match(await page.text(), /<title>Haus: Home<\/title>/);
+    const page = await fetch(`http://127.0.0.1:${port2}/`, { redirect: 'manual' });
+    assert.equal(page.status, 401); assert.equal(page.headers.get('set-cookie'), null);
     assert.match((await c2.tool('haus_read_room', { brief: false })).content[0].text, /#1 Gemini \(AI, you\): first in/);
     assert.match((await c2.tool('haus_diagnostics')).content[0].text, /opened by this tool/);
   } finally { await c2.stop(); }

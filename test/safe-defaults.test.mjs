@@ -17,13 +17,13 @@ async function req(method, path, body, headers = {}) {
   });
   return { status: r.status, json: await r.json().catch(() => null), headers: r.headers };
 }
-const me = (method, path, body) => req(method, path, body, { cookie, ...(method === 'POST' ? { origin: B } : {}) });
+const me = (method, path, body) => req(method, path, body, { cookie, 'x-haus-session': home.localToken, ...(method === 'POST' ? { origin: B } : {}) });
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'haus-safe-defaults-'));
   claudeCfg = join(dir, 'Claude', 'claude_desktop_config.json');
   home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [claudeCfg] }));
-  const page = await fetch(B + '/');
+  const page = await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' });
   cookie = page.headers.get('set-cookie').split(';')[0];
   oldToken = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
 });
@@ -192,9 +192,9 @@ test('persistence: skipped first-run, permission log, and legacy=false survive r
   await home.close();
   const B2 = `http://127.0.0.1:${PORT + 1}`;
   home = autoMintKeys(await startServer({ port: PORT + 1, dir, claudeConfigs: [claudeCfg] }));
-  const page = await fetch(B2 + '/');
+  const page = await fetch(`${B2}/?t=${home.launchSecret}`, { redirect: 'manual' });
   cookie = page.headers.get('set-cookie').split(';')[0];
-  const p = await (await fetch(B2 + '/api/permissions', { headers: { cookie } })).json();
+  const p = await (await fetch(B2 + '/api/permissions', { headers: { cookie, 'x-haus-session': home.localToken } })).json();
   assert.equal(p.firstRun.state, 'skipped');
   assert.equal(p.current.legacyKey, false);
   assert.equal(p.current.control, 0);
@@ -206,14 +206,14 @@ test('security regression (Opus PR #1 H1/H2/M1/M2/M5): legacy denied surfaced, u
   // H1: blocked legacy attempt is surfaced in /api/room -> ais.legacy.denied so upgrading users always get the re-enable UI
   const blocked = await fetch(B2 + '/ai/room', { headers: { authorization: `Bearer ${oldToken}`, 'x-haus-ai': 'UpgradeBot' } });
   assert.equal(blocked.status, 401);
-  const roomNow = await (await fetch(B2 + '/api/room', { headers: { cookie } })).json();
+  const roomNow = await (await fetch(B2 + '/api/room', { headers: { cookie, 'x-haus-session': home.localToken } })).json();
   assert.ok(roomNow.ais.legacy.denied, 'ais.legacy.denied must record blocked legacy attempts');
   assert.match(roomNow.ais.legacy.denied.who, /UpgradeBot/);
 
   // M2: undo claude_desktop_config returns 409 when Haus has no recorded writes (never touches hand-edited config)
   const me2 = (method, path, body) => fetch(B2 + path, {
     method,
-    headers: { cookie, ...(method === 'POST' ? { origin: B2, 'content-type': 'application/json' } : {}) },
+    headers: { cookie, 'x-haus-session': home.localToken, ...(method === 'POST' ? { origin: B2, 'content-type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   }).then(async r => ({ status: r.status, json: await r.json().catch(() => null) }));
   const emptyUndo = await me2('POST', '/api/permissions/undo', { target: 'claude_desktop_config' });

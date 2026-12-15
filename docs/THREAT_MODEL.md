@@ -9,9 +9,9 @@ This document gives security researchers and auditors a cold, concise map of Hau
 ## 1. Trust Boundaries
 
 ### A. Local Loopback Desktop Mode (Default: `127.0.0.1:4317`)
-- **Trusted:** The signed-in OS user on that machine and the local browser talking to `127.0.0.1:4317`.
-- **Untrusted:** Connected AI models/apps (may be prompt-injected), cross-site web pages in the same browser (`Host`, `Origin`, `Sec-Fetch-Site`, and CSRF checks enforced), and any other local OS user accounts (POSIX `0700` data dir; Windows startup `icacls` inheritance stripping via numeric user SID).
-- **Known Boundary:** Unrestricted local programs running under the *same* OS user account share OS-level access to `%APPDATA%\Haus` / `~/.haus` and loopback `127.0.0.1:4317`.
+- **Trusted:** The signed-in OS user on that machine and the local browser opened through Haus's `0600` launch redirect (`open-home.html`).
+- **Untrusted:** Connected AI models/apps that only talk to Haus over MCP/HTTP (no local file access), cross-site web pages in the same browser (`Host`, `Origin`, `Sec-Fetch-Site`, and CSRF checks enforced), and any other local OS user accounts (POSIX `0700` data dir / `0600` `open-home.html`; Windows startup `icacls` inheritance stripping via numeric user SID). Bare `GET /` requests never receive a session cookie. Every `/api/*` call also requires a per-start port-scoped `X-Haus-Session` token stored in `localStorage` (and single-use tickets for `/api/events` SSE), so a cookie sent by the browser to a server on another `127.0.0.1` port cannot use Haus (#43).
+- **Known Boundary (Cannot Be Closed Locally):** Any AI app or program that can run commands or read files as the *same* OS user account can read `%APPDATA%\Haus` / `~/.haus` (including `open-home.html`) and act as the person. No local token stops a same-user shell process. "Only you can sign / pause / raise levels" holds against AIs that reach Haus through the Haus tool and nothing else, and against other OS accounts and web pages — not against an unrestricted shell running as your own user.
 
 ### B. Opt-In Remote Mode (`--remote`, HTTPS + Reverse Proxy)
 - **Trusted:** The reverse proxy (Caddy/nginx) terminating TLS on loopback (`--trust-proxy 127.0.0.1`), plus the owner after authenticating with the `0600` admin passphrase (`remote-admin-secret` or `HAUS_REMOTE_SECRET`).

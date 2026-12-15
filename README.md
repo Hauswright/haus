@@ -12,6 +12,7 @@
 - **Safe by default:** First run starts at **Level 0 (*ask me first*)**, `Old shared key` OFF, self-naming OFF, no external file access, and double confirmation for Level 3+ or external config edits.
 - **One key per AI + Signature-Informed Masks:** Each connected AI gets its own key (`ai-keys.json`), deterministic public-key-ID callsign & crest, and a frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
 - **Outside-content lock & Vault:** When an AI tells Haus it used outside content, or reads something in the room that came from outside, Haus holds its writes for your tap. **Haus cannot see what an AI reads in its own app.** Remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds plans matching its security, keys, money, deletion, or outside-action rules for your tap.
+- **Local session secret & port isolation (#29, #43):** Bare `GET /` requests never receive your browser session; Haus opens your browser through a private `0600` `open-home.html` redirect carrying a per-start 256-bit secret, and requires both the `HttpOnly` cookie and a port-scoped `localStorage` token (`X-Haus-Session`) on every `/api/*` call — so a cookie sent by the browser to another `127.0.0.1` port is useless. **Plain limit:** an AI app that can run shell commands or read files as your own OS user can read your Haus data folder and act as you — no local token can stop that.
 - **Portable & zero-leftover:** Haus never installs in `Program Files`, never adds Windows Registry keys or Startup entries, and never phones home.
 
 ---
@@ -24,7 +25,7 @@ Requires **Node.js `>= 22.5`** (tested on Node `v22.23.5`).
 git clone https://github.com/hauswright/haus.git
 cd haus
 npm ci
-npm test          # Runs full suite (398/398 PASS on v0.2.17)
+npm test          # Runs full automated unit, security-claim, and attack-regression suite
 npm start         # Builds TypeScript and opens Home at http://127.0.0.1:4317/
 ```
 
@@ -45,6 +46,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | `room.json` | Room messages, tasks, plans, handoffs, and frozen AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
+| `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |
 | `patina-secret` | Local 256-bit HMAC key (`0600`) for Living Patina verification |
 | `ai-token` | Local loopback identity seal (`0600`) |
 | `remote-admin-secret` | Auto-generated 256-bit admin passphrase (`0600`, created only when `--remote` is used without `HAUS_REMOTE_SECRET`) |

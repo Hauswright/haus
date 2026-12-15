@@ -37,7 +37,7 @@ const req = (base, path, { method, body, headers = {} } = {}) => fetch(base + pa
 const ai = (who, path, body, says) => req(B, path, { body, headers: { authorization: `Bearer ${keys[who]}`, ...(says ? { 'x-haus-ai': says } : {}) } });
 // A connection from before round 10: the shared secret and a name of its own choosing.
 const old = (says, path, body) => req(B, path, { body, headers: { authorization: `Bearer ${oldToken}`, 'x-haus-ai': says } });
-const me = (path, body) => req(B, path, { body, headers: { cookie, ...(body ? { origin: B } : {}) } });
+const me = (path, body) => req(B, path, { body, headers: { cookie, "x-haus-session": home.localToken, ...(body ? { origin: B } : {}) } });
 
 // The Haus tool, run as an AI app runs it.
 function tool(port, home_, key, client = 'claude-ai') {
@@ -56,7 +56,7 @@ function tool(port, home_, key, client = 'claude-ai') {
 const open = async () => {
   home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   // (after a restart the first request may find a kept-alive connection to the Haus that is gone: asked again)
-  const page = await fetch(B + '/').catch(() => fetch(B + '/'));
+  const page = await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' }).catch(() => fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' }));
   cookie = String(page.headers.get('set-cookie')).split(';')[0];
 };
 // Haus quit and started again on the same folder: this minute's counts start over, and every connection must still be known.
