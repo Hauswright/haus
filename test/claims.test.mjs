@@ -34,7 +34,7 @@ function call(method, path, { headers = {}, body, port = PORT } = {}) {
     req.on('error', reject); if (data !== undefined) req.write(data); req.end();
   });
 }
-const me = (method, path, body) => call(method, path, { body, headers: { cookie, ...(method === 'GET' ? {} : { origin: B }) } });
+const me = (method, path, body) => call(method, path, { body, headers: { cookie, 'x-haus-session': home.localToken, ...(method === 'GET' ? {} : { origin: B }) } });
 const ai = (method, path, body, who = 'Claude') => call(method, path, { body, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who } });   // the name it gives decides nothing
 
 // The Haus tool, run as an AI app runs it.
@@ -199,9 +199,9 @@ test('claim: the caps hold. The 21st open page and the 21st waiting AI are refus
     req.on('error', reject); req.end();
   });
   const pages = [];
-  for (let i = 0; i < LIMITS.streams; i++) { const s = await open('/api/events', { cookie }); assert.equal(s.status, 200, `page ${i + 1}`); pages.push(s); }
+  for (let i = 0; i < LIMITS.streams; i++) { const s = await open('/api/events', { cookie, 'x-haus-session': home.localToken }); assert.equal(s.status, 200, `page ${i + 1}`); pages.push(s); }
   assert.equal(LIMITS.streams, 20);
-  assert.equal((await call('GET', '/api/events', { headers: { cookie } })).status, 429, 'the 21st page');
+  assert.equal((await call('GET', '/api/events', { headers: { cookie, 'x-haus-session': home.localToken } })).status, 429, 'the 21st page');
   for (const s of pages) s.close();
   const waits = [];
   for (let i = 0; i < LIMITS.waiters; i++) waits.push(ai('GET', `/ai/wait?since=${home.room.lastId()}&timeout=6000`));

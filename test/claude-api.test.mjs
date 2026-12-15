@@ -40,7 +40,7 @@ async function setupServer(opts = {}) {
   const cookie = await openCookie(base, srv.launchSecret);
   const person = (path, body) => fetch(base + path, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { cookie, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    headers: { cookie, 'x-haus-session': srv.localToken, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return {
@@ -269,12 +269,12 @@ test('security regression: unauthenticated, cross-origin, wrong-host, and AI-bea
     // Wrong Origin (CSRF) -> 403
     assert.equal((await fetch(ctx.base + '/api/claude/config', {
       method: 'POST',
-      headers: { cookie: ctx.cookie, origin: 'https://evil.example', 'content-type': 'application/json' },
+      headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken, origin: 'https://evil.example', 'content-type': 'application/json' },
       body: JSON.stringify({ clearKey: true }),
     })).status, 403);
     assert.equal((await fetch(ctx.base + '/api/claude/ask', {
       method: 'POST',
-      headers: { cookie: ctx.cookie, origin: 'https://evil.example', 'content-type': 'application/json' },
+      headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken, origin: 'https://evil.example', 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: 'hijack' }),
     })).status, 403);
 
@@ -576,8 +576,8 @@ test('SSE stream delivery completes cleanly for active browser tabs even if anot
   const ac2 = new AbortController();
   try {
     // Open two SSE listeners; drop the first abruptly before Claude replies
-    const s1 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie }, signal: ac1.signal });
-    const s2 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie }, signal: ac2.signal });
+    const s1 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken }, signal: ac1.signal });
+    const s2 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken }, signal: ac2.signal });
     assert.equal(s1.status, 200);
     assert.equal(s2.status, 200);
     ac1.abort();

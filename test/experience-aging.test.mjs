@@ -134,7 +134,7 @@ test('live server: structured AI handoffs + human verification drive real Experi
   let home = await startServer({ port, dir });
   try {
     const cookie = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
-    const me = (method, path, body) => req(method, path, { headers: { Cookie: cookie, ...(method !== 'GET' ? { Origin: origin } : {}) }, body });
+    const me = (method, path, body) => req(method, path, { headers: { Cookie: cookie, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: origin } : {}) }, body });
     const ag = home.keys.mint('other', 'Antigravity');
     const agKeyId = ag.key.id;
     const agHeaders = { Authorization: `Bearer ${ag.key.key}` };
@@ -217,7 +217,7 @@ test('live server: structured AI handoffs + human verification drive real Experi
 
     home = await startServer({ port, dir });
     const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
-    const tamperedTarget = (await req('GET', '/api/masks', { headers: { Cookie: cookie2 } })).json.targets.find(t => t.aiKeyId === agKeyId);
+    const tamperedTarget = (await req('GET', '/api/masks', { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken } })).json.targets.find(t => t.aiKeyId === agKeyId);
     assert.equal(tamperedTarget.experience.valid, false);
     assert.equal(tamperedTarget.experience.tampered, true);
     assert.equal(tamperedTarget.patina.tier, 'stripped');

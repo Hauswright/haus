@@ -39,7 +39,7 @@ function req(path, { body, headers = {}, method } = {}) {
   });
 }
 const cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const pc = (over = {}) => ({ os: 'win32', osName: 'Windows', release: '10.0.26100', arch: 'x64', ramGb: 16, cores: 8, cpu: 'Some CPU', diskFreeGb: 200, gpu: 'unknown', appleSilicon: false, ...over });
 const frontier = OPTIONS.filter(o => o.group === 'frontier'), open = OPTIONS.filter(o => o.group === 'open-local' || o.group === 'open-hosted'), locals = OPTIONS.filter(o => o.local);
 

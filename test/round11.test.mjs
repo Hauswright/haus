@@ -101,7 +101,7 @@ test('taint: a post drawing on outside content taints its author, then any AI ha
     for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);
     const cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
     const keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
-    const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+    const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
     const ai = (who, path, body) => req(path, { body, headers: { authorization: `Bearer ${keys[who]}` } });
     assert.equal((await me('/api/control', { level: 4, confirm: true, doubleConfirm: true })).json.control, 4);
     const ok = { title: 'Board tidy', steps: ['add a task "Write the release notes"'] };

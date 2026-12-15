@@ -420,7 +420,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     srv.room.setSelfName(true);
 
     // Fetch server-assigned signature names
-    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie } })).text);
+    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie, 'x-haus-session': srv.localToken } })).text);
     const t1 = masksRes.targets.find(t => t.aiKeyId === k1.id);
     const t2 = masksRes.targets.find(t => t.aiKeyId === k2.id);
     assert.ok(t1?.signatureName?.callsign && t2?.signatureName?.callsign);
@@ -437,7 +437,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     // Attack: person rename also refuses Alpha's callsign on Beta
     const spoofPerson = await rawReq(port, {
       method: 'POST', path: `/api/keys/${k2.id}`,
-      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
       body: JSON.stringify({ rename: t1.signatureName.callsign }),
     });
     assert.equal(spoofPerson.status, 400, 'rename must not assign another AI callsign');
@@ -450,7 +450,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
 
     const mintRes = await rawReq(port, {
       method: 'POST', path: '/api/masks/mint',
-      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
       body: JSON.stringify({ aiKeyId: k1.id, archetype: 'astrolabe', material: 'titanium', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed' }),
     });
     assert.equal(mintRes.status, 200);

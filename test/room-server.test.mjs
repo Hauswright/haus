@@ -30,7 +30,7 @@ function call(method, path, { headers = {}, body, chunked = false } = {}) {
     req.end();
   });
 }
-const me = (method, path, body, headers = {}) => call(method, path, { body, headers: { cookie, ...(method === 'GET' ? {} : { origin: ORIGIN }), ...headers } });
+const me = (method, path, body, headers = {}) => call(method, path, { body, headers: { cookie, 'x-haus-session': home.localToken, ...(method === 'GET' ? {} : { origin: ORIGIN }), ...headers } });
 // The AI in these tests is the connection the person made for Claude Desktop: it carries that connection's own key.
 // `token` is the old shared secret (an unverified connection); test/review10.test.mjs covers what that may still do.
 const ai = (method, path, body, headers = {}) => call(method, path, { body, headers: { authorization: `Bearer ${key}`, ...headers } });
@@ -81,15 +81,15 @@ test('browser routes need the cookie, and every write also needs this address as
   assert.equal((await call('GET', '/api/events')).status, 401);
   for (const path of ['/api/messages', '/api/pause', '/api/look', '/api/connect/claude-desktop', '/api/connect/show', '/api/legacy', `/api/keys/${key.slice(0, 16)}`, '/api/plans/000000000000']) {
     assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { origin: ORIGIN } })).status, 401, `${path} without cookie`);
-    assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { cookie } })).status, 403, `${path} without Origin`);
+    assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { cookie, 'x-haus-session': home.localToken } })).status, 403, `${path} without Origin`);
     for (const origin of ['https://evil.example', `http://127.0.0.1:${PORT + 1}`, `https://127.0.0.1:${PORT}`, 'null'])
-      assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true, revoke: true, allow: false, kind: 'gemini' }, headers: { cookie, origin } })).status, 403, `${path} from ${origin}`);
+      assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true, revoke: true, allow: false, kind: 'gemini' }, headers: { cookie, 'x-haus-session': home.localToken, origin } })).status, 403, `${path} from ${origin}`);
   }
   assert.deepEqual(home.keys.list().map(k => k.name), ['Claude'], 'no connection was made or revoked'); assert.equal(home.keys.legacyAllowed(), false);
   assert.equal(home.room.messages().length, 0); assert.equal(home.room.paused(), false);
   const ok = await me('POST', '/api/messages', { text: 'hello room' });
   assert.equal(ok.status, 200); assert.equal(ok.json.who, 'you'); assert.equal(ok.json.ai, false);
-  assert.equal((await call('POST', '/api/messages', { body: { text: 'via localhost' }, headers: { host: `localhost:${PORT}`, cookie, origin: `http://localhost:${PORT}` } })).status, 200);
+  assert.equal((await call('POST', '/api/messages', { body: { text: 'via localhost' }, headers: { host: `localhost:${PORT}`, cookie, 'x-haus-session': home.localToken, origin: `http://localhost:${PORT}` } })).status, 200);
   assert.equal((await me('POST', '/api/messages', 'text=form', { 'content-type': 'application/x-www-form-urlencoded' })).status, 400, 'JSON only');
   assert.equal((await me('POST', '/api/messages', '{broken')).status, 400);
   assert.equal((await me('POST', '/api/nope', {})).status, 404);
@@ -192,7 +192,7 @@ test('bodies over 64 KB are refused (413) on both doors, with or without a state
   const before = home.room.lastId();
   assert.equal((await me('POST', '/api/messages', big)).status, 413);
   assert.equal((await ai('POST', '/ai/messages', big)).status, 413);
-  assert.equal((await call('POST', '/api/messages', { body: big, chunked: true, headers: { cookie, origin: ORIGIN } })).status, 413);
+  assert.equal((await call('POST', '/api/messages', { body: big, chunked: true, headers: { cookie, 'x-haus-session': home.localToken, origin: ORIGIN } })).status, 413);
   assert.equal((await call('POST', '/ai/plans', { body: big, chunked: true, headers: { authorization: `Bearer ${key}` } })).status, 413);
   assert.equal(home.room.lastId(), before, 'nothing was kept');
   const most = await me('POST', '/api/messages', { text: 'y'.repeat(20000) });

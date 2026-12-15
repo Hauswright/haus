@@ -36,7 +36,7 @@ const req = (base, path, { method, body, headers = {} } = {}) => fetch(base + pa
 const ai = (who, path, body, says) => req(B, path, { body, headers: { authorization: `Bearer ${keys[who]}`, ...(says ? { 'x-haus-ai': says } : {}) } });
 // A connection from before round 10: the shared secret and a name of its own choosing.
 const old = (says, path, body) => req(B, path, { body, headers: { authorization: `Bearer ${oldToken}`, 'x-haus-ai': says } });
-const me = (path, body) => req(B, path, { body, headers: { cookie, ...(body ? { origin: B } : {}) } });
+const me = (path, body) => req(B, path, { body, headers: { cookie, "x-haus-session": home.localToken, ...(body ? { origin: B } : {}) } });
 
 // The Haus tool, run as an AI app runs it.
 function tool(port, home_, key, client = 'claude-ai') {
