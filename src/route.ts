@@ -68,22 +68,33 @@ export type Advice =
   | { by: 'light-model'; kind: Kind | 'unsorted'; tier: Tier; effort: Effort; why: string }
   | { by: 'learned'; kind: Kind; tier: Tier; effort: Effort; why: string; words: string[] };
 
-/** Layer 1 and 2. `kind` named by the AI wins over the words; with neither, a light model sorts it. A light model's
- *  sort counts only with its confidence; below CONFIDENT the tier goes one up. */
+/** Layer 1 and 2. Word rules ALWAYS run when text is given: `kind` or `sorted` can raise the tier, never lower it
+ *  below the words (Issue #30 / HIGH-1). With no rule match, a light model sorts it; below CONFIDENT goes one tier up. */
 export function advise(table: Table, j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown }, learned: readonly Learned[] = []): Advice | string {
   if (j.kind !== undefined && !KINDS.includes(j.kind as Kind)) return `kind is one of: ${KINDS.join(', ')}`;
+  const text = typeof j.text === 'string' ? j.text.slice(0, 2000) : '';
+  const ks = text ? kindsOf(text, table) : [];
+  const wordKind = ks[0];
+  const wordRule = wordKind ? table[wordKind] : undefined;
+  const wordAdvice = (): Advice => ({
+    by: 'rule', kind: wordKind!, ...wordRule!,
+    why: `the words read as ${KIND_WORDS[wordKind!]}${ks.length > 1 ? ` (also ${ks.slice(1).join(', ')}; the highest tier wins)` : ''}: ${TIER_WORDS[wordRule!.tier]}, ${wordRule!.effort} effort`,
+  });
   if (j.sorted !== undefined) {
     if (!KINDS.includes(j.sorted as Kind)) return `sorted is one of: ${KINDS.join(', ')}`;
     const c = Number(j.confidence);
     if (!(c >= 0 && c <= 1)) return 'with sorted, say how sure the light model was: confidence from 0 to 1';
     const k = j.sorted as Kind, r = table[k], sure = c >= CONFIDENT;
     const tier = sure ? r.tier : up(r.tier);
+    if (wordRule && rank(tier) <= rank(wordRule.tier)) return wordAdvice();
     return { by: 'light-model', kind: k, tier, effort: r.effort, why: sure ? `your light model sorted it as ${KIND_WORDS[k]} (sure: ${c}); the table says ${TIER_WORDS[r.tier]}` : `your light model sorted it as ${KIND_WORDS[k]} but was unsure (${c} < ${CONFIDENT}), so one tier up: ${TIER_WORDS[tier]}` };
   }
-  if (j.kind !== undefined) { const k = j.kind as Kind, r = table[k]; return { by: 'rule', kind: k, ...r, why: `${KIND_WORDS[k]}: the table says ${TIER_WORDS[r.tier]}, ${r.effort} effort` }; }
-  const text = typeof j.text === 'string' ? j.text.slice(0, 2000) : '';
-  const ks = text ? kindsOf(text, table) : [];
-  if (ks.length) { const k = ks[0], r = table[k]; return { by: 'rule', kind: k, ...r, why: `the words read as ${KIND_WORDS[k]}${ks.length > 1 ? ` (also ${ks.slice(1).join(', ')}; the highest tier wins)` : ''}: ${TIER_WORDS[r.tier]}, ${r.effort} effort` }; }
+  if (j.kind !== undefined) {
+    const k = j.kind as Kind, r = table[k];
+    if (wordRule && rank(r.tier) < rank(wordRule.tier)) return wordAdvice();
+    return { by: 'rule', kind: k, ...r, why: `${KIND_WORDS[k]}: the table says ${TIER_WORDS[r.tier]}, ${r.effort} effort` };
+  }
+  if (wordRule) return wordAdvice();
   const l = text ? fromLearned(learned, text) : undefined;
   if (l) { const r = table[l.kind]; return { by: 'learned', kind: l.kind, ...r, words: l.words, why: `learned in this Home: work with the words ${l.words.slice(0, 4).join(', ')} has been ${KIND_WORDS[l.kind]} and never had to move up: ${TIER_WORDS[r.tier]}, ${r.effort} effort` }; }
   return { by: 'sort', why: `no rule fits. Sort it with your lightest model into one of: ${KINDS.join(', ')}, with how sure it is (0 to 1), and ask again with sorted and confidence. Below ${CONFIDENT}, the work goes one tier up.` };

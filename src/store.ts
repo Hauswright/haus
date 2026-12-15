@@ -658,16 +658,15 @@ export class Room {
     const table = this.#s.routing ?? DEFAULT_TABLE, text = typeof j.text === 'string' ? j.text : '';
     const a = advise(table, j, this.#s.learned ?? []);
     if (typeof a === 'string') return a;
-    // learning: a sure sort by the AI's light model teaches its words; the route of a task is kept for its outcome
-    // a connection Haus can't tell apart, or a tainted AI, teaches nothing and keeps no route
+    // Issue #30 (HIGH-2): self-certified sorted+confidence NEVER teaches the room's learned table directly.
+    // Words are only learned in routeDone() when a task routed by light-model finishes cleanly without escalating.
     const sure = keep && a.by === 'light-model' && Number(j.confidence) >= CONFIDENT;
-    if (sure && text) this.#s.learned = learn(this.#s.learned ?? [], text, a.kind as Kind);
     if (keep && j.task !== undefined && a.tier && Number.isInteger(Number(j.task))) {
       const words = a.by === 'learned' ? a.words : sure && text ? wordsOf(text) : undefined;
       this.#s.routed = { ...(this.#s.routed ?? {}), [String(j.task)]: { by: a.by, kind: a.kind, tier: a.tier, ...(words ? { words } : {}) } };
       const keys = Object.keys(this.#s.routed); if (keys.length > 500) delete this.#s.routed[keys[0]];
+      this.#save();
     }
-    if (sure || j.task !== undefined) this.#save();
     const now = j.task !== undefined ? this.#s.tiers?.[String(j.task)] : undefined;
     if (now && a.tier && higher(now, a.tier) !== a.tier) return { ...a, tier: now, held: now, why: `${a.why}; but task ${String(j.task)} already moved up to ${now} on evidence, and work never moves down while it is open` };
     return a;
@@ -697,9 +696,12 @@ export class Room {
   /** The work on a task finished well at the tier it ran at: counted, and the task's tier and route are let go. */
   routeDone(by: string, j: { task?: unknown }): Outcome | string {
     const task = String(Number(j.task));
-    const r = this.#s.routed?.[task], tier = this.#s.tiers?.[task] ?? r?.tier;
+    const r = this.#s.routed?.[task], escalatedTier = this.#s.tiers?.[task], tier = escalatedTier ?? r?.tier;
     if (!r || !tier) return 'Haus has no route for that task: ask haus_route with task first';
     this.#s.outcomes = tally(this.#s.outcomes ?? [], r.kind, tier, true);
+    if (!escalatedTier && r.by === 'light-model' && r.words?.length && r.kind !== 'unsorted') {
+      this.#s.learned = learn(this.#s.learned ?? [], r.words.join(' '), r.kind);
+    }
     delete this.#s.routed![task]; if (this.#s.tiers) delete this.#s.tiers[task];
     this.#save();
     return this.#s.outcomes.find(o => o.kind === r.kind && o.tier === tier)!;
