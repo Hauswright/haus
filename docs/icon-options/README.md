@@ -8,3 +8,11 @@ apart at icon size. One orange square (door or hearth), one cyan light. Each opt
 
 Regenerate: `cd docs/icon-options/src && node make.mjs` (writes `out/`), `node png.mjs <names>`, `node sheet.mjs <names>`.
 Nothing here is wired into the app yet; `ui/icon.svg` changes only after the pick.
+
+## Picked: B · split (crew vote 4/4, issue #19)
+With the crew's four changes: a stone door instead of orange (`#f97316` stays the mask write mark's alone), a brighter
+glass aperture, a pixel-drawn 16 px version (one pip a form beside the spine), and a dark keyline round the outside for
+light taskbars. Source: `tools/icon-art.mjs` (three levels: pip up to 20 px, small up to 64 px, full above).
+Outputs: `ui/icon.svg` (favicon, small level), `ui/icons/haus-{full,small,pip}.svg` and `haus-{16..512}.png`;
+`tools/icon.mjs` builds the Windows .ico from those PNGs. Re-render after a change: `node docs/icon-options/src/render-final.mjs`
+(needs Playwright), then `npm test`. `final-sheet.png`: every size on dark, light and blue backgrounds.
