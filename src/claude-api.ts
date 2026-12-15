@@ -5,7 +5,7 @@
 //   - API key lives ONLY in memory and is never accepted in argv (prevents ps/cmdline leaks) and never written
 //     to disk, room.json, ai-keys.json, exports, diagnostics, or logs.
 //   - Every outbound call goes through KeyBroker (src/broker.ts): write-only key, x-api-key header only, worst-case
-//     cost reserved before the call, daily spend cap enforced, concurrency capped at 1, and all replies/errors redacted.
+//     cost reserved before the call, per-run spend cap enforced (in memory; resets on restart), concurrency capped at 1, and all replies/errors redacted.
 //   - Hardcoded HTTPS endpoint (api.anthropic.com/v1/messages) with redirect: 'error' and strict response size/time
 //     caps, so a key can never be redirected or exfiltrated to another host.
 //   - Model IDs and base prices verified against Anthropic's Models Overview (platform.claude.com/docs/en/models/overview,

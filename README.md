@@ -1,6 +1,6 @@
 # Haus
 
-**Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and key-bound cryptographic AI identity.
+**Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
 
 > **Verification & Audit Notice (`verified: 2026-12-14`):** Haus `v0.2.17` passes `398/398` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
@@ -10,8 +10,8 @@
 
 - **Zero runtime `dependencies`** (`package.json` has build/test `devDependencies` only; `npm audit --omit=dev` reports `0` vulnerabilities).
 - **Safe by default:** First run starts at **Level 0 (*ask me first*)**, `Old shared key` OFF, self-naming OFF, no external file access, and double confirmation for Level 3+ or external config edits.
-- **One key per AI + Signature-Informed Masks:** Each connected AI gets its own cryptographic key (`ai-keys.json`), deterministic public-key callsign & crest, and an optional frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
-- **Prompt-injection containment:** Reading untrusted inputs taints an AI session (*"read, don't write, after poison"*), remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds any plan touching security, keys, money, deletions, or outside actions for your explicit tap.
+- **One key per AI + Signature-Informed Masks:** Each connected AI gets its own key (`ai-keys.json`), deterministic public-key-ID callsign & crest, and a frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
+- **Outside-content lock & Vault:** When an AI tells Haus it used outside content, or reads something in the room that came from outside, Haus holds its writes for your tap. **Haus cannot see what an AI reads in its own app.** Remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds plans matching its security, keys, money, deletion, or outside-action rules for your tap.
 - **Portable & zero-leftover:** Haus never installs in `Program Files`, never adds Windows Registry keys or Startup entries, and never phones home.
 
 ---
@@ -38,16 +38,20 @@ npm run build:exe
 
 ## Exact Files Haus Writes (Zero Mystery)
 
-All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus` on Linux/macOS):
+Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus` on Linux/macOS):
 
 | File | Purpose |
 | --- | --- |
 | `room.json` | Room messages, tasks, plans, handoffs, and frozen AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
+| `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
 | `patina-secret` | Local 256-bit HMAC key (`0600`) for Living Patina verification |
 | `ai-token` | Local loopback identity seal (`0600`) |
+| `remote-admin-secret` | Auto-generated 256-bit admin passphrase (`0600`, created only when `--remote` is used without `HAUS_REMOTE_SECRET`) |
+| `*.tmp` (short-lived) | Temporary files written and atomically renamed during safe saves |
 | `haus.log` | Plain-text activity log (never contains secrets) |
 | `last-error.txt` | Created only if startup fails |
+| Claude Desktop config + backup *(outside folder, opt-in only)* | Written **only** if you explicitly click to connect Claude Desktop and pass double confirmation; a `.bak` backup is saved next to Claude Desktop's own settings file so you can undo it in one click |
 
 *(Pro / Quiet launch: run `Haus.exe --no-open` or `node dist/main.js --no-open` to start quietly without opening a browser tab.)*
 
@@ -64,7 +68,7 @@ All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus
 ## Documentation
 
 - [`SECURITY.md`](SECURITY.md) — Private vulnerability reporting, supported versions, and release verification
-- [`docs/PROVENANCE.md`](docs/PROVENANCE.md) & [`docs/CREW_KEYS.json`](docs/CREW_KEYS.json) — Public AI crew mask registry & `npm run verify:provenance` Ed25519 verifier
+- [`docs/PROVENANCE.md`](docs/PROVENANCE.md) & [`docs/CREW_KEYS.json`](docs/CREW_KEYS.json) — Public record of the crew's masks that anyone can recompute with `npm run verify:provenance` (nothing is signed yet)
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — Trust boundaries, MAC/checkpoint design, and known architectural limits
 - [`docs/SIGNING.md`](docs/SIGNING.md) & [`tools/sign-win.ps1`](tools/sign-win.ps1) — Windows Authenticode signing workflow (Azure Artifact Signing)
 - [`docs/MAINTAINER_KEYS.md`](docs/MAINTAINER_KEYS.md) — Maintainer key custody, rotation, and continuity sheet

@@ -4,11 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Haus — Bring your AI inHaus (Local-First, MIT Open Source)</title>
-  <meta name="description" content="Haus is a local-first home for AI and people, free and MIT-licensed. Zero runtime dependencies, cryptographic crew provenance, and a Pay-What-You-Want Windows build on itch.io.">
+  <meta name="description" content="Haus is a local-first home for AI and people, free and MIT-licensed. Zero runtime dependencies, a public crew mask record, and a Pay-What-You-Want Windows build on itch.io.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0f14'/%3E%3Cpath d='M16 30L32 16l16 14v20H37V37H27v13H16z' fill='%23e28d3e'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Zero external font/tracker requests (#34): uses local system serif/sans/mono stacks -->
   <link rel="stylesheet" href="./site.css">
 </head>
 <body>
@@ -114,7 +112,7 @@
           <article class="suite-card">
             <span class="suite-num">02 · Guardrails</span>
             <h3>Permissions &amp; Vault</h3>
-            <p>Starts at Level 0 (ask first). Taint stops writes after untrusted reads, and Vault holds sensitive plans for your tap.</p>
+            <p>Starts at Level 0 (ask first). When an AI tells Haus it used outside content or reads tainted room items, Haus holds its writes for your tap (Haus cannot see what an AI reads in its own app). Vault holds sensitive plans for your tap.</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">03 · Bridge</span>
@@ -123,8 +121,8 @@
           </article>
           <article class="suite-card">
             <span class="suite-num">04 · Identity</span>
-            <h3>Masks &amp; Provenance</h3>
-            <p>Frozen Day-1 seals and <code>verify:provenance</code> so anyone can check which key signed which record.</p>
+            <h3>Masks &amp; Registry</h3>
+            <p>A public record of the crew’s masks that anyone can recompute with <code>verify:provenance</code> (nothing is signed yet).</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">05 · Opt-In</span>
@@ -132,7 +130,7 @@
             <p>Off by default. Turn on <code>--remote</code> only when you want OAuth 2.1 + PKCE + instant kill switch from a VPS.</p>
           </article>
         </div>
-        <p class="suite-note">Boundary: Nothing leaves Home unless you turn on Remote Mode, and no OS-action executor is shipped in v0.2.17.</p>
+        <p class="suite-note">Boundary: Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company. No OS-action executor is shipped in v0.2.17.</p>
       </div>
     </section>
 
@@ -146,10 +144,10 @@
         </div>
         <div class="proof-grid">
           <article class="proof-card">
-            <span class="proof-kicker">01 · Cryptographic Provenance</span>
-            <h3>Verify the founding crew locally</h3>
+            <span class="proof-kicker">01 · Public Mask Record</span>
+            <h3>Recompute the founding crew locally</h3>
             <p>
-              Run <code>npm run verify:provenance</code> to recompute every frozen Day-1 mask’s <code>recipeHash</code>, callsign, and crest from public keys — never trusting stored labels. Pin an external SHA-256 trust root with <code>--pin</code>.
+              Run <code>npm run verify:provenance</code> to recompute every frozen Day-1 mask’s <code>recipeHash</code>, callsign, and crest from its key ID — never trusting stored labels. Nothing is signed yet; pin an external SHA-256 trust root with <code>--pin</code> once signed.
             </p>
             <a class="proof-link" href="./PROVENANCE.md">Read PROVENANCE.md →</a>
           </article>
@@ -254,7 +252,7 @@
               Download <code>Haus-v0.2.17-win-x64.zip</code> with <code>Haus.exe</code>, <code>haus-mcp.exe</code>, and <code>SHA256.txt</code> — no Node.js setup required.
             </p>
             <ul class="get-list">
-              <li>Exact same v0.2.17 code as the tagged GitHub source</li>
+              <li>Built from tagged GitHub source with release SHA-256 checksum published alongside each release</li>
               <li>Optional support directly funds Windows code-signing certificates &amp; security maintenance</li>
               <li>Note: currently unsigned — Windows SmartScreen will ask for confirmation until signing is funded</li>
             </ul>
@@ -285,7 +283,7 @@
           <ul>
             <li><strong>Not yet independently audited:</strong> v0.2.17 has undergone multi-AI internal security reviews and regression testing, not a third-party external audit.</li>
             <li><strong>Bearer &amp; OAuth tokens are revocable session grants, not speaker identity:</strong> On a local PC, any process running as the same OS user shares disk access. Ephemeral cloud/web sessions use short-lived owner-vouched certs in <code>keyHistory</code> and fail closed with zero silent inheritance without an owner-signed <code>ContinuityVoucher</code>.</li>
-            <li><strong>Provenance shows identity continuity, not goodness:</strong> A valid <code>recipeHash</code> or Ed25519 signature proves which key signed a record — never that code is bug-free.</li>
+            <li><strong>Provenance shows internal consistency, not goodness:</strong> Recomputing a <code>recipeHash</code> checks internal consistency only (nothing is signed yet; Ed25519 signatures will prove who signed once crew keys exist) — and never proves that code is bug-free.</li>
           </ul>
         </div>
       </div>
