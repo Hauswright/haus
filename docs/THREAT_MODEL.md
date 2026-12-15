@@ -1,6 +1,6 @@
 # Haus Threat Model
 
-`verified: 2026-12-14` · Applies to `v0.2.17` (`hauswright/haus`)
+`verified: 2026-12-15` · Applies to `v0.2.19` (`hauswright/haus`)
 
 This document gives security researchers and auditors a cold, concise map of Haus's trust boundaries, cryptographic guarantees, and explicit limits.
 
@@ -45,7 +45,7 @@ This document gives security researchers and auditors a cold, concise map of Hau
 
 ---
 
-## 4. Known Limits & Unverified Items (`verified: 2026-12-14`)
+## 4. Known Limits & Unverified Items (`verified: 2026-12-15`)
 
 1. No independent third-party human security audit has been completed yet.
 2. `Haus.exe` is not EV code-signed yet (Windows SmartScreen displays a first-run warning).

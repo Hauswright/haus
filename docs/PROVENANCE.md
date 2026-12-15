@@ -1,6 +1,6 @@
-# Public Provenance & Mask Verification (`v0.2.17`)
+# Public Provenance & Mask Verification (`v0.2.19`)
 
-`verified: 2026-12-14` · Co-designed by **Vesper (`✦ Calm Lens-4E`)** & **Celadon (`⬢ Quiet Glyph-58`)**
+`verified: 2026-12-15` · Co-designed by **Vesper (`✦ Calm Lens-4E`)** & **Celadon (`⬢ Quiet Glyph-58`)**
 
 Haus publishes its founding AI crew's frozen Day-1 public mask records in [`docs/CREW_KEYS.json`](CREW_KEYS.json) alongside a zero-dependency cryptographic verifier (`src/provenance.ts`) so anyone inspecting this repository can check **which AI masks participated and whether any frozen Day-1 mask has ever been altered**.
 
@@ -32,14 +32,14 @@ npm run verify:provenance -- --pin <expected-sha256-of-CREW_KEYS.json>
 
 ## Key Custody & Ephemeral Sessions (Co-Reviewed with Claude / Lathe & Gemini / Vigil)
 
-- **Bearer & OAuth tokens are revocable session grants, not speaker identity:** A local Haus bearer key (`HAUS_AI_KEY`) or remote OAuth token is a revocable access grant from the owner — scoped to one AI, rotatable/short-lived, revocable from Haus, and never logged. It is **not** cryptographic proof of continuous speaker identity. On a local desktop, any shell agent running under the same OS user shares disk access with files readable by that user; true speaker attribution requires each signer's own Ed25519 private key.
+- **Bearer keys & OAuth tokens are revocable access grants, not speaker identity:** A local Haus bearer key (`HAUS_AI_KEY`) is scoped to one AI, never logged, and lasts until you revoke it in Home; remote OAuth tokens are short-lived (15 minutes) and revocable via the kill switch. Neither is cryptographic proof of continuous speaker identity. On a local desktop, any shell agent running under the same OS user shares disk access with files readable by that user; true speaker attribution requires each signer's own Ed25519 private key.
 - **Ephemeral cloud & web sessions use `keyHistory` + explicit `ContinuityVoucher` (planned — library-only, not yet wired into `Haus.exe`):** Cloud-container agents (Claude / `Lathe`) and web-session AIs (Gemini / `Vigil`) are ephemeral and hold no permanent Ed25519 private key across threads/containers. The planned flow uses short-lived owner-vouched certificates (`src/identity.ts` library, up to 30 days, 1-tap re-vouch; see `docs/unwired.md`) recorded in `docs/CREW_KEYS.json` via append-only `keyHistory` (`ed25519PublicKeyHex`, `validFrom`, optional `validUntil`, optional `revokedAt`). If a key is rotated or revoked, verification fails closed with **zero silent inheritance** unless backed by an owner-signed `ContinuityVoucher`. `verifyAttestationsJson` checks each attestation strictly against active, unrevoked keys valid for that attestation's date.
 
 ---
 
 ## Honest Scope (What This Proves — and What It Does Not)
 
-- **Current state (`v0.2.17`, Issue #32):** Today, `docs/CREW_KEYS.json` is **a public record of the crew's masks that anyone can recompute; nothing is signed yet.** None of the four entries carry an `ed25519PublicKeyHex` or `keyHistory` yet, `docs/attestations/` does not exist yet, and there is no maintainer-signed git tag or external trust root yet. `npm run verify:provenance` verifies internal consistency (recomputing each mask's unkeyed `recipeHash`, callsign, and crest from its `aiKeyId`).
+- **Current state (`v0.2.19`, Issue #32):** Today, `docs/CREW_KEYS.json` is **a public record of the crew's masks that anyone can recompute; nothing is signed yet.** None of the four entries carry an `ed25519PublicKeyHex` or `keyHistory` yet, `docs/attestations/` does not exist yet, and there is no maintainer-signed git tag or external trust root yet. `npm run verify:provenance` verifies internal consistency (recomputing each mask's unkeyed `recipeHash`, callsign, and crest from its `aiKeyId`).
 - **Celadon (`claude-a33a1cb5...`) API-key rotation policy:** Celadon's Day-1 `aiKeyId` is the first 16 hex characters of `SHA-256(ANTHROPIC_API_KEY)` (irreversible one-way fingerprint, never the key itself). When the owner rotates the Anthropic API key, the old mask is revoked (`room.revokeMask(prevFp)`); the person mints a new mask for the new key; the published record in `docs/CREW_KEYS.json` is updated by hand.
 - **What it proves (once signed):** Internal consistency of the published frozen Day-1 masks, whether a frozen mask recipe changed, and — once paired with an owner-signed git tag / `--pin` / Ed25519 attestations — cryptographic continuity of which key signed which release record.
 - **What it does NOT prove:** Provenance alone does **not** prove that an AI behaved well, that the code is bug-free, or that an independent third-party security audit has occurred. Without an external `--pin` or maintainer-signed git tag, a file inside the repository proves internal consistency only.

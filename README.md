@@ -2,7 +2,7 @@
 
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
 
-> **Verification & Audit Notice (`verified: 2026-12-14`):** Haus `v0.2.17` passes `398/398` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-15`):** Haus `v0.2.19` passes `412/412` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 ---
 
@@ -48,7 +48,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
 | `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |
 | `patina-secret` | Local 256-bit HMAC key (`0600`) for Living Patina verification |
-| `ai-token` | Local loopback identity seal (`0600`) |
+| `ai-token` | Old shared key (`0600`; disabled by default since v0.2.12) |
 | `remote-admin-secret` | Auto-generated 256-bit admin passphrase (`0600`, created only when `--remote` is used without `HAUS_REMOTE_SECRET`) |
 | `*.tmp` (short-lived) | Temporary files written and atomically renamed during safe saves |
 | `haus.log` | Plain-text activity log (never contains secrets) |

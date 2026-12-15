@@ -10,13 +10,17 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => readFileSync(join(ROOT, ...p), 'utf8');
 
-test('Docs-vs-code: version strings stay in sync across VERSION, src/version.ts, and package.json', () => {
+test('Docs-vs-code: version strings stay in sync across VERSION, src/version.ts, package.json, and public docs', () => {
   const versionFile = read('VERSION').trim();
   const pkg = JSON.parse(read('package.json'));
   const ts = read('src', 'version.ts');
   assert.match(versionFile, /^v\d+\.\d+\.\d+$/, 'VERSION must be vX.Y.Z');
   assert.equal(`v${pkg.version}`, versionFile, 'package.json version must match VERSION');
   assert.ok(ts.includes(`'${versionFile}'`), `src/version.ts must export ${versionFile}`);
+  for (const docPath of [['README.md'], ['SECURITY.md'], ['docs', 'index.html'], ['docs', 'THREAT_MODEL.md'], ['docs', 'PROVENANCE.md']]) {
+    const text = read(...docPath);
+    assert.ok(text.includes(versionFile), `${docPath.join('/')} must mention current version ${versionFile}`);
+  }
 });
 
 test('Docs-vs-code: local launch secret (open-home.html) and mandatory mask gate are stated truthfully', () => {

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| `v0.2.17` (`master`) | Yes |
-| `< 0.2.17` | No |
+| `v0.2.19` | Yes |
+| `< 0.2.19` | No |
 
 ---
 
@@ -32,7 +32,7 @@ Good-faith security research conducted against your own local instance of Haus (
 
 Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 
-- **Local single-user desktop boundary (default `127.0.0.1:4317` without `--remote`):** By design, opening `http://127.0.0.1:4317/` locally mints the browser session cookie without a passphrase. Any unrestricted process running under the **same OS user account** already shares that user's OS privileges (including `%APPDATA%\Haus` / `~/.haus`). For passphrase gating on localhost or multi-user hosts, run `--remote`.
+- **Local single-user desktop boundary (default `127.0.0.1:4317` without `--remote`):** Bare `GET /` returns `401` and sets no cookie. Home opens via the per-start `0600` `open-home.html` launch file (`?t=<launchSecret>`) and requires a port-scoped `X-Haus-Session` header on `/api/*`. Any unrestricted process running under the **same OS user account** that can read `open-home.html` still shares that user's OS privileges (including `%APPDATA%\Haus` / `~/.haus`). For passphrase gating on localhost or multi-user hosts, run `--remote`.
 - **Untrusted local OS / EOL OS kernels:** Haus cannot patch underlying OS vulnerabilities (such as unpatched Windows 10 kernels without Microsoft ESU). Never expose a Windows 10 desktop directly to the public internet; host Remote Mode on a patched Linux VPS behind TLS (see `docs/VPS.md`).
 - **Visual/audio identity cues:** Masks, key-derived callsigns, crests, spin direction, and chimes are **human-glance tamper cues only**. Server authorization relies strictly on cryptographic keys and tokens, never display strings or visuals.
 
@@ -40,10 +40,10 @@ Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 
 ## Verifying Releases
 
-Every Windows release ships with `SHA256.txt` for `Haus-v0.2.17-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
+Every Windows release ships with `SHA256.txt` for `Haus-v0.2.19-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
 
 ```powershell
-Get-FileHash .\Haus-v0.2.17-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Haus-v0.2.19-win-x64.zip -Algorithm SHA256
 Get-FileHash .\Haus.exe -Algorithm SHA256
 # For signed releases (see docs/SIGNING.md):
 Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate
