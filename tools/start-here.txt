@@ -16,7 +16,8 @@ FIRST RUN (nothing hidden, nothing auto-starts)
    If your browser doesn't pop forward after a few seconds, double-click
    Haus.exe again or open %APPDATA%\Haus\open-home.html in your browser.
    (Typing http://127.0.0.1:4317/ directly will show "Start Haus again to
-   open your Home." — that's by design so other apps can't open your room.)
+   open your Home." — that's by design: a program that can reach the
+   address but cannot read your files can't open your room.)
 5. EXACT FILES HAUS WRITES (everything stays in one folder on your PC):
      %APPDATA%\Haus\open-home.html  - private one-PC launch file to open Home
      %APPDATA%\Haus\room.json       - room chat, tasks, plans & masks
