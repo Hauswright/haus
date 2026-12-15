@@ -15,7 +15,7 @@ This sheet documents where each trust root lives, how to rotate it, and what hap
 | **Windows Code Signing** | Azure Artifact Signing HSM (2FA Microsoft account) | Owner | Revoke compromised certificate profile or rotate RBAC signer role in Azure Portal. |
 | **itch.io Storefront & Payouts** | itch.io creator account (2FA) | Owner | Pause/unpublish project or update payout method in Account Settings. |
 | **Local Haus Data (`%APPDATA%\Haus` / `~/.haus`)** | Owner's local PC only (`0700` dir, `0600` secret files) | Owner | Revoke any AI key from Home → *Connections*; rotate remote passphrase via `--remote` Instant Kill Switch. |
-| **Ephemeral AI Session Keys (`keyHistory`)** | Short-lived certs (`<= 30 days`) per session | Owner vouches; AI signs | Add `revokedAt` date in `docs/CREW_KEYS.json` — `verifyAttestationsJson` fails closed immediately on/after `revokedAt`. |
+| **Ephemeral AI Session Keys (`keyHistory`)** | *Planned (none exist yet in v0.2.17)* — verifier code is ready for future `<= 30 day` Ed25519 certs | None issued yet | Once issued, add `revokedAt` in `docs/CREW_KEYS.json` — `verifyAttestationsJson` fails closed immediately on/after `revokedAt`. |
 
 ---
 
