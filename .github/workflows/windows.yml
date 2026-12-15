@@ -1,0 +1,124 @@
+name: Windows Gate Checks
+
+on:
+  push:
+    branches:
+      - integrate/security-gate
+  workflow_dispatch:
+
+concurrency:
+  group: windows-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  windows-test:
+    name: Windows Suite & EXE Self-Test
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node 22.23.5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.5'
+          cache: 'npm'
+
+      - name: Install dependencies (npm ci)
+        shell: pwsh
+        run: npm ci
+
+      - name: Run full test suite (npm test)
+        id: test
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+          npm test 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\npm-test.log"
+          $code = $LASTEXITCODE
+          "exit_code=$code" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($code -ne 0) { exit $code }
+
+      - name: Build and self-test Windows EXE (node tools/build-exe.mjs)
+        id: exe
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+          node tools/build-exe.mjs 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\build-exe.log"
+          $code = $LASTEXITCODE
+          "exit_code=$code" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($code -ne 0) { exit $code }
+
+      - name: Post Windows CI results on PR #47
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_EXIT: ${{ steps.test.outputs.exit_code }}
+          EXE_EXIT: ${{ steps.exe.outputs.exit_code }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          $shortSha = $env:SHA.Substring(0, 7)
+          $os = (Get-CimInstance Win32_OperatingSystem)
+          $winVer = "$($os.Caption) ($($os.Version), Build $($os.BuildNumber))"
+          $nodeVer = (node -v).Trim()
+
+          $testLog = if (Test-Path "$env:RUNNER_TEMP\npm-test.log") { Get-Content "$env:RUNNER_TEMP\npm-test.log" } else { @() }
+          $exeLog  = if (Test-Path "$env:RUNNER_TEMP\build-exe.log") { Get-Content "$env:RUNNER_TEMP\build-exe.log" } else { @() }
+
+          $passLine = ($testLog | Select-String -Pattern '^# pass \d+' | Select-Object -Last 1).Line
+          $failLine = ($testLog | Select-String -Pattern '^# fail \d+' | Select-Object -Last 1).Line
+          $totalLine = ($testLog | Select-String -Pattern '^# tests \d+' | Select-Object -Last 1).Line
+          $testTotals = if ($totalLine) { "$totalLine / $passLine / $failLine" } else { "(no TAP summary)" }
+
+          $testStatus = if ($env:TEST_EXIT -eq '0') { 'PASS' } else { "FAIL (exit $env:TEST_EXIT)" }
+          $exeStatus  = if ($env:EXE_EXIT -eq '0')  { 'PASS' } else { "FAIL (exit $env:EXE_EXIT)" }
+          $shaLine    = ($exeLog | Select-String -Pattern '^sha256\s+Haus\.exe' | Select-Object -Last 1).Line
+          $runOkLine  = ($exeLog | Select-String -Pattern '^run\s+ok:' | Select-Object -Last 1).Line
+
+          $lines = @(
+            "## Windows CI run on ``$shortSha`` (``$env:SHA``)",
+            "",
+            "- **Windows:** $winVer",
+            "- **Node:** ``$nodeVer``",
+            "- **Workflow run:** $env:RUN_URL",
+            "",
+            "| Check | Result | Detail |",
+            "|---|---|---|",
+            "| ``npm test`` | **$testStatus** | ``$testTotals`` |",
+            "| ``node tools/build-exe.mjs`` (full self-test) | **$exeStatus** | $(if ($shaLine) { '`' + $shaLine + '`' } elseif ($runOkLine) { 'self-test passed' } else { 'see failure tail below' }) |"
+          )
+
+          if ($env:TEST_EXIT -ne '0' -and $testLog.Count -gt 0) {
+            $lines += ""
+            $lines += "### ``npm test`` failure tail (last 60 lines)"
+            $lines += '```text'
+            $lines += ($testLog | Select-Object -Last 60)
+            $lines += '```'
+          }
+
+          if ($env:EXE_EXIT -ne '0' -and $exeLog.Count -gt 0) {
+            $lines += ""
+            $lines += "### ``node tools/build-exe.mjs`` failure tail (last 60 lines)"
+            $lines += '```text'
+            $lines += ($exeLog | Select-Object -Last 60)
+            $lines += '```'
+          }
+
+          $bodyFile = Join-Path $env:RUNNER_TEMP 'pr47-comment.md'
+          ($lines -join "`n") | Out-File -FilePath $bodyFile -Encoding utf8
+          gh pr comment 47 --repo ${{ github.repository }} --body-file $bodyFile
+
+      - name: Fail job if any check failed
+        if: steps.test.outputs.exit_code != '0' || steps.exe.outputs.exit_code != '0'
+        shell: pwsh
+        run: |
+          Write-Error "Windows checks failed (npm test: ${{ steps.test.outputs.exit_code }}, build-exe: ${{ steps.exe.outputs.exit_code }})"
+          exit 1
