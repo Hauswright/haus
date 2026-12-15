@@ -106,7 +106,7 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; remote?: RemoteGate; close(): Promise<void> }
+export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; launchSecret: string; remote?: RemoteGate; close(): Promise<void> }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
   /** opt-in Remote Mode (--remote); omitted/undefined stays strictly 127.0.0.1-only */ remote?: RemoteOptions;
   /** optional preloaded Claude API options (stays OFF by default unless enabled: true) */ claudeApi?: ClaudeApiOptions;
@@ -126,6 +126,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     ...(opts.claudeApiSend ? { send: opts.claudeApiSend } : {}),
   });
   const localSession = randomBytes(24).toString('hex');
+  const launchSecret = randomBytes(32).toString('hex');          // per-start 256-bit launch secret (#29): bare GET / never gets a cookie
   const REMOTE_SESSION_TTL_MS = 8 * 3600_000;
   const REMOTE_IDLE_TTL_MS = 2 * 3600_000;
   const remoteSessions = new Map<string, { csrf: string; exp: number; idleExp: number }>();
@@ -1575,8 +1576,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const headers: Record<string, string> = { ...base, 'Content-Type': TYPES[name.split('.').pop()!] ?? 'text/plain' };
     if (!remote && (path === '/' || path === '/setup')) {
       const sfs = String(req.headers['sec-fetch-site'] ?? '');
-      if (!sfs || sfs === 'same-origin' || sfs === 'none') {
-        headers['Set-Cookie'] = `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`;
+      const okSite = !sfs || sfs === 'same-origin' || sfs === 'none';
+      const t = url.searchParams.get('t') ?? '';
+      if (t && okSite && same(t, launchSecret)) {
+        res.writeHead(302, {
+          ...base,
+          ...NO_STORE,
+          Location: path,
+          'Set-Cookie': `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`,
+        }).end();
+        return;
+      }
+      if (!activeSession(req)) {
+        res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(
+          '<!doctype html><meta charset="utf-8"><title>Haus — Open from launcher</title>'
+          + '<body><h1>Open Haus from the launcher</h1>'
+          + '<p>Bare requests to <code>/</code> do not receive a session cookie. '
+          + 'Start Haus (or open <code>open-home.html</code> in your Haus data folder) to open your Home.</p></body>'
+        );
+        return;
       }
     }
     res.writeHead(200, headers).end(req.method === 'HEAD' ? undefined : text);
@@ -1593,7 +1611,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
     server.listen(port, bind, () => {
-      resolve({ server, room, keys, claudeApi, port, ...(remote ? { remote } : {}), close: () => new Promise(r => {
+      resolve({ server, room, keys, claudeApi, port, launchSecret, ...(remote ? { remote } : {}), close: () => new Promise(r => {
         claudeApi.abort();
         for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
         flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now

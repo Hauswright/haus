@@ -26,8 +26,14 @@ test('one Haus at a time: a second start shows the first and ends; Quit Haus in 
     await first.said(/Your Home is open at http:\/\/127\.0\.0\.1:4431\//);
     const second = haus(dir);
     assert.equal(await second.exit, 0); assert.match(second.out(), /Haus is already open/);
-    assert.equal((await fetch(B + '/')).status, 200, 'the first is still there');
-    const cookie = String((await fetch(B + '/')).headers.get('set-cookie')).split(';')[0];
+    assert.equal((await fetch(B + '/', { redirect: 'manual' })).status, 401, 'bare GET / gets 401 (no session leak)');
+    const launchHtml = readFileSync(join(dir, 'open-home.html'), 'utf8');
+    const launchMatch = /\?t=([a-f0-9]{64})/.exec(launchHtml);
+    assert.ok(launchMatch, 'open-home.html carries the 256-bit per-start launch secret');
+    const launchRes = await fetch(`${B}/?t=${launchMatch[1]}`, { redirect: 'manual' });
+    assert.equal(launchRes.status, 302);
+    const cookie = String(launchRes.headers.get('set-cookie')).split(';')[0];
+    assert.equal((await fetch(B + '/', { headers: { cookie } })).status, 200, 'the first is still there');
     const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, origin: B, 'content-type': 'application/json' }, body: '{}' });
     assert.equal(quit.status, 200);
     assert.equal(await Promise.race([first.exit, new Promise(r => setTimeout(() => r('still running'), 5000))]), 0, 'the program ended by itself');

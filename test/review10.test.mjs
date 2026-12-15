@@ -55,7 +55,7 @@ function tool(port, home_, key, client = 'claude-ai') {
 const open = async () => {
   home = await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   // (after a restart the first request may find a kept-alive connection to the Haus that is gone: asked again)
-  const page = await fetch(B + '/').catch(() => fetch(B + '/'));
+  const page = await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' }).catch(() => fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' }));
   cookie = String(page.headers.get('set-cookie')).split(';')[0];
 };
 // Haus quit and started again on the same folder: this minute's counts start over, and every connection must still be known.

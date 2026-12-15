@@ -110,7 +110,7 @@ test('GET/POST /ai/expression lets verified AI evolve ONLY its own mask without 
   const home = await startServer({ port, dir });
   const base = `http://127.0.0.1:${port}`;
   try {
-    const homeRes = await fetch(`${base}/`);
+    const homeRes = await fetch(`${base}/?t=${home.launchSecret}`, { redirect: 'manual' });
     const cookie = homeRes.headers.get('set-cookie').split(';')[0];
     const bHdr = { 'content-type': 'application/json', origin: base, cookie };
 
@@ -282,7 +282,7 @@ test('security regression (Opus H1/H?1/H?2): handoff_beacon uses open chevrons (
   const local = await startServer({ port: port2, dir: dir2 });
   const localBase = `http://127.0.0.1:${port2}`;
   try {
-    const c = (await fetch(`${localBase}/`)).headers.get('set-cookie').split(';')[0];
+    const c = (await fetch(`${localBase}/?t=${local.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
     const a = local.keys.mint('other', 'Spammer');
     const mintRes = await fetch(`${localBase}/api/masks/mint`, {
       method: 'POST',
@@ -454,7 +454,7 @@ test('E2E: Day-1 mint with open continuous expression + /ai/expression updates w
   const home = await startServer({ port, dir });
   const base = `http://127.0.0.1:${port}`;
   try {
-    const cookie = (await fetch(`${base}/`)).headers.get('set-cookie').split(';')[0];
+    const cookie = (await fetch(`${base}/?t=${home.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
     const bHdr = { 'content-type': 'application/json', origin: base, cookie };
     const ai = home.keys.mint('other', 'ChatGPT');
 

@@ -22,7 +22,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'haus-safe-defaults-'));
   claudeCfg = join(dir, 'Claude', 'claude_desktop_config.json');
   home = await startServer({ port: PORT, dir, claudeConfigs: [claudeCfg] });
-  const page = await fetch(B + '/');
+  const page = await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' });
   cookie = page.headers.get('set-cookie').split(';')[0];
   oldToken = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
 });
@@ -191,7 +191,7 @@ test('persistence: skipped first-run, permission log, and legacy=false survive r
   await home.close();
   const B2 = `http://127.0.0.1:${PORT + 1}`;
   home = await startServer({ port: PORT + 1, dir, claudeConfigs: [claudeCfg] });
-  const page = await fetch(B2 + '/');
+  const page = await fetch(`${B2}/?t=${home.launchSecret}`, { redirect: 'manual' });
   cookie = page.headers.get('set-cookie').split(';')[0];
   const p = await (await fetch(B2 + '/api/permissions', { headers: { cookie } })).json();
   assert.equal(p.firstRun.state, 'skipped');

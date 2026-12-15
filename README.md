@@ -12,6 +12,7 @@
 - **Safe by default:** First run starts at **Level 0 (*ask me first*)**, `Old shared key` OFF, self-naming OFF, no external file access, and double confirmation for Level 3+ or external config edits.
 - **One key per AI + Signature-Informed Masks:** Each connected AI gets its own cryptographic key (`ai-keys.json`), deterministic public-key callsign & crest, and an optional frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
 - **Prompt-injection containment:** Reading untrusted inputs taints an AI session (*"read, don't write, after poison"*), remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds any plan touching security, keys, money, deletions, or outside actions for your explicit tap.
+- **Local session secret & honest boundary:** Bare `GET /` requests never receive your browser session cookie; Haus opens your browser through a private `0600` `open-home.html` redirect carrying a per-start 256-bit secret (blocking other OS accounts and AIs without file access). **Plain limit:** an AI app that can run shell commands or read files as your own OS user can read your Haus data folder and act as you — no local token can stop that.
 - **Portable & zero-leftover:** Haus never installs in `Program Files`, never adds Windows Registry keys or Startup entries, and never phones home.
 
 ---

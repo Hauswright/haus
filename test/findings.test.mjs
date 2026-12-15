@@ -42,7 +42,7 @@ const settle = async () => { for (const who of Object.keys(keys)) { await ai(who
 async function fresh() {
   await claude?.stop(); await gemini?.stop(); await home?.close();
   home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c); home.keys.setLegacy(true);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
-  cookie = (await req('/')).cookie;
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   claude = tool(keys.Claude); gemini = tool(keys.Gemini);
   await claude.start(); await gemini.start();
   await settle();

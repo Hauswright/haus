@@ -23,8 +23,8 @@ import {
 
 const SECRET_KEY = 'sk-ant-api03-TEST-SECRET-DO-NOT-LEAK-987654321';
 
-async function openCookie(base) {
-  const r = await fetch(base + '/');
+async function openCookie(base, secret) {
+  const r = await fetch(`${base}/?t=${secret}`, { redirect: 'manual' });
   const setCookie = r.headers.get('set-cookie') || '';
   const m = /haus=([^;]+)/.exec(setCookie);
   assert.ok(m, 'browser session cookie issued');
@@ -37,7 +37,7 @@ async function setupServer(opts = {}) {
   const port = nextPort++;
   const srv = await startServer({ port, dir, ...opts });
   const base = `http://127.0.0.1:${port}`;
-  const cookie = await openCookie(base);
+  const cookie = await openCookie(base, srv.launchSecret);
   const person = (path, body) => fetch(base + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { cookie, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },

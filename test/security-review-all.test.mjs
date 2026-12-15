@@ -317,7 +317,7 @@ test('attack: Sec-Fetch-Site blocks cross-site browser requests, dataDir sets 07
   try {
     const crossHome = await rawReq(port, { path: '/', headers: { 'sec-fetch-site': 'cross-site' } });
     assert.equal(crossHome.headers['set-cookie'], undefined, 'cross-site navigation must not receive local session cookie');
-    const legitHome = await rawReq(port, { path: '/' });
+    const legitHome = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = String(legitHome.headers['set-cookie']).split(';')[0];
     const crossApi = await rawReq(port, { path: '/api/room', headers: { cookie, 'sec-fetch-site': 'cross-site' } });
     assert.equal(crossApi.status, 403, 'cross-site Sec-Fetch-Site on /api/* must be refused');
@@ -409,7 +409,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
   const port = nextPort++;
   const srv = await startServer({ port, dir });
   try {
-    const home = await rawReq(port, { path: '/' });
+    const home = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = String(home.headers['set-cookie']).split(';')[0];
     const m1 = srv.keys.mint('other', 'Alpha');
     const m2 = srv.keys.mint('other', 'Beta');

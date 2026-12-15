@@ -99,7 +99,7 @@ test('taint: a post drawing on outside content taints its author, then any AI ha
   const home = await startServer({ port: PORT, dir });
   try {
     for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);
-    const cookie = (await req('/')).cookie;
+    const cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
     const keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
     const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
     const ai = (who, path, body) => req(path, { body, headers: { authorization: `Bearer ${keys[who]}` } });

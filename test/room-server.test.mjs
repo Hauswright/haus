@@ -39,7 +39,7 @@ before(async () => {
   home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile] }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   key = home.keys.mint('claude-desktop').key.key;
-  const page = await call('GET', '/');
+  const page = await call('GET', `/?t=${home.launchSecret}`);
   cookie = String(page.headers['set-cookie']).split(';')[0];
 });
 after(async () => { await home.close(); });
@@ -51,17 +51,17 @@ test('a request for any other host is refused (421) before anything else', async
       assert.equal(r.status, 421, `${host} ${path}`);
     }
   }
-  assert.equal((await call('GET', '/', { headers: { host: `localhost:${PORT}` } })).status, 200);
+  assert.equal((await call('GET', '/', { headers: { host: `localhost:${PORT}`, cookie } })).status, 200);
 });
 
 test('pages: every listed file is served, with the strict policy, and the pass comes as an HttpOnly SameSite=Strict cookie', async () => {
   for (const path of Object.keys(ASSETS)) {
-    const r = await call('GET', path);
+    const r = await call('GET', path, { headers: { cookie } });
     assert.equal(r.status, 200, path); assert.ok(r.text.length > 50, path);
     assert.match(r.headers['content-security-policy'], /default-src 'self'.*script-src 'self'.*frame-ancestors 'none'/);
     assert.equal(r.headers['x-content-type-options'], 'nosniff');
   }
-  const page = await call('GET', '/');
+  const page = await call('GET', `/?t=${home.launchSecret}`);
   assert.match(String(page.headers['set-cookie']), /^haus=[a-f0-9]{48}; HttpOnly; SameSite=Strict; Path=\/$/);
   assert.equal((await call('GET', '/room.js')).headers['set-cookie'], undefined, 'only the pages hand out the pass');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test((await call('GET', '/room.js')).text), 'the room page builds text nodes only');

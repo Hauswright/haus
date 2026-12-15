@@ -130,7 +130,7 @@ before(async () => {
   home = await startServer({ port: PORT, dir, onQuit: () => { quits++; } });
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   keys.Claude = home.keys.mint('claude-desktop').key.key; keys.Gemini = home.keys.mint('gemini').key.key;
-  cookie = String((await fetch(B + '/')).headers.get('set-cookie')).split(';')[0];
+  cookie = String((await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie')).split(';')[0];
 });
 after(async () => { await home.close(); });
 

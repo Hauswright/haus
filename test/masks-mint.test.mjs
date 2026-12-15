@@ -35,7 +35,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' },
   });
   try {
-    const landing = await req('GET', '/');
+    const landing = await req('GET', `/?t=${home.launchSecret}`);
     const cookie = String(landing.headers['set-cookie']).split(';')[0];
     const me = (method, path, body) => req(method, path, {
       headers: { Cookie: cookie, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) },
@@ -66,7 +66,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // Restart BEFORE minting -> ownerKeyId MUST remain identical!
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' } });
-    const cookiePre = String((await req('GET', '/')).headers['set-cookie']).split(';')[0];
+    const cookiePre = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const mePre = (method, path, body) => req(method, path, { headers: { Cookie: cookiePre, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await mePre('GET', '/api/masks')).json.ownerKeyId, initial.json.ownerKeyId, 'ownerKeyId persists across restart before first mint');
 
@@ -138,7 +138,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // 7. Persistence across restart + key revocation strip
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey2, enabled: true, model: 'claude-haiku-5-5' } });
-    const cookie2 = String((await req('GET', '/')).headers['set-cookie']).split(';')[0];
+    const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const me2 = (method, path, body) => req(method, path, { headers: { Cookie: cookie2, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await me2('GET', '/api/masks')).json.targets.find(t => t.aiKeyId === agKeyId).mask.archetype, 'astrolabe');
 

@@ -56,7 +56,7 @@ before(async () => {
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
   oldToken = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   token = home.keys.mint('claude-desktop').key.key;
-  cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
+  cookie = String((await call('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
 });
 after(async () => { await home.close(); });
 
@@ -149,7 +149,7 @@ test('claim: what an AI writes reaches the page as data, never as markup; the pa
   await home.close();
   home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
-  cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
+  cookie = String((await call('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
   const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>"\'&lt;';
   for (const [path, body] of [['/ai/messages', { text: evil }], ['/ai/plans', { title: evil, steps: [evil] }], ['/ai/tasks', { title: evil, notes: evil }],
     ['/ai/notes', { text: evil }], ['/ai/setup', { look: { name: evil }, control: 1, why: evil }]]) assert.equal((await ai('POST', path, body, evil)).status, 200, path);

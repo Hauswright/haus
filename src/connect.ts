@@ -29,6 +29,9 @@ export function windowsOpenWays(target: string, env: NodeJS.ProcessEnv = process
   if (/^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+\.txt$/i.test(target)) {
     return [[winSystemExe('notepad.exe', env), [target]], [winSystemExe('explorer.exe', env), [target]]];
   }
+  if (/^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+\\open-home\.html$/i.test(target)) {
+    return [[winSystemExe('explorer.exe', env), [target]], [winSystemExe('rundll32.exe', env), ['url.dll,FileProtocolHandler', target]]];
+  }
   return [];
 }
 
