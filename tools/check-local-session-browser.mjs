@@ -7,13 +7,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startServer } from '../dist/server.js';
 
-const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
+const CHROME = [process.env.CHROME_BIN, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && existsSync(p));
+if (!CHROME) {
+  console.error('SKIPPED: no Chrome/Chromium binary found (set CHROME_BIN). Exiting non-zero so a skipped run cannot read as a pass.');
+  process.exit(1);
+}
 const HAUS_PORT = 4541;
 const OTHER_PORT = 4889;
 const CDP_PORT = 9333;

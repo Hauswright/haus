@@ -72,7 +72,7 @@ GEMINI AS A SECOND AI (next to Claude, or alone)
    It appears in the room as Gemini. Your AIs see each other's
    messages and tasks, and can hand tasks to each other.
 
-NEW IN THIS VERSION ({VERSION})
+WHAT HAUS DOES (core features)
 Your AIs can do more on their own, inside lines you set:
 - A calmer page. Home starts with the room and little else. The Board,
   the list of who is here, the pause and the rest appear when there is

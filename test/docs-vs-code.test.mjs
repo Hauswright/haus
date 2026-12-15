@@ -1,0 +1,63 @@
+// Docs-vs-code literal-truth test (#49 / #34 / #50):
+// Fails automatically if public docs or UI drift away from what the shipping build actually does.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (...p) => readFileSync(join(ROOT, ...p), 'utf8');
+
+test('Docs-vs-code: version strings stay in sync across VERSION, src/version.ts, and package.json', () => {
+  const versionFile = read('VERSION').trim();
+  const pkg = JSON.parse(read('package.json'));
+  const ts = read('src', 'version.ts');
+  assert.match(versionFile, /^v\d+\.\d+\.\d+$/, 'VERSION must be vX.Y.Z');
+  assert.equal(`v${pkg.version}`, versionFile, 'package.json version must match VERSION');
+  assert.ok(ts.includes(`'${versionFile}'`), `src/version.ts must export ${versionFile}`);
+});
+
+test('Docs-vs-code: local launch secret (open-home.html) and mandatory mask gate are stated truthfully', () => {
+  const readme = read('README.md');
+  const startHere = read('tools', 'start-here.txt');
+  const indexHtml = read('docs', 'index.html');
+
+  assert.match(readme, /open-home\.html/, 'README.md must list open-home.html');
+  assert.match(startHere, /open-home\.html/, 'tools/start-here.txt must list open-home.html');
+  assert.doesNotMatch(startHere, /type\s+http:\/\/127\.0\.0\.1:4317/i, 'start-here.txt must not tell users to type http://127.0.0.1:4317/ to open Home');
+  assert.match(startHere, /mint.*mask/i, 'start-here.txt must include the mandatory mask minting step');
+
+  for (const [name, text] of [['README.md', readme], ['tools/start-here.txt', startHere], ['docs/index.html', indexHtml]]) {
+    assert.doesNotMatch(text, /masks?\s+(are\s+)?optional/i, `${name} must not claim masks are optional`);
+  }
+});
+
+test('Docs-vs-code: Daily cap (UTC + restart) wording matches src/broker.ts across UI and docs', () => {
+  const files = [
+    ['ui', 'room.html'],
+    ['ui', 'room.js'],
+    ['docs', 'THREAT_MODEL.md'],
+    ['src', 'claude-api.ts'],
+    ['src', 'broker.ts'],
+  ];
+  for (const f of files) {
+    const text = read(...f);
+    assert.doesNotMatch(text, /per-run cap/i, `${f.join('/')} must not say "Per-run cap" (broker resets per UTC day and on restart)`);
+  }
+  assert.match(read('ui', 'room.html'), /Daily cap \(\$\)/, 'ui/room.html must label cap as Daily cap ($)');
+  assert.match(read('ui', 'room.html'), /Resets each day \(UTC\) and whenever Haus restarts\./, 'ui/room.html must state UTC + restart reset');
+});
+
+test('Docs-vs-code: zero external Google Fonts, honest provenance, honest VPS DCR flood note, and unwired SPEC disclaimer', () => {
+  const indexHtml = read('docs', 'index.html');
+  assert.doesNotMatch(indexHtml, /fonts\.googleapis\.com|fonts\.gstatic\.com/i, 'docs/index.html must not load external Google Fonts');
+
+  const provenance = read('docs', 'PROVENANCE.md');
+  if (!existsSync(join(ROOT, 'docs', 'attestations'))) {
+    assert.match(provenance, /nothing is signed yet/i, 'docs/PROVENANCE.md must state nothing is signed yet when docs/attestations/ is absent');
+  }
+
+  const vps = read('docs', 'VPS.md');
+  assert.match(vps, /429/, 'docs/VPS.md must document HTTP 429 behavior for AI app registration during an active flood');
+});
