@@ -1,0 +1,110 @@
+// The Haus window (shell/): every line it shows about safety is checked here (owner, 2026-12-15: "always do exactly
+// what it says on the box in terms of safety"). Each test is named after the words on the start screen it backs.
+// What needs the real window (start, error screen, Try again, close = quit, an earlier Haus) is run by
+// tools/shell-run-check.sh on Linux under Xvfb; the Windows installer needs a Windows PC (see shell/README.md).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const read = (p) => readFileSync(join(ROOT, p), 'utf8');
+const RS = read('shell/src-tauri/src/main.rs');
+const CONF = JSON.parse(read('shell/src-tauri/tauri.conf.json'));
+const CARGO = read('shell/src-tauri/Cargo.toml');
+const SPLASH = read('shell/splash/index.html');
+const claims = [...SPLASH.matchAll(/<li>([^<]*(?:<code>[^<]*<\/code>[^<]*)*)<\/li>/g)].map(m => m[1].replace(/<\/?code>/g, ''));
+const rsList = (name) => {
+  const m = new RegExp(`const ${name}: \\[&str; (\\d+)\\] = \\[([^\\]]*)\\]`).exec(RS);
+  assert.ok(m, `${name} not found in main.rs`);
+  const items = [...m[2].matchAll(/"([^"]*)"/g)].map(x => x[1]);
+  assert.equal(items.length, Number(m[1]));
+  return items;
+};
+
+test('the start screen says exactly these six things (a new claim needs its own test here)', () => {
+  assert.deepEqual(claims, [
+    "Haus runs only on this computer. Other computers can't reach your Home.",
+    'Haus has no account and sends nothing over the internet on its own.',
+    "If you later give Haus an AI's key, it sends that AI's messages to that AI's company, and nowhere else.",
+    'Your room is saved in one folder: %APPDATA%\\Haus. Uninstalling Haus leaves it there for you.',
+    'Closing this window stops Haus. Nothing keeps running in the background.',
+    "This window uses Windows' own web view (Microsoft Edge WebView2), which follows your Windows privacy settings.",
+  ]);
+});
+
+test("\"Other computers can't reach your Home\": the window starts Haus without remote mode, and Haus listens on 127.0.0.1 only", async () => {
+  assert.deepEqual(rsList('HAUS_ARGS'), ['--no-open']);
+  const clean = rsList('CLEAN_ENV');
+  for (const k of ['HAUS_PUBLIC_URL', 'HAUS_BIND', 'HAUS_TRUST_PROXY', 'HAUS_REMOTE_SECRET', 'HAUS_REMOTE_REDIRECTS', 'HAUS_PORT']) assert.ok(clean.includes(k), `${k} is not removed`);
+  assert.doesNotMatch(RS, /"--remote|"--bind|"--public-url/);
+  process.env.HAUS_HOME = mkdtempSync(join(tmpdir(), 'haus-shell-'));
+  const { startServer } = await import('../dist/server.js');
+  const home = await startServer({ port: 4419 });
+  try { assert.equal(home.server.address().address, '127.0.0.1'); } finally { await home.close(); }
+});
+
+test('"sends nothing over the internet on its own": the only address outside this computer Haus calls is the Claude API, and that starts off', () => {
+  const outward = [];
+  for (const f of readdirSync(join(ROOT, 'src')).filter(f => f.endsWith('.ts'))) {
+    const t = read(`src/${f}`);
+    assert.doesNotMatch(t, /from 'node:(https|net|tls|dgram|http2)'/, `${f} imports a network module`);
+    for (const m of t.matchAll(/import ([^;]*) from 'node:http'/g)) assert.doesNotMatch(m[1], /\b(request|get|Agent)\b|\* as/, `${f} imports a way to call out from node:http`);
+    for (const m of t.matchAll(/\bfetch\(([^,)]*)/g)) outward.push(`${f}: ${m[1].trim()}`);
+  }
+  // hello.ts and mcp.ts call Haus's own loopback address; claude-api.ts calls CLAUDE_API_URL.
+  assert.deepEqual(outward.sort(), ['claude-api.ts: CLAUDE_API_URL', 'hello.ts: `${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : \'\'}`', 'mcp.ts: BASE + path']);
+  assert.match(read('src/mcp.ts'), /const BASE = `http:\/\/127\.0\.0\.1:\$\{PORT\}`/);
+  // Haus.exe checks a second start against the loopback address only.
+  assert.match(read('src/main.ts'), /whoAnswers\(`http:\/\/127\.0\.0\.1:\$\{PORT\}`/);
+  // The window itself: no HTTP client, no updater, no telemetry, no auto-start.
+  assert.doesNotMatch(CARGO, /reqwest|ureq|hyper|updater|autostart|analytics|sentry|telemetry/i);
+  assert.equal(CONF.plugins, undefined);
+  assert.doesNotMatch(RS, /https:\/\//);
+});
+
+test('"...that AI\'s company, and nowhere else": the Claude API address is fixed, starts off, and a preset key is not passed in', () => {
+  assert.match(read('src/claude-api.ts'), /export const CLAUDE_API_URL = 'https:\/\/api\.anthropic\.com\/v1\/messages';/);
+  const clean = rsList('CLEAN_ENV');
+  for (const k of ['ANTHROPIC_API_KEY', 'HAUS_CLAUDE_API', 'HAUS_CLAUDE_MODEL', 'HAUS_CLAUDE_CAP_CENTS', 'NODE_OPTIONS']) assert.ok(clean.includes(k), `${k} is not removed`);
+});
+
+test('"Uninstalling Haus leaves it there": the uninstaller\'s own folders never name %APPDATA%\\Haus', () => {
+  // Tauri's NSIS uninstaller may remove $APPDATA\<identifier> and $LOCALAPPDATA\<identifier>; the program goes in
+  // $LOCALAPPDATA\<productName>. None of these may be %APPDATA%\Haus, where the room lives (src/store.ts dataDir).
+  assert.notEqual(CONF.identifier.toLowerCase(), 'haus');
+  assert.match(CONF.identifier, /^[a-z]+(\.[a-z]+)+$/);
+  assert.equal(CONF.bundle.windows.nsis.installMode, 'currentUser');
+  assert.match(read('src/store.ts'), /join\(process\.env\.APPDATA, 'Haus'\)/);
+});
+
+test('"Closing this window stops Haus": a close asks Haus to quit the way the button does, then ends the copy it started', () => {
+  assert.match(RS, /WindowEvent::CloseRequested \{ \.\. \} = e \{ stop_haus\(/);
+  assert.match(RS, /RunEvent::Exit = e \{ stop_haus\(/);
+  assert.match(RS, /POST \/api\/quit HTTP\/1\.1/);
+  assert.match(RS, /child\.kill\(\)/);
+  // ...and Home says the same thing inside the window, not the browser-tab sentence.
+  assert.match(read('ui/room.js'), /window\.__hausWindow \? 'Closing the Haus window stops Haus completely/);
+  assert.match(RS, /initialization_script\("window\.__hausWindow = true;"\)/);
+});
+
+test('the window shows only its start screen and Home after Home has proved it is this person\'s Haus', () => {
+  // No bridge from any page into the window program.
+  assert.equal(CONF.app.withGlobalTauri, false);
+  assert.deepEqual(CONF.app.security.capabilities, []);
+  assert.match(CONF.app.security.csp, /connect-src 'none'/);
+  assert.doesNotMatch(RS, /#\[tauri::command\]|invoke_handler/);
+  // Home is shown only after the hello proof holds (the same HMAC as src/hello.ts), never on an open port alone.
+  assert.match(RS, /fn proves_haus\(\) -> bool/);
+  assert.match(RS, /haus-hello:\{PORT\}:\{nonce\}/);
+  assert.match(read('src/hello.ts'), /`haus-hello:\$\{port\}:\$\{nonce\}`/);
+  assert.doesNotMatch(RS, /fn port_open/);
+  // Only these addresses load in the window; other links open in the person's own browser, http(s) only.
+  const guard = /fn allowed_here\(u: &Url\) -> bool \{([\s\S]*?)\n\}/.exec(RS)[1];
+  assert.match(guard, /"http" => u\.host_str\(\) == Some\("127\.0\.0\.1"\) && u\.port\(\) == Some\(PORT\)/);
+  assert.match(RS, /if !matches!\(u\.scheme\(\), "http" \| "https"\) \{ return; \}/);
+  // A development switch that picks the program to start is ignored by an installed (release) build.
+  assert.match(RS, /if !cfg!\(debug_assertions\) \{ return None; \}\n  let dev = PathBuf::from\(std::env::var_os\("HAUS_SERVICE"\)/);
+});

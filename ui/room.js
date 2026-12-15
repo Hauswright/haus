@@ -1398,7 +1398,7 @@ function drawFirstRun(force = false) {
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' },
         el('span', { class: 'perm-name', text: 'Exact files & how to stop: ' }),
-        el('span', { class: 'hint', text: `Saves only to ${$('#data-dir')?.textContent || 'your Haus data folder'} (room.json, ai-keys.json, patina-secret, ai-token, haus.log). Never auto-starts with Windows. Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.` }))),
+        el('span', { class: 'hint', text: `Saves only to ${$('#data-dir')?.textContent || 'your Haus data folder'} (room.json, ai-keys.json, patina-secret, ai-token, haus.log). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
       el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),

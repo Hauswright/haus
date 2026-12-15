@@ -1,0 +1,26 @@
+:root { color-scheme: dark; --bg: #1d1a24; --surface: #26222f; --ink: #ece8f3; --muted: #a59fb3; --accent: #c9a3ff; --line: #3a3446; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 16px/1.5 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; }
+main { max-width: 38rem; margin: 0 auto; padding: 3.2rem 2rem 2rem; }
+.mark { width: 56px; height: 56px; display: block; margin-bottom: 1.2rem; }
+h1 { font-size: 1.7rem; font-weight: 600; margin: 0 0 1.6rem; }
+.steps { list-style: none; padding: 0; margin: 0 0 1.8rem; }
+.steps li { display: flex; gap: .9rem; align-items: flex-start; padding: .55rem 0; color: var(--muted); }
+.steps b { display: block; font-weight: 600; }
+.steps small { display: block; font-size: .88rem; }
+.dot { flex: none; width: 14px; height: 14px; margin-top: .35rem; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
+.steps li.now { color: var(--ink); }
+.steps li.now .dot { border-color: var(--accent); border-top-color: transparent; animation: spin 1s linear infinite; }
+.steps li.done .dot { background: var(--accent); border-color: var(--accent); }
+.steps li.failed .dot { background: #e08a5a; border-color: #e08a5a; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .steps li.now .dot { animation: none; border-top-color: var(--accent); } }
+#trouble { background: var(--surface); border: 1px solid #e08a5a; border-radius: 8px; padding: .4rem 1.2rem 1rem; margin-bottom: 1.8rem; }
+.buttons { display: flex; gap: .6rem; flex-wrap: wrap; margin: .6rem 0 0; }
+.button { display: inline-block; padding: .5rem 1rem; border-radius: 6px; background: var(--accent); color: var(--bg); text-decoration: none; font-weight: 600; }
+.button.quiet { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.box { border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); font-size: .92rem; }
+.box h2 { font-size: .95rem; font-weight: 600; color: var(--ink); margin: 0 0 .4rem; }
+.box ul { margin: 0; padding-left: 1.1rem; }
+.box li { margin: .25rem 0; }
+code { font-family: Consolas, monospace; color: var(--ink); }
