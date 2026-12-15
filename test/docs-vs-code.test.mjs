@@ -50,7 +50,7 @@ test('Docs-vs-code: Daily cap (UTC + restart) wording matches src/broker.ts acro
   assert.match(read('ui', 'room.html'), /Resets each day \(UTC\) and whenever Haus restarts\./, 'ui/room.html must state UTC + restart reset');
 });
 
-test('Docs-vs-code: zero external Google Fonts, honest provenance, and honest VPS DCR flood note', () => {
+test('Docs-vs-code: zero external Google Fonts, honest provenance, honest VPS DCR flood note, and SPEC unwired disclaimer', () => {
   const indexHtml = read('docs', 'index.html');
   assert.doesNotMatch(indexHtml, /fonts\.googleapis\.com|fonts\.gstatic\.com/i, 'docs/index.html must not load external Google Fonts');
 
@@ -61,4 +61,7 @@ test('Docs-vs-code: zero external Google Fonts, honest provenance, and honest VP
 
   const vps = read('docs', 'VPS.md');
   assert.match(vps, /429/, 'docs/VPS.md must document HTTP 429 behavior for AI app registration during an active flood');
+
+  const spec = read('SPEC.md');
+  assert.match(spec, /docs\/unwired\.md/, 'SPEC.md must point to docs/unwired.md for unwired v0 libraries');
 });

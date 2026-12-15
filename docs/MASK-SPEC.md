@@ -32,7 +32,7 @@
 
 ## 4. Data & Security Line
 
-- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes in the local signed audit log. Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
+- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes (signed audit log `src/audit.ts` is planned / library-only in `v0.2.19`; `haus.log` records plain events today — see `docs/unwired.md`). Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
 - **Security boundary:** Software never trusts visual similarity, spin direction, audio chimes, or client-supplied DNA; every render and action recomputes `recipeHash` and `dnaHash` and verifies owner-signed continuity chains server-side before trusting identity or clearing `key_changed`.
 
 ## 5. Named Attack Tests (`test/masks-v0215.test.mjs`)

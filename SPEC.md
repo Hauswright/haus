@@ -1,4 +1,7 @@
 # Home v0: spec (2026-12-13)
+
+> **Shipping status (`v0.2.19`, Issue #50):** This document is the **v0 library spec**, not a list of features active in `Haus.exe`. In `v0.2.19`, `Haus.exe` loads **`broker.ts`** and **`safe.ts`**. The other modules listed below (`policy.ts`, `tokens.ts`, `identity.ts`, `watcher.ts`, `flow.ts`, `passport.ts`, `audit.ts`, `deployer.ts`, `invites.ts`, `messages.ts`) are **tested libraries not yet wired into `Haus.exe`** — see [`docs/unwired.md`](docs/unwired.md).
+
 Step 1 of the Haus room (`/mnt/project-files/duo/PLAYPEN-ROADMAP.md`). v0 is the **security core**: the rules
 every later part (server, client, AI harness, voice) must call. Built first so nothing is added on top of an
 unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript and @types/node pinned for building.
