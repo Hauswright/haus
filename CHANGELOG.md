@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.18 (2026-12-15): Pre-launch security gate hardening
+Security-gate release preparing for Windows 10 live verification (PR #47, integrating PRs #22, #39, #40, #41, #42).
+
+### Security & Fixes
+- **Mandatory mask gate on all 3 lanes (#22 / #28):** Every AI must have an active, unrevoked frozen Day-1 mask bound to its own authenticated credential (`rec.mask.aiKeyId === key.id`) before accessing `/ai/*`, remote OAuth `/mcp`, or `/api/claude/ask`. Cross-credential use and keyless/unverified connections fail closed with `403`.
+- **Local session launch secret & port-scoped session header (#39 / #29, #43):** Bare `GET /` returns `401` with no cookie; Home opens via the `0600` `open-home.html` launch file (`?t=<256-bit launchSecret>`) with a same-origin meta-refresh hop to `/#s=<localToken>`. All `/api/*` calls require both the `SameSite=Strict` cookie and the port-scoped `X-Haus-Session` header, and SSE streams use single-use `POST /api/events/ticket` tickets.
+- **Routing tier floor & per-AI learned-word isolation (#40 / #30):** `kindsOf(text)` always runs as the tier floor (HIGH-1), and learned routing words are strictly isolated per authenticated AI key so one AI cannot poison routing for another (HIGH-2).
+- **Remote mode lockout & DCR hardening (#41 / #33):** Per-IP `5/min` rate limiting is enforced on all `verifyAdmin` attempts while valid secrets bypass only the global `60/min` ceiling; 4 owner-reserved DCR slots are kept for signed-in owner requests; added `--trust-proxy` startup warning and SSH-tunnel fallback in `docs/VPS.md`.
+- **Literal-truth claims & docs (#42 / #31, #32, #34):** Honest taint wording, nothing-signed-yet provenance notice, removed Google Fonts from `docs/index.html`, widened data-boundary statement, updated `Daily cap ($)` (UTC + restart reset) wording, and updated `README.md` and `tools/start-here.txt` for `open-home.html` and mandatory mask minting.
+
 ## v0.2.10 (2026-12-13): AIs that act in your favour, inside lines you set; and what an AI found using Haus
 Two things in one build. First, the owner's asks of 2026-12-13: a calmer page, AIs that pick up where they left off,
 turn talk into work and may be given full freedom except on a vault, Gemini as a second member, and AIs that name
