@@ -192,7 +192,7 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
     });
     assert.equal(mintA.status, 200);
 
-    // Unminted RemoteB calling /mcp with its own OAuth token gets 403 mask_required
+    // Unminted RemoteB calling /mcp with its own OAuth token gets 403 mask_required (non-retryable JSON-RPC error)
     const mcpB = await rawReq(port, {
       method: 'POST',
       path: '/mcp',
@@ -201,7 +201,11 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     });
     assert.equal(mcpB.status, 403, 'unminted RemoteB on /mcp must get 403');
-    assert.equal(JSON.parse(mcpB.text).code, 'mask_required');
+    const mcpBJson = JSON.parse(mcpB.text);
+    assert.equal(mcpBJson.code, 'mask_required');
+    assert.equal(mcpBJson.retryable, false);
+    assert.equal(mcpBJson.error?.code, -32001);
+    assert.equal(mcpBJson.error?.data?.retryable, false);
 
     // Minted RemoteA calling /mcp with its own OAuth token succeeds (200)
     const mcpA = await rawReq(port, {
@@ -212,8 +216,28 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     });
     assert.equal(mcpA.status, 200, 'minted RemoteA on /mcp must succeed');
-  } finally {
+
+    // Tampered mask recipeHash on disk (room.json) immediately triggers 403 fail-closed after reload
     await srv.close();
+    const { writeFileSync } = await import('node:fs');
+    const roomFile = join(dir, 'room.json');
+    writeFileSync(roomFile, readFileSync(roomFile, 'utf8').replace('"loom"', '"sundial"'), 'utf8');
+    const srv2 = await startServer({ port: nextPort++, dir, quiet: true, remote: { publicUrl, adminSecret, dataDir: dir } });
+    try {
+      const persistedKey = srv2.keys.byId(a.keyId)?.key;
+      assert.ok(persistedKey, 'RemoteA key should persist across reload');
+      const aiTampered = await rawReq(srv2.port, {
+        path: '/ai/expression',
+        headers: { authorization: `Bearer ${persistedKey}` },
+      });
+      assert.equal(aiTampered.status, 403, 'tampered frozen mask on disk must fail closed with 403');
+      assert.equal(JSON.parse(aiTampered.text).code, 'mask_required');
+      assert.equal(JSON.parse(aiTampered.text).retryable, false);
+    } finally {
+      await srv2.close();
+    }
+  } finally {
+    await srv.close().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }
 });

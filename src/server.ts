@@ -544,7 +544,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!key) { wwwAuth(res, remote.publicOrigin, base); return; }
         const mcpMask = room.masks()[key.id];
         if (!mcpMask || mcpMask.revokedAt || mcpMask.mask.aiKeyId !== key.id || !verifyFrozenMask(mcpMask.mask)) {
-          json(res, 403, { error: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.', code: 'mask_required' }, NO_STORE); return;
+          json(res, 403, {
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32001,
+              message: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.',
+              data: { code: 'mask_required', retryable: false },
+            },
+            code: 'mask_required',
+            retryable: false,
+          }, NO_STORE); return;
         }
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
         if (req.method !== 'POST') { res.writeHead(405, { ...base, Allow: 'POST' }).end(); return; }
@@ -597,7 +607,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Mandatory mask gate (Stage 1a): bind active, unrevoked frozen mask strictly to the authenticated credential's key.id.
       const aiMask = key ? room.masks()[key.id] : undefined;
       if (!key || !aiMask || aiMask.revokedAt || aiMask.mask.aiKeyId !== key.id || !verifyFrozenMask(aiMask.mask)) {
-        send(res, 403, { error: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.', code: 'mask_required' }); return;
+        send(res, 403, { error: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.', code: 'mask_required', retryable: false }); return;
       }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
