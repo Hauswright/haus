@@ -506,7 +506,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (req.headers.origin !== undefined && !origins.includes(String(req.headers.origin))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
         const b = await body(req);
         if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
-        const r = remote.registerClient(b, remote.clientIp(req));
+        const r = remote.registerClient(b, remote.clientIp(req), !!activeSession(req));
         json(res, r.status, r.body, NO_STORE); return;
       }
       if (path === '/oauth/authorize') {
@@ -1249,6 +1249,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         log(j.paused ? 'ai-paused' : 'ai-resumed', revoked ? { oauthRevoked: revoked } : {});
         if (was !== j.paused) room.logPermission({ perm: 'ai_pause', action: j.paused ? 'revoke' : 'grant', from: was ? 'paused' : 'open', to: j.paused ? 'paused' : 'open', risk: 'normal', confirmed: 'none', source: j.source === 'permissions' ? 'permissions' : 'room' });
         json(res, 200, { paused: room.paused() }); return;
+      }
+      if (remote && req.method === 'POST' && path === '/api/remote/open-registration') {
+        const until = remote.openRegistrationWindow(5 * 60_000);
+        log('remote-registration-window-opened');
+        json(res, 200, { ok: true, until }, NO_STORE); return;
       }
       if (remote && req.method === 'POST' && path === '/api/remote/rotate-secret') {
         const j = (b && typeof b === 'object' ? b : {}) as { secret?: unknown; currentSecret?: unknown };

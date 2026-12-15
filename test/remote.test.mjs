@@ -298,7 +298,7 @@ test('Remote admin secret: rejects short/weak secret, rate-limits brute force, r
       headers: { origin: publicUrl, 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ secret: rotatedSecret, next: '/' }).toString(),
     });
-    assert.equal(throttled.status, 429);
+    assert.equal(throttled.status, 429, '6th attempt from same IP is rate-limited even with valid secret (#33 N1)');
 
     // 6. Per-IP isolation: another IP is NOT locked out by the attacker's 429 bucket
     assert.equal(h.remote.verifyAdmin(rotatedSecret, '198.51.100.7'), 'ok');
