@@ -6,8 +6,8 @@
 // Key hierarchy: one random 256-bit Install Master Key (IMK) per install; each file purpose derives its own
 // 256-bit subkey via HKDF-SHA256(IMK, "haus-e1-v1", "haus:" + purpose).
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 
 export const SEAL_MAGIC = Buffer.from('HAUSENC1', 'ascii');
 export const MAX_HEADER_BYTES = 4096;
@@ -309,6 +309,30 @@ function atomicWriteBufferSync(dest: string, data: Buffer, mode = 0o600): void {
   }
 }
 
+const WAIT_BUF = new Int32Array(new SharedArrayBuffer(4));
+function sleepMs(ms: number): void {
+  Atomics.wait(WAIT_BUF, 0, 0, ms);
+}
+
+/**
+ * L1 tamper-evidence: tracks directories where THIS process just created master.key for the first time,
+ * allowing each of the 3 v0.2 purposes one initial plain->sealed migration. Once initialized or on any
+ * subsequent process start where master.key already existed, plain-text files are refused (PLAIN_DOWNGRADE).
+ */
+const pendingInitialUpgrade = new Map<string, Set<SealPurpose>>();
+
+export function canMigratePlain(dir: string, purpose: SealPurpose): boolean {
+  return pendingInitialUpgrade.get(resolve(dir))?.has(purpose) ?? false;
+}
+
+export function markPurposeInitialized(dir: string, purpose: SealPurpose): void {
+  const key = resolve(dir);
+  const set = pendingInitialUpgrade.get(key);
+  if (!set) return;
+  set.delete(purpose);
+  if (set.size === 0) pendingInitialUpgrade.delete(key);
+}
+
 export interface OpenedInstallKey {
   readonly imk: Buffer;
   readonly kid: string;
@@ -317,42 +341,107 @@ export interface OpenedInstallKey {
   readonly created: boolean;
 }
 
+function hasAnySealedFile(dir: string, files: readonly string[]): string | null {
+  for (const name of files) {
+    if (isSealedFile(join(dir, name))) return name;
+  }
+  return null;
+}
+
 /**
  * Opens or initializes the per-install 256-bit Master Key (IMK).
- * M1: Uses exclusive creation (`flag: 'wx'`) so two concurrent first-run starts ALWAYS converge on one identical key
- * (never replacing a winner's key via rename).
- * Fails closed if sealed data files already exist in `dir` while the wrapped key file is missing.
+ * N1: Writes full key bytes to a temp file and uses `linkSync(tmp, keyPath)` so `master.key` appears atomically
+ * with full content from the first instant (never 0-byte during concurrent races), falling back to `wx` + bounded
+ * re-read only where hard links are unsupported. An empty 0-byte key file in a folder with nothing sealed is replaced.
+ * Fails closed if sealed data files already exist in `dir` while the wrapped key file is missing or empty.
  */
 export function openInstallKey(dir: string, wrapper: KeyWrapper = keyfileWrapper, sealedCheckFiles: readonly string[] = ['room.json', 'ai-keys.json', 'patina-secret']): OpenedInstallKey {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const keyPath = join(dir, wrapper.keyFileName);
-  const readExisting = (): OpenedInstallKey => {
-    const wrapped = readFileSync(keyPath);
+  const readExisting = (): OpenedInstallKey | null => {
+    let wrapped = readFileSync(keyPath);
+    // Bounded re-read loop for non-hardlink filesystems where a concurrent `wx` writer may still be flushing bytes.
+    for (let attempt = 0; wrapped.length === 0 && attempt < 8; attempt++) {
+      sleepMs(10);
+      if (!existsSync(keyPath)) return null;
+      wrapped = readFileSync(keyPath);
+    }
+    if (wrapped.length === 0) {
+      // N1: An empty key file left by an interrupted create in a folder with nothing sealed is safely replaced.
+      const existingSealed = hasAnySealedFile(dir, sealedCheckFiles);
+      if (existingSealed) {
+        throw new SealedStoreError(
+          'BAD_KEY',
+          `${wrapper.keyFileName} is empty (0 bytes) while sealed file ${existingSealed} exists. Nothing was changed on disk; restore ${wrapper.keyFileName} or a backup of your Haus folder.`,
+        );
+      }
+      try { unlinkSync(keyPath); } catch { /* another start may have replaced it */ }
+      return null;
+    }
     const imk = wrapper.unwrap(wrapped);
     if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} unwrapped to invalid length. Nothing was changed on disk.`);
     return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };
   };
-  if (existsSync(keyPath)) return readExisting();
-  // Key file is missing: refuse to generate a brand-new key if any sealed data file already exists!
-  for (const name of sealedCheckFiles) {
-    if (isSealedFile(join(dir, name))) {
-      throw new SealedStoreError(
-        'MISSING_KEY',
-        `Sealed file ${name} exists, but ${wrapper.keyFileName} is missing. Nothing was changed on disk; put back ${wrapper.keyFileName} or restore a backup of your Haus folder.`,
-      );
-    }
+
+  if (existsSync(keyPath)) {
+    const existing = readExisting();
+    if (existing) return existing;
   }
+
+  // Key file is missing (or was empty in an unsealed folder): refuse to generate a new key if any sealed file exists!
+  const sealedName = hasAnySealedFile(dir, sealedCheckFiles);
+  if (sealedName) {
+    throw new SealedStoreError(
+      'MISSING_KEY',
+      `Sealed file ${sealedName} exists, but ${wrapper.keyFileName} is missing. Nothing was changed on disk; put back ${wrapper.keyFileName} or restore a backup of your Haus folder.`,
+    );
+  }
+
   const imk = randomBytes(KEY_BYTES);
   const wrapped = wrapper.wrap(imk);
+  const tmp = join(dir, `.${wrapper.keyFileName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  let linked = false;
   try {
-    // M1: atomic exclusive create (O_CREAT | O_EXCL). If a concurrent start won the race, EEXIST is thrown and we read their key.
-    writeFileSync(keyPath, wrapped, { mode: 0o600, flag: 'wx' });
-    return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: true };
-  } catch (e: any) {
-    imk.fill(0);
-    if (e?.code === 'EEXIST') return readExisting();
-    throw e;
+    writeFileSync(tmp, wrapped, { mode: 0o600 });
+    try {
+      // N1: atomic hard-link publish — full content from instant 0, EEXIST if another start won.
+      linkSync(tmp, keyPath);
+      linked = true;
+    } catch (e: any) {
+      if (e?.code === 'EEXIST') {
+        imk.fill(0);
+        const winner = readExisting();
+        if (winner) return winner;
+        throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} could not be read after concurrent creation. Nothing was changed on disk.`);
+      }
+      if (e?.code === 'EPERM' || e?.code === 'ENOTSUP' || e?.code === 'EXDEV' || e?.code === 'EINVAL') {
+        // Filesystem without hard-link support: fall back to exclusive wx create.
+        try {
+          writeFileSync(keyPath, wrapped, { mode: 0o600, flag: 'wx' });
+          linked = true;
+        } catch (wxErr: any) {
+          imk.fill(0);
+          if (wxErr?.code === 'EEXIST') {
+            const winner = readExisting();
+            if (winner) return winner;
+          }
+          throw wxErr;
+        }
+      } else {
+        imk.fill(0);
+        throw e;
+      }
+    }
+  } finally {
+    try { unlinkSync(tmp); } catch { /* ignore */ }
   }
+
+  if (linked) {
+    pendingInitialUpgrade.set(resolve(dir), new Set<SealPurpose>(['room', 'ai-keys', 'patina-secret']));
+    return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: true };
+  }
+  imk.fill(0);
+  throw new SealedStoreError('BAD_KEY', `Could not initialize ${wrapper.keyFileName}. Nothing was changed on disk.`);
 }
 
 /** Writes UTF-8 text sealed with the per-purpose key + authenticated key ID, verifying round-trip before atomic rename. */
@@ -394,9 +483,16 @@ export function migratePlainFile(file: string, text: string, imk: Buffer, purpos
  * Reads a sealed file (or a plain v0.2.x file, optionally migrating it in place with a `.v02-backup` copy).
  * M3: When a sealed HAUSENC1 file opens cleanly on a subsequent start and `<file>.v02-backup` is still present,
  * the plain backup is automatically deleted (caller logs `seal-backup-removed`).
+ * L1: When `allowPlain: false` is passed (folder already has an install key from a prior run), a plain-text file
+ * is refused with `SealedStoreError('PLAIN_DOWNGRADE')` so an attacker cannot overwrite a sealed file with plain text.
  * Throws SealedStoreError if a HAUSENC1 file fails decryption (leaving the file untouched on disk).
  */
-export function readSealedText(file: string, imk: Buffer, purpose: SealPurpose, opts: { autoMigrate?: boolean } = {}): ReadSealedResult | null {
+export function readSealedText(
+  file: string,
+  imk: Buffer,
+  purpose: SealPurpose,
+  opts: { autoMigrate?: boolean; allowPlain?: boolean } = {},
+): ReadSealedResult | null {
   if (!existsSync(file)) return null;
   const raw = readFileSync(file);
   if (isSealedBuffer(raw)) {
@@ -417,6 +513,12 @@ export function readSealedText(file: string, imk: Buffer, purpose: SealPurpose, 
     } finally {
       key.fill(0);
     }
+  }
+  if (opts.allowPlain === false) {
+    throw new SealedStoreError(
+      'PLAIN_DOWNGRADE',
+      `Refusing to load plain-text ${basename(file)}: this Haus folder is already sealed. Nothing was changed on disk; restore the sealed ${basename(file)} from a backup.`,
+    );
   }
   const text = raw.toString('utf8');
   if (opts.autoMigrate === false) {

@@ -82,10 +82,11 @@ export const RECONNECT = 'This connection is unverified: it uses the old shared 
 const isKind = (k: unknown): k is Kind => k === 'other' || (typeof k === 'string' && Object.hasOwn(KINDS, k));
 const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(String(k.key)) && k.key.startsWith(k.id + '.') && typeof k.name === 'string' && !!k.name && k.name.length <= KEYS.maxName && isKind(k.kind);
 
-import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError } from './seal.js';
+import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, canMigratePlain, markPurposeInitialized, SealedStoreError } from './seal.js';
 import { log } from './log.js';
 
 export class AiKeys {
+  #dir: string;
   #file: string;
   #imk: Buffer;
   #keys: AiKey[] = [];
@@ -93,11 +94,13 @@ export class AiKeys {
   #legacy = false;              // safe by default: old shared secret (ai-token) is OFF until explicitly enabled
   #stamp = '';
   constructor(dir = dataDir()) {
+    this.#dir = dir;
     this.#file = join(dir, 'ai-keys.json');
     this.#imk = openInstallKey(dir).imk;
     const restored = recoverUnreadableSealedFiles(dir, ['ai-keys.json'], this.#imk);
     if (restored.length) log('seal-restored-unreadable', { restored });
     this.#load();
+    markPurposeInitialized(dir, 'ai-keys');
   }
 
   #stat(): string { try { const s = statSync(this.#file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
@@ -107,7 +110,7 @@ export class AiKeys {
     let pendingMigrateText: string | null = null;
     let wasSealed = false;
     try {
-      const loaded = readSealedText(this.#file, this.#imk, 'ai-keys', { autoMigrate: false });
+      const loaded = readSealedText(this.#file, this.#imk, 'ai-keys', { autoMigrate: false, allowPlain: canMigratePlain(this.#dir, 'ai-keys') });
       if (!loaded) return;
       wasSealed = loaded.sealed;
       if (loaded.cleanedBackup) log('seal-backup-removed', { file: loaded.cleanedBackup });

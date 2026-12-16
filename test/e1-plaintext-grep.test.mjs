@@ -166,3 +166,87 @@ test('E1 L4: a HAUSENC1 file that decrypts to non-room JSON throws SealedStoreEr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('E1 N2 + N3: v0.2 patina-secret migrates at startup, sealNotices names .v02-backups on start 1, and start 2 clears all 3 backups', async () => {
+  const { isSealedFile } = await import('../dist/seal.js');
+  const dir = mkdtempSync(join(tmpdir(), 'haus-e1-n2-n3-'));
+  try {
+    const roomCanary = 'CANARY_N2_ROOM_99ab12';
+    const keySecret = '0123456789abcdef.' + 'a'.repeat(64);
+    const patinaCanary = 'b'.repeat(64);
+    writeFileSync(join(dir, 'room.json'), JSON.stringify({ v: 1, next: 2, messages: [{ id: 1, who: 'you', ai: false, text: roomCanary, at: 1000 }], plans: [] }), { mode: 0o600 });
+    writeFileSync(join(dir, 'ai-keys.json'), JSON.stringify({ v: 1, legacy: false, keys: [{ id: '0123456789abcdef', name: 'Claude', kind: 'claude-desktop', key: keySecret, at: 1000 }], retired: [] }), { mode: 0o600 });
+    writeFileSync(join(dir, 'patina-secret'), patinaCanary, { mode: 0o600 });
+
+    // Start 1: Room + AiKeys migrate ALL 3 files (including patina-secret without calling patina APIs)
+    const r1 = new Room(dir);
+    const k1 = new AiKeys(dir);
+    assert.equal(r1.messages()[0].text, roomCanary);
+    assert.equal(k1.list().length, 1);
+    assert.equal(isSealedFile(join(dir, 'room.json')), true, 'room.json must be sealed on start 1');
+    assert.equal(isSealedFile(join(dir, 'ai-keys.json')), true, 'ai-keys.json must be sealed on start 1');
+    assert.equal(isSealedFile(join(dir, 'patina-secret')), true, 'patina-secret must be sealed on start 1 (N2)');
+
+    // N3: sealNotices must list all 3 plain .v02-backup copies between start 1 and start 2
+    const notices1 = r1.sealNotices();
+    assert.ok(
+      notices1.some(n => n.includes('room.json.v02-backup') && n.includes('ai-keys.json.v02-backup') && n.includes('patina-secret.v02-backup')),
+      `expected .v02-backup notice on start 1, got: ${JSON.stringify(notices1)}`,
+    );
+
+    // Start 2: all 3 .v02-backup copies auto-deleted, notice clears, and zero-exclusion grep finds 0 hits
+    const r2 = new Room(dir);
+    const k2 = new AiKeys(dir);
+    assert.equal(r2.messages()[0].text, roomCanary);
+    assert.equal(k2.list().length, 1);
+    assert.equal(readdirSync(dir).filter(f => f.endsWith('.v02-backup')).length, 0, 'all 3 .v02-backups must be removed on start 2');
+    assert.equal(r2.sealNotices().some(n => n.includes('.v02-backup')), false, '.v02-backup notice must clear after start 2');
+
+    for (const f of walkFiles(dir)) {
+      const raw = readFileSync(f.path).toString('latin1');
+      for (const secret of [roomCanary, keySecret, patinaCanary]) {
+        assert.ok(!raw.includes(secret), `zero-exclusion grep found secret in ${f.name}`);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E1 L1: a plain-text ai-keys.json or room.json planted over a sealed folder is refused (PLAIN_DOWNGRADE) and not re-sealed', async () => {
+  const { isSealedFile } = await import('../dist/seal.js');
+  const dir = mkdtempSync(join(tmpdir(), 'haus-e1-l1-downgrade-'));
+  try {
+    const room = new Room(dir);
+    room.post('you', false, 'real sealed room');
+    const keys = new AiKeys(dir);
+    keys.mint('claude-desktop');
+    assert.equal(isSealedFile(join(dir, 'room.json')), true);
+    assert.equal(isSealedFile(join(dir, 'ai-keys.json')), true);
+
+    // Attacker overwrites sealed ai-keys.json with a plain-text key file containing an injected AI key
+    const forgedKey = 'fedcba9876543210.' + 'f'.repeat(64);
+    const forgedPlain = JSON.stringify({ v: 1, legacy: false, keys: [{ id: 'fedcba9876543210', name: 'Evil', kind: 'other', key: forgedKey, at: 1000 }], retired: [] });
+    writeFileSync(join(dir, 'ai-keys.json'), forgedPlain, { mode: 0o600 });
+
+    assert.throws(
+      () => new AiKeys(dir),
+      (e) => e instanceof SealedStoreError && e.code === 'PLAIN_DOWNGRADE' && /Nothing was changed on disk/.test(e.message),
+      'must refuse plain ai-keys.json planted over a sealed folder',
+    );
+    assert.equal(isSealedFile(join(dir, 'ai-keys.json')), false, 'must NOT silently re-seal the planted plain file');
+    assert.equal(readFileSync(join(dir, 'ai-keys.json'), 'utf8'), forgedPlain, 'must leave disk untouched on refusal');
+
+    // Attacker overwrites sealed room.json with plain JSON
+    const forgedRoom = JSON.stringify({ v: 1, next: 2, messages: [{ id: 1, who: 'you', ai: false, text: 'forged', at: 1000 }], plans: [] });
+    writeFileSync(join(dir, 'room.json'), forgedRoom, { mode: 0o600 });
+    assert.throws(
+      () => new Room(dir),
+      (e) => e instanceof SealedStoreError && e.code === 'PLAIN_DOWNGRADE' && /Nothing was changed on disk/.test(e.message),
+      'must refuse plain room.json planted over a sealed folder',
+    );
+    assert.equal(isSealedFile(join(dir, 'room.json')), false, 'must NOT silently re-seal planted plain room.json');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

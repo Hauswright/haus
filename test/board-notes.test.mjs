@@ -1,4 +1,4 @@
-import { readStoredJson } from './_seal-helper.mjs';
+import { readStoredJson, writeStoredJson } from './_seal-helper.mjs';
 // v0.2, the AIs' workspace: the shared task board, each AI's handoff notes, and what each AI has read (store.ts),
 // then the same through the service's two doors (server.ts).
 import { test, before, after } from 'node:test';
@@ -62,9 +62,9 @@ test('the board lists what is not done and what was finished in the last day; a 
   const d = tmp(), r = new Room(d);
   r.addTask('Claude', true, 'a'); const b = r.addTask('Claude', true, 'b', { status: 'done' });
   assert.equal(r.tasks().length, 2);
-  const file = join(d, 'room.json'), j = readStoredJson(d, 'room.json');
+  const j = readStoredJson(d, 'room.json');
   j.tasks.find(x => x.id === b.id).updatedAt = Date.now() - 2 * 86_400_000;
-  writeFileSync(file, JSON.stringify(j));
+  writeStoredJson(d, 'room.json', j);
   const again = new Room(d);
   assert.deepEqual(again.tasks().map(x => x.title), ['a'], 'done two days ago: off the short list');
   assert.equal(again.tasks(true).length, 2);

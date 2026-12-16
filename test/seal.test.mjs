@@ -201,3 +201,54 @@ test('E1 M1 race: two concurrent processes on a fresh folder converge on one ide
     }
   }
 });
+
+test('E1 N1: 8 concurrent starts converge with 0 BAD_KEY errors, and empty master.key recovers only when unsealed', async () => {
+  const { spawn } = await import('node:child_process');
+  const sealUrl = new URL('../dist/seal.js', import.meta.url).href;
+  const script = `import { openInstallKey, keyfileWrapper } from ${JSON.stringify(sealUrl)}; const r = openInstallKey(process.argv[1], keyfileWrapper); console.log(r.imk.toString('hex'));`;
+  const runChild = (dir) => new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', script, dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { err += d; });
+    p.on('close', code => code === 0 ? resolve(out.trim()) : reject(new Error(`child failed (${code}): ${err}`)));
+  });
+
+  // 8 concurrent processes x 15 rounds = 120 starts
+  for (let i = 0; i < 15; i++) {
+    const dir = mkdtempSync(join(tmpdir(), `haus-n1-8way-${i}-`));
+    try {
+      const keys = await Promise.all(Array.from({ length: 8 }, () => runChild(dir)));
+      const onDisk = readFileSync(join(dir, 'master.key')).toString('hex');
+      assert.equal(new Set(keys).size, 1, `round ${i}: all 8 starts must see the same key`);
+      assert.equal(keys[0], onDisk);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // Empty 0-byte master.key in an unsealed folder -> replaced cleanly
+  const unsealedDir = mkdtempSync(join(tmpdir(), 'haus-n1-empty-unsealed-'));
+  try {
+    writeFileSync(join(unsealedDir, 'master.key'), Buffer.alloc(0));
+    const opened = openInstallKey(unsealedDir);
+    assert.equal(opened.imk.length, 32);
+    assert.equal(readFileSync(join(unsealedDir, 'master.key')).length, 32);
+  } finally {
+    rmSync(unsealedDir, { recursive: true, force: true });
+  }
+
+  // Empty 0-byte master.key in a folder with a sealed room.json -> fail closed (BAD_KEY)
+  const sealedDir = mkdtempSync(join(tmpdir(), 'haus-n1-empty-sealed-'));
+  try {
+    const { imk } = openInstallKey(sealedDir);
+    writeSealedText(join(sealedDir, 'room.json'), '{"v":1}', imk, 'room');
+    writeFileSync(join(sealedDir, 'master.key'), Buffer.alloc(0));
+    assert.throws(
+      () => openInstallKey(sealedDir),
+      (e) => e instanceof SealedStoreError && e.code === 'BAD_KEY' && /empty \(0 bytes\)/.test(e.message),
+    );
+  } finally {
+    rmSync(sealedDir, { recursive: true, force: true });
+  }
+});

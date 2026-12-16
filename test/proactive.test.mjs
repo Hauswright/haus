@@ -1,4 +1,4 @@
-import { readStoredJson } from './_seal-helper.mjs';
+import { readStoredJson, writeStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the owner's asks of 2026-12-13: AIs that act in the person's favour, inside lines the person sets.
 //   B  picking up where it left off: the first read of a session is a small catch-up (measured: under 2 KB)
 //   C  Gemini as a second member: two AIs see each other's posts, statuses and tasks by the right names; a handover
@@ -188,8 +188,8 @@ test('E: no AI can raise the level; a setup suggestion that names level 4 change
   assert.equal(home.room.control(), 4);
   const odd = mkdtempSync(join(tmpdir(), 'haus-proactive-odd-'));
   new Room(odd).post('you', false, 'x');
-  const file = join(odd, 'room.json'), j = readStoredJson(odd, 'room.json');
-  (await import('node:fs')).writeFileSync(file, JSON.stringify({ ...j, control: 9 }));
+  const j = readStoredJson(odd, 'room.json');
+  writeStoredJson(odd, 'room.json', { ...j, control: 9 });
   assert.equal(new Room(odd).control(), 0);
 });
 
