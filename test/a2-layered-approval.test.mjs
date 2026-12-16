@@ -96,7 +96,7 @@ test('A2/A4 end-to-end: POST /ai/plans computes effects + mismatches + planHash;
     // Verify ui/room.js uses textContent (el(..., { text: ... })), never innerHTML, for AI summary
     const uiJs = readFileSync(new URL('../ui/room.js', import.meta.url), 'utf8');
     assert.ok(uiJs.includes("AI says (not checked by Haus): "), 'A4: must label quoted AI text');
-    assert.ok(uiJs.includes("This is exactly what will run."), 'A4: Layer 3 must show exact plan heading');
+    assert.ok(uiJs.includes("This is the exact text you are signing."), 'A4/F3: Layer 3 must show exact signed-text heading');
     assert.ok(!/\.innerHTML\s*=/.test(uiJs), 'ui/room.js must never use innerHTML');
   } finally {
     await srv.close();

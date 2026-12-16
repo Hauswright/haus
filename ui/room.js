@@ -238,8 +238,8 @@ function fillPlan(card, m) {
       // Layer 3 (exact plan bytes + SHA-256 planHash bound to signature)
       const exactRaw = JSON.stringify({ title: p.title, steps: p.steps, effects: fxList, planHash: p.planHash ?? '' }, null, 2);
       layer0.append(el('details', { class: 'layer-3' },
-        el('summary', { text: 'Layer 3: Exact plan (This is exactly what will run.)' }),
-        el('p', { class: 'hint', text: 'This is exactly what will run.' }),
+        el('summary', { text: 'Layer 3: Exact plan (This is the exact text you are signing.)' }),
+        el('p', { class: 'hint', text: 'This is the exact text you are signing.' }),
         el('pre', { text: exactRaw })));
 
       card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `asks you to sign a plan it calls "${p.title}".`,

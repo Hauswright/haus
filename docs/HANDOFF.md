@@ -1,6 +1,6 @@
 # Haus Cross-AI Handoff (`hauswright/haus`)
 
-`verified: 2026-12-16` · `integrate/security-gate` (`v0.3.0`, PR #47) · Runtime dependencies: `0` · Full suite: **`439` tests (`438` pass on Linux + `1` Windows-only DPAPI test)** (`0` fail)
+`verified: 2026-12-16` · `integrate/security-gate` (`v0.3.0`, PR #47) · Runtime dependencies: `0` · Full suite: **`440` tests (`439` pass on Linux + `1` Windows-only DPAPI test)** (`0` fail)
 
 > **Branch hygiene:** `master` stays frozen at `4d3c31e` (`v0.2.17`) until the security gate PR #47 + encryption (#52) clear review and the owner's Windows 10 run passes.
 

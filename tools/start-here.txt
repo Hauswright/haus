@@ -2,12 +2,14 @@ Haus {VERSION}  -  start here
 =====================================
 
 Haus is a room on your own computer where you and your own AI talk and work.
-It runs only on this PC. It has no account and sends nothing anywhere.
+Haus itself sends nothing off this computer unless you turn on Remote Mode
+or give Haus an AI key. Any AI you connect sends what it reads in Home to
+its own company.
 
 REQUIREMENTS & WHAT HAS BEEN TESTED
 - Systems: Windows 10 (64-bit) tested on v0.2.17 (not yet re-run on Windows 10
-  since the open-home.html session fix); Windows 11 & macOS are untested;
-  Linux (Ubuntu 24.04, Node v22.23.5) is tested from source.
+  since the open-home.html session fix or encryption); Windows 11 & macOS are
+  untested; Linux (Ubuntu 24.04, Node v22.23.5) is tested from source.
 - Disk & runtime: ~176 MB unzipped (Haus.exe + haus-mcp.exe are ~84 MB each).
   No Node.js install and no WebView2 required. RAM/CPU unmeasured.
 - Browser: Chrome/Chromium tested for the open-home.html launch flow. Edge,
@@ -16,7 +18,7 @@ REQUIREMENTS & WHAT HAS BEEN TESTED
   AI app uses its own account or API key. Live Claude Desktop / Claude Code /
   Antigravity app connections on Windows are untested (MCP harness tested).
 
-FIRST RUN (nothing hidden, nothing auto-starts)
+FIRST RUN (every program Haus starts is named below)
 1. Unzip into its own folder (e.g. C:\Users\<you>\Haus — avoid running
    straight out of Downloads\). Optional: verify integrity in PowerShell:
      Get-FileHash .\Haus.exe -Algorithm SHA256
@@ -24,9 +26,12 @@ FIRST RUN (nothing hidden, nothing auto-starts)
 3. Windows may show a blue "Windows protected your PC" box because this
    open-source build is not Microsoft code-signed yet. Click "More info",
    then "Run anyway".
-4. Your browser opens Home right away through a private launch file.
-   If your browser doesn't pop forward after a few seconds, double-click
-   Haus.exe again or open %APPDATA%\Haus\open-home.html in your browser.
+4. Your browser opens Home through a private launch file. The very first
+   start on Windows can take up to a minute while Windows PowerShell sets
+   up account protection (real Windows 10 timing is unmeasured). If your
+   browser still hasn't opened after a minute, double-click Haus.exe again
+   or open %APPDATA%\Haus\open-home.html in your browser (or check
+   %APPDATA%\Haus\last-error.txt).
    (Typing http://127.0.0.1:4317/ directly will show "Start Haus again to
    open your Home." — that's by design: a program that can reach the
    address but cannot read your files can't open your room.)
@@ -34,14 +39,15 @@ FIRST RUN (nothing hidden, nothing auto-starts)
      %APPDATA%\Haus\open-home.html       - private one-PC launch file to open Home
      %APPDATA%\Haus\room.json            - room chat, tasks, plans & masks (sealed)
      %APPDATA%\Haus\ai-keys.json         - individual keys for connected AIs (sealed)
-     %APPDATA%\Haus\patina-secret        - local seal for patina verification (sealed)
+     %APPDATA%\Haus\patina-secret        - local patina verification seal (sealed)
      %APPDATA%\Haus\master.key.dpapi     - install key protected by your Windows account
                                            (or master.key if started with --allow-keyfile-fallback)
      %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created if you save a recovery key)
      %APPDATA%\Haus\locked-store.enc     - optional passphrase-locked personal store (human-only; never seen by AIs)
+     %APPDATA%\Haus\quit-by-person       - marker written on Quit Haus so AI apps cannot restart Home
      %APPDATA%\Haus\*.v02-backup         - temporary plain backup on v0.2 upgrade (auto-deleted next start)
      %APPDATA%\Haus\*.older-plain-*      - backup if an older build ran on a sealed folder
-     %APPDATA%\Haus\ai-token             - local loopback identity seal
+     %APPDATA%\Haus\ai-token             - old shared key (kept off by default)
      %APPDATA%\Haus\haus.log             - plain activity log (never secrets)
      %APPDATA%\Haus\last-error.txt       - only written if startup fails
    IMPORTANT ON WINDOWS BACKUPS, POWERSHELL & OLDER BUILDS:
@@ -53,8 +59,12 @@ FIRST RUN (nothing hidden, nothing auto-starts)
      reinstall or administrator password reset unless you save a recovery key
      in Home (and later run Haus.exe --recover-key with HAUS_RECOVERY_KEY).
    - Do not run an older Haus build (before v0.3.0) on an upgraded folder.
-   Haus does NOT install in Program Files, does NOT auto-start with
-   Windows, and stops completely when you click "Quit Haus" in the top bar.
+   Haus does NOT install in Program Files and does NOT auto-start with
+   Windows. When you click "Quit Haus", Haus stops and writes a
+   quit-by-person marker so connected AI apps cannot restart Home until you
+   start Haus.exe again. If Haus is not running and was not quit (after a PC
+   restart or crash), a connected AI app's first Haus tool call starts Home
+   in the background.
    (Pro / Quiet mode: run `Haus.exe --no-open` to start quietly in the
    background without opening a browser tab — open
    %APPDATA%\Haus\open-home.html whenever you're ready.)
@@ -243,12 +253,21 @@ WHERE YOUR DATA LIVES
   opens Home; room.json is the room, the board and the AI notes;
   haus.log is an event log with no message text; ai-keys.json holds the
   key of each AI connection you made; ai-token is the old shared key
-  from before that.
+  (kept off by default); quit-by-person is written when you click Quit
+  Haus so AI apps cannot restart Home until you start it again.
 - "Help and data" in Home can save a copy of your room and show
   diagnostics to copy when something is wrong.
 
+IDLE LIMIT (on by default)
+- After 15 minutes with no activity from you in Home (or signed-in Remote
+  Mode), Haus counts up to 20 AI requests (reads and writes, except
+  progress on a plan you already signed) and then returns idle_paused
+  until you do anything in Home or press "Reset idle" on the Connect tab.
+  You can change the minutes or request limit on the Connect tab.
+
 HOW TO STOP
-- In Home: Help and data, then "Quit Haus".
+- In Home: Help and data, then "Quit Haus" (or "Quit Haus" in the top
+  bar). AI apps cannot restart Home until you start Haus.exe again.
 - If the page is closed: start Haus.exe (it opens Home), then quit
   there. Or end "Haus" in Task Manager (Ctrl+Shift+Esc).
 - To start again, double-click Haus.exe.
@@ -257,8 +276,12 @@ HOW TO STOP
   from its settings (Settings, Developer, Edit config).
 
 IF SOMETHING IS WRONG
-- Nothing happens when you double-click Haus.exe: look in %APPDATA%\Haus
-  for last-error.txt (Haus opens it for you when it can).
+- Nothing happens when you double-click Haus.exe: wait up to a minute on
+  first Windows start, then look in %APPDATA%\Haus for last-error.txt
+  (Haus opens it for you when it can).
+- Your AI says idle_paused: do anything in Home (send a message, add or
+  update a task, change a setting), or press "Reset idle" on the Connect
+  tab.
 - The page says Haus isn't answering: Haus was quit. Run Haus.exe again;
   the page reconnects by itself.
 - Claude says it has no Haus tool: quit Claude Desktop fully and open it
@@ -269,8 +292,8 @@ IF SOMETHING IS WRONG
   program with a console; your AI app starts it to reach Haus. If you
   move the folder, click "Add Haus to Claude Desktop" again.
 - Claude has the Haus tool but it never answers: please report it with
-  Help and data, Show diagnostics. This build has not been run on
-  Windows before.
+  Help and data, Show diagnostics. A live AI app connection on Windows
+  has not been tested yet.
 - Anything else: Help and data, Show diagnostics, Copy, and send that.
 
 Built on Node.js {NODE} (its licence: Licences.txt). Not code-signed.
