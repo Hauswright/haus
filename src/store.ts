@@ -8,7 +8,7 @@ import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { vaultCheck, readPlan, verdict, labelHeld, type VaultCat, type Held, type Verdict } from './vault.js';
+import { vaultCheck, readPlan, verdict, labelHeld, classifyPlanEffects, type VaultCat, type Held, type Verdict, type EffectClass } from './vault.js';
 import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, parseSafeBigInt, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
@@ -54,6 +54,9 @@ export interface Plan { /** the author's taint when it put the plan up, kept for
   /** what Haus's own net found */ found?: VaultCat[];
   /** the lines Haus did not read as work inside Haus, and why (vault.ts): such a plan is never signed by Haus */ held?: Held[];
   /** the AI's own one-line reading of what signing does: its words, shown to the person as such */ reading?: string;
+  /** A2/A4: AI's 1-line summary (plain text <=120 chars, single line, fenced), Haus computed effects, mismatch list, and canonical plan hash */
+  summary?: string; effects?: EffectClass[]; stepEffects?: EffectClass[][]; declaredEffects?: EffectClass[];
+  mismatches?: EffectClass[]; mismatchedSteps?: number[]; planHash?: string;
   /** the board task this plan is for, if its AI named one */ task?: number }
 // What an AI drew out of a stretch of talk (v0.2.10): tasks, and a plan if the talk asked for one, each with the
 // messages it comes from. One card for the person: accept all, pick, or dismiss. Under "act and tell me" and above,
@@ -632,15 +635,20 @@ export class Room {
   /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts).
    *  v0.3.0 (A1): Every AI plan waits for the person's signature at every level (0-4), including Full Freedom.
    *  `more.reading`: the AI's own line on what signing does. `more.task`: the board task the plan is for. */
-  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown } = {}): Plan | string {
+  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown; summary?: unknown; declaredEffects?: unknown } = {}): Plan | string {
     const x = this.#readPlan(by, title, steps, more);
     if (typeof x === 'string') return x;
     const full = this.#noRoomForPlan(x.who, x.key, more.unverified === true);
     if (full) return full;
     const { t, st, r } = x;
+    const fx = classifyPlanEffects(t, st, more.declaredEffects);
+    const summary = more.summary !== undefined ? plain(more.summary, 120).replace(/\s+/g, ' ').trim() : '';
     const p: Plan = { id: randomBytes(6).toString('hex'), by: x.who, title: t, steps: st, at: Date.now(), state: 'waiting', ...(x.key ? { key: x.key } : {}), ...(this.taintOf(x.who) ? { taint: this.taintOf(x.who)!.why } : {}),
       ...(r.cats.length ? { vault: r.cats } : {}), ...(r.flagged.length ? { flagged: r.flagged } : {}), ...(r.none ? { none: true } : {}), ...(r.found.length ? { found: r.found } : {}),
-      ...(r.held.length ? { held: r.held } : {}), ...(x.reading ? { reading: x.reading } : {}), ...(x.task ? { task: x.task.id } : {}) };
+      ...(r.held.length ? { held: r.held } : {}), ...(x.reading ? { reading: x.reading } : {}), ...(summary ? { summary } : {}),
+      effects: fx.effects, stepEffects: fx.stepEffects, declaredEffects: fx.declaredEffects,
+      ...(fx.mismatches.length ? { mismatches: fx.mismatches, mismatchedSteps: fx.mismatchedSteps } : {}),
+      planHash: fx.planHash, ...(x.task ? { task: x.task.id } : {}) };
     this.#s.plans.push(p);
     // A full list drops its oldest plan that is settled: never one that waits, never one Haus signed unseen (M3).
     if (this.#s.plans.length > STORE.maxPlans) { const old = this.#s.plans.findIndex(Room.#droppable); if (old >= 0) { const [gone] = this.#s.plans.splice(old, 1); for (const k of this.#s.tasks) if (k.plans?.includes(gone.id)) { k.plans = k.plans.filter(i => i !== gone.id); if (!k.plans.length) delete k.plans; } } }
@@ -774,11 +782,11 @@ export class Room {
     this.#save();
     return this.#s.outcomes.find(o => o.kind === r.kind && o.tier === tier)!;
   }
-  decide(id: string, sign: boolean, reason?: unknown): Plan | string {
+  decide(id: string, sign: boolean, reason?: unknown, opts?: { planHash?: string }): Plan | string {
     const p = this.#s.plans.find(x => x.id === id);
     if (!p) return 'no such plan';
     const why = plain(reason, STORE.maxReason);
-    // A signature Haus gave for the person (full freedom) is theirs to take back: the plan is declined from then on.
+    // A signature Haus gave for the person (legacy v0.2) is theirs to take back: the plan is declined from then on.
     if (p.state === 'signed' && p.auto && !sign) {
       p.state = 'declined'; p.decidedAt = Date.now();
       if (!p.auto.seen) p.auto.seen = p.decidedAt;
@@ -789,6 +797,9 @@ export class Room {
       return p;
     }
     if (p.state !== 'waiting') return `already ${p.state}`;
+    if (sign && opts?.planHash && p.planHash && opts.planHash !== p.planHash) {
+      return 'plan changed since render — review the updated card before signing';
+    }
     p.state = sign ? 'signed' : 'declined'; p.decidedAt = Date.now();
     if (why) p.reason = why;
     if (sign) {

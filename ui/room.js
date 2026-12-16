@@ -183,27 +183,86 @@ function fillPlan(card, m) {
       if (!p.auto.seen) ok.addEventListener('click', () => seen(p.id, ok, note));
       row.append(el('span', { class: 'state signed auto', text: `Signed in an earlier version, ${when(p.auto.at)}.` }), back, ok, note);
     } else if (p.state === 'waiting') {
+      const EFFECT_META = {
+        keys: { icon: '🔑', label: 'Touches keys or sign-in' },
+        money: { icon: '💳', label: 'Can spend or move money' },
+        delete: { icon: '🗑', label: 'Deletes things' },
+        outside: { icon: '🌐', label: 'Sends or fetches outside Haus' },
+        files: { icon: '📄', label: 'Changes files or runs commands' },
+        in_haus: { icon: '🏠', label: 'Stays inside Haus (room/board only)' },
+        unknown: { icon: '❓', label: "Haus can't tell what this does" },
+      };
+      const fxList = Array.isArray(p.effects) && p.effects.length ? p.effects : ['unknown'];
+      const topEffect = EFFECT_META[fxList[0]] ?? EFFECT_META.unknown;
+      const hasMismatch = Array.isArray(p.mismatches) && p.mismatches.length > 0;
+      const hasUnknown = fxList.includes('unknown');
+      const aiOneLiner = String(p.summary || p.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const badge = (code) => {
+        const meta = EFFECT_META[code] ?? EFFECT_META.unknown;
+        return el('span', { class: `tag ${code === 'in_haus' ? 'state-on' : 'risk-high'}`, text: `${meta.icon} ${meta.label}` });
+      };
+
+      // Layer 0 (collapsed): Haus says [badges] + quoted AI 1-liner + mismatch/unknown callouts
+      const layer0 = el('div', { class: 'layered-approval' },
+        el('p', { class: 'haus-effect-line' }, el('strong', { text: 'Haus says: ' }), ...fxList.map(badge)),
+        el('blockquote', { class: 'ai-quote' },
+          el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
+          el('span', { text: aiOneLiner })),
+        hasMismatch ? el('p', { class: 'said bad', role: 'alert', text: `Heads up: the AI's summary doesn't mention that this ${p.mismatches.map(c => (EFFECT_META[c]?.label ?? c).toLowerCase()).join(', ')}. Go by the Haus line.` }) : null,
+        hasUnknown ? el('p', { class: 'hint', text: "Haus can't tell what some steps do. Check the steps before signing." }) : null,
+      );
+
+      // Layer 1 (what and why)
+      if (p.reading) {
+        layer0.append(el('details', { class: 'layer-1' },
+          el('summary', { text: 'Layer 1: What and why' }),
+          el('blockquote', { class: 'ai-quote' },
+            el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
+            el('span', { text: String(p.reading) }))));
+      }
+
+      // Layer 2 (steps & per-step effects; opens automatically on mismatch per A4)
+      const misSteps = new Set(Array.isArray(p.mismatchedSteps) ? p.mismatchedSteps : []);
+      const layer2 = el('details', { class: 'layer-2', ...(hasMismatch ? { open: '' } : {}) },
+        el('summary', { text: `Layer 2: Steps and effects (${steps})` }),
+        el('ol', {}, ...p.steps.map((s, idx) => {
+          const se = Array.isArray(p.stepEffects?.[idx]) ? p.stepEffects[idx] : ['unknown'];
+          return el('li', {},
+            el('span', { text: `"${s}" ` }),
+            ...se.map(badge),
+            misSteps.has(idx + 1) ? el('span', { class: 'tag risk-high', text: 'Not mentioned in summary' }) : null);
+        })));
+      layer0.append(layer2);
+
+      // Layer 3 (exact plan bytes + SHA-256 planHash bound to signature)
+      const exactRaw = JSON.stringify({ title: p.title, steps: p.steps, effects: fxList, planHash: p.planHash ?? '' }, null, 2);
+      layer0.append(el('details', { class: 'layer-3' },
+        el('summary', { text: 'Layer 3: Exact plan (This is exactly what will run.)' }),
+        el('p', { class: 'hint', text: 'This is exactly what will run.' }),
+        el('pre', { text: exactRaw })));
+
       card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `asks you to sign a plan it calls "${p.title}".`,
         conclusion: `If you sign: ${p.by} may start on its ${steps}. Haus runs none of them itself: the AI does the work with its own tools.`,
         vault: v.vault, follows: [...v.follows, ...forTask,
           'Your signature can\'t be taken back afterwards; you can tell the AI to stop in the room. Declining costs nothing.'],
-        flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }));
+        flags: v.flags, mismatch: v.mismatch, details: null, aiWords: v.said }), layer0);
       const note = el('span', { class: 'state', role: 'status' });
       // Declining stays one press; a reason is yours to give or not. Your AI is told either way.
       const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you decline)', 'aria-label': 'Why you decline (optional)' });
       const decide = (sign) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
-        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign } : { sign, reason: why.value })); retire('sign'); }
+        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign, ...(p.planHash ? { planHash: p.planHash } : {}) } : { sign, reason: why.value })); retire('sign'); }
         catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
-      // Sign plan, then Confirm sign: the first press only arms the button, and it goes back by itself.
+      // Sign plan, then Confirm sign (restating top effect per A4): the first press only arms the button, and it goes back by itself.
       let armedAt = 0, back = 0;
       const sign = el('button', { type: 'button', class: 'solid', text: 'Sign plan' });
+      const confirmLabel = `Confirm sign: ${topEffect.label.toLowerCase()}`;
       const disarm = () => { armedAt = 0; clearTimeout(back); sign.textContent = 'Sign plan'; sign.classList.remove('confirm'); note.textContent = ''; };
       sign.addEventListener('click', () => {
         if (!armedAt) {
-          armedAt = Date.now(); sign.textContent = 'Confirm sign'; sign.classList.add('confirm');
-          note.textContent = `Press Confirm sign within ${CONFIRM_MS / 1000} seconds to sign.`;
+          armedAt = Date.now(); sign.textContent = confirmLabel; sign.classList.add('confirm');
+          note.textContent = `Press "${confirmLabel}" within ${CONFIRM_MS / 1000} seconds to sign.`;
           back = setTimeout(disarm, CONFIRM_MS); return;
         }
         if (Date.now() - armedAt < ARM_MS) return;

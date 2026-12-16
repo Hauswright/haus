@@ -815,8 +815,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // no vault) is decided in the room, from the level as it stands now; nothing in the request can ask for it.
         // `dry_run`: Haus says what it would make of the plan (vault, needs a tap, would be signed) and keeps nothing.
         // `vault` can only hold a plan back: an empty list ("nothing of the vault") changes nothing in Haus's reading.
-        const j = b as { title?: unknown; steps?: unknown; vault?: unknown; reading?: unknown; task?: unknown; dry_run?: unknown } | undefined;
-        const more = { vault: j?.vault, unverified: !verified, reading: j?.reading, task: j?.task };
+        const j = b as { title?: unknown; steps?: unknown; vault?: unknown; reading?: unknown; task?: unknown; dry_run?: unknown; summary?: unknown; declared_effects?: unknown } | undefined;
+        const more = { vault: j?.vault, unverified: !verified, reading: j?.reading, task: j?.task, summary: j?.summary, declaredEffects: j?.declared_effects };
         if (j && j.dry_run === true) { cost = 0; answer(res, room.previewPlan(me, j.title, j.steps, more)); return; }
         const r = j ? room.propose(me, j.title, j.steps, more) : 'send JSON';
         answer(res, typeof r === 'string' ? r : { ...r, control: room.levelFor(me) }, typeof r === 'string' && /plans waiting for the person already|drops none of those/.test(r) ? 409 : 400); return;
@@ -1688,9 +1688,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       const m = /^\/api\/plans\/([a-f0-9]{12})$/.exec(path);
       if (req.method === 'POST' && m) {
-        const j = b as { sign?: unknown; reason?: unknown } | undefined;
+        const j = b as { sign?: unknown; reason?: unknown; planHash?: unknown } | undefined;
         if (!j || typeof j.sign !== 'boolean') { json(res, 400, { error: 'say sign: true or false' }); return; }
-        const r = room.decide(m[1], j.sign, j.reason);
+        const r = room.decide(m[1], j.sign, j.reason, { planHash: typeof j.planHash === 'string' ? j.planHash : undefined });
         if (typeof r !== 'string') log(j.sign ? 'plan-signed' : r.auto ? 'plan-taken-back' : 'plan-declined');
         answer(res, r, 409); return;
       }
