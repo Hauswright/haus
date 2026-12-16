@@ -2242,7 +2242,7 @@ const keyList = () => aisNow?.list ?? [];
 const apiOn = () => !!(claudeApi?.configured && claudeApi?.enabled);
 const connected = () => keyList().length > 0 || apiOn();
 const aiSeenAt = () => Math.min(aiFirstAt || Infinity, lastAi?.at || Infinity);
-const minted = () => (masksNow?.targets ?? []).find(t => t.hasMask && t.kind !== 'claude-api') ?? keyList()[0];
+const minted = () => (masksNow?.targets ?? []).find(t => t.hasMask && !t.revoked && t.kind !== 'claude-api') ?? keyList()[0];
 const apiOnly = () => apiOn() && keyList().length === 0;
 const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
 const AGAIN = {
@@ -2269,7 +2269,7 @@ const GUIDE = [
     target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
     say: () => 'Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code or Gemini: press its Show button and run what it shows once in a terminal (Gemini\'s steps also say which settings file can take it instead). Claude API: paste your key under "Claude API (direct in the room)" and press "Use key for this session". What a Show button shows holds this AI\'s own key: put it nowhere else.', point: 'Connect here', place: ['right', 'left', 'below'] },
   { id: 'mask', label: 'Mint its mask', tab: 'masks', scroll: true,
-    on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask),
+    on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask && !t.revoked),
     target: () => firstShown(['#mint-confirm-yes', '#mint-submit', '#masks-roster .mask-actions button.solid']),
     say: () => 'Every AI needs its own minted mask before it can speak in Haus. Press "Mint together", choose its look, then mint and freeze it.', point: 'Mint here', place: ['right', 'left', 'below'] },
   { id: 'hello', label: 'Say hello from your AI app', tab: null,
