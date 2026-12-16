@@ -523,6 +523,8 @@ function fill(j) {
   control = j.control ?? 0; selfName = j.selfName === true; taints = j.taints ?? []; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
   permsNow = j.permissions ?? permsNow;
   masksNow = j.masks ?? masksNow;
+  if (j.idlePolicy) idlePolicyNow = j.idlePolicy;
+  if (j.idleUsage) idleUsageNow = j.idleUsage;
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
@@ -1121,6 +1123,7 @@ const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code',
 // Revoke, then Confirm revoke: the same two presses as signing. Which line is armed is kept here, not on the
 // button, because the list is drawn again whenever an AI checks in.
 let aisNow = null, revoking = { id: '', at: 0, back: 0 }, renaming = { id: '', value: '' };
+let idlePolicyNow = { timeoutMinutes: 15, maxCalls: 20 }, idleUsageNow = {};
 $('#self-name').addEventListener('change', async () => {
   const box = $('#self-name'), cbox = $('#self-name-confirm');
   if (!box.checked) {
@@ -1197,12 +1200,33 @@ function drawAis(a) {
     const rename = el('button', { type: 'button', class: 'ghost small', text: 'Rename', 'aria-label': `Rename ${k.name}`, on: { click: () => { renaming = { id: k.id, value: k.name }; drawAis(aisNow); $('#rename-name')?.focus(); } } });
     // Every name it had, for good: who changed it and when.
     const names = (k.was ?? []).map(w => `${w.name} until ${when(w.at)} (${w.by === 'ai' ? 'it chose a new name itself' : 'you renamed it'})`).join('; ');
+    const iu = idleUsageNow[k.id] ?? { calls: 0, minutes: 0, paused: false };
+    const idleReset = (iu.calls > 0 || iu.paused) ? el('button', { type: 'button', class: 'ghost small', text: 'Reset idle', on: { click: async () => {
+      try { const r = await api('/api/idle-policy', { resetAiKeyId: k.id }); idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; drawAis(aisNow); }
+      catch (e) { $('#ais-said').textContent = e.message; }
+    } } }) : null;
     return el('p', { class: 'conn', 'data-id': k.id },
       face(k.id), el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
       el('span', { class: 'tag', title: `Key-derived tamper cue (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
+      iu.paused ? el('span', { class: 'tag risk-high', text: 'idle_paused' }) : null,
       formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
-      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''} ` }), limit, el('span', { text: ' ' }), rename, b);
+      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''}. Unprompted idle: ${iu.calls}/${idlePolicyNow.maxCalls} Haus calls, ${iu.minutes}/${idlePolicyNow.timeoutMinutes} min. ` }),
+      limit, el('span', { text: ' ' }), rename, idleReset, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
+  if (list.length) {
+    const minIn = el('input', { type: 'number', min: '1', max: '1440', value: String(idlePolicyNow.timeoutMinutes), style: 'width:4.5em', 'aria-label': 'Idle timeout minutes' });
+    const callIn = el('input', { type: 'number', min: '1', max: '1000', value: String(idlePolicyNow.maxCalls), style: 'width:4.5em', 'aria-label': 'Max unprompted Haus calls' });
+    const saveIdle = el('button', { type: 'button', class: 'ghost small', text: 'Save idle limit', on: { click: async () => {
+      try {
+        const r = await api('/api/idle-policy', { timeoutMinutes: Number(minIn.value), maxCalls: Number(callIn.value) });
+        idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; $('#ais-said').textContent = 'Idle limit saved.'; drawAis(aisNow);
+      } catch (e) { $('#ais-said').textContent = e.message; }
+    } } });
+    box.append(el('p', { class: 'hint idle-policy-bar' },
+      el('strong', { text: 'Unprompted idle limit (human-only): ' }),
+      el('span', { text: 'Pause unprompted AI calls after ' }), minIn, el('span', { text: ' min with no person present or ' }), callIn,
+      el('span', { text: ' Haus calls (for MCP lanes Haus counts calls and minutes; survives restarts; asked-for work still runs). ' }), saveIdle));
+  }
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;
   const old = a.legacy ?? { allowed: false, last: null };

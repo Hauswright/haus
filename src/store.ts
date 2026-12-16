@@ -135,7 +135,12 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   /** v0.2.15: stable Home owner key fingerprint (non-secret), owner-minted frozen AI masks, and structured AI handoffs */
   ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[];
   /** v0.3.0 (#52 item 2): person acknowledged the plain warning before skipping the DPAPI recovery key offer */
-  recoveryDismissed?: boolean }
+  recoveryDismissed?: boolean;
+  /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts) */
+  idlePolicy?: IdlePolicy; idleUsage?: Record<string, IdleUsage>; lastPersonAt?: number }
+export interface IdlePolicy { timeoutMinutes: number; maxCalls: number }
+export interface IdleUsage { calls: number; minutes: number; lastUnpromptedAt: number; paused?: boolean; pausedReason?: string }
+export const IDLE_DEFAULT: IdlePolicy = { timeoutMinutes: 15, maxCalls: 20 };
 // Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
 // where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
 // a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
@@ -1766,6 +1771,81 @@ export class Room {
       this.recordExperience(h.key, 'handoff_verified', `handoff:${h.id}`, `${h.task} (${h.state})`);
     }
     return { ...h, files: [...h.files], openQuestions: [...h.openQuestions] };
+  }
+  /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts). */
+  idlePolicy(): IdlePolicy {
+    return {
+      timeoutMinutes: this.#s.idlePolicy?.timeoutMinutes ?? IDLE_DEFAULT.timeoutMinutes,
+      maxCalls: this.#s.idlePolicy?.maxCalls ?? IDLE_DEFAULT.maxCalls,
+    };
+  }
+  idleUsage(): Record<string, IdleUsage> {
+    return JSON.parse(JSON.stringify(this.#s.idleUsage ?? {}));
+  }
+  lastPersonAt(): number { return this.#s.lastPersonAt ?? 0; }
+  touchPerson(now = Date.now()): void {
+    this.#s.lastPersonAt = now;
+    this.#save();
+  }
+  setIdlePolicy(patch: { timeoutMinutes?: unknown; maxCalls?: unknown }): IdlePolicy | string {
+    const cur = this.idlePolicy();
+    let timeoutMinutes = cur.timeoutMinutes;
+    let maxCalls = cur.maxCalls;
+    if (patch.timeoutMinutes !== undefined) {
+      const n = Number(patch.timeoutMinutes);
+      if (!Number.isInteger(n) || n < 1 || n > 1440) return 'timeoutMinutes must be a whole number from 1 to 1440';
+      timeoutMinutes = n;
+    }
+    if (patch.maxCalls !== undefined) {
+      const n = Number(patch.maxCalls);
+      if (!Number.isInteger(n) || n < 1 || n > 1000) return 'maxCalls must be a whole number from 1 to 1000';
+      maxCalls = n;
+    }
+    this.#s.idlePolicy = { timeoutMinutes, maxCalls };
+    this.#save();
+    log('idle-policy', { timeoutMinutes, maxCalls });
+    return { timeoutMinutes, maxCalls };
+  }
+  resetIdle(aiKeyId?: string): Record<string, IdleUsage> {
+    if (!this.#s.idleUsage) this.#s.idleUsage = {};
+    if (aiKeyId) delete this.#s.idleUsage[aiKeyId];
+    else this.#s.idleUsage = {};
+    this.#save();
+    log('idle-reset', { aiKeyId: aiKeyId ?? 'all' });
+    return this.idleUsage();
+  }
+  recordUnpromptedCall(aiKeyId: string, aiName: string, now = Date.now()):
+    | { ok: true; usage: IdleUsage; policy: IdlePolicy }
+    | { ok: false; code: 'idle_paused'; error: string; usage: IdleUsage; policy: IdlePolicy } {
+    const policy = this.idlePolicy();
+    if (!this.#s.idleUsage) this.#s.idleUsage = {};
+    const prev = this.#s.idleUsage[aiKeyId] ?? { calls: 0, minutes: 0, lastUnpromptedAt: 0 };
+    const idleMinutes = this.#s.lastPersonAt && now > this.#s.lastPersonAt
+      ? Math.floor((now - this.#s.lastPersonAt) / 60_000)
+      : 0;
+    const u: IdleUsage = { ...prev, minutes: Math.max(prev.minutes, idleMinutes) };
+    if (u.paused || idleMinutes >= policy.timeoutMinutes || u.calls >= policy.maxCalls) {
+      u.paused = true;
+      u.pausedReason = idleMinutes >= policy.timeoutMinutes
+        ? `no person present for ${idleMinutes} min (limit ${policy.timeoutMinutes} min)`
+        : `used ${u.calls}/${policy.maxCalls} unprompted Haus calls`;
+      this.#s.idleUsage[aiKeyId] = u;
+      this.#save();
+      log('idle-paused', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
+      return {
+        ok: false,
+        code: 'idle_paused',
+        error: `idle_paused: ${aiName} reached its unprompted idle limit (${u.calls}/${policy.maxCalls} Haus calls, ${u.minutes}/${policy.timeoutMinutes} min with no person present). Asked-for work still runs.`,
+        usage: { ...u },
+        policy,
+      };
+    }
+    u.calls += 1;
+    u.lastUnpromptedAt = now;
+    this.#s.idleUsage[aiKeyId] = u;
+    this.#save();
+    log('idle-call', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
+    return { ok: true, usage: { ...u }, policy };
   }
   /** Everything in the room, for the person's own copy (never includes patina-secret). */
   export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; masks: Record<string, StoredMask>; handoffs: HandoffCard[]; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {

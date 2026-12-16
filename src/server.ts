@@ -805,6 +805,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (w.length >= LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI' }); return; }
         const bad = aiRefused.get(slot) ?? []; while (bad.length && now - bad[0] > 60_000) bad.shift();
         if (bad.length >= LIMITS.aiRefusedPerMinute) { json(res, 429, { error: `slow down: ${LIMITS.aiRefusedPerMinute} of your calls this minute were refused for what they sent. Read the tool's description, then try again in a moment` }); return; }
+        const isUnprompted = req.headers['x-haus-unprompted'] === '1' || req.headers['x-haus-unprompted'] === 'true' || (b && typeof b === 'object' && (b as { unprompted?: unknown }).unprompted === true);
+        if (isUnprompted) {
+          const idleCheck = room.recordUnpromptedCall(key?.id ?? slot, me);
+          if (!idleCheck.ok) { json(res, 429, { error: idleCheck.error, code: idleCheck.code, usage: idleCheck.usage, policy: idleCheck.policy }); return; }
+        }
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
@@ -1021,7 +1026,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(),
           protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
+          idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(),
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
+      }
+      // Human-only per-AI unprompted idle limit policy & reset (A3, #58): never reachable by /ai/* or /mcp.
+      if (req.method === 'POST' && path === '/api/idle-policy') {
+        const j = (b && typeof b === 'object' ? b : null) as { timeoutMinutes?: unknown; maxCalls?: unknown; resetAiKeyId?: unknown; resetAll?: unknown } | null;
+        if (!j) { json(res, 400, { error: 'send JSON' }); return; }
+        if (j.timeoutMinutes !== undefined || j.maxCalls !== undefined) {
+          const r = room.setIdlePolicy({ timeoutMinutes: j.timeoutMinutes, maxCalls: j.maxCalls });
+          if (typeof r === 'string') { json(res, 400, { error: r }); return; }
+        }
+        if (j.resetAll === true) room.resetIdle();
+        else if (typeof j.resetAiKeyId === 'string' && j.resetAiKeyId.trim()) room.resetIdle(j.resetAiKeyId.trim());
+        json(res, 200, { ok: true, idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage() }); return;
       }
       // Human-only install recovery key (#52 item 2 & M7): never reachable by AI routes, never logged or stored plain.
       if (req.method === 'POST' && path === '/api/recovery-key/create') {
@@ -1299,9 +1317,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
           claudeApi: ca.configured ? { source: ca.source, enabled: ca.enabled, model: ca.model, spentTodayCents: ca.spentTodayCents, dailyCapCents: ca.dailyCapCents } : null,
           counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), namesRetired: keys.gone().length,
-          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()], log: logTail(40) }); return;
+          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
+          idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(), log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
+        room.touchPerson();
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.
         const j = b as { text?: unknown; to?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;
