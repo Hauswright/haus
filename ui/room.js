@@ -1,3 +1,6 @@
+
+// Inside the Haus window (shell/), a few lines differ: closing the window stops Haus, and updates come by installer.
+if (window.__hausWindow) for (const n of document.querySelectorAll('.in-tab, .in-window')) n.hidden = n.classList.contains('in-tab');
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
 import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression, composeMaskFromWords, deriveSignatureName, buildAsyncOnboardingInvite } from '/masks.js';

@@ -29,9 +29,9 @@ test('the start screen says exactly these six things (a new claim needs its own 
     "Haus runs only on this computer. Other computers can't reach your Home.",
     'Haus has no account and sends nothing over the internet on its own.',
     "If you later give Haus an AI's key, it sends that AI's messages to that AI's company, and nowhere else.",
-    'Your room is saved in one folder: %APPDATA%\\Haus. Uninstalling Haus leaves it there for you.',
+    "Your room (chats, tasks and your AIs' keys) is saved in %APPDATA%\\Haus. Uninstalling Haus leaves it there for you.",
     "Closing this window stops Haus. Nothing keeps running in the background, and your AI apps can't reach Haus until you open it again.",
-    "This window uses Windows' own web view (Microsoft Edge WebView2), which follows your Windows privacy settings.",
+    "This window uses Windows' own web view, Microsoft Edge WebView2. Microsoft keeps it updated, and it follows your Windows privacy settings. If your PC didn't have it, the Haus installer downloaded it from Microsoft.",
   ]);
 });
 
@@ -61,6 +61,7 @@ test('"sends nothing over the internet on its own": the only address outside thi
   assert.match(read('src/main.ts'), /whoAnswers\(`http:\/\/127\.0\.0\.1:\$\{PORT\}`/);
   // The window itself: no HTTP client, no updater, no telemetry, no auto-start.
   assert.doesNotMatch(CARGO, /reqwest|ureq|hyper|updater|autostart|analytics|sentry|telemetry/i);
+  assert.equal(CONF.bundle.windows.webviewInstallMode.type, 'downloadBootstrapper');   // the download the start screen names
   assert.equal(CONF.plugins, undefined);
   assert.doesNotMatch(RS, /https:\/\//);
 });
@@ -81,13 +82,19 @@ test('"Uninstalling Haus leaves it there": the uninstaller\'s own folders never 
 });
 
 test('"Closing this window stops Haus": a close asks Haus to quit the way the button does, then ends the copy it started', () => {
-  assert.match(RS, /WindowEvent::CloseRequested \{ \.\. \} = e \{ stop_haus\(/);
+  assert.match(RS, /WindowEvent::CloseRequested \{ api, \.\. \} = e \{[\s\S]{0,300}?std::thread::spawn\(move \|\| \{ stop_haus\(&app\); app\.exit\(0\); \}\);/);
   assert.match(RS, /RunEvent::Exit = e \{ stop_haus\(/);
   assert.match(RS, /POST \/api\/quit HTTP\/1\.1/);
   assert.match(RS, /X-Haus-Session: \{token\}/);
   // Home opens only through the per-start launch secret Haus writes (v0.3.0, #29), checked before it is used.
   assert.match(RS, /strip_prefix\(&format!\("http:\/\/127\.0\.0\.1:\{PORT\}\/\?t="\)\)/);
-  assert.match(RS, /child\.kill\(\)/);
+  assert.match(RS, /c\.kill\(\)/);
+  assert.match(RS, /let asked = proves_haus\(\) && ask_haus_to_quit\(\);/);
+  // Try again ends a copy still running from the try before; two presses start one Haus.
+  assert.match(RS, /if shell\.starting\.swap\(true, Ordering::SeqCst\) \{ return; \}\n  let _starting = Starting\(shell\.clone\(\)\);\n[^\n]*\n  end_child\(&shell\);/);
+  // Home's own lines about closing and updating switch inside the window.
+  assert.match(read('ui/room.js'), /if \(window\.__hausWindow\) for \(const n of document\.querySelectorAll\('\.in-tab, \.in-window'\)\)/);
+  assert.doesNotMatch(read('ui/room.html').replace(/<span class="in-tab">[^<]*<\/span>/g, ''), /Closing this tab/);
   // ...and an AI app's Haus tool never starts Haus itself (v0.3.0, F9), so a closed window means Haus is off.
   assert.doesNotMatch(read('src/mcp.ts'), /startServer|child_process|spawn\(/);
   // ...and Home says the same thing inside the window, not the browser-tab sentence.
@@ -103,6 +110,9 @@ test('the window shows only its start screen and Home after Home has proved it i
   assert.doesNotMatch(RS, /#\[tauri::command\]|invoke_handler/);
   // Home is shown only after the hello proof holds (the same HMAC as src/hello.ts), never on an open port alone.
   assert.match(RS, /fn proves_haus\(\) -> bool/);
+  // ...and never a Haus started in remote mode (reachable from other computers): the window refuses to show it.
+  assert.match(RS, /if remote_mode\(\) \{\n    trouble\(/);
+  assert.match(read('src/server.ts'), /Location: `\/remote\/login\?next=/);
   assert.match(RS, /haus-hello:\{PORT\}:\{nonce\}/);
   assert.match(read('src/hello.ts'), /`haus-hello:\$\{port\}:\$\{nonce\}`/);
   assert.doesNotMatch(RS, /fn port_open/);
@@ -110,6 +120,7 @@ test('the window shows only its start screen and Home after Home has proved it i
   const guard = /fn allowed_here\(u: &Url\) -> bool \{([\s\S]*?)\n\}/.exec(RS)[1];
   assert.match(guard, /"http" => u\.host_str\(\) == Some\("127\.0\.0\.1"\) && u\.port\(\) == Some\(PORT\)/);
   assert.match(RS, /if !matches!\(u\.scheme\(\), "http" \| "https"\) \{ return; \}/);
+  assert.doesNotMatch(RS, /explorer\.exe/);   // links open through ShellExecute (opener), never a command line
   // A development switch that picks the program to start is ignored by an installed (release) build.
   assert.match(RS, /if !cfg!\(debug_assertions\) \{ return None; \}\n  let dev = PathBuf::from\(std::env::var_os\("HAUS_SERVICE"\)/);
 });

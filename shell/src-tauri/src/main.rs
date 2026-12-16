@@ -44,6 +44,8 @@ struct Shell {
   child: Mutex<Option<Child>>,
   /// The start screen has loaded (its script is there to be called).
   splash_ready: AtomicBool,
+  /// A start is under way (Try again pressed twice, or while one runs, starts nothing more).
+  starting: AtomicBool,
   home_shown: AtomicBool,
   quitting: AtomicBool,
 }
@@ -145,8 +147,30 @@ fn spawn_haus(exe: &PathBuf) -> std::io::Result<Child> {
 }
 
 /// Start Haus (or find the one already open), then show Home. Runs on its own thread.
+struct Starting(Arc<Shell>);
+impl Drop for Starting { fn drop(&mut self) { self.0.starting.store(false, Ordering::SeqCst); } }
+
+/// End the copy of Haus this window started, if it is still running (asked first by `stop_haus`, or before a retry).
+fn end_child(shell: &Shell) {
+  if let Some(mut c) = shell.child.lock().unwrap().take() {
+    if !matches!(c.try_wait(), Ok(Some(_))) { let _ = c.kill(); let _ = c.wait(); }
+  }
+}
+
+/// Did this person's Haus start in remote mode (`--remote`, reachable from other computers)? Then Home answers a
+/// plain GET / with a redirect to its sign-in page; a local Haus never does.
+fn remote_mode() -> bool {
+  http(&format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nConnection: close\r\n\r\n"))
+    .map(|r| r.starts_with("HTTP/1.1 302") && r.contains("/remote/login")).unwrap_or(false)
+}
+
 fn start(app: AppHandle, win: WebviewWindow) {
   let shell = app.state::<Arc<Shell>>().inner().clone();
+  if shell.starting.swap(true, Ordering::SeqCst) { return; }
+  let _starting = Starting(shell.clone());
+  // A copy from an earlier try that is still running (slow, or stuck) is ended first: one Haus at a time.
+  end_child(&shell);
+  shell.home_shown.store(false, Ordering::SeqCst);
   std::thread::sleep(Duration::from_millis(350));   // let the start screen draw first
   say(&win, "start", "");
   let exe = match haus_exe(&app) {
@@ -184,6 +208,10 @@ fn start(app: AppHandle, win: WebviewWindow) {
     }
     std::thread::sleep(Duration::from_millis(250));
   }
+  if remote_mode() {
+    trouble(&win, "This Haus is open to other computers", "A Haus started in remote mode is already running, so this window won't show it: the window only shows a Home that stays on this computer. Stop that Haus (Quit Haus in it), then press Try again.");
+    return;
+  }
   say(&win, "open", "");
   std::thread::sleep(Duration::from_millis(400));
   let target = match launch_url() {
@@ -199,8 +227,21 @@ fn start(app: AppHandle, win: WebviewWindow) {
     if shell.quitting.load(Ordering::SeqCst) { return; }
     // The copy this window started may end on its own (a second copy, once it has seen the first): only whether
     // this person's Haus still answers counts.
-    if let Some(c) = shell.child.lock().unwrap().as_mut() { let _ = c.try_wait(); }
+    let ended = shell.child.lock().unwrap().as_mut().and_then(|c| c.try_wait().ok().flatten());
+    if let Some(status) = ended {
+      *shell.child.lock().unwrap() = None;
+      if !status.success() {
+        // Haus stopped on its own with an error: say so here instead of closing without a word.
+        shell.home_shown.store(false, Ordering::SeqCst);
+        shell.splash_ready.store(false, Ordering::SeqCst);
+        let splash = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
+        if let Ok(u) = Url::parse(splash) { let _ = win.navigate(u); }
+        trouble(&win, "Haus stopped unexpectedly", "Haus ended with an error. Press Try again. If it keeps happening, open the folder with the log and send haus.log to whoever helps you.");
+        return;
+      }
+    }
     if proves_haus() { misses = 0; } else { misses += 1; }
+    // Quit Haus in Home (or an earlier Haus that was quit): it no longer answers, so the window closes too.
     if misses >= 2 { if cfg!(debug_assertions) { eprintln!("[shell] Home stopped answering: closing"); } app.exit(0); return; }
   }
 }
@@ -239,7 +280,7 @@ fn ask_haus_to_quit() -> bool {
 fn stop_haus(app: &AppHandle) {
   let shell = app.state::<Arc<Shell>>().inner().clone();
   if shell.quitting.swap(true, Ordering::SeqCst) { return; }
-  let asked = shell.home_shown.load(Ordering::SeqCst) && ask_haus_to_quit();
+  let asked = proves_haus() && ask_haus_to_quit();
   let mut slot = shell.child.lock().unwrap();
   if let Some(child) = slot.as_mut() {
     let until = Instant::now() + Duration::from_secs(if asked { 3 } else { 0 });
@@ -266,10 +307,8 @@ fn allowed_here(u: &Url) -> bool {
 fn allowed_home(u: &Url) -> bool { u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.port() == Some(PORT) }
 fn open_outside(u: &Url) {
   if !matches!(u.scheme(), "http" | "https") { return; }
-  #[cfg(windows)]
-  { let _ = Command::new("explorer.exe").arg(u.as_str()).spawn(); }
-  #[cfg(not(windows))]
-  { let _ = Command::new("xdg-open").arg(u.as_str()).spawn(); }
+  // Windows' own "open this link" (ShellExecute), never a command line the link could add switches to.
+  let _ = tauri_plugin_opener::open_url(u.as_str(), None::<&str>);
 }
 
 fn navigation(app: &AppHandle, u: &Url) -> bool {
@@ -283,11 +322,7 @@ fn navigation(app: &AppHandle, u: &Url) -> bool {
         }
       }
       Some("log-folder") => {
-        let dir = data_dir();
-        #[cfg(windows)]
-        { let _ = Command::new("explorer.exe").arg(&dir).spawn(); }
-        #[cfg(not(windows))]
-        { let _ = Command::new("xdg-open").arg(&dir).spawn(); }
+        let _ = tauri_plugin_opener::open_path(data_dir(), None::<&str>);
       }
       _ => {}
     }
@@ -307,7 +342,7 @@ fn show(app: &AppHandle) {
 }
 
 fn main() {
-  let shell = Arc::new(Shell { child: Mutex::new(None), splash_ready: AtomicBool::new(false), home_shown: AtomicBool::new(false), quitting: AtomicBool::new(false) });
+  let shell = Arc::new(Shell { child: Mutex::new(None), splash_ready: AtomicBool::new(false), starting: AtomicBool::new(false), home_shown: AtomicBool::new(false), quitting: AtomicBool::new(false) });
   let app = tauri::Builder::default()
     // A second double-click brings this window forward instead of starting a second Haus.
     .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show(app)))
@@ -355,7 +390,13 @@ fn main() {
       Ok(())
     })
     .on_window_event(|w, e| {
-      if let WindowEvent::CloseRequested { .. } = e { stop_haus(w.app_handle()); }
+      if let WindowEvent::CloseRequested { api, .. } = e {
+        // Hide at once, stop Haus off the window's thread (it can take a few seconds), then end.
+        api.prevent_close();
+        let _ = w.hide();
+        let app = w.app_handle().clone();
+        std::thread::spawn(move || { stop_haus(&app); app.exit(0); });
+      }
     })
     .build(tauri::generate_context!())
     .expect("Haus's window could not open");

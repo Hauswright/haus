@@ -62,4 +62,28 @@ xdotool windowactivate --sync "$(win)" key --clearmodifiers alt+F4
 sleep 4; kill -0 $PRE 2>/dev/null && { bad "earlier Haus still running after close"; kill $PRE; } || ok "closing stopped the earlier Haus too"
 wait_gone $SH || kill $SH
 
+echo "== 5: Try again pressed twice -> one Haus"
+python3 -m http.server 4317 --bind 127.0.0.1 >/dev/null 2>&1 & PY=$!; sleep 0.8
+run_shell twice; sleep 6; kill $PY; sleep 0.5
+xdotool windowactivate --sync "$(win)"; xdotool key --clearmodifiers Return; sleep 0.1; xdotool key --clearmodifiers Return
+sleep 6; [ "$(pgrep -fc "$B")" = 1 ] && ok "one service after two presses" || bad "service count $(pgrep -fc "$B")"
+xdotool windowactivate --sync "$(win)" key --clearmodifiers alt+F4; wait_gone $SH || kill $SH; sleep 1
+
+echo "== 6: Haus crashes while Home is shown -> the window says so"
+run_shell crash
+for _ in $(seq 1 60); do curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4317/ | grep -qE '200|401|302' && break; sleep 0.25; done; sleep 3
+pkill -9 -f "$B"; sleep 4; import -window root "$OUT/6-crashed.png"
+kill -0 $SH 2>/dev/null && ok "window stays open after a crash" || bad "window vanished after a crash"
+xdotool windowactivate --sync "$(win)"; xdotool key --clearmodifiers Return
+for _ in $(seq 1 40); do service_up && break; sleep 0.25; done
+service_up && ok "Try again after the crash started Haus" || bad "no restart after the crash"
+sleep 3; xdotool windowactivate --sync "$(win)" key --clearmodifiers alt+F4; wait_gone $SH || kill $SH; sleep 1
+
+echo "== 7: a Haus in remote mode is running -> the window refuses to show it"
+HAUS_HOME=$H HAUS_REMOTE_SECRET=remote-check-secret-0123456789abcdef "$B" --no-open --remote --public-url https://haus.example.com >/dev/null 2>&1 & RM=$!; sleep 2.5
+run_shell remote; sleep 6; import -window root "$OUT/7-remote.png"
+kill -0 $SH 2>/dev/null && ok "window open on its own screen" || bad "window vanished"
+grep -q "\[shell\]" "$OUT/remote.log"; true
+kill $RM 2>/dev/null; sleep 1; xdotool windowactivate --sync "$(win)" key --clearmodifiers alt+F4; wait_gone $SH || kill $SH
+
 [ $FAILS = 0 ] && echo "PASS (screenshots in $OUT)" || { echo "FAILED: $FAILS"; exit 1; }

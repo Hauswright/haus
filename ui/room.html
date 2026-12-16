@@ -36,7 +36,7 @@
         <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every AI plan waits for your two-press approval, even if you give them more freedom later. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
         <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus an AI key. Any hosted AI you connect sends what it reads here to its own company; a model you run on this computer gets it here.</li>
         <li><strong>Your AIs pause when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Reset idle" (Connect your AI tab, where both numbers can be changed).</li>
-        <li><strong>Haus runs only when you start it.</strong> Closing this tab leaves it running: start Haus again to reopen Home, and press "Quit Haus" in the top bar to stop it.</li>
+        <li><strong>Haus runs only when you start it.</strong> <span class="in-tab">Closing this tab leaves it running: start Haus again to reopen Home, and press "Quit Haus" in the top bar to stop it.</span><span class="in-window" hidden>Closing this window stops it, the same as "Quit Haus" in the top bar. Open Haus from the Start menu to come back.</span></li>
       </ol>
     </details>
     <p class="guide-row"><button type="button" class="solid small" id="guide-go" hidden></button> <button type="button" class="ghost small" id="guide-hide">Hide the guide</button></p>
@@ -367,7 +367,8 @@
       <h2>Updating Haus (Windows and Linux)</h2>
       <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your AIs or your room.</p>
       <ul>
-        <li><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
+        <li class="in-window" hidden><strong>Installed with the Haus installer:</strong> close the Haus window, then run the new <code>Haus-vX.Y.Z-setup.exe</code>. It replaces the program and keeps your room.</li>
+        <li class="in-tab"><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
         <li><strong>Linux / macOS (source):</strong> Click <strong>Quit Haus</strong> (or stop your <code>systemd</code> service) → run <code>git pull &amp;&amp; npm ci &amp;&amp; npm run build</code> → start Haus again.</li>
       </ul>
     </section>
