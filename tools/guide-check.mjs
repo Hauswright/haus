@@ -214,7 +214,7 @@ await step('the owner\'s dedication is under Help and data, word for word', asyn
   const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
   const p = await browser.newPage(); watch(p);
   await p.goto(t.url); await p.waitForSelector('#welcome'); await p.click('.tab[data-tab=help]');
-  assert.equal(await p.textContent('#help .dedication'), "Thank you to all who pursue a safer and free future together. I just want to help the world, and build something from the inspiration of life around me. In honor of the Supervillain, your favorite rapper's favorite rapper. Love to all DOOMBOTS :)");
+  assert.equal(await p.textContent('#help .dedication'), "For my family and loved ones, to a prosperous, simple and thoughtful future. Thank you to all who pursue a safer and free future together. I just want to help the world, and build something from the inspiration of life around me. In honor of the Supervillain, your favorite rapper's favorite rapper. Love to all DOOMBOTS :)");
   assert.equal(await p.isVisible('#help .dedication'), true);
   await p.close(); await t.home.close();
 });
