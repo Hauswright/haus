@@ -8,7 +8,8 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
+import { winSystemExe } from './connect.js';
 
 export const SEAL_MAGIC = Buffer.from('HAUSENC1', 'ascii');
 export const MAX_HEADER_BYTES = 4096;
@@ -64,10 +65,11 @@ export class SealedStoreError extends Error {
 }
 
 /**
- * Constant PowerShell scripts for Windows DPAPI (#52 item 1):
+ * Constant PowerShell scripts for Windows DPAPI (#52 item 1 & M6):
  * - Zero key material is ever interpolated into script text or CLI arguments (safe under Event 4104 script block logging).
  * - Key bytes travel exclusively over stdin ([Console]::In) and stdout ([Console]::Out) via .NET ProtectedData (CurrentUser).
  * - No PowerShell cmdlet ever receives key bytes as a parameter.
+ * - Executed via full System32\WindowsPowerShell\v1.0\powershell.exe path (never CWD/PATH) and without -ExecutionPolicy Bypass.
  */
 export const DPAPI_WRAP_SCRIPT = [
   'Add-Type -AssemblyName System.Security',
@@ -85,11 +87,11 @@ export const DPAPI_UNWRAP_SCRIPT = [
   '[Array]::Clear($o, 0, $o.Length)',
 ].join('; ');
 
-function runDpapiScript(script: string, inputBuf: Buffer, op: 'wrap' | 'unwrap', psExe = process.env.HAUS_POWERSHELL_EXE || 'powershell.exe'): Buffer {
+function runDpapiScript(script: string, inputBuf: Buffer, op: 'wrap' | 'unwrap', psExe: string): Buffer {
   try {
     const out = execFileSync(
       psExe,
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      ['-NoProfile', '-NonInteractive', '-Command', script],
       {
         input: inputBuf.toString('base64'),
         encoding: 'utf8',
@@ -110,25 +112,31 @@ function runDpapiScript(script: string, inputBuf: Buffer, op: 'wrap' | 'unwrap',
   }
 }
 
-/** Windows DPAPI key wrapper (CurrentUser scope, constant PowerShell script, stdin/stdout only, fail-closed). */
-export const dpapiWrapper: KeyWrapper = {
-  mode: 'dpapi',
-  keyFileName: 'master.key.dpapi',
-  statusLine: 'Protected by your Windows account',
-  wrap(imk: Buffer): Buffer {
-    if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'install master key must be 32 bytes');
-    return runDpapiScript(DPAPI_WRAP_SCRIPT, imk, 'wrap');
-  },
-  unwrap(wrapped: Buffer): Buffer {
-    if (wrapped.length < 32) throw new SealedStoreError('BAD_KEY', 'master.key.dpapi is corrupted. Nothing was changed on disk; restore master.key.dpapi or use your recovery key.');
-    const imk = runDpapiScript(DPAPI_UNWRAP_SCRIPT, wrapped, 'unwrap');
-    if (imk.length !== KEY_BYTES) {
-      imk.fill(0);
-      throw new SealedStoreError('BAD_KEY', 'master.key.dpapi unwrapped to invalid length. Nothing was changed on disk.');
-    }
-    return imk;
-  },
-};
+/** Creates a Windows DPAPI KeyWrapper. Production callers omit psExe to use full SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe. */
+export function createDpapiWrapper(psExe?: string): KeyWrapper {
+  const exe = psExe ?? winSystemExe('WindowsPowerShell\\v1.0\\powershell.exe');
+  return {
+    mode: 'dpapi',
+    keyFileName: 'master.key.dpapi',
+    statusLine: 'Protected by your Windows account',
+    wrap(imk: Buffer): Buffer {
+      if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'install master key must be 32 bytes');
+      return runDpapiScript(DPAPI_WRAP_SCRIPT, imk, 'wrap', exe);
+    },
+    unwrap(wrapped: Buffer): Buffer {
+      if (wrapped.length < 32) throw new SealedStoreError('BAD_KEY', 'master.key.dpapi is corrupted. Nothing was changed on disk; restore master.key.dpapi or use your recovery key.');
+      const imk = runDpapiScript(DPAPI_UNWRAP_SCRIPT, wrapped, 'unwrap', exe);
+      if (imk.length !== KEY_BYTES) {
+        imk.fill(0);
+        throw new SealedStoreError('BAD_KEY', 'master.key.dpapi unwrapped to invalid length. Nothing was changed on disk.');
+      }
+      return imk;
+    },
+  };
+}
+
+/** Windows DPAPI key wrapper (CurrentUser scope, constant PowerShell script, full System32 path, stdin/stdout only, fail-closed). */
+export const dpapiWrapper: KeyWrapper = createDpapiWrapper();
 
 /** Plain key-file wrapper (Linux/macOS default in v0.3.0; honest wording: copying the folder copies the key). */
 export const keyfileWrapper: KeyWrapper = {
@@ -310,6 +318,14 @@ export function unwrapImkWithRecovery(blob: Buffer, recoveryKey: string): Buffer
     const { plaintext } = unsealBytes(blob, wk, 'imk-recovery', { fileLabel: RECOVERY_KEY_FILE });
     if (plaintext.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'recovered IMK has invalid length');
     return plaintext;
+  } catch (e) {
+    if (e instanceof SealedStoreError && (e.code === 'AUTH_FAILED' || e.code === 'WRONG_KEY')) {
+      throw new SealedStoreError(
+        'WRONG_RECOVERY_KEY',
+        `This recovery key does not match ${RECOVERY_KEY_FILE}. If you replaced your recovery key, use the newest one. Nothing was changed on disk.`,
+      );
+    }
+    throw e;
   } finally {
     wk.fill(0);
   }
@@ -428,25 +444,6 @@ function sleepMs(ms: number): void {
   Atomics.wait(WAIT_BUF, 0, 0, ms);
 }
 
-/**
- * L1 tamper-evidence: tracks directories where THIS process just created master.key for the first time,
- * allowing each of the 3 v0.2 purposes one initial plain->sealed migration. Once initialized or on any
- * subsequent process start where master.key already existed, plain-text files are refused (PLAIN_DOWNGRADE).
- */
-const pendingInitialUpgrade = new Map<string, Set<SealPurpose>>();
-
-export function canMigratePlain(dir: string, purpose: SealPurpose): boolean {
-  return pendingInitialUpgrade.get(resolve(dir))?.has(purpose) ?? false;
-}
-
-export function markPurposeInitialized(dir: string, purpose: SealPurpose): void {
-  const key = resolve(dir);
-  const set = pendingInitialUpgrade.get(key);
-  if (!set) return;
-  set.delete(purpose);
-  if (set.size === 0) pendingInitialUpgrade.delete(key);
-}
-
 export interface OpenedInstallKey {
   readonly imk: Buffer;
   readonly kid: string;
@@ -551,7 +548,6 @@ export function openInstallKey(dir: string, wrapper: KeyWrapper = defaultKeyWrap
   }
 
   if (linked) {
-    pendingInitialUpgrade.set(resolve(dir), new Set<SealPurpose>(['room', 'ai-keys', 'patina-secret']));
     return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: true };
   }
   imk.fill(0);
@@ -597,15 +593,14 @@ export function migratePlainFile(file: string, text: string, imk: Buffer, purpos
  * Reads a sealed file (or a plain v0.2.x file, optionally migrating it in place with a `.v02-backup` copy).
  * M3: When a sealed HAUSENC1 file opens cleanly on a subsequent start and `<file>.v02-backup` is still present,
  * the plain backup is automatically deleted (caller logs `seal-backup-removed`).
- * L1: When `allowPlain: false` is passed (folder already has an install key from a prior run), a plain-text file
- * is refused with `SealedStoreError('PLAIN_DOWNGRADE')` so an attacker cannot overwrite a sealed file with plain text.
+ * M5: Valid plain files are adopted and sealed (callers log `seal-plain-adopted` and surface a visible Home notice).
  * Throws SealedStoreError if a HAUSENC1 file fails decryption (leaving the file untouched on disk).
  */
 export function readSealedText(
   file: string,
   imk: Buffer,
   purpose: SealPurpose,
-  opts: { autoMigrate?: boolean; allowPlain?: boolean } = {},
+  opts: { autoMigrate?: boolean } = {},
 ): ReadSealedResult | null {
   if (!existsSync(file)) return null;
   const raw = readFileSync(file);
@@ -627,12 +622,6 @@ export function readSealedText(
     } finally {
       key.fill(0);
     }
-  }
-  if (opts.allowPlain === false) {
-    throw new SealedStoreError(
-      'PLAIN_DOWNGRADE',
-      `Refusing to load plain-text ${basename(file)}: this Haus folder is already sealed. Nothing was changed on disk; restore the sealed ${basename(file)} from a backup.`,
-    );
   }
   const text = raw.toString('utf8');
   if (opts.autoMigrate === false) {

@@ -84,12 +84,18 @@ jobs:
             New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 
             # 1. Wrap + unwrap a known 32-byte canary IMK via dist/seal.js dpapiWrapper
+            # M6 CWD hijack test: plant a marker-writing decoy powershell.exe in a temp CWD and confirm Haus ignores it.
+            $decoyDir = Join-Path $env:RUNNER_TEMP "haus-cwd-decoy-$([guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Force -Path $decoyDir | Out-Null
+            $decoyMarker = Join-Path $decoyDir 'hijacked.txt'
+            Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $decoyDir 'powershell.exe') -Force
+
             $canaryHex = '0123456789abcdef112233445566778899aabbccddeeff00fedcba9876543210'
             $canaryB64 = [Convert]::ToBase64String([byte[]](0..31 | ForEach-Object { [Convert]::ToByte($canaryHex.Substring($_ * 2, 2), 16) }))
             $probe = @"
           import { writeFileSync } from 'node:fs';
           import { join } from 'node:path';
-          import { dpapiWrapper } from './dist/seal.js';
+          import { dpapiWrapper } from 'file:///$(($PWD.Path -replace '\\', '/'))/dist/seal.js';
           const imk = Buffer.from('$canaryHex', 'hex');
           const wrapped = dpapiWrapper.wrap(imk);
           writeFileSync(join(process.argv[1], 'master.key.dpapi'), wrapped);
@@ -98,25 +104,36 @@ jobs:
           writeFileSync(join(process.argv[1], 'open-home.html'), 'SECRET_LAUNCH_FILE');
           console.log('dpapi-roundtrip-ok');
           "@
-            $probeOut = node --input-type=module -e $probe $testDir 2>&1
-            if ($LASTEXITCODE -ne 0) { throw "DPAPI probe failed: $probeOut" }
+            Push-Location $decoyDir
+            try {
+              $probeOut = node --input-type=module -e $probe $testDir 2>&1
+              if ($LASTEXITCODE -ne 0) { throw "DPAPI probe failed: $probeOut" }
+            } finally { Pop-Location }
+            if (Test-Path $decoyMarker) { throw "M6 CWD hijack: decoy powershell.exe ran!" }
+            Remove-Item $decoyDir -Recurse -Force -ErrorAction SilentlyContinue
 
             # Harden folder ACL (same icacls rule Haus uses on startup)
             $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
             icacls.exe $testDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*${me}:(OI)(CI)F" | Out-Null
 
-            # 2. Search PowerShell Operational event logs (4104 + 4103) and Transcripts for canary key (b64 or hex)
+            # 2. L7 positive control + zero-hits check in PowerShell Operational event logs (4104 + 4103) and Transcripts
             Start-Sleep -Seconds 2
             $evHits = 0
-            $events = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PowerShell/Operational'; StartTime = $startTime } -ErrorAction SilentlyContinue
+            $posControl4104 = 0
+            $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PowerShell/Operational'; StartTime = $startTime } -ErrorAction SilentlyContinue)
             foreach ($ev in $events) {
               $msg = [string]$ev.Message
+              if ($ev.Id -eq 4104 -and $msg.Contains('ProtectedData')) { $posControl4104++ }
               if ($msg.Contains($canaryB64) -or $msg.Contains($canaryHex)) { $evHits++ }
             }
+            $txFiles = @(Get-ChildItem -Path $txDir -Recurse -File -ErrorAction SilentlyContinue)
             $txHits = 0
-            Get-ChildItem -Path $txDir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
-              $txt = Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue
+            foreach ($tf in $txFiles) {
+              $txt = Get-Content $tf.FullName -Raw -ErrorAction SilentlyContinue
               if ($txt -and ($txt.Contains($canaryB64) -or $txt.Contains($canaryHex))) { $txHits++ }
+            }
+            if ($posControl4104 -lt 1 -or $txFiles.Count -lt 1) {
+              throw "L7 positive control failed: 4104_ProtectedData=$posControl4104 transcriptFiles=$($txFiles.Count) (logging was not active)"
             }
             if ($evHits -ne 0 -or $txHits -ne 0) {
               throw "KEY LEAKED IN POWERSHELL LOGS: eventHits=$evHits transcriptHits=$txHits"
@@ -166,7 +183,7 @@ jobs:
               throw "2nd-user check failed: $resLine (exit=$($proc.ExitCode))"
             }
 
-            "PASS: 4104/4103 events=$($events.Count) (0 key hits), transcripts=0 key hits, 2nd-user DPAPI=refused, 2nd-user open-home.html ACL=refused" | Tee-Object -FilePath $logFile
+            "PASS: 4104_ProtectedData=$posControl4104 (0 key hits across $($events.Count) events), transcriptFiles=$($txFiles.Count) (0 key hits), CWD-decoy=ignored, 2nd-user DPAPI=refused, 2nd-user open-home.html ACL=refused" | Tee-Object -FilePath $logFile
           } catch {
             $code = 1
             "FAIL: $($_.Exception.Message)" | Tee-Object -FilePath $logFile
@@ -210,7 +227,17 @@ jobs:
           $shaLine     = ($exeLog | Select-String -Pattern '^sha256\s+Haus\.exe' | Select-Object -Last 1).Line
           $runOkLine   = ($exeLog | Select-String -Pattern '^run\s+ok:' | Select-Object -Last 1).Line
 
-          $notOkLines = @($testLog | Select-String -Pattern '^not ok ' | ForEach-Object { $_.Line })
+          # L10: Capture each 'not ok' line AND its TAP assertion block (up to 15 lines until '...')
+          $notOkBlocks = @()
+          for ($i = 0; $i -lt $testLog.Count; $i++) {
+            if ($testLog[$i] -match '^not ok ') {
+              $notOkBlocks += $testLog[$i]
+              for ($j = $i + 1; $j -lt [Math]::Min($i + 16, $testLog.Count); $j++) {
+                $notOkBlocks += $testLog[$j]
+                if ($testLog[$j] -match '^\s*\.\.\.\s*$') { break }
+              }
+            }
+          }
           $skippedLines = @($testLog | Select-String -Pattern '# SKIP' | ForEach-Object { $_.Line })
 
           $lines = @(
@@ -218,7 +245,7 @@ jobs:
             "",
             "- **Windows:** $winVer",
             "- **Node:** ``$nodeVer``",
-            "- **Job status:** ``$env:JOB_STATUS``",
+            "- **Step outcomes:** ``npm test: $testStatus`` | ``build-exe: $exeStatus`` | ``dpapi: $dpapiStatus``",
             "- **Workflow run:** $env:RUN_URL",
             "",
             "| Check | Result | Detail |",
@@ -228,11 +255,11 @@ jobs:
             "| DPAPI 4104/4103/Transcript & 2nd-user check | **$dpapiStatus** | $(if ($dpapiLog) { $dpapiLog } else { $dpapiStatus }) |"
           )
 
-          if ($notOkLines.Count -gt 0) {
+          if ($notOkBlocks.Count -gt 0) {
             $lines += ""
             $lines += "### ``npm test`` failed tests (``not ok``)"
             $lines += '```text'
-            $lines += $notOkLines
+            $lines += $notOkBlocks
             $lines += '```'
           }
 

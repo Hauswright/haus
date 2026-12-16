@@ -256,6 +256,10 @@
       <p id="protection-status" class="hint" role="status"></p>
       <div id="help-recovery">
         <p><button type="button" class="ghost" id="help-recovery-create">Create recovery key</button> <span class="hint" id="help-recovery-note">Lets you reopen your Haus folder on another PC or Windows account.</span></p>
+        <div id="help-recovery-confirm" hidden>
+          <p class="hint"><strong>Warning:</strong> Replacing your recovery key makes your previous recovery key stop working immediately. Write down the new key once it appears.</p>
+          <p><button type="button" class="solid small" id="help-recovery-confirm-yes">Confirm replace</button> <button type="button" class="ghost small" id="help-recovery-confirm-no">Cancel</button></p>
+        </div>
         <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <span class="hint">Shown once; Haus never stores it in plain text.</span></p>
         <p class="said bad" id="help-recovery-said" role="alert"></p>
       </div>
@@ -276,7 +280,7 @@
     </section>
     <section class="way">
       <h2>Plans and signatures</h2>
-      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
+      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once, unless you have turned on full freedom (below): then Haus signs for you a plan whose every line reads as work inside Haus. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
       <p>When you decline you can say why; your AI is told your decision and your reason in the room, so it need not ask. Once you signed a plan, its AI marks each step as it works and the plan shows how far it got. No step can be marked before you signed.</p>
     </section>
     <section class="way">

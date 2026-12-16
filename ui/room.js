@@ -1964,20 +1964,22 @@ function drawHandoffs() {
   }));
 }
 
-// ---- Data protection status (#52 item 7) & DPAPI recovery key offer (#52 item 2) ----
+// ---- Data protection status (#52 item 7) & DPAPI recovery key offer (#52 item 2 & M7) ----
 // Honest wording only: never show a padlock or the bare word "encrypted" in key-file mode.
+let protectionNow = null;
 function drawProtection(p, notices) {
+  protectionNow = p ?? protectionNow;
   const statusEl = $('#protection-status');
   if (statusEl && p?.statusLine) {
-    statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key saved)' : ''}.`;
+    statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key created)' : ''}.`;
   }
   const helpBtn = $('#help-recovery-create');
   if (helpBtn && p) {
     helpBtn.textContent = p.hasRecoveryKey ? 'Replace recovery key' : 'Create recovery key';
   }
   const noticesEl = $('#seal-notices');
-  if (noticesEl) {
-    const list = Array.isArray(notices) ? notices.filter(Boolean) : [];
+  if (noticesEl && Array.isArray(notices)) {
+    const list = notices.filter(Boolean);
     noticesEl.hidden = list.length === 0;
     if (list.length) {
       noticesEl.replaceChildren(...list.map(n => el('p', { text: n })));
@@ -2004,8 +2006,9 @@ $('#recovery-offer-create')?.addEventListener('click', async () => {
     const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
     const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
     if (r.protection) {
+      protectionNow = r.protection;
       const statusEl = $('#protection-status');
-      if (statusEl) statusEl.textContent = `Data protection: ${r.protection.statusLine} (recovery key saved).`;
+      if (statusEl) statusEl.textContent = `Data protection: ${r.protection.statusLine} (recovery key created).`;
     }
   } catch (e) { if (said) said.textContent = e.message; }
 });
@@ -2026,18 +2029,33 @@ $('#recovery-offer-skip')?.addEventListener('click', async () => {
   if (!chk?.checked) return;
   try {
     const r = await api('/api/recovery-key/skip', { understood: true });
-    drawProtection(r.protection, []);
+    drawProtection(r.protection);
   } catch (e) { if (said) said.textContent = e.message; }
 });
 
-$('#help-recovery-create')?.addEventListener('click', async () => {
+async function runHelpRecoveryCreate(confirmReplace) {
   const said = $('#help-recovery-said'); if (said) said.textContent = '';
   try {
-    const r = await api('/api/recovery-key/create', {});
+    const r = await api('/api/recovery-key/create', confirmReplace ? { confirmReplace: true } : {});
+    const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
     const k = $('#help-recovery-key'); if (k) k.textContent = r.recoveryKey;
     const out = $('#help-recovery-out'); if (out) out.hidden = false;
-    drawProtection(r.protection, []);
+    drawProtection(r.protection);
   } catch (e) { if (said) said.textContent = e.message; }
+}
+
+$('#help-recovery-create')?.addEventListener('click', () => {
+  if (protectionNow?.hasRecoveryKey) {
+    const box = $('#help-recovery-confirm');
+    if (box) box.hidden = false;
+    return;
+  }
+  void runHelpRecoveryCreate(false);
+});
+
+$('#help-recovery-confirm-yes')?.addEventListener('click', () => { void runHelpRecoveryCreate(true); });
+$('#help-recovery-confirm-no')?.addEventListener('click', () => {
+  const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
 });
 
 $('#help-recovery-copy')?.addEventListener('click', async () => {

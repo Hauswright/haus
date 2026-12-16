@@ -21,6 +21,7 @@ import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
 import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, type Message, type Task } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
+import { openInstallKey } from './seal.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, undoClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
@@ -116,9 +117,11 @@ export interface ServerOptions { port?: number; dir?: string; exePath?: string; 
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const port = opts.port ?? PORT;
-  const room = new Room(opts.dir);
-  const token = aiToken(opts.dir);                               // the old shared secret: an unverified connection, and the second-start check
-  const keys = new AiKeys(opts.dir);
+  const dir = opts.dir ?? dataDir();
+  const keyInfo = openInstallKey(dir);
+  const room = new Room(dir, keyInfo);
+  const token = aiToken(dir);                                    // the old shared secret: an unverified connection, and the second-start check
+  const keys = new AiKeys(dir, keyInfo);
   const remote = opts.remote ? new RemoteGate(opts.remote) : null;
   const claudeApi = new ClaudeApi({
     ...opts.claudeApi,
@@ -1014,11 +1017,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(),
-          protection: room.protection(), sealNotices: room.sealNotices(),
+          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
       }
-      // Human-only install recovery key (#52 item 2): never reachable by AI routes, never logged or stored plain.
+      // Human-only install recovery key (#52 item 2 & M7): never reachable by AI routes, never logged or stored plain.
       if (req.method === 'POST' && path === '/api/recovery-key/create') {
+        const j = (b && typeof b === 'object' ? b : null) as { confirmReplace?: unknown } | null;
+        if (room.protection().hasRecoveryKey && j?.confirmReplace !== true) {
+          json(res, 409, { error: 'A recovery key already exists. Confirm replacement to continue — your previous recovery key will stop working immediately.' }); return;
+        }
         const recoveryKey = room.createRecoveryKey();
         json(res, 200, { ok: true, recoveryKey, protection: room.protection() }); return;
       }
@@ -1249,7 +1256,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
           claudeApi: ca.configured ? { source: ca.source, enabled: ca.enabled, model: ca.model, spentTodayCents: ca.spentTodayCents, dailyCapCents: ca.dailyCapCents } : null,
           counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), namesRetired: keys.gone().length,
-          protection: room.protection(), sealNotices: room.sealNotices(), log: logTail(40) }); return;
+          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()], log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.

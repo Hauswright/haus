@@ -43,7 +43,10 @@ FIRST RUN (nothing hidden, nothing auto-starts)
      %APPDATA%\Haus\ai-token             - local loopback identity seal
      %APPDATA%\Haus\haus.log             - plain activity log (never secrets)
      %APPDATA%\Haus\last-error.txt       - only written if startup fails
-   IMPORTANT ON WINDOWS BACKUPS & OLDER BUILDS:
+   IMPORTANT ON WINDOWS BACKUPS, POWERSHELL & OLDER BUILDS:
+   - On Windows, Haus starts Windows PowerShell (from System32, hidden) once
+     at startup to unlock master.key.dpapi via Windows DPAPI. Key bytes travel
+     only over stdin/stdout and never appear in the script text.
    - Because master.key.dpapi is tied to your Windows account, a copied folder
      will NOT open on another PC, another Windows account, or after a Windows
      reinstall or administrator password reset unless you save a recovery key

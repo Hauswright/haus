@@ -10,7 +10,7 @@ import {
   DPAPI_WRAP_SCRIPT,
   DPAPI_UNWRAP_SCRIPT,
   dpapiWrapper,
-  keyfileWrapper,
+  createDpapiWrapper,
   openInstallKey,
   createRecoveryKeyFile,
   recoverInstallKey,
@@ -22,7 +22,7 @@ import { Room } from '../dist/store.js';
 import { AiKeys } from '../dist/keys.js';
 import { startServer } from '../dist/server.js';
 
-test('E1 Step 2 item #1: DPAPI PowerShell scripts are constant, use [Console]::In/Out + .NET ProtectedData only', () => {
+test('E1 Step 2 item #1 + M6: DPAPI PowerShell scripts are constant, use [Console]::In/Out + .NET ProtectedData, full System32 path, no Bypass, no env override', () => {
   for (const script of [DPAPI_WRAP_SCRIPT, DPAPI_UNWRAP_SCRIPT]) {
     assert.ok(script.includes('[Console]::In.ReadToEnd()'), 'must read key bytes from stdin only');
     assert.ok(script.includes('[Console]::Out.Write('), 'must write key bytes to stdout only');
@@ -30,27 +30,28 @@ test('E1 Step 2 item #1: DPAPI PowerShell scripts are constant, use [Console]::I
     assert.ok(script.includes('DataProtectionScope]::CurrentUser'), 'must use CurrentUser scope');
     assert.ok(!/ConvertTo-SecureString|ConvertFrom-SecureString/i.test(script), 'must not pass key material to PowerShell cmdlets');
   }
+  const sealSrc = readFileSync(new URL('../src/seal.ts', import.meta.url), 'utf8');
+  assert.ok(!sealSrc.includes('HAUS_POWERSHELL_EXE'), 'M6: shipped code must not allow env override of PowerShell binary');
+  assert.ok(!sealSrc.includes("'-ExecutionPolicy'"), 'M6: must not pass -ExecutionPolicy Bypass');
+  assert.ok(sealSrc.includes("winSystemExe('WindowsPowerShell\\\\v1.0\\\\powershell.exe')"), 'M6: must resolve full System32 PowerShell path via winSystemExe');
 });
 
 test('E1 Step 2: no silent fallback to master.key when DPAPI fails (e.g. PowerShell blocked)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-dpapi-nosilent-'));
-  const prevPs = process.env.HAUS_POWERSHELL_EXE;
   try {
-    process.env.HAUS_POWERSHELL_EXE = join(dir, 'nonexistent-powershell-exe');
+    const blockedWrapper = createDpapiWrapper(join(dir, 'nonexistent-powershell-exe'));
     assert.throws(
-      () => openInstallKey(dir, dpapiWrapper),
+      () => openInstallKey(dir, blockedWrapper),
       (e) => e instanceof SealedStoreError && e.code === 'DPAPI_FAILED' && /--allow-keyfile-fallback/.test(e.message) && /Nothing was changed on disk/.test(e.message),
     );
     assert.equal(existsSync(join(dir, 'master.key')), false, 'must NEVER silently create plain master.key on DPAPI failure');
     assert.equal(existsSync(join(dir, 'master.key.dpapi')), false);
   } finally {
-    if (prevPs === undefined) delete process.env.HAUS_POWERSHELL_EXE;
-    else process.env.HAUS_POWERSHELL_EXE = prevPs;
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('E1 Step 2 item #2 + #7: recovery key API, skip warning gate, restore flow, and honest Home wording (no padlock/encrypted in keyfile mode)', async () => {
+test('E1 Step 2 item #2 + #7 + M7: recovery key API, replace confirmation gate, WRONG_RECOVERY_KEY message, restore flow, and honest Home wording', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-recovery-api-'));
   const srv = await startServer({ port: 4397, dir });
   try {
@@ -72,13 +73,14 @@ test('E1 Step 2 item #2 + #7: recovery key API, skip warning gate, restore flow,
       assert.equal(room1.protection.statusLine, 'Protected by your Windows account');
     }
 
-    // Item #7 static check on ui/room.js drawProtection
+    // Item #7 + M7 static check on ui/room.js drawProtection
     const uiJs = readFileSync(new URL('../ui/room.js', import.meta.url), 'utf8');
     const drawIdx = uiJs.indexOf('function drawProtection(');
     assert.ok(drawIdx > 0, 'ui/room.js must define drawProtection');
     const drawSnippet = uiJs.slice(drawIdx, drawIdx + 1200);
     assert.ok(!/🔒|🔐/.test(drawSnippet), 'drawProtection must not render a padlock icon');
     assert.ok(!/\bencrypted\b/i.test(drawSnippet), 'drawProtection must not use the bare word encrypted');
+    assert.ok(drawSnippet.includes('recovery key created'), 'M7: status line must say recovery key created (not saved)');
 
     // Item #2: skipping recovery key without explicit understood: true is refused (400)
     const badSkip = await fetch(`${base}/api/recovery-key/skip`, { method: 'POST', headers: postHdr, body: JSON.stringify({}) });
@@ -89,15 +91,24 @@ test('E1 Step 2 item #2 + #7: recovery key API, skip warning gate, restore flow,
     assert.equal(okSkip.status, 200);
     assert.equal((await okSkip.json()).protection.recoveryDismissed, true);
 
-    // Creating a recovery key writes master.key.recovery, returns the 128-bit key once, and clears recoveryDismissed
-    const created = await (await fetch(`${base}/api/recovery-key/create`, { method: 'POST', headers: postHdr, body: '{}' })).json();
-    assert.equal(created.ok, true);
-    assert.match(created.recoveryKey, /^[0-9A-F]{4}(-[0-9A-F]{4}){7}$/);
+    // Creating first recovery key succeeds
+    const created1 = await (await fetch(`${base}/api/recovery-key/create`, { method: 'POST', headers: postHdr, body: '{}' })).json();
+    assert.equal(created1.ok, true);
+    assert.match(created1.recoveryKey, /^[0-9A-F]{4}(-[0-9A-F]{4}){7}$/);
     assert.equal(hasRecoveryKey(dir), true);
-    assert.equal(created.protection.hasRecoveryKey, true);
-    assert.equal(created.protection.recoveryDismissed, false);
+    assert.equal(created1.protection.hasRecoveryKey, true);
+    assert.equal(created1.protection.recoveryDismissed, false);
 
-    // Post a secret message, close server, delete the install key file, then recover using master.key.recovery
+    // M7: replacing an existing recovery key WITHOUT confirmReplace: true is refused (409)
+    const unconfirmedReplace = await fetch(`${base}/api/recovery-key/create`, { method: 'POST', headers: postHdr, body: '{}' });
+    assert.equal(unconfirmedReplace.status, 409, 'M7: replacing recovery key without confirmReplace must return 409');
+
+    // M7: replacing WITH confirmReplace: true succeeds and invalidates the first key
+    const created2 = await (await fetch(`${base}/api/recovery-key/create`, { method: 'POST', headers: postHdr, body: JSON.stringify({ confirmReplace: true }) })).json();
+    assert.equal(created2.ok, true);
+    assert.notEqual(created2.recoveryKey, created1.recoveryKey);
+
+    // Post a secret message, close server, delete the install key file, then test old key vs newest key
     srv.room.post('you', false, 'RECOVER_ME_CANARY_9876');
     await srv.close();
 
@@ -105,24 +116,24 @@ test('E1 Step 2 item #2 + #7: recovery key API, skip warning gate, restore flow,
     unlinkSync(keyFile);
     assert.throws(() => new Room(dir), (e) => e instanceof SealedStoreError && e.code === 'MISSING_KEY');
 
-    // Wrong recovery key fails closed
+    // M7: old/wrong recovery key gets distinct WRONG_RECOVERY_KEY message mentioning replacement
     assert.throws(
-      () => recoverInstallKey(dir, '0000-0000-0000-0000-0000-0000-0000-0000'),
-      (e) => e instanceof SealedStoreError && e.code === 'AUTH_FAILED',
+      () => recoverInstallKey(dir, created1.recoveryKey),
+      (e) => e instanceof SealedStoreError && e.code === 'WRONG_RECOVERY_KEY' && /does not match master\.key\.recovery/i.test(e.message) && /newest one/i.test(e.message),
     );
 
-    // Correct recovery key restores access to room.json
-    const recovered = recoverInstallKey(dir, created.recoveryKey);
+    // Newest recovery key restores access to room.json
+    const recovered = recoverInstallKey(dir, created2.recoveryKey);
     recovered.imk.fill(0);
     assert.equal(existsSync(keyFile), true);
     const reopened = new Room(dir);
     assert.ok(reopened.messages().some(m => m.text === 'RECOVER_ME_CANARY_9876'));
 
-    // Recovery key must never appear in haus.log
+    // Recovery keys must never appear in haus.log
     const logPath = join(dir, 'haus.log');
     if (existsSync(logPath)) {
       const logTxt = readFileSync(logPath, 'utf8');
-      assert.ok(!logTxt.includes(created.recoveryKey), 'recovery key must never be logged');
+      assert.ok(!logTxt.includes(created1.recoveryKey) && !logTxt.includes(created2.recoveryKey), 'recovery keys must never be logged');
     }
   } finally {
     try { await srv.close(); } catch { /* already closed */ }

@@ -82,25 +82,25 @@ export const RECONNECT = 'This connection is unverified: it uses the old shared 
 const isKind = (k: unknown): k is Kind => k === 'other' || (typeof k === 'string' && Object.hasOwn(KINDS, k));
 const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(String(k.key)) && k.key.startsWith(k.id + '.') && typeof k.name === 'string' && !!k.name && k.name.length <= KEYS.maxName && isKind(k.kind);
 
-import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, canMigratePlain, markPurposeInitialized, SealedStoreError } from './seal.js';
+import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 
 export class AiKeys {
-  #dir: string;
   #file: string;
   #imk: Buffer;
+  #sealNotices: string[] = [];
   #keys: AiKey[] = [];
   #retired: Retired[] = [];     // connections the person revoked: their names are never given out again
   #legacy = false;              // safe by default: old shared secret (ai-token) is OFF until explicitly enabled
   #stamp = '';
-  constructor(dir = dataDir()) {
-    this.#dir = dir;
+  /** Non-secret notices from startup sealing (e.g. plain ai-keys.json adopted and sealed). */
+  sealNotices(): readonly string[] { return [...this.#sealNotices]; }
+  constructor(dir = dataDir(), keyInfo?: OpenedInstallKey) {
     this.#file = join(dir, 'ai-keys.json');
-    this.#imk = openInstallKey(dir).imk;
+    this.#imk = (keyInfo ?? openInstallKey(dir)).imk;
     const restored = recoverUnreadableSealedFiles(dir, ['ai-keys.json'], this.#imk);
     if (restored.length) log('seal-restored-unreadable', { restored });
     this.#load();
-    markPurposeInitialized(dir, 'ai-keys');
   }
 
   #stat(): string { try { const s = statSync(this.#file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
@@ -110,7 +110,7 @@ export class AiKeys {
     let pendingMigrateText: string | null = null;
     let wasSealed = false;
     try {
-      const loaded = readSealedText(this.#file, this.#imk, 'ai-keys', { autoMigrate: false, allowPlain: canMigratePlain(this.#dir, 'ai-keys') });
+      const loaded = readSealedText(this.#file, this.#imk, 'ai-keys', { autoMigrate: false });
       if (!loaded) return;
       wasSealed = loaded.sealed;
       if (loaded.cleanedBackup) log('seal-backup-removed', { file: loaded.cleanedBackup });
@@ -138,11 +138,15 @@ export class AiKeys {
       try { renameSync(this.#file, `${this.#file}.unreadable-${Date.now()}`); } catch { /* ignore */ }
       this.#stamp = '';
     }
-    // M2: migrate validated plain v0.2.x ai-keys.json AFTER state is safely loaded, outside parse try/catch.
+    // M2/M5: migrate validated plain ai-keys.json AFTER state is safely loaded, outside parse try/catch.
+    // Never silent: logs seal-plain-adopted and surfaces a standing Home notice.
     if (pendingMigrateText !== null) {
       try {
         migratePlainFile(this.#file, pendingMigrateText, this.#imk, 'ai-keys');
         this.#stamp = this.#stat();
+        log('seal-plain-adopted', { file: 'ai-keys.json' });
+        const notice = 'ai-keys.json was found in plain text and has been sealed. If you did not put it there, someone with access to this folder did.';
+        if (!this.#sealNotices.includes(notice)) this.#sealNotices.push(notice);
       } catch (e: any) {
         log('seal-migrate-failed', { file: 'ai-keys.json', code: String(e?.code ?? e?.message ?? 'unknown') });
       }

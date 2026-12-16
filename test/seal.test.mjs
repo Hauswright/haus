@@ -98,7 +98,7 @@ test('E1 item #2: 128-bit IMK recovery key wraps/unwraps IMK and rejects wrong r
   assert.ok(unwrapImkWithRecovery(wrapped, rk).equals(imk));
 
   const wrong = generateRecoveryKey();
-  assert.throws(() => unwrapImkWithRecovery(wrapped, wrong), (e) => e instanceof SealedStoreError && e.code === 'AUTH_FAILED');
+  assert.throws(() => unwrapImkWithRecovery(wrapped, wrong), (e) => e instanceof SealedStoreError && e.code === 'WRONG_RECOVERY_KEY');
 });
 
 test('E1 item #4: clampScryptParams enforces fixed N allowlist, r=8, p=1, and ignores untrusted maxmem', () => {

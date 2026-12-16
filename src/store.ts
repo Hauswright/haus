@@ -3,7 +3,7 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, canMigratePlain, markPurposeInitialized, hasRecoveryKey, createRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, createRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -362,10 +362,10 @@ export class Room {
     }
     return out;
   }
-  constructor(dir = dataDir()) {
+  constructor(dir = dataDir(), keyInfo?: OpenedInstallKey) {
     this.#dir = dir;
     this.#file = join(dir, 'room.json');
-    this.#keyInfo = openInstallKey(dir);
+    this.#keyInfo = keyInfo ?? openInstallKey(dir);
     const restored = recoverUnreadableSealedFiles(dir, ['room.json', 'ai-keys.json', 'patina-secret'], this.#keyInfo.imk);
     if (restored.length) {
       log('seal-restored-unreadable', { restored });
@@ -378,7 +378,7 @@ export class Room {
       // A sealed HAUSENC1 file that fails decryption OR decrypts to non-room data throws SealedStoreError (never renamed or overwritten).
       let wasSealed = false;
       try {
-        const loaded = readSealedText(this.#file, this.#keyInfo.imk, 'room', { autoMigrate: false, allowPlain: canMigratePlain(dir, 'room') });
+        const loaded = readSealedText(this.#file, this.#keyInfo.imk, 'room', { autoMigrate: false });
         wasSealed = !!loaded?.sealed;
         if (loaded?.cleanedBackup) {
           log('seal-backup-removed', { file: loaded.cleanedBackup });
@@ -485,11 +485,13 @@ export class Room {
         if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not valid JSON. Nothing was changed on disk; restore a backup of your Haus folder.');
         this.#backup();
       }
-      // M2: migrate validated plain v0.2.x room.json AFTER state is safely loaded, outside the parse try/catch.
-      // A fault here (disk full, read-only, AV lock) NEVER renames the valid plain file; Haus keeps running and seals on the next save or next start.
+      // M2/M5: migrate validated plain room.json AFTER state is safely loaded, outside the parse try/catch.
+      // Never silent: logs seal-plain-adopted and surfaces a standing Home notice.
       if (pendingMigrateText !== null) {
         try {
           migratePlainFile(this.#file, pendingMigrateText, this.#keyInfo.imk, 'room');
+          log('seal-plain-adopted', { file: 'room.json' });
+          this.#sealNotices.push('room.json was found in plain text and has been sealed. If you did not put it there, someone with access to this folder did.');
         } catch (e: any) {
           const code = String(e?.code ?? e?.message ?? 'unknown');
           log('seal-migrate-failed', { file: 'room.json', code });
@@ -497,11 +499,9 @@ export class Room {
         }
       }
     }
-    markPurposeInitialized(dir, 'room');
-    // N2: migrate an existing v0.2 plain patina-secret at startup (and clean its .v02-backup on start 2)
-    // instead of waiting until patina is first used.
+    // N2 & M6: migrate an existing v0.2 plain patina-secret at startup using the already-opened keyInfo.
     if (existsSync(join(dir, 'patina-secret'))) {
-      this.#patinaSecretCache = patinaSecretFor(dir);
+      this.#patinaSecretCache = patinaSecretFor(dir, this.#keyInfo, (notice) => this.#sealNotices.push(notice));
     }
   }
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
@@ -1777,19 +1777,22 @@ export class Room {
 }
 
 /** Server-only 256-bit HMAC secret for ExperienceChain authenticity (E1 sealed; never exported or sent over API). */
-export function patinaSecretFor(dir = dataDir()): string {
+export function patinaSecretFor(dir = dataDir(), keyInfo?: OpenedInstallKey, onNotice?: (notice: string) => void): string {
   mkdirSync(dir, { recursive: true });
   const f = join(dir, 'patina-secret');
-  const { imk } = openInstallKey(dir);
-  const existing = readSealedText(f, imk, 'patina-secret', { autoMigrate: false, allowPlain: canMigratePlain(dir, 'patina-secret') });
+  const { imk } = keyInfo ?? openInstallKey(dir);
+  const existing = readSealedText(f, imk, 'patina-secret', { autoMigrate: false });
   if (existing) {
     if (existing.cleanedBackup) log('seal-backup-removed', { file: existing.cleanedBackup });
     const t = existing.text.trim();
     if (/^[a-f0-9]{64}$/.test(t)) {
       if (existing.needsMigration) {
-        try { migratePlainFile(f, t, imk, 'patina-secret'); } catch (e: any) { log('seal-migrate-failed', { file: 'patina-secret', code: String(e?.code ?? 'unknown') }); }
+        try {
+          migratePlainFile(f, t, imk, 'patina-secret');
+          log('seal-plain-adopted', { file: 'patina-secret' });
+          onNotice?.('patina-secret was found in plain text and has been sealed. If you did not put it there, someone with access to this folder did.');
+        } catch (e: any) { log('seal-migrate-failed', { file: 'patina-secret', code: String(e?.code ?? 'unknown') }); }
       }
-      markPurposeInitialized(dir, 'patina-secret');
       return t;
     }
     if (existing.sealed) {
@@ -1799,7 +1802,6 @@ export function patinaSecretFor(dir = dataDir()): string {
   const t = randomBytes(32).toString('hex');
   writeSealedText(f, t, imk, 'patina-secret');
   try { chmodSync(f, 0o600); } catch { /* Windows: profile folder is owner-only */ }
-  markPurposeInitialized(dir, 'patina-secret');
   return t;
 }
 
