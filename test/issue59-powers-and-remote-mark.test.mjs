@@ -12,15 +12,16 @@ import { startServer } from '../dist/server.js';
 
 const ROOT = process.cwd();
 
-test('#59 G1: UI, start-here, SECURITY.md, and THREAT_MODEL.md plainly state connected AI apps keep their own powers', () => {
+test('#59 G1 + L16/L17: UI, start-here, SECURITY.md, and THREAT_MODEL.md plainly state connected AI apps keep their own powers and owner UI shows remote badge', () => {
   for (const rel of ['ui/room.html', 'tools/start-here.txt', 'SECURITY.md', 'docs/THREAT_MODEL.md']) {
     const text = readFileSync(join(ROOT, rel), 'utf8');
-    assert.match(text, /Haus cannot click, type,? or run anything on your computer/i, `${rel} must state Haus cannot click/type/run`);
-    assert.match(text, /own permission settings/i, `${rel} must point to each AI app's own permission settings`);
+    assert.match(text, /Haus gives an AI no way to click, type, run a command or open a file/i, `${rel} must use L16 accurate AI-powers wording`);
+    assert.match(text, /own permission\s+settings/i, `${rel} must point to each AI app's own permission settings`);
   }
   const roomJs = readFileSync(join(ROOT, 'ui/room.js'), 'utf8');
   assert.match(roomJs, /In Haus, your AIs ask before they act\./);
   assert.match(roomJs, /In Haus, your AIs may bring ideas unasked\./);
+  assert.match(roomJs, /m\.via === 'remote'/, 'L17: owner UI must render remote network badge');
   for (const rel of ['docs/VPS.md', 'docs/THREAT_MODEL.md']) {
     const text = readFileSync(join(ROOT, rel), 'utf8');
     assert.match(text, /sent over the network/i, `${rel} must mention the remote network message mark`);
@@ -28,7 +29,7 @@ test('#59 G1: UI, start-here, SECURITY.md, and THREAT_MODEL.md plainly state con
   }
 });
 
-test('#59 G2: Remote Mode messages carry via: remote and [sent over the network] to AIs; local messages do not', async () => {
+test('#59 G2 + M9: Remote Mode messages carry via: remote and [sent over the network] to AIs, count as signed-in presence; local messages do not carry via', async () => {
   const localDir = mkdtempSync(join(tmpdir(), 'haus-59-local-'));
   const remoteDir = mkdtempSync(join(tmpdir(), 'haus-59-remote-'));
   let localSrv, remoteSrv;
@@ -52,7 +53,7 @@ test('#59 G2: Remote Mode messages carry via: remote and [sent over the network]
     const lMsg = await lRes.json();
     assert.equal(lMsg.via, undefined);
 
-    // 2. Remote Mode message carries via: 'remote' AND does NOT advance lastPersonAt
+    // 2. Remote Mode message carries via: 'remote' AND counts as signed-in presence (M9)
     const rLogin = await fetch('http://127.0.0.1:4391/remote/login', {
       method: 'POST',
       headers: { origin: 'http://127.0.0.1:4391', 'content-type': 'application/x-www-form-urlencoded' },
@@ -70,7 +71,7 @@ test('#59 G2: Remote Mode messages carry via: remote and [sent over the network]
     assert.equal(rPost.status, 200);
     const rMsg = await rPost.json();
     assert.equal(rMsg.via, 'remote');
-    assert.equal(remoteSrv.room.lastPersonAt(), 0, 'remote message must not move local lastPersonAt');
+    assert.ok(remoteSrv.room.lastPersonAt() > 0, 'M9: signed-in Remote Mode action counts as presence');
 
     // Verify remote /mcp haus_read_room marks the message [sent over the network]
     const minted = remoteSrv.keys.mint('claude-desktop');

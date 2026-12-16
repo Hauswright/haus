@@ -108,12 +108,12 @@ Your AIs can do more on their own, inside lines you set:
   five levels, from "ask me first" to "full freedom". Only you can set
   it. From "act and tell me" up, tasks an AI drafts from your talk go
   on the board at once and you are told; one button takes them off.
-  Haus cannot click, type, or run anything on your computer. The AI apps
-  you connect can, with their own tools, and Haus cannot see or stop
-  that. The level you set here and the plans you sign are rules Haus
-  asks each AI to follow; what an AI app is able to do on your computer
-  is decided by that app's own permission settings. Leave its own "ask
-  before acting" prompts on.
+  Haus gives an AI no way to click, type, run a command or open a file
+  on your computer. The AI apps you connect can, with their own tools,
+  and Haus cannot see or stop that. The level you set here and the plans
+  you sign are rules Haus asks each AI to follow; what an AI app is able
+  to do on your computer is decided by that app's own permission
+  settings. Leave its own "ask before acting" prompts on.
 - Full freedom: drafted tasks go on the board at once (undoable). Every
   AI plan still waits for your signature at every level — Haus never
   auto-signs a plan for you. It takes two presses to turn on. While it
