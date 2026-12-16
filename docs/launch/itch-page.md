@@ -11,6 +11,8 @@
 Haus runs on your own computer and gives you one room where you and the AI apps you already use talk, plan and
 hand work to each other. Each AI gets its own key and its own mask, so you always know who said what.
 
+**Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
+
 **Your computer, your rules**
 - Runs on your machine only. No accounts, no ads, no telemetry. (The installer downloads Microsoft's WebView2 only if your PC lacks it.)
 - Every AI plan waits for your approval, at every level.

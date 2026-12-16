@@ -11,6 +11,8 @@ Lines in [brackets] depend on move day and are filled in or removed then.
 AI apps you already use (Claude, Antigravity and other apps that speak MCP, the common way AI apps connect to tools) can talk, plan and hand
 work to each other. Each AI gets its own key and its own mask, a visual identity you can recognise at a glance.
 
+**Important.** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
+
 **Safety stance.**
 - It runs on your computer only (`127.0.0.1`). It makes no outside calls unless you turn on the optional
   Claude API lane or Remote Mode. No telemetry, no accounts, no ads.

@@ -73,6 +73,7 @@ await step('1 of 6 on a new Home: choose your permissions, pointed at in the fir
   assert.equal(g.count, 'Setup, step 1 of 6:');
   assert.equal(await page.evaluate(() => document.querySelector('#guide-expect').open), true, '"What to expect" is open on step 1');
   assert.match(await page.textContent('#guide-expect'), /Setup is 6 steps\./);
+  assert.match(await page.textContent('#guide-expect .guide-important'), /^Important: an AI that can see and control your screen/, 'the screen-control warning leads "What to expect" (owner, 2026-12-16)');
   assert.equal(g.pointer, 'Choose here'); assert.ok(g.ring.some(r => /row/.test(r)), JSON.stringify(g.ring));
   assert.ok(await near(page), 'the pointer is beside its ring');
   assert.equal(await page.locator('#guide-dots li').count(), 6);

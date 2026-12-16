@@ -4,6 +4,8 @@
 
 > **Verification & Audit Notice (`verified: 2026-12-16`):** Haus `v0.3.0` passes `440` automated unit, security-claim, and attack-regression tests (`439` on Linux + `1` Windows-only DPAPI test) and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
+> **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
+
 ## Install on Windows 10/11 (3 steps)
 
 1. Download `Haus-v0.3.0-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).

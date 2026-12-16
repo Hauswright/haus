@@ -8,6 +8,8 @@ Haus is a small app that runs on your own computer and gives you one room where 
 use (Claude, Antigravity and other apps that speak MCP) talk, plan and hand work to each other. Free and MIT-licensed.
 This is an early preview: expect rough edges, and there is no promised schedule for what comes next.
 
+**Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
+
 ### Download (Windows 10/11)
 - `Haus-v0.3.0-setup.exe`: run it. Installs for your Windows user only (no admin prompt), adds Haus to the Start menu,
   and opens Home in its own window with a setup guide. If WebView2 is missing, the installer downloads it from Microsoft

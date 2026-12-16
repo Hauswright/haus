@@ -6,6 +6,11 @@ Haus itself sends nothing off this computer unless you turn on Remote Mode
 or give Haus an AI key. Any AI you connect sends what it reads in Home to
 its own company.
 
+IMPORTANT: An AI that can see and control your screen (an app that clicks
+and types for you) can press Haus buttons as if it were you, including
+signing a plan. Haus can't tell its clicks from yours. While one is
+running, quit Haus, or lock it if you set a Home password.
+
 REQUIREMENTS & WHAT HAS BEEN TESTED
 - Systems: Windows 10 (64-bit) tested on v0.2.17 (not yet re-run on Windows 10
   since the open-home.html session fix or encryption); Windows 11 & macOS are
