@@ -2,7 +2,7 @@
 
 **Short description (tagline field):** A home on your computer where you and your AIs work together.
 
-**Classification:** Tool. **Platforms:** Windows. **Pricing:** set by the owner (card in his thread).
+**Classification:** Tool. **Platforms:** Windows. **Pricing:** pay what you want, minimum $0, suggested $15 (owner, 12-16).
 
 ---
 
@@ -26,7 +26,9 @@ hand work to each other. Each AI gets its own key and its own mask, so you alway
 `SHA256.txt` from the GitHub release; if it matches, click More info, then Run anyway. A signed build will replace
 this one once Microsoft approves the certificate.
 
-**Status:** early (v0.3.0). Tested on Windows 10 [confirm] and Linux; Windows 11 and macOS untested. The AI apps you
+**Status:** early preview (v0.3.0), no promised schedule. Tested on Windows 10 [confirm] and Linux; Windows 11 and macOS untested. The AI apps you
 connect keep their own powers on your computer: leave their own "ask before acting" prompts on.
 
 Source, security policy and roadmap: https://github.com/hauswright/haus
+
+**For organisations:** for integration, training or using Haus in your team, write to {{CONTACT_EMAIL}}.

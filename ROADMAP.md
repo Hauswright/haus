@@ -1,6 +1,6 @@
 # Where Haus is heading
 
-This is a direction, not a schedule. Nothing here has a date, and anything can move, merge or drop
+Haus is an early preview. This is a direction, not a schedule: nothing here has a date or a promise, and anything can move, merge or drop
 as people use Haus and tell us what matters. Safety work always goes first.
 
 ## Next
@@ -27,3 +27,5 @@ as people use Haus and tell us what matters. Safety work always goes first.
 - Haus stays free and open source. Security fixes are never paywalled.
 - No telemetry, no ads, no hidden network calls.
 - A person approves before an AI's plan takes effect.
+
+**For organisations:** for integration, training or using Haus in your team, write to {{CONTACT_EMAIL}}.

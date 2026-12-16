@@ -5,7 +5,7 @@ Lines in [brackets] depend on move day and are filled in or removed then.
 
 ---
 
-## Haus v0.3.0: a home on your own computer where you and your AIs work together
+## Haus v0.3.0 (early preview): a home on your own computer where you and your AIs work together
 
 **What it is.** Haus is a small app that runs on your computer and gives you one room where you and the
 AI apps you already use (Claude, Antigravity and other apps that speak MCP, the common way AI apps connect to tools) can talk, plan and hand
@@ -31,5 +31,7 @@ against `SHA256.txt`; if it matches, click More info, then Run anyway. A signed 
 Microsoft approves the signing certificate.
 Linux and macOS: build from source (`npm ci && npm start`, Node 22.5 or newer).
 
-**Status.** v0.3.0 is the first public release: early, and tested on Linux [and on a real Windows 10 PC: confirm after the owner's run]. Windows 11 and macOS are untested. Haus is free and MIT-licensed.
-What comes next is in `ROADMAP.md`. Ideas and questions go to Discussions; bugs to Issues.
+**Status.** v0.3.0 is an early preview, the first public release. There is no promised schedule for what comes next. It is tested on Linux [and on a real Windows 10 PC: confirm after the owner's run]. Windows 11 and macOS are untested. Haus is free and MIT-licensed.
+Where it may go is in `ROADMAP.md`. Ideas and questions go to Discussions; bugs to Issues.
+
+**For organisations:** for integration, training or using Haus in your team, write to {{CONTACT_EMAIL}}.

@@ -1,11 +1,12 @@
 # GitHub release text for v0.3.0 (paste into the release form on move day)
 
-Title: `Haus v0.3.0: first public release`
+Title: `Haus v0.3.0: early preview`
 
 ---
 
 Haus is a small app that runs on your own computer and gives you one room where you and the AI apps you already
 use (Claude, Antigravity and other apps that speak MCP) talk, plan and hand work to each other. Free and MIT-licensed.
+This is an early preview: expect rough edges, and there is no promised schedule for what comes next.
 
 ### Download (Windows 10/11)
 - `Haus-v0.3.0-win-x64.zip`: unzip anywhere, double-click `Haus.exe`. Start Haus before your AI apps.
@@ -35,4 +36,5 @@ Full list: `CHANGELOG.md`.
 - Tested: Linux; Windows 10 [confirm after the owner's run]. Untested: Windows 11, macOS, browsers other than Chrome.
 
 Security problems: report privately (Security tab, "Report a vulnerability"), never in a public issue.
-Ideas and questions: Discussions. Where Haus is heading: `ROADMAP.md`.
+Ideas and questions: Discussions. Where Haus may go: `ROADMAP.md`.
+**For organisations:** for integration, training or using Haus in your team, write to {{CONTACT_EMAIL}}.
