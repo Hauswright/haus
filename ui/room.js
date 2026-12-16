@@ -2241,6 +2241,7 @@ const keyList = () => aisNow?.list ?? [];
 const apiOn = () => !!(claudeApi?.configured && claudeApi?.enabled);
 const connected = () => keyList().length > 0 || apiOn();
 const aiSeenAt = () => Math.min(aiFirstAt || Infinity, lastAi?.at || Infinity);
+const minted = () => (masksNow?.targets ?? []).find(t => t.hasMask && t.kind !== 'claude-api') ?? keyList()[0];
 const apiOnly = () => apiOn() && keyList().length === 0;
 const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
 const AGAIN = {
@@ -2253,7 +2254,7 @@ const GUIDE = [
   { id: 'permissions', label: 'Choose your permissions', tab: 'room',
     on: () => true, done: () => !permsNow || permsNow.firstRun?.state !== 'pending',
     target: () => firstShown(['#first-run .row']),
-    say: () => 'Turn on only what you want, or keep everything off: press "Skip — keep everything OFF" or "Done with setup".', point: 'Choose here', place: ['left', 'below'] },
+    say: () => 'Turn on only what you want, or keep everything off: press "Skip — keep everything OFF" or "Done with setup".', point: 'Choose here', place: ['left', 'above', 'below'] },
   { id: 'recovery', label: 'Save a recovery key', tab: 'room',
     on: () => protectionNow?.mode === 'dpapi', done: () => $('#recovery-offer').hidden,
     target: () => firstShown(['#recovery-offer-done', '#recovery-offer-create']),
@@ -2265,7 +2266,7 @@ const GUIDE = [
   { id: 'connect', label: 'Connect it', tab: 'connect', scroll: true,
     on: () => true, done: connected,
     target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
-    say: () => 'Pick the way that matches your AI app. Claude Desktop: "Add Haus to Claude Desktop". Claude Code or Gemini: press Show, then copy what it shows into that app. What it shows holds this AI\'s own key: put it nowhere else.', point: 'Connect here', place: ['right', 'left', 'below'] },
+    say: () => 'Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code or Gemini: press its Show button and run what it shows once in a terminal (Gemini\'s steps also say which settings file can take it instead). What a Show button shows holds this AI\'s own key: put it nowhere else.', point: 'Connect here', place: ['right', 'left', 'below'] },
   { id: 'mask', label: 'Mint its mask', tab: 'masks', scroll: true,
     on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask),
     target: () => firstShown(['#mint-confirm-yes', '#mint-submit', '#masks-roster .mask-actions button.solid']),
@@ -2273,7 +2274,7 @@ const GUIDE = [
   { id: 'hello', label: 'Say hello from your AI app', tab: null,
     on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
     target: () => null,
-    say: () => `${AGAIN[keyList()[0]?.kind] ?? 'Start that AI app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
+    say: () => `${AGAIN[minted()?.kind] ?? 'Start that AI app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
   { id: 'api-hello', label: 'Write to Claude (API)', tab: 'room', scroll: true,
     on: apiOnly, done: () => aiFirstAt > 0,
     target: () => firstShown(['#say']),
@@ -2292,7 +2293,7 @@ function guide() {
   if (!loaded) return;
   const box = $('#guide'), steps = guideSteps();
   // A Home that has already talked with an AI has nothing to set up: the guide never appears there by itself.
-  if (!guideChecked) { guideChecked = true; if ((talked() || steps.every(s => s.done())) && !tips.includes('guide')) void retire('guide'); }
+  if (!guideChecked) { guideChecked = true; if ((talked() || (aiFirstAt > 0 && personLastAt > 0) || steps.every(s => s.done())) && !tips.includes('guide')) void retire('guide'); }
   const now = steps.findIndex(s => !s.done());
   if (now < 0 && !guideFinished && !box.hidden && !tips.includes('guide')) { guideFinished = true; void retire('guide'); }
   const off = (tips.includes('guide') && !guideForced && !guideFinished) || (now < 0 && !guideFinished && !guideForced);
@@ -2324,7 +2325,7 @@ function guide() {
     // Following the guide brings the next thing into view; reading a card is left to the reader (no jump past it).
     if (s.scroll && !elsewhere && target && !inView(target)) target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
-  pointAt(target, elsewhere ? 'Open this tab' : s.point, elsewhere ? ['below'] : s.place);
+  pointAt(target, elsewhere ? 'Open this tab' : s.point, elsewhere ? ['above', 'below'] : s.place);
   const go = $('#guide-go');
   if (elsewhere) { go.hidden = false; go.textContent = 'Take me there'; go.dataset.to = s.tab; }
   else if (target && !inView(target)) { go.hidden = false; go.textContent = target.getBoundingClientRect().top > 0 ? 'Show me ↓' : 'Show me ↑'; go.dataset.to = ''; }
@@ -2340,24 +2341,51 @@ function pointAt(target, words = '', places = ['above', 'below']) {
   target.classList.add('guide-target');
   $('#guide-pointer-text').textContent = words;
   p.hidden = false;
+  // A target in a bar that stays put on screen (the message box) gets a label that stays put with it.
+  let fixed = false;
+  for (let n = target; n && n !== document.body; n = n.parentElement) { const pos = getComputedStyle(n).position; if (pos === 'sticky' || pos === 'fixed') { fixed = true; break; } }
+  p.classList.toggle('fixed', fixed);
   const r = target.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, g = GUIDE_GAP_PX, e = GUIDE_EDGE_PX;
-  // Where the label goes: the first side in the step's list where it fits on screen, so it never covers what the
-  // person must read next to a confirm button (a side), and never runs off a narrow screen (above or below).
+  // Where the label goes: the first side in the step's list where it fits on screen and covers no text and no other
+  // control (a Back or Cancel next to a confirm button stays in plain view). No such side: the ring alone shows it.
   const midY = r.top + r.height / 2 - h / 2, midX = Math.max(e, Math.min(innerWidth - w - e, r.left + r.width / 2 - w / 2));
   const at = {
     left: { left: r.left - g - w, top: midY, fits: r.left - g - w >= e },
     right: { left: r.right + g, top: midY, fits: r.right + g + w <= innerWidth - e },
     above: { left: midX, top: r.top - h - g, fits: r.top - h - g >= e },
-    below: { left: midX, top: r.bottom + g, fits: true },
+    below: { left: midX, top: r.bottom + g, fits: r.bottom + g + h <= innerHeight - e },
   };
-  const side = places.find(k => at[k].fits) ?? places[places.length - 1];
+  const inViewNow = r.bottom > 0 && r.top < innerHeight;
+  const side = places.find(k => at[k].fits && (!inViewNow || !covers(at[k].left, at[k].top, w, h, target)))
+    ?? (inViewNow ? null : places[0]);
+  if (!side) { p.hidden = true; return; }
   for (const k of Object.keys(at)) p.classList.toggle(k, k === side);
-  p.style.left = `${Math.round(at[side].left + scrollX)}px`; p.style.top = `${Math.round(at[side].top + scrollY)}px`;
+  const dx = fixed ? 0 : scrollX, dy = fixed ? 0 : scrollY;
+  p.style.left = `${Math.round(at[side].left + dx)}px`; p.style.top = `${Math.round(at[side].top + dy)}px`;
   p.style.setProperty('--arrow-x', `${Math.round(Math.max(14, Math.min(w - 14, r.left + r.width / 2 - at[side].left)))}px`);
+}
+// Would a label at this box (viewport pixels) cover any words or any control other than the target? Sampled on a grid.
+const ACTIVE = 'button, a[href], input, select, textarea, summary, label';
+function covers(left, top, w, h, target) {
+  const box = { l: left - 2, t: top - 2, r: left + w + 2, b: top + h + 2 };
+  const hit = (q) => q.left < box.r && q.right > box.l && q.top < box.b && q.bottom > box.t;
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 2; j++) {
+    const n = document.elementFromPoint(box.l + (box.r - box.l) * i / 4, box.t + (box.b - box.t) * j / 2);
+    if (!n || n === target || target.contains(n) || n.closest('#guide-pointer')) continue;
+    const act = n.closest(ACTIVE);
+    if (act && act !== target && !act.contains(target)) return true;
+    if (n.matches('img, svg, canvas, pre, code') || n.closest('svg')) return true;
+    for (const t of n.childNodes) {
+      if (t.nodeType !== 3 || !t.textContent.trim()) continue;
+      const rg = document.createRange(); rg.selectNodeContents(t);
+      for (const q of rg.getClientRects()) if (hit(q)) return true;
+    }
+  }
+  return false;
 }
 $('#guide-go').addEventListener('click', () => {
   const to = $('#guide-go').dataset.to;
-  if (to) { show(to); guide(); return; }
+  if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#say'); if (h && !h.matches('textarea')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
   const t = guideTarget; if (!t) return;
   t.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   t.focus?.({ preventScroll: true });
@@ -2366,6 +2394,7 @@ $('#guide-hide').addEventListener('click', () => {
   guideForced = false;
   if (!tips.includes('guide')) void retire('guide');
   guideFinished = false; guide();
+  $('.tab[aria-pressed="true"]')?.focus({ preventScroll: true });
   announce('The setup guide is hidden. "Show the setup guide" under Help and data brings it back.');
 });
 $('#guide-again').addEventListener('click', () => { guideForced = true; guideFinished = false; guideKey = ''; show('room'); guide(); window.scrollTo(0, 0); });

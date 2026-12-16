@@ -30,7 +30,7 @@ async function open(dir, opts = {}) {
 }
 const browser = await chromium.launch();
 const errors = [];
-const watch = (page) => { page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 60) + ' @ ' + JSON.stringify(m.location())); }); page.on('pageerror', e => errors.push(String(e))); };
+const watch = (page) => { page.on('console', m => { if (m.text().startsWith('GUIDE-')) console.log(m.text()); if (m.type() === 'error') errors.push(m.text().slice(0, 60) + ' @ ' + JSON.stringify(m.location())); }); page.on('pageerror', e => errors.push(String(e))); };
 const step = async (name, f) => { try { await f(); } catch (e) { console.log(`FAIL ${name}\n${e.message}`); await browser.close(); process.exit(1); } console.log('ok  ' + name + (errors.length ? ' errors so far: ' + errors.length : '')); };
 const G = (page) => page.evaluate(() => ({
   shown: !document.querySelector('#guide').hidden,
@@ -49,7 +49,14 @@ const until = async (page, label, ms = 5000) => {
 const near = (page) => page.evaluate(() => {
   const p = document.querySelector('#guide-pointer').getBoundingClientRect(), t = document.querySelector('.guide-target')?.getBoundingClientRect();
   if (!t) return false;
-  const overlap = p.left < t.right && p.right > t.left && p.top < t.bottom && p.bottom > t.top;
+  // inside a closed <details> (not its summary) nothing is drawn, though Chrome still reports boxes for it
+  const shut = (c) => { for (let d = c.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])')) if (c.closest('summary')?.parentElement !== d) return true; return false; };
+  const hit = (q) => p.left < q.right && p.right > q.left && p.top < q.bottom && p.bottom > q.top;
+  const overlap = hit(t);
+  // the label covers no other control (a Back or Cancel beside a confirm button stays in plain view)
+  const tgt = document.querySelector('.guide-target');
+  for (const c of document.querySelectorAll('button, a[href], input, select, textarea, summary'))
+    if (c !== tgt && !tgt.contains(c) && !c.contains(tgt) && c.offsetParent !== null && !c.closest('[hidden]') && !shut(c) && [...c.getClientRects()].some(hit)) return false;
   const vGap = Math.min(Math.abs(p.bottom - t.top), Math.abs(t.bottom - p.top)), hGap = Math.min(Math.abs(p.right - t.left), Math.abs(t.right - p.left));
   return !overlap && ((vGap < 40 && p.right > t.left - 200 && p.left < t.right + 200) || (hGap < 40 && p.bottom > t.top && p.top < t.bottom));
 });
@@ -93,7 +100,7 @@ await step('3: connect it; Claude Desktop\'s two presses are each pointed at in 
   await page.click('#add-desktop'); await page.waitForTimeout(GUIDE_TICK);
   g = await G(page); assert.deepEqual(g.ring, ['desktop-step1']);
   await page.check('#desktop-step1'); await page.waitForTimeout(GUIDE_TICK);
-  g = await G(page); assert.deepEqual(g.ring, ['desktop-step2']); assert.ok(await near(page)); assert.notEqual(await side(page), '');
+  g = await G(page); assert.deepEqual(g.ring, ['desktop-step2']); assert.ok(g.pointer === '' || await near(page), 'label covers nothing, or the ring stands alone');
   await page.screenshot({ path: `${SHOTS}/3b-confirm.png` });
   await page.click('#desktop-step2');
   g = await until(page, 'Mint its mask');
@@ -106,7 +113,7 @@ await step('4: mint its mask; the pointer follows the forge to "Confirm — free
   await page.click('#masks-roster .mask-actions button.solid'); await page.waitForTimeout(GUIDE_TICK);
   g = await G(page); assert.deepEqual(g.ring, ['mint-submit']);
   await page.click('#mint-submit'); await page.waitForTimeout(GUIDE_TICK);
-  g = await G(page); assert.deepEqual(g.ring, ['mint-confirm-yes']); assert.ok(await near(page)); assert.notEqual(await side(page), '');
+  g = await G(page); assert.deepEqual(g.ring, ['mint-confirm-yes']); assert.ok(g.pointer === '' || await near(page), 'label covers nothing, or the ring stands alone');
   await page.screenshot({ path: `${SHOTS}/4b-freeze.png` });
   await page.click('#mint-confirm-yes');
   g = await until(page, 'Say hello from your AI app');
