@@ -29,7 +29,6 @@
     <p class="guide-line"><span class="guide-count" id="guide-count"></span> <strong id="guide-label"></strong></p>
     <p class="guide-say" id="guide-say"></p>
     <details class="guide-expect" id="guide-expect"><summary>What to expect</summary>
-      <p class="guide-important" role="note"><strong>Important:</strong> an AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.</p>
       <ol>
         <li><strong>You need an AI you already use</strong>: an AI app signed in with your own account (Claude Desktop, Claude Code, Gemini (Antigravity), or another MCP-compatible app), an open model you run on this computer, or a Claude API key. A hosted AI's use counts against your own plan or API credits; Haus adds no charge for it.</li>
         <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, one step happens in that app: restart it and say hello (Claude Code and Gemini also need one command run in a terminal, or Gemini's settings pasted into a file). Every AI needs its own mask, minted in Haus, before it can speak here. On Windows, one step is saving a recovery key: Haus has no account, so there is no online reset.</li>
@@ -41,6 +40,7 @@
       </ol>
     </details>
     <p class="guide-row"><button type="button" class="solid small" id="guide-go" hidden></button> <button type="button" class="ghost small" id="guide-hide">Hide the guide</button></p>
+    <p class="guide-important" id="guide-important" role="note"><strong>Important:</strong> an AI app that controls your screen can press Haus buttons as you, even Sign plan. While one is running, quit Haus, or lock it if you set a Home password.</p>
   </section>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
   <p class="sr" id="appeared" role="status" aria-live="polite"></p>

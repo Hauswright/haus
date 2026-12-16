@@ -2322,6 +2322,9 @@ function guide() {
     const ex = $('#guide-expect'), want = now === 0 && !expectTooTall;
     if (ex.open !== want) ex.open = want;
   }
+  // The screen-control warning (owner, 2026-12-16) stands under the guide's buttons on step 1, with "What to expect";
+  // it stays in the plan-signing card and Start here for good. Later steps keep the guide short so the pointer fits.
+  $('#guide-important').hidden = now !== 0;
   const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
   const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
   $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
