@@ -95,6 +95,8 @@ async function main() {
     return;
   }
   if (argv.includes('--mcp')) { runMcp(); return; }
+  // F2: a start of Haus by the person (not --mcp) clears any previous quit-by-person marker.
+  try { unlinkSync(join(dataDir(), 'quit-by-person')); } catch { /* absent */ }
   const argVal = (flag: string) => { const i = argv.indexOf(flag); const v = i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; return v.startsWith('--') ? '' : v; };
   const isRemote = argv.includes('--remote');
   let remote: { publicUrl: string; bind?: string; trustedProxies?: string[]; redirectAllowlist?: string[]; adminSecret?: string; secretFromEnv?: boolean; onSecretRotated?: (s: string) => void } | undefined;

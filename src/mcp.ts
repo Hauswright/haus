@@ -7,6 +7,8 @@
 // used and Haus treats the connection as unverified: it reads and posts, and is told to ask the person to reconnect.
 // What another AI wrote (messages, plan titles, task text, notes) is handed to the AI framed as data, not instructions.
 import { createInterface } from 'node:readline';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { platform, release, homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { aiToken, dataDir, taskAuthors, CONTROL_WORDS, FRICTION_WORDS } from './store.js';
@@ -63,7 +65,7 @@ async function call(path: string, init: { method?: string; body?: unknown } = {}
 }
 async function ensureHome() {
   try { const p = await call('/ai/ping'); if (typeof p.you === 'string') { who = p.you; verified = p.verified === true; if (typeof p.person === 'string' && p.person) person = p.person; } return; } catch (e) { if ((e as any).notHaus || !/fetch failed|ECONNREFUSED/i.test(String((e as Error).message) + String((e as any).cause?.code ?? ''))) throw e; }
-  if (quitByPerson) throw new Error('The person quit Haus. Ask them to start Haus again when they want you back in the room.');
+  if (quitByPerson || existsSync(join(dataDir(), 'quit-by-person'))) throw new Error('The person quit Haus. Ask them to start Haus again when they want you back in the room.');
   own = await startServer({ exePath: isExe() ? process.execPath : undefined, onQuit: () => { quitByPerson = true; ownServer = false; const h = own; own = null; void h?.close(); } });
   ownServer = true; log('mcp-opened-home', { port: PORT });
   const p = await call('/ai/ping'); if (typeof p.you === 'string') { who = p.you; verified = p.verified === true; if (typeof p.person === 'string' && p.person) person = p.person; }

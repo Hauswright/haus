@@ -12,7 +12,7 @@
 //   - v0.2: the service proves to the tool that it is your Haus before the tool sends the AI secret (hello.ts); a
 //     shared task board and each AI's handoff notes (store.ts); "Quit Haus" for you, in the browser only
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -1713,6 +1713,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Quit Haus: the service stops and its program ends. Only this door has it; an AI can't stop Haus.
       if (req.method === 'POST' && path === '/api/quit') {
         if (!opts.onQuit) { json(res, 501, { error: 'this Haus was not started in a way the page can stop' }); return; }
+        try { writeFileSync(join(opts.dir ?? dataDir(), 'quit-by-person'), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* best-effort */ }
         log('quit-by-person'); tell('quit', {});
         res.once('finish', () => setImmediate(opts.onQuit!));
         json(res, 200, { quit: true }, { Connection: 'close' }); return;
