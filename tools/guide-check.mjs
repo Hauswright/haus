@@ -179,6 +179,14 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
   const box = await p.evaluate(() => { const r = document.querySelector('#guide-pointer').getBoundingClientRect(); return [r.left, r.right, innerWidth]; });
   assert.ok(box[0] >= 0 && box[1] <= box[2], `pointer on screen: ${box}`);
   await p.screenshot({ path: `${SHOTS}/8-narrow.png` });
+  for (const [w, h] of [[1280, 600], [1024, 600], [1366, 768]]) {     // short laptop screens: the guide's buttons are on the first screen
+    const q = await browser.newPage({ viewport: { width: w, height: h } }); watch(q);
+    const u = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
+    await q.goto(u.url); await q.waitForSelector('#welcome'); await until(q, 'Choose your permissions'); await q.waitForTimeout(300);
+    const bottom = await q.evaluate(() => document.querySelector('#guide-hide').getBoundingClientRect().bottom);
+    assert.ok(bottom <= h, `${w}x${h}: "Hide the guide" bottom ${bottom} is on screen`);
+    await q.close(); await u.home.close();
+  }
   await ctx.close(); await t.home.close();
 });
 await step('Windows (the recovery key offered): 7 steps, step 2 points at "Create recovery key"', async () => {

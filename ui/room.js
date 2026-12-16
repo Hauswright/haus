@@ -2232,7 +2232,7 @@ document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { v
 // knows (the first-run state, the recovery offer, which cards were read, connections, masks, messages); it sends
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
 // on its own. "Show the setup guide" (Help and data) brings it back on this page.
-const GUIDE_TALL = 0.85, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
+const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
 let expectTouched = false, expectTooTall = false, expectMeasured = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
 document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
 const shownNow = (n) => !!n && n.offsetParent !== null && !n.closest('[hidden]') && !n.disabled;
@@ -2267,7 +2267,7 @@ const GUIDE = [
   { id: 'connect', label: 'Connect it', tab: 'connect', scroll: true,
     on: () => true, done: connected,
     target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
-    say: () => 'Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code or Gemini: press its Show button and run what it shows once in a terminal (Gemini\'s steps also say which settings file can take it instead). What a Show button shows holds this AI\'s own key: put it nowhere else.', point: 'Connect here', place: ['right', 'left', 'below'] },
+    say: () => 'Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code or Gemini: press its Show button and run what it shows once in a terminal (Gemini\'s steps also say which settings file can take it instead). Claude API: paste your key under "Claude API (direct in the room)". What a Show button shows holds this AI\'s own key: put it nowhere else.', point: 'Connect here', place: ['right', 'left', 'below'] },
   { id: 'mask', label: 'Mint its mask', tab: 'masks', scroll: true,
     on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask),
     target: () => firstShown(['#mint-confirm-yes', '#mint-submit', '#masks-roster .mask-actions button.solid']),
@@ -2279,7 +2279,7 @@ const GUIDE = [
   { id: 'api-hello', label: 'Write to Claude (API)', tab: 'room', scroll: true,
     on: apiOnly, done: () => aiFirstAt > 0,
     target: () => firstShown(['#say']),
-    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap you set.', point: 'Write here', place: ['above'] },
+    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap (you can change it there).', point: 'Write here', place: ['above'] },
   { id: 'reply', label: 'Write back', tab: 'room', scroll: true,
     on: () => !apiOnly(), done: talked,
     target: () => firstShown(['#say']),
@@ -2318,7 +2318,6 @@ function guide() {
     // Open on step 1, unless the open fold makes the guide taller than GUIDE_TALL of the screen (then it starts folded).
     const ex = $('#guide-expect'), want = now === 0 && !expectTooTall;
     if (ex.open !== want) ex.open = want;
-    if (want && !expectMeasured) { expectMeasured = true; if ($('#guide').offsetHeight > innerHeight * GUIDE_TALL) { expectTooTall = true; ex.open = false; } }
   }
   const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
   const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
@@ -2326,6 +2325,12 @@ function guide() {
   $('#guide-label').textContent = s.label;
   $('#guide-say').textContent = elsewhere ? `Open the "${$(`.tab[data-tab="${s.tab}"]`)?.textContent.replace(/\s*\(start here\)\s*/, '').replace(/•/, '').trim()}" tab above. ${s.say()}` : s.say();
   $('#guide-hide').textContent = 'Hide the guide';
+  // Measured once, with this step's texts in place: if the open fold would push the guide's own buttons below the
+  // first screen (page top), it starts folded instead.
+  if (!expectTouched && !expectMeasured && $('#guide-expect').open) {
+    expectMeasured = true;
+    if ($('#guide .guide-row').getBoundingClientRect().bottom + scrollY > innerHeight * GUIDE_TALL) { expectTooTall = true; $('#guide-expect').open = false; }
+  }
   const key = `${s.id}:${elsewhere ? 'tab' : tab}`;
   if (key !== guideKey) {
     const fresh = !guideKey.startsWith(`${s.id}:`);
@@ -2400,7 +2405,7 @@ $('#guide-go').addEventListener('click', () => {
   t.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   // Next to a confirmation, focus lands on the warning box, never on the confirm button: the warning is read first.
   const box = t.closest('.confirm-box');
-  const f = box ?? t;
+  const f = box ?? (t.matches('button, a, input, select, textarea, summary') ? t : t.querySelector('button') ?? t);
   if (box) box.setAttribute('tabindex', '-1');
   f.focus?.({ preventScroll: true });
 });
