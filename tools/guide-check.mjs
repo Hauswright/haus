@@ -69,6 +69,8 @@ await step('1 of 6 on a new Home: choose your permissions, pointed at in the fir
   await page.goto(s.url); await page.waitForSelector('#welcome');
   const g = await until(page, 'Choose your permissions');
   assert.equal(g.count, 'Setup, step 1 of 6:');
+  assert.equal(await page.evaluate(() => document.querySelector('#guide-expect').open), true, '"What to expect" is open on step 1');
+  assert.match(await page.textContent('#guide-expect'), /Setup is 6 steps\./);
   assert.equal(g.pointer, 'Choose here'); assert.ok(g.ring.some(r => /row/.test(r)), JSON.stringify(g.ring));
   assert.ok(await near(page), 'the pointer is beside its ring');
   assert.equal(await page.locator('#guide-dots li').count(), 6);
@@ -80,6 +82,7 @@ await step('2: read a card; the guide points at the Connect tab and "Take me the
   assert.equal(g.count, 'Setup, step 2 of 6:'); assert.equal(g.pointer, 'Open this tab'); assert.deepEqual(g.ring, ['connect-tab']);
   assert.match(g.say, /^Open the "Connect your AI" tab above\./);
   assert.equal(g.go, 'Take me there');
+  assert.equal(await page.evaluate(() => document.querySelector('#guide-expect').open), false, 'it folds away after step 1');
   await page.screenshot({ path: `${SHOTS}/2-card-tab.png` });
   await page.click('#guide-go');
   await page.waitForSelector('details.model[open] button[data-ack]');
@@ -133,7 +136,7 @@ await step('5 to 6: the AI\'s hello moves the guide to "Write back"; writing bac
   assert.ok(await near(page));
   await page.screenshot({ path: `${SHOTS}/6-reply.png` });
   await page.fill('#say', 'Hi Claude.'); await page.press('#say', 'Enter');
-  g = await until(page, 'Your AI and you can talk here now.');
+  g = await until(page, 'You and your AI can talk here now.');
   assert.equal(g.count, 'Setup done.'); assert.equal(g.pointer, ''); assert.deepEqual(g.ring, []);
   await page.screenshot({ path: `${SHOTS}/7-done.png` });
   assert.ok(s.home.room.tips().includes('guide'), 'finishing retires the guide in the room file');
@@ -142,7 +145,7 @@ await step('a finished guide stays gone after a reload; Help brings it back; Hid
   await page.reload(); await page.waitForSelector('#thread'); await page.waitForTimeout(800);
   assert.equal((await G(page)).shown, false);
   await page.click('.tab[data-tab=help]'); await page.click('#guide-again');
-  const g = await until(page, 'Your AI and you can talk here now.');
+  const g = await until(page, 'You and your AI can talk here now.');
   assert.equal(g.shown, true);
   await page.click('#guide-hide'); await page.waitForTimeout(200);
   assert.equal((await G(page)).shown, false);
@@ -182,8 +185,11 @@ await step('Windows (the recovery key offered): 7 steps, step 2 points at "Creat
   });
   await p.goto(t.url); await p.waitForSelector('#welcome');
   let g = await until(p, 'Choose your permissions'); assert.equal(g.count, 'Setup, step 1 of 7:');
+  assert.match(await p.textContent('#guide-expect'), /Setup is 7 steps\./);
+  await p.click('#guide-expect summary'); await p.click('#guide-expect summary');   // closed and opened again by the person: it stays as they left it
   await p.click('#first-run-skip');
   g = await until(p, 'Save a recovery key');
+  assert.equal(await p.evaluate(() => document.querySelector('#guide-expect').open), true, 'a fold the person set stays as they set it');
   assert.equal(g.count, 'Setup, step 2 of 7:'); assert.deepEqual(g.ring, ['recovery-offer-create']); assert.equal(g.pointer, 'Save your key');
   assert.ok(await near(p));
   await p.screenshot({ path: `${SHOTS}/9-recovery.png` });

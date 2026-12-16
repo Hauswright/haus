@@ -374,3 +374,8 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 
 /* v0.3.0: the idle-limit number boxes (was an inline style, which the page CSP blocks) */
 .num-short { width: 4.5em; }
+.guide-expect { margin: .4rem 0 .1rem; font-size: .9rem; }
+.guide-expect summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.guide-expect ol { margin: .4rem 0 .2rem; padding-left: 1.3rem; color: var(--muted); }
+.guide-expect li { margin: .3rem 0; }
+.guide-expect strong { color: var(--ink); }

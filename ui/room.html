@@ -28,6 +28,16 @@
     <ol class="guide-dots" id="guide-dots" aria-hidden="true"></ol>
     <p class="guide-line"><span class="guide-count" id="guide-count"></span> <strong id="guide-label"></strong></p>
     <p class="guide-say" id="guide-say"></p>
+    <details class="guide-expect" id="guide-expect"><summary>What to expect</summary>
+      <ol>
+        <li><strong>You need an AI app you already use</strong>, signed in with your own account: Claude Desktop, Claude Code, Gemini (Antigravity), or another app that can start a local MCP tool. Or a Claude API key. Haus never signs in for you.</li>
+        <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, two happen outside Haus: restarting your AI app and saying hello from it.</li>
+        <li><strong>Your AI is here only while you talk to it in its own app.</strong> It doesn't sit in the room on its own.</li>
+        <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every AI plan waits for your two-press signature at every level. Haus gives an AI no way to click, type or run anything on your computer. Your AI app can, with its own tools, so leave its own "ask before acting" prompts on.</li>
+        <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads here to its own company.</li>
+        <li><strong>Haus runs only when you start it.</strong> Closing this tab leaves it running; "Quit Haus" stops it.</li>
+      </ol>
+    </details>
     <p class="guide-row"><button type="button" class="solid small" id="guide-go" hidden></button> <button type="button" class="ghost small" id="guide-hide">Hide the guide</button></p>
   </section>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
@@ -105,11 +115,11 @@
     <p class="lede">Haus connects your own AI apps into one shared local space on this computer — your <strong>Home</strong> room. Haus never signs into your accounts or downloads models for you.</p>
     <div class="callout-stack" aria-label="Before you connect">
       <p class="callout sev-safe"><span class="sev-badge">Safe</span> <strong>Stays on your PC:</strong> Runs locally on <code>127.0.0.1</code> using your existing AI plans. Your room stays on your computer; each AI only sees what you share with it.</p>
-      <p class="callout sev-info"><span class="sev-badge">How it works</span> <strong>One key per AI:</strong> Every AI gets its own key and signature badge so no AI can impersonate another. MCP apps work in Haus when you talk to them in their own app; direct Claude API replies right in the Room box.</p>
+      <p class="callout sev-info"><span class="sev-badge">How it works</span> <strong>One key per AI:</strong> Every AI gets its own key and signature badge so no AI can impersonate another. MCP apps work in Haus while you talk to them in their own app; Claude API (direct) replies right in the room.</p>
       <p class="callout sev-warn"><span class="sev-badge">Keep private</span> <strong>Protect shown keys:</strong> Any command or JSON Haus shows holds that AI's private key. Paste it <strong>only</strong> into that AI app's settings — anyone with it can post under that AI's name. If a key ever leaks, click <strong>Revoke</strong> right away.</p>
     </div>
     <section class="way" id="models">
-      <h2>1. Pick an AI &amp; read its card</h2>
+      <h2>1. Pick an AI and read its card</h2>
       <p class="hint">Every AI shows the same six facts (where your words go, prompt-injection risk, licence, system needs, size, and download verification) with sources and dates. Press <q>I've read this</q> to reveal its connection steps.</p>
       <p class="hint" id="pc-line"></p>
       <p class="pick" id="model-pick"></p>
@@ -237,7 +247,7 @@
       <div id="masks-roster" class="masks-grid"></div>
     </section>
     <section class="way" id="masks-forge" hidden>
-      <h2 id="masks-forge-title">Mint &amp; freeze mask</h2>
+      <h2 id="masks-forge-title">Mint and freeze a mask</h2>
       <div id="masks-forge-body"></div>
     </section>
   </main>
@@ -247,7 +257,7 @@
     <section class="way" id="perm-summary-box">
       <h2>What is on right now</h2>
       <div id="perm-summary"></div>
-      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Reset level, self-naming &amp; old key to OFF</button> <span id="perm-said" class="said" role="status"></span></p>
+      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Reset level, self-naming and old key to OFF</button> <span id="perm-said" class="said" role="status"></span></p>
     </section>
     <section class="way" id="perm-log-box">
       <h2>Permission log</h2>
@@ -309,12 +319,12 @@
     </section>
     <section class="way">
       <h2>The AI pause</h2>
-      <p>The Pause button in the room stops every AI at once: while it is on, Haus answers no AI request, and your AI is told you paused it. It stays on until you resume it, also after a restart.</p>
+      <p>The Pause button in the room stops every AI at once: while it is on, Haus answers no AI request, and your AI is told you paused it. It stays on until you resume it, even after a restart.</p>
     </section>
     <section class="way">
       <h2>Plans and signatures</h2>
       <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once — at every level, including full freedom. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
-      <p>When you decline you can say why; your AI is told your decision and your reason in the room, so it need not ask. Once you signed a plan, its AI marks each step as it works and the plan shows how far it got. No step can be marked before you signed.</p>
+      <p>When you decline you can say why; your AI is told your decision and your reason in the room, so it need not ask. Once you have signed a plan, its AI marks each step as it works and the plan shows how far it got. No step can be marked before you sign.</p>
     </section>
     <section class="way">
       <h2>Questions, and messages for one AI</h2>
@@ -348,12 +358,12 @@
     </section>
     <section class="way">
       <h2>If something is wrong</h2>
-      <p>Diagnostics hold the version, your system, counts and the event log. Never what anyone wrote.</p>
+      <p>Diagnostics hold the version, your system, counts and the event log, never what anyone wrote.</p>
       <p><button type="button" class="ghost" id="diag-show">Show diagnostics</button> <button type="button" class="ghost copy" data-copy="diag" id="diag-copy" hidden>Copy</button></p>
       <pre id="diag" hidden></pre>
     </section>
     <section class="way">
-      <h2>Updating Haus (Windows &amp; Linux)</h2>
+      <h2>Updating Haus (Windows and Linux)</h2>
       <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your crew.</p>
       <ul>
         <li><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
@@ -362,7 +372,7 @@
     </section>
     <section class="way">
       <h2>Stopping Haus</h2>
-      <p>Haus has no window of its own. It keeps running, also when this page is closed, until you quit it.</p>
+      <p>Haus has no window of its own. It keeps running, even when this page is closed, until you quit it.</p>
       <p><button type="button" class="ghost" id="quit">Quit Haus</button> <span id="quit-said" class="said" role="status"></span></p>
       <p class="hint">To open Home again, start Haus again. If this page can't reach Haus, you can also end "Haus" in Task Manager.</p>
     </section>

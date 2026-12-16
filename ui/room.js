@@ -238,7 +238,7 @@ function fillPlan(card, m) {
       // Layer 3 (exact plan bytes + SHA-256 planHash bound to signature)
       const exactRaw = JSON.stringify({ title: p.title, steps: p.steps, effects: fxList, planHash: p.planHash ?? '' }, null, 2);
       layer0.append(el('details', { class: 'layer-3' },
-        el('summary', { text: 'Layer 3: Exact plan (This is the exact text you are signing.)' }),
+        el('summary', { text: 'Layer 3: Exact plan' }),
         el('p', { class: 'hint', text: 'This is the exact text you are signing.' }),
         el('pre', { text: exactRaw })));
 
@@ -862,7 +862,7 @@ for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('cl
 // ---- Claude Desktop: external file write outside Haus's data folder requires double confirmation ----
 async function runAddDesktop() {
   const b = $('#add-desktop'), said = $('#desktop-said'), box = $('#desktop-confirm');
-  b.disabled = true; box.hidden = true; box.replaceChildren(); said.className = 'said'; said.textContent = 'Adding...';
+  b.disabled = true; box.hidden = true; box.replaceChildren(); said.className = 'said'; said.textContent = 'Adding…';
   try {
     const j = await api('/api/connect/claude-desktop', { model: b.closest('[data-needs]')?.dataset.needs, confirm: true, doubleConfirm: true, source: 'connect' });
     if (j.permissions) { permsNow = j.permissions; drawPermissions(); }
@@ -963,7 +963,7 @@ function drawTokens() {
     ? ` · est. actual API cost ${t.todayEstCostCents < 1 ? `<$0.01 (${t.todayEstCostCents.toFixed(2)}¢)` : fmtCents(t.todayEstCostCents)}`
     : '';
   const kids = [
-    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
+    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens and hourly trajectory' }), adjust),
     el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
     el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}. Resets each day (UTC) and whenever Haus restarts.` }),
     el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
@@ -975,7 +975,7 @@ function drawTokens() {
   if (t.recent?.length > 1) {
     kids.push(el('ul', {}, ...t.recent.map(c => el('li', { text: `${clock(c.at)} · ${modelLabel(c.model)} · ${c.inputTokens.toLocaleString()} in / ${c.outputTokens.toLocaleString()} out · ${fmtCents(c.chargedCents)}` }))));
   }
-  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. KeyBroker reserves worst-case cost in whole cents (fail-closed), so Haiku actual spend is often much lower than cap reserved.' }));
+  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. Haus reserves the worst-case cost in whole cents (fail-closed), so actual Haiku spend is often much lower than the reserved cap.' }));
   panel.replaceChildren(...kids);
 }
 $('#token-chip')?.addEventListener('click', () => {
@@ -1071,7 +1071,7 @@ $('#claude-api-key-form')?.addEventListener('submit', async (e) => {
     const st = await api('/api/claude/config', { apiKey });
     input.value = '';
     drawClaudeApi(st);
-    said.textContent = 'Key active for this session only (never saved to disk). Just message the Room as usual and Claude (API) will stream replies live.';
+    said.textContent = 'Key active for this session only (never saved to disk). Just message the room as usual and Claude (API) will stream replies live.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }
@@ -1519,10 +1519,10 @@ function drawFirstRun(force = false) {
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Files outside Haus\'s data folder: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Haus only reads and writes its own folder unless you explicitly approve an external config write.' }))),
     el('div', { class: 'perm-row' },
-      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside / network access & old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
+      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside or network access, and the old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' },
-        el('span', { class: 'perm-name', text: 'Exact files & how to stop: ' }),
+        el('span', { class: 'perm-name', text: 'Exact files and how to stop: ' }),
         el('span', { class: 'hint', text: `Saves only to ${$('#data-dir')?.textContent || 'your Haus data folder'} (room.json, ai-keys.json, patina-secret, ai-token, haus.log). Never auto-starts with Windows. Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
@@ -1595,7 +1595,7 @@ function drawPermissions() {
     el('span', { class: 'tag', text: e.action }),
     e.risk === 'high' ? el('span', { class: 'tag risk-high', text: 'high risk' }) : null,
     e.confirmed !== 'none' ? el('span', { class: 'tag', text: `${e.confirmed} confirm` }) : null,
-    el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} -> ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
+    el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} → ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
 }
 $('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
 
@@ -1659,7 +1659,7 @@ function drawMasks() {
         type: 'button',
         class: 'ghost small',
         text: 'Copy async invite',
-        title: 'Copy a 1-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
+        title: 'Copy a one-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
         on: {
           click: async () => {
             const msg = buildAsyncOnboardingInvite(t.name, sig);
@@ -1757,7 +1757,7 @@ function openMintForge(target) {
   if (!forge || !body || !masksNow?.catalog) return;
   mintTargetId = target.aiKeyId;
   const sig = target.signatureName ?? deriveSignatureName(target.aiKeyId);
-  title.textContent = `Mint & freeze mask for ${target.name} (${sig.badge})`;
+  title.textContent = `Mint and freeze a mask for ${target.name} (${sig.badge})`;
   const cat = masksNow.catalog;
   const occupiedNow = () => new Set(masksNow?.occupiedArchetypes ?? []);
   const makeSel = (id, label, items, initial, fmt = prettyWord) => {
@@ -1812,7 +1812,7 @@ function openMintForge(target) {
   const symVal = el('span', { class: 'mask-range-val', text: `${symIn.value}-fold` });
   const symWrap = el('label', {}, el('span', { text: 'Harmonic aura symmetry (3–12)' }), el('div', { class: 'mask-range-row' }, symIn, symVal));
 
-  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (<=80 chars)' });
+  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (up to 80 characters)' });
 
   const stage = el('div', { class: 'mask-preview-stage' });
   const traceEl = el('span', { class: 'mask-trace', 'aria-live': 'polite', text: 'Preparing preview…' });
@@ -1820,7 +1820,7 @@ function openMintForge(target) {
   const colEl = el('p', { class: 'said bad', 'aria-live': 'polite' });
   const statusEl = el('p', { class: 'said', role: 'status' });
   const confirmBox = el('div', { class: 'confirm-box', id: 'mint-confirm-box', hidden: true });
-  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint & freeze for ${target.name}` });
+  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint and freeze for ${target.name}` });
   const cancelBtn = el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
 
   const currentExpr = () => {
@@ -1997,7 +1997,7 @@ function openMintForge(target) {
           el('summary', { text: 'Fine-tune details (optional)' }),
           el('div', { class: 'mask-controls' },
             arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap, patPreview.wrap, sigPreview.wrap, hueWrap, symWrap,
-            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, <=80 chars)' }), captionIn))),
+            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, up to 80 characters)' }), captionIn))),
         colEl,
         confirmBox,
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
@@ -2232,7 +2232,7 @@ document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { v
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
 // on its own. "Show the setup guide" (Help and data) brings it back on this page.
 const GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
-let cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
+let expectTouched = false, expectSetting = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
 document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
 const shownNow = (n) => !!n && n.offsetParent !== null && !n.closest('[hidden]') && !n.disabled;
 const firstShown = (sels) => { for (const s of sels) for (const n of document.querySelectorAll(s)) if (shownNow(n)) return n; return null; };
@@ -2304,13 +2304,16 @@ function guide() {
   if ($('#guide-dots').dataset.was !== dots) { $('#guide-dots').dataset.was = dots; $('#guide-dots').replaceChildren(...dots.split(',').map(c => el('li', { class: c }))); }
   if (now < 0) {
     $('#guide-count').textContent = 'Setup done.';
-    $('#guide-label').textContent = 'Your AI and you can talk here now.';
+    $('#guide-label').textContent = 'You and your AI can talk here now.';
     $('#guide-say').textContent = 'The guide will not come back by itself. "Show the setup guide" under Help and data shows it again.';
     $('#guide-go').hidden = true; $('#guide-hide').textContent = 'Close';
     pointAt(null);
-    if (guideKey !== 'done') { guideKey = 'done'; announce('Setup done. Your AI and you can talk here now.'); }
+    if (guideKey !== 'done') { guideKey = 'done'; announce('Setup done. You and your AI can talk here now.'); }
     return;
   }
+  // "What to expect" is open while the first step is on, then folds away (unless the person opened or closed it).
+  $('#guide-expect-n').textContent = `${steps.length} steps`;
+  if (!expectTouched) { const want = now === 0; if ($('#guide-expect').open !== want) { expectSetting = true; $('#guide-expect').open = want; } }
   const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
   const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
   $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
@@ -2383,6 +2386,7 @@ function covers(left, top, w, h, target) {
   }
   return false;
 }
+$('#guide-expect').addEventListener('toggle', () => { if (expectSetting) expectSetting = false; else expectTouched = true; });
 $('#guide-go').addEventListener('click', () => {
   const to = $('#guide-go').dataset.to;
   if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#say'); if (h && !h.matches('textarea')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
