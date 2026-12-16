@@ -6,8 +6,8 @@
 // Key hierarchy: one random 256-bit Install Master Key (IMK) per install; each file purpose derives its own
 // 256-bit subkey via HKDF-SHA256(IMK, "haus-e1-v1", "haus:" + purpose).
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 export const SEAL_MAGIC = Buffer.from('HAUSENC1', 'ascii');
 export const MAX_HEADER_BYTES = 4096;
@@ -18,9 +18,9 @@ export const KEY_BYTES = 32;
 export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store'] as const;
 export type SealPurpose = (typeof SEAL_PURPOSES)[number];
 
-/** Clamped scrypt allowlist (Lathe #52 item 4): N from fixed list, r=8, p=1, maxmem always set by Haus. */
-export const ALLOWED_SCRYPT_N = [131072, 262144, 524288, 1048576] as const; // 2^17 .. 2^20
-export const DEFAULT_SCRYPT_N = 131072; // 2^17 (OWASP minimum when Argon2id is unavailable)
+/** Clamped scrypt allowlist (Lathe #52 item 4 + L6): accept only N=2^17 (what Haus writes) until a setting exists. */
+export const ALLOWED_SCRYPT_N = [131072] as const; // 2^17 (OWASP minimum when Argon2id is unavailable)
+export const DEFAULT_SCRYPT_N = 131072;
 export const SCRYPT_R = 8;
 export const SCRYPT_P = 1;
 
@@ -36,6 +36,7 @@ export interface SealHeader {
   v: 1;
   alg: 'aes-256-gcm';
   purpose: SealPurpose;
+  kid?: string; // 16 hex chars (8 bytes of HKDF(IMK, "haus:kid")) so wrong-key vs tampered-file give distinct errors
   kdf?: ScryptHeaderParams;
   [k: string]: unknown;
 }
@@ -70,7 +71,7 @@ export const keyfileWrapper: KeyWrapper = {
     return Buffer.from(imk);
   },
   unwrap(wrapped: Buffer): Buffer {
-    if (wrapped.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'master.key is corrupted (expected 32 bytes)');
+    if (wrapped.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'master.key is corrupted (expected 32 bytes). Nothing was changed; restore master.key or a backup of your Haus folder.');
     return Buffer.from(wrapped);
   },
 };
@@ -87,6 +88,12 @@ export function isSealedFile(file: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Derives a non-secret 8-byte (16 hex char) key ID from the IMK via HKDF so wrong-key vs modified-file are distinguishable (M1). */
+export function deriveKeyId(imk: Buffer): string {
+  if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'IMK must be 32 bytes');
+  return Buffer.from(hkdfSync('sha256', imk, Buffer.from('haus-e1-v1', 'ascii'), Buffer.from('haus:kid', 'ascii'), 8)).toString('hex');
 }
 
 /** Derives a distinct 256-bit AES key per file purpose via HKDF-SHA256. Different purposes never share a key. */
@@ -113,12 +120,12 @@ export function clampScryptParams(kdf: unknown): { N: number; r: number; p: numb
   }
   const salt = Buffer.from(o.salt, 'base64');
   if (salt.length !== 32) throw new SealedStoreError('BAD_KDF', 'scrypt salt must decode to 32 bytes');
-  // Never trust maxmem from the file header: compute a safe bound for the allowed N.
-  const maxmem = Math.max(256 * 1024 * 1024, 128 * N * SCRYPT_R * 2);
+  // Never trust maxmem from the file header: compute a safe bound for the allowed N (256 MiB for N=2^17).
+  const maxmem = 256 * 1024 * 1024;
   return { N, r: SCRYPT_R, p: SCRYPT_P, salt, maxmem };
 }
 
-/** Derives a 256-bit key from a user phrase using clamped scrypt parameters. */
+/** Derives a 256-bit key from a user phrase using clamped scrypt parameters (library-only until E2). */
 export function deriveScryptKey(phrase: string, kdf: unknown): Buffer {
   const { N, r, p, salt, maxmem } = clampScryptParams(kdf);
   return scryptSync(Buffer.from(phrase, 'utf8'), salt, KEY_BYTES, { N, r, p, maxmem });
@@ -141,34 +148,46 @@ export function sealBytes(plaintext: Buffer, key: Buffer, purpose: SealPurpose, 
   return Buffer.concat([aad, nonce, tag, ct]);
 }
 
-/** Parses and authenticates a HAUSENC1 envelope; fails closed with SealedStoreError on any tamper or purpose mismatch. */
+/** Parses and validates a HAUSENC1 header; fails closed with SealedStoreError on any tamper or malformed length. */
 export function parseSealHeader(blob: Buffer): { header: SealHeader; aad: Buffer; offset: number } {
   if (!isSealedBuffer(blob) || blob.length < SEAL_MAGIC.length + 4 + NONCE_BYTES + TAG_BYTES) {
-    throw new SealedStoreError('BAD_ENVELOPE', 'not a valid HAUSENC1 sealed file');
+    throw new SealedStoreError('BAD_ENVELOPE', 'not a valid HAUSENC1 sealed file; nothing was changed on disk.');
   }
   const headerLen = blob.readUInt32BE(SEAL_MAGIC.length);
   const offset = SEAL_MAGIC.length + 4 + headerLen;
   if (headerLen === 0 || headerLen > MAX_HEADER_BYTES || offset + NONCE_BYTES + TAG_BYTES > blob.length) {
-    throw new SealedStoreError('BAD_HEADER', 'corrupted HAUSENC1 header length');
+    throw new SealedStoreError('BAD_HEADER', 'corrupted HAUSENC1 header length; nothing was changed on disk.');
   }
   const aad = blob.subarray(0, offset);
   let header: SealHeader;
   try {
     header = JSON.parse(blob.subarray(SEAL_MAGIC.length + 4, offset).toString('utf8')) as SealHeader;
   } catch {
-    throw new SealedStoreError('BAD_HEADER', 'corrupted HAUSENC1 header JSON');
+    throw new SealedStoreError('BAD_HEADER', 'corrupted HAUSENC1 header JSON; nothing was changed on disk.');
   }
   if (!header || header.v !== 1 || header.alg !== 'aes-256-gcm' || !SEAL_PURPOSES.includes(header.purpose)) {
-    throw new SealedStoreError('BAD_HEADER', 'unsupported HAUSENC1 header fields');
+    throw new SealedStoreError('BAD_HEADER', 'unsupported HAUSENC1 header fields; nothing was changed on disk.');
   }
   return { header, aad, offset };
 }
 
-export function unsealBytes(blob: Buffer, key: Buffer, expectedPurpose: SealPurpose): { plaintext: Buffer; header: SealHeader } {
+export function unsealBytes(
+  blob: Buffer,
+  key: Buffer,
+  expectedPurpose: SealPurpose,
+  opts: { expectedKid?: string; fileLabel?: string } = {},
+): { plaintext: Buffer; header: SealHeader } {
   if (key.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'decryption key must be 32 bytes');
+  const label = opts.fileLabel ?? expectedPurpose;
   const { header, aad, offset } = parseSealHeader(blob);
   if (header.purpose !== expectedPurpose) {
-    throw new SealedStoreError('PURPOSE_MISMATCH', `sealed file purpose "${header.purpose}" does not match expected "${expectedPurpose}"`);
+    throw new SealedStoreError('PURPOSE_MISMATCH', `${label} has sealed purpose "${header.purpose}" (expected "${expectedPurpose}"); nothing was changed on disk.`);
+  }
+  if (opts.expectedKid && typeof header.kid === 'string' && header.kid !== opts.expectedKid) {
+    throw new SealedStoreError(
+      'WRONG_KEY',
+      `${label} was sealed with a different install key (header key ${header.kid}, current key ${opts.expectedKid}). Nothing was changed on disk; put back the matching master.key or restore a backup of your Haus folder.`,
+    );
   }
   const nonce = blob.subarray(offset, offset + NONCE_BYTES);
   const tag = blob.subarray(offset + NONCE_BYTES, offset + NONCE_BYTES + TAG_BYTES);
@@ -180,11 +199,14 @@ export function unsealBytes(blob: Buffer, key: Buffer, expectedPurpose: SealPurp
     const plaintext = Buffer.concat([decipher.update(ct), decipher.final()]);
     return { plaintext, header };
   } catch {
-    throw new SealedStoreError('AUTH_FAILED', `could not decrypt ${expectedPurpose}: wrong key or file was modified`);
+    throw new SealedStoreError(
+      'AUTH_FAILED',
+      `Could not decrypt ${label}: the file was modified or corrupted (or the key does not match). Nothing was changed on disk; put back master.key or restore a backup of your Haus folder.`,
+    );
   }
 }
 
-/** Generates a 128-bit random recovery key formatted in 8 readable 4-hex-char groups. */
+/** Generates a 128-bit random recovery key formatted in 8 readable 4-hex-char groups (library-only until Step 2 UI). */
 export function generateRecoveryKey(): string {
   const hex = randomBytes(16).toString('hex').toUpperCase();
   return hex.match(/.{1,4}/g)!.join('-');
@@ -199,7 +221,7 @@ function deriveRecoveryWrappingKey(recoveryKey: string): Buffer {
 export function wrapImkWithRecovery(imk: Buffer, recoveryKey: string): Buffer {
   const wk = deriveRecoveryWrappingKey(recoveryKey);
   try {
-    return sealBytes(imk, wk, 'imk-recovery');
+    return sealBytes(imk, wk, 'imk-recovery', { kid: deriveKeyId(imk) });
   } finally {
     wk.fill(0);
   }
@@ -208,7 +230,7 @@ export function wrapImkWithRecovery(imk: Buffer, recoveryKey: string): Buffer {
 export function unwrapImkWithRecovery(blob: Buffer, recoveryKey: string): Buffer {
   const wk = deriveRecoveryWrappingKey(recoveryKey);
   try {
-    const { plaintext } = unsealBytes(blob, wk, 'imk-recovery');
+    const { plaintext } = unsealBytes(blob, wk, 'imk-recovery', { fileLabel: 'master.key.recovery' });
     if (plaintext.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'recovered IMK has invalid length');
     return plaintext;
   } finally {
@@ -216,12 +238,24 @@ export function unwrapImkWithRecovery(blob: Buffer, recoveryKey: string): Buffer
   }
 }
 
+function purposeForFile(name: string): SealPurpose | null {
+  if (name === 'room.json') return 'room';
+  if (name === 'ai-keys.json') return 'ai-keys';
+  if (name === 'patina-secret') return 'patina-secret';
+  return null;
+}
+
 /**
- * Item #3 recovery: an older v0.2.x Haus build renames HAUSENC1 files it cannot parse to `<name>.unreadable-<ts>`.
- * Before creating any new files, restore any such sealed `.unreadable-*` file if the target is missing or empty,
- * or fail closed if both the target and an `.unreadable-*` file are sealed.
+ * Item #3 & L2 recovery: an older v0.2.x Haus build renames HAUSENC1 files it cannot parse to `<name>.unreadable-<ts>`.
+ * Before creating any new files, restore the newest sealed `.unreadable-*` file if the target is missing or plain.
+ * L2: if the target in place IS already sealed and decrypts cleanly with `imk`, leave it alone (do not throw).
+ * Only throw DUPLICATE_SEALED if the sealed file in place cannot be opened with `imk`.
  */
-export function recoverUnreadableSealedFiles(dir: string, targets: readonly string[] = ['room.json', 'ai-keys.json', 'patina-secret']): string[] {
+export function recoverUnreadableSealedFiles(
+  dir: string,
+  targets: readonly string[] = ['room.json', 'ai-keys.json', 'patina-secret'],
+  imk?: Buffer,
+): string[] {
   if (!existsSync(dir)) return [];
   const entries = readdirSync(dir);
   const restored: string[] = [];
@@ -236,7 +270,23 @@ export function recoverUnreadableSealedFiles(dir: string, targets: readonly stri
     const dest = join(dir, name);
     if (existsSync(dest)) {
       if (isSealedFile(dest)) {
-        throw new SealedStoreError('DUPLICATE_SEALED', `Both ${name} and sealed backup ${candidates[0].name} exist in ${dir}. Move one aside before starting Haus so nothing is lost.`);
+        // L2: if the sealed file already in place opens cleanly with the current key, keep using it without blocking startup.
+        const purpose = purposeForFile(name);
+        if (imk && purpose) {
+          const key = derivePurposeKey(imk, purpose);
+          try {
+            unsealBytes(readFileSync(dest), key, purpose, { expectedKid: deriveKeyId(imk), fileLabel: name });
+            continue;
+          } catch {
+            // Fall through to DUPLICATE_SEALED because the in-place sealed file cannot be opened.
+          } finally {
+            key.fill(0);
+          }
+        }
+        throw new SealedStoreError(
+          'DUPLICATE_SEALED',
+          `Both ${name} and sealed backup ${candidates[0].name} exist in ${dir}, and ${name} could not be opened. Nothing was changed on disk; move one aside before starting Haus.`,
+        );
       }
       // Target is a plain file (likely an empty room created by an older Haus after renaming the real one): back it up and restore the sealed file.
       const plainBackup = `${dest}.older-plain-${Date.now()}`;
@@ -261,6 +311,7 @@ function atomicWriteBufferSync(dest: string, data: Buffer, mode = 0o600): void {
 
 export interface OpenedInstallKey {
   readonly imk: Buffer;
+  readonly kid: string;
   readonly mode: ProtectionMode;
   readonly statusLine: string;
   readonly created: boolean;
@@ -268,37 +319,50 @@ export interface OpenedInstallKey {
 
 /**
  * Opens or initializes the per-install 256-bit Master Key (IMK).
- * Fails closed if sealed data files already exist in `dir` while the wrapped key file is missing
- * (never generates a fresh key over an existing sealed store).
+ * M1: Uses exclusive creation (`flag: 'wx'`) so two concurrent first-run starts ALWAYS converge on one identical key
+ * (never replacing a winner's key via rename).
+ * Fails closed if sealed data files already exist in `dir` while the wrapped key file is missing.
  */
 export function openInstallKey(dir: string, wrapper: KeyWrapper = keyfileWrapper, sealedCheckFiles: readonly string[] = ['room.json', 'ai-keys.json', 'patina-secret']): OpenedInstallKey {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const keyPath = join(dir, wrapper.keyFileName);
-  if (existsSync(keyPath)) {
+  const readExisting = (): OpenedInstallKey => {
     const wrapped = readFileSync(keyPath);
     const imk = wrapper.unwrap(wrapped);
-    if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} unwrapped to invalid length`);
-    return { imk, mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };
-  }
+    if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} unwrapped to invalid length. Nothing was changed on disk.`);
+    return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };
+  };
+  if (existsSync(keyPath)) return readExisting();
   // Key file is missing: refuse to generate a brand-new key if any sealed data file already exists!
   for (const name of sealedCheckFiles) {
     if (isSealedFile(join(dir, name))) {
-      throw new SealedStoreError('MISSING_KEY', `Sealed file ${name} exists, but ${wrapper.keyFileName} is missing. Restore ${wrapper.keyFileName} or use your recovery key.`);
+      throw new SealedStoreError(
+        'MISSING_KEY',
+        `Sealed file ${name} exists, but ${wrapper.keyFileName} is missing. Nothing was changed on disk; put back ${wrapper.keyFileName} or restore a backup of your Haus folder.`,
+      );
     }
   }
   const imk = randomBytes(KEY_BYTES);
   const wrapped = wrapper.wrap(imk);
-  atomicWriteBufferSync(keyPath, wrapped, 0o600);
-  return { imk, mode: wrapper.mode, statusLine: wrapper.statusLine, created: true };
+  try {
+    // M1: atomic exclusive create (O_CREAT | O_EXCL). If a concurrent start won the race, EEXIST is thrown and we read their key.
+    writeFileSync(keyPath, wrapped, { mode: 0o600, flag: 'wx' });
+    return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: true };
+  } catch (e: any) {
+    imk.fill(0);
+    if (e?.code === 'EEXIST') return readExisting();
+    throw e;
+  }
 }
 
-/** Writes UTF-8 text sealed with the per-purpose key, verifying round-trip decryption before atomic rename. */
+/** Writes UTF-8 text sealed with the per-purpose key + authenticated key ID, verifying round-trip before atomic rename. */
 export function writeSealedText(file: string, text: string, imk: Buffer, purpose: SealPurpose): void {
   const key = derivePurposeKey(imk, purpose);
+  const kid = deriveKeyId(imk);
   try {
-    const blob = sealBytes(Buffer.from(text, 'utf8'), key, purpose);
+    const blob = sealBytes(Buffer.from(text, 'utf8'), key, purpose, { kid });
     // Verify round-trip before replacing the file on disk
-    unsealBytes(blob, key, purpose);
+    unsealBytes(blob, key, purpose, { expectedKid: kid, fileLabel: basename(file) });
     atomicWriteBufferSync(file, blob, 0o600);
   } finally {
     key.fill(0);
@@ -307,15 +371,19 @@ export function writeSealedText(file: string, text: string, imk: Buffer, purpose
 
 export interface ReadSealedResult {
   readonly text: string;
+  readonly sealed: boolean;
   readonly migrated: boolean;
   readonly needsMigration?: boolean;
   readonly backupPath?: string;
+  readonly cleanedBackup?: string;
 }
 
 /** Backs up a validated plain v0.2.x file to `<file>.v02-backup` and seals it atomically. */
 export function migratePlainFile(file: string, text: string, imk: Buffer, purpose: SealPurpose): string {
   const backupPath = `${file}.v02-backup`;
-  if (!existsSync(backupPath)) {
+  if (existsSync(backupPath)) {
+    if (!statSync(backupPath).isFile()) throw Object.assign(new Error(`${backupPath} is not a regular file`), { code: 'EISDIR' });
+  } else {
     copyFileSync(file, backupPath);
   }
   writeSealedText(file, text, imk, purpose);
@@ -324,6 +392,8 @@ export function migratePlainFile(file: string, text: string, imk: Buffer, purpos
 
 /**
  * Reads a sealed file (or a plain v0.2.x file, optionally migrating it in place with a `.v02-backup` copy).
+ * M3: When a sealed HAUSENC1 file opens cleanly on a subsequent start and `<file>.v02-backup` is still present,
+ * the plain backup is automatically deleted (caller logs `seal-backup-removed`).
  * Throws SealedStoreError if a HAUSENC1 file fails decryption (leaving the file untouched on disk).
  */
 export function readSealedText(file: string, imk: Buffer, purpose: SealPurpose, opts: { autoMigrate?: boolean } = {}): ReadSealedResult | null {
@@ -331,17 +401,27 @@ export function readSealedText(file: string, imk: Buffer, purpose: SealPurpose, 
   const raw = readFileSync(file);
   if (isSealedBuffer(raw)) {
     const key = derivePurposeKey(imk, purpose);
+    const kid = deriveKeyId(imk);
     try {
-      const { plaintext } = unsealBytes(raw, key, purpose);
-      return { text: plaintext.toString('utf8'), migrated: false };
+      const { plaintext } = unsealBytes(raw, key, purpose, { expectedKid: kid, fileLabel: basename(file) });
+      // M3: sealed file opened cleanly -> remove leftover plain .v02-backup if present.
+      let cleanedBackup: string | undefined;
+      const backupPath = `${file}.v02-backup`;
+      if (existsSync(backupPath)) {
+        try {
+          unlinkSync(backupPath);
+          cleanedBackup = basename(backupPath);
+        } catch { /* retry next start */ }
+      }
+      return { text: plaintext.toString('utf8'), sealed: true, migrated: false, ...(cleanedBackup ? { cleanedBackup } : {}) };
     } finally {
       key.fill(0);
     }
   }
   const text = raw.toString('utf8');
   if (opts.autoMigrate === false) {
-    return { text, migrated: false, needsMigration: true };
+    return { text, sealed: false, migrated: false, needsMigration: true };
   }
   const backupPath = migratePlainFile(file, text, imk, purpose);
-  return { text, migrated: true, backupPath };
+  return { text, sealed: true, migrated: true, backupPath };
 }

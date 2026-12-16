@@ -83,6 +83,7 @@ const isKind = (k: unknown): k is Kind => k === 'other' || (typeof k === 'string
 const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(String(k.key)) && k.key.startsWith(k.id + '.') && typeof k.name === 'string' && !!k.name && k.name.length <= KEYS.maxName && isKind(k.kind);
 
 import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError } from './seal.js';
+import { log } from './log.js';
 
 export class AiKeys {
   #file: string;
@@ -93,8 +94,9 @@ export class AiKeys {
   #stamp = '';
   constructor(dir = dataDir()) {
     this.#file = join(dir, 'ai-keys.json');
-    recoverUnreadableSealedFiles(dir, ['ai-keys.json']);
     this.#imk = openInstallKey(dir).imk;
+    const restored = recoverUnreadableSealedFiles(dir, ['ai-keys.json'], this.#imk);
+    if (restored.length) log('seal-restored-unreadable', { restored });
     this.#load();
   }
 
@@ -102,12 +104,16 @@ export class AiKeys {
   #load() {
     this.#keys = []; this.#retired = []; this.#legacy = false; this.#stamp = this.#stat();
     if (!this.#stamp) return;
+    let pendingMigrateText: string | null = null;
+    let wasSealed = false;
     try {
       const loaded = readSealedText(this.#file, this.#imk, 'ai-keys', { autoMigrate: false });
       if (!loaded) return;
+      wasSealed = loaded.sealed;
+      if (loaded.cleanedBackup) log('seal-backup-removed', { file: loaded.cleanedBackup });
       const j = JSON.parse(loaded.text);
       if (!j || j.v !== 1 || !Array.isArray(j.keys)) throw new Error('not a key file');
-      if (loaded.needsMigration) { migratePlainFile(this.#file, loaded.text, this.#imk, 'ai-keys'); this.#stamp = this.#stat(); }
+      if (loaded.needsMigration) pendingMigrateText = loaded.text;
       const seen = new Set<string>();
       for (const k of j.keys as AiKey[]) {
         if (!valid(k) || seen.has(k.id) || seen.has(skel(k.name)) || this.#keys.length >= KEYS.max) continue;
@@ -124,9 +130,19 @@ export class AiKeys {
       }
     } catch (e) {
       if (e instanceof SealedStoreError) throw e;
+      if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'ai-keys.json decrypted, but its contents are not valid Haus keys. Nothing was changed on disk; restore a backup of your Haus folder.');
       // A plain file Haus can't read is set aside, never overwritten. No key is known then: every AI is asked to reconnect.
       try { renameSync(this.#file, `${this.#file}.unreadable-${Date.now()}`); } catch { /* ignore */ }
       this.#stamp = '';
+    }
+    // M2: migrate validated plain v0.2.x ai-keys.json AFTER state is safely loaded, outside parse try/catch.
+    if (pendingMigrateText !== null) {
+      try {
+        migratePlainFile(this.#file, pendingMigrateText, this.#imk, 'ai-keys');
+        this.#stamp = this.#stat();
+      } catch (e: any) {
+        log('seal-migrate-failed', { file: 'ai-keys.json', code: String(e?.code ?? e?.message ?? 'unknown') });
+      }
     }
   }
   /** Another Haus program on the same folder (the tool, when it opened Home itself) may have written the file. */

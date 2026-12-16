@@ -108,3 +108,61 @@ test('E1 fail-closed in Room & AiKeys: tampered sealed file throws SealedStoreEr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('E1 M2: a fault during v0.2 plain-file migration never renames room.json and keeps messages loaded', async () => {
+  const { mkdirSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'haus-e1-m2-fault-'));
+  try {
+    const plainRoom = JSON.stringify({ v: 1, next: 2, messages: [{ id: 1, who: 'you', ai: false, text: 'must not lose this', at: 1000 }], plans: [] });
+    writeFileSync(join(dir, 'room.json'), plainRoom, { mode: 0o600 });
+    // Force copyFileSync to fail by putting a directory at room.json.v02-backup
+    mkdirSync(join(dir, 'room.json.v02-backup'));
+
+    const room = new Room(dir);
+    assert.equal(room.messages().length, 1, 'valid plain room must still load when migration faults');
+    assert.equal(room.messages()[0].text, 'must not lose this');
+    assert.equal(readdirSync(dir).filter(f => f.startsWith('room.json.unreadable-')).length, 0, 'valid plain file must NEVER be renamed .unreadable-*');
+    assert.ok(room.sealNotices().some(n => /Could not seal room\.json/i.test(n)), 'migration failure must be surfaced in sealNotices');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E1 M3: after v0.2 upgrade + second start, .v02-backup is removed and zero-exclusion grep finds 0 hits', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-e1-m3-upgrade-'));
+  try {
+    const canary = 'CANARY_V02_UPGRADE_7e4d1c9a';
+    writeFileSync(join(dir, 'room.json'), JSON.stringify({ v: 1, next: 2, messages: [{ id: 1, who: 'you', ai: false, text: canary, at: 1000 }], plans: [] }), { mode: 0o600 });
+
+    // Start 1: migrates plain room.json -> sealed + creates .v02-backup
+    const r1 = new Room(dir);
+    assert.equal(r1.messages()[0].text, canary);
+    assert.ok(readdirSync(dir).includes('room.json.v02-backup'));
+
+    // Start 2: opens sealed room.json cleanly -> auto-deletes .v02-backup
+    const r2 = new Room(dir);
+    assert.equal(r2.messages()[0].text, canary);
+    assert.equal(readdirSync(dir).includes('room.json.v02-backup'), false, '.v02-backup must be removed on second start');
+
+    // Recursive grep over the ENTIRE folder with ZERO exclusions -> 0 hits!
+    for (const f of walkFiles(dir)) {
+      const raw = readFileSync(f.path).toString('latin1');
+      assert.ok(!raw.includes(canary), `zero-exclusion grep found canary in ${f.name}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E1 L4: a HAUSENC1 file that decrypts to non-room JSON throws SealedStoreError and is never renamed', async () => {
+  const { openInstallKey, writeSealedText } = await import('../dist/seal.js');
+  const dir = mkdtempSync(join(tmpdir(), 'haus-e1-l4-'));
+  try {
+    const { imk } = openInstallKey(dir);
+    writeSealedText(join(dir, 'room.json'), '{"not":"a haus room"}', imk, 'room');
+    assert.throws(() => new Room(dir), (e) => e instanceof SealedStoreError && e.code === 'BAD_CONTENT');
+    assert.equal(readdirSync(dir).filter(f => f.startsWith('room.json.unreadable-')).length, 0, 'HAUSENC1 file must NEVER be renamed .unreadable-*');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -107,8 +107,9 @@ test('E1 item #4: clampScryptParams enforces fixed N allowlist, r=8, p=1, and ig
   assert.equal(ok.N, 131072);
   assert.equal(ok.maxmem, 256 * 1024 * 1024, 'maxmem must be set by Haus, never taken from untrusted header');
 
-  // Out-of-bounds N, wrong r/p, bad salt must all fail closed
+  // Out-of-bounds N (including N=2^20 per L6), wrong r/p, bad salt must all fail closed
   assert.throws(() => clampScryptParams({ alg: 'scrypt', N: 16384, r: 8, p: 1, salt }), SealedStoreError);
+  assert.throws(() => clampScryptParams({ alg: 'scrypt', N: 1048576, r: 8, p: 1, salt }), SealedStoreError);
   assert.throws(() => clampScryptParams({ alg: 'scrypt', N: 1 << 24, r: 8, p: 1, salt }), SealedStoreError);
   assert.throws(() => clampScryptParams({ alg: 'scrypt', N: 131072, r: 16, p: 1, salt }), SealedStoreError);
   assert.throws(() => clampScryptParams({ alg: 'scrypt', N: 131072, r: 8, p: 2, salt }), SealedStoreError);
@@ -119,7 +120,7 @@ test('E1 item #4: clampScryptParams enforces fixed N allowlist, r=8, p=1, and ig
   assert.equal(derived.length, 32);
 });
 
-test('E1 migration & item #3: plain v0.2.x migrates with .v02-backup, and old-Haus .unreadable-* sealed files are recovered', () => {
+test('E1 migration, M3 auto-cleanup, L2 two sealed backups, and item #3 .unreadable-* recovery', () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-seal-migrate-'));
   try {
     const { imk } = openInstallKey(dir, keyfileWrapper);
@@ -127,25 +128,76 @@ test('E1 migration & item #3: plain v0.2.x migrates with .v02-backup, and old-Ha
     const plainJson = '{"v":1,"messages":[{"id":1,"text":"legacy secret note"}]}';
     writeFileSync(roomFile, plainJson, { mode: 0o600 });
 
-    // Migrate plain -> sealed
+    // Migrate plain -> sealed (Start 1 keeps .v02-backup)
     const res = readSealedText(roomFile, imk, 'room');
     assert.equal(res?.migrated, true);
     assert.equal(res?.text, plainJson);
-    assert.ok(existsSync(`${roomFile}.v02-backup`), 'plain backup must be kept until user confirms');
-    assert.equal(readFileSync(`${roomFile}.v02-backup`, 'utf8'), plainJson);
+    assert.ok(existsSync(`${roomFile}.v02-backup`), 'plain backup must be kept on first start');
     assert.ok(isSealedFile(roomFile), 'room.json must now be sealed on disk');
-    assert.ok(!readFileSync(roomFile).toString('utf8').includes('legacy secret note'));
 
-    // Item #3: simulate an older v0.2.x Haus renaming sealed room.json to room.json.unreadable-<ts> and writing an empty plain room.json
+    // M3: Start 2 opens the sealed file cleanly -> removes .v02-backup automatically
+    const res2 = readSealedText(roomFile, imk, 'room');
+    assert.equal(res2?.cleanedBackup, 'room.json.v02-backup');
+    assert.equal(existsSync(`${roomFile}.v02-backup`), false, 'plain .v02-backup must be deleted on clean sealed open');
+
+    // Item #3 + L2: two set-aside sealed copies; Start 1 restores newest, Start 2 opens working room.json without DUPLICATE_SEALED
     const sealedBytes = readFileSync(roomFile);
-    writeFileSync(`${roomFile}.unreadable-1797000000000`, sealedBytes);
+    writeFileSync(`${roomFile}.unreadable-1797000000001`, sealedBytes);
+    writeFileSync(`${roomFile}.unreadable-1797000000002`, sealedBytes);
     writeFileSync(roomFile, '{"v":1,"messages":[]}'); // empty room written by old Haus
 
-    const restored = recoverUnreadableSealedFiles(dir, ['room.json']);
-    assert.deepEqual(restored, ['room.json']);
+    const restored1 = recoverUnreadableSealedFiles(dir, ['room.json'], imk);
+    assert.deepEqual(restored1, ['room.json']);
     assert.ok(isSealedFile(roomFile), 'sealed file must be restored back to room.json');
     assert.equal(readSealedText(roomFile, imk, 'room')?.text, plainJson);
+
+    // L2: second start still sees the older .unreadable-1797000000001 backup, but room.json opens cleanly -> no throw!
+    const restored2 = recoverUnreadableSealedFiles(dir, ['room.json'], imk);
+    assert.deepEqual(restored2, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E1 M1 & L5: WRONG_KEY (header kid mismatch) is distinct from AUTH_FAILED (tamper) with actionable next steps', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-seal-kid-'));
+  try {
+    const k1 = openInstallKey(dir, keyfileWrapper);
+    const file = join(dir, 'room.json');
+    writeSealedText(file, '{"v":1,"messages":[]}', k1.imk, 'room');
+
+    // Different IMK -> WRONG_KEY
+    const otherImk = randomBytes(32);
+    assert.throws(
+      () => readSealedText(file, otherImk, 'room'),
+      (e) => e instanceof SealedStoreError && e.code === 'WRONG_KEY' && /Nothing was changed on disk/.test(e.message) && /master\.key/.test(e.message),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E1 M1 race: two concurrent processes on a fresh folder converge on one identical key in 40/40 rounds', async () => {
+  const { spawn } = await import('node:child_process');
+  const sealUrl = new URL('../dist/seal.js', import.meta.url).href;
+  const script = `import { openInstallKey, keyfileWrapper } from ${JSON.stringify(sealUrl)}; const r = openInstallKey(process.argv[1], keyfileWrapper); console.log(r.imk.toString('hex'));`;
+  const runChild = (dir) => new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', script, dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { err += d; });
+    p.on('close', code => code === 0 ? resolve(out.trim()) : reject(new Error(`child failed (${code}): ${err}`)));
+  });
+
+  for (let i = 0; i < 40; i++) {
+    const dir = mkdtempSync(join(tmpdir(), `haus-m1-race-${i}-`));
+    try {
+      const [kA, kB] = await Promise.all([runChild(dir), runChild(dir)]);
+      const onDisk = readFileSync(join(dir, 'master.key')).toString('hex');
+      assert.equal(kA, kB, `round ${i}: both processes must get the exact same IMK`);
+      assert.equal(kA, onDisk, `round ${i}: returned IMK must match master.key on disk`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
