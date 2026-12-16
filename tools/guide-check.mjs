@@ -87,12 +87,12 @@ await step('2: read a card; the guide points at the Connect tab and "Take me the
   await page.click('#guide-go');
   await page.waitForSelector('details.model[open] button[data-ack]');
   g = await G(page);
-  assert.deepEqual(g.ring, ['claude'].map(x => x)); assert.equal(g.pointer, 'Read, then press');
+  assert.deepEqual(g.ring, ['claude']); assert.equal(g.pointer, '', 'the button is below the card: no label until it is on screen');
   assert.equal(await page.evaluate(() => scrollY), 0, 'reading the card is left to the reader: no jump past it');
   assert.equal(g.go, 'Show me ↓');
   await page.screenshot({ path: `${SHOTS}/2b-card.png` });
-  await page.click('#guide-go'); await page.waitForTimeout(700);
-  assert.ok(await near(page)); await page.screenshot({ path: `${SHOTS}/2c-card-button.png` });
+  await page.click('#guide-go'); await page.waitForTimeout(900);
+  assert.equal((await G(page)).pointer, 'Read, then press'); assert.ok(await near(page)); await page.screenshot({ path: `${SHOTS}/2c-card-button.png` });
 });
 await step('3: connect it; Claude Desktop\'s two presses are each pointed at in turn', async () => {
   await page.click('button[data-ack="claude"]');
@@ -118,6 +118,11 @@ await step('4: mint its mask; the pointer follows the forge to "Confirm — free
   await page.click('#mint-submit'); await page.waitForTimeout(GUIDE_TICK);
   g = await G(page); assert.deepEqual(g.ring, ['mint-confirm-yes']); assert.ok(g.pointer === '' || await near(page), 'label covers nothing, or the ring stands alone');
   await page.screenshot({ path: `${SHOTS}/4b-freeze.png` });
+  // "Show me" next to a confirmation puts focus on the warning box, never on the confirm button itself
+  await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(GUIDE_TICK);
+  assert.equal((await G(page)).pointer, '', 'no label while the target is off screen');
+  await page.click('#guide-go'); await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'mint-confirm-box');
   await page.click('#mint-confirm-yes');
   g = await until(page, 'Say hello from your AI app');
   assert.equal(g.count, 'Setup, step 5 of 6:');

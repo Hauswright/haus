@@ -933,7 +933,7 @@ export class Room {
     // signed. The line says so and names them, so the person can take back the ones they do not want (round 11, Low a).
     const kept = this.autoSigned(), stay = !kept.length ? ' Haus signed no plan that still stands.'
       : ` Plans Haus already signed stay signed (${kept.length}: ${kept.slice(-8).map(p => `plan ${p.id}`).join(', ')}${kept.length > 8 ? ', and earlier ones' : ''}); the person can take each back on its card or under Help and data.`;
-    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Haus signs a plan for them at once only when it touches nothing of the vault and every step reads as work inside Haus (the room, the board, notes, drafts); everything else waits for their tap, and the vault (security, permissions and keys, money, deleting data, anything outside Haus\'s own data) always does.' : was >= CONTROL.fullFreedom ? ` Haus signs nothing for them any more: every plan waits for their own signature.${stay}` : ''}`);
+    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Drafted tasks that touch nothing of the vault go on the board at once (the person can take them off); every plan still waits for their own signature, and anything touching the vault (security, permissions and keys, money, deleting data, anything outside Haus\'s own data) always waits for their tap.' : was >= CONTROL.fullFreedom ? ` Haus signs nothing for them any more: every plan waits for their own signature.${stay}` : ''}`);
     return now;
   }
   /** May a connected AI choose its own name (once)? The person's switch. */

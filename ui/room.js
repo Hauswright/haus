@@ -238,7 +238,7 @@ function fillPlan(card, m) {
       // Layer 3 (exact plan bytes + SHA-256 planHash bound to signature)
       const exactRaw = JSON.stringify({ title: p.title, steps: p.steps, effects: fxList, planHash: p.planHash ?? '' }, null, 2);
       layer0.append(el('details', { class: 'layer-3' },
-        el('summary', { text: 'Layer 3: Exact plan' }),
+        el('summary', { text: 'Layer 3: Exact plan (what you sign)' }),
         el('p', { class: 'hint', text: 'This is the exact text you are signing.' }),
         el('pre', { text: exactRaw })));
 
@@ -2232,7 +2232,7 @@ document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { v
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
 // on its own. "Show the setup guide" (Help and data) brings it back on this page.
 const GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
-let expectTouched = false, expectSetting = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
+let expectTouched = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
 document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
 const shownNow = (n) => !!n && n.offsetParent !== null && !n.closest('[hidden]') && !n.disabled;
 const firstShown = (sels) => { for (const s of sels) for (const n of document.querySelectorAll(s)) if (shownNow(n)) return n; return null; };
@@ -2246,8 +2246,8 @@ const apiOnly = () => apiOn() && keyList().length === 0;
 const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
 const AGAIN = {
   'claude-desktop': 'Quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
-  'claude-code': 'Start a new Claude Code session.',
-  gemini: 'Start Gemini again.',
+  'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect your AI tab) once in a terminal. Then start a new Claude Code session.',
+  gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect your AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
 };
 // Each step: is it part of this setup, is it done, which tab it lives on, what to point at there, and what to say.
 const GUIDE = [
@@ -2274,7 +2274,7 @@ const GUIDE = [
   { id: 'hello', label: 'Say hello from your AI app', tab: null,
     on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
     target: () => null,
-    say: () => `${AGAIN[minted()?.kind] ?? 'Start that AI app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
+    say: () => `${AGAIN[minted()?.kind] ?? 'If you haven\'t yet, add the settings its Show button gave you (Connect your AI tab) to that app\'s MCP settings. Then start that app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
   { id: 'api-hello', label: 'Write to Claude (API)', tab: 'room', scroll: true,
     on: apiOnly, done: () => aiFirstAt > 0,
     target: () => firstShown(['#say']),
@@ -2313,7 +2313,7 @@ function guide() {
   }
   // "What to expect" is open while the first step is on, then folds away (unless the person opened or closed it).
   $('#guide-expect-n').textContent = `${steps.length} steps`;
-  if (!expectTouched) { const want = now === 0; if ($('#guide-expect').open !== want) { expectSetting = true; $('#guide-expect').open = want; } }
+  if (!expectTouched) { const want = now === 0; if ($('#guide-expect').open !== want) $('#guide-expect').open = want; }
   const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
   const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
   $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
@@ -2359,8 +2359,8 @@ function pointAt(target, words = '', places = ['above', 'below']) {
     below: { left: midX, top: r.bottom + g, fits: r.bottom + g + h <= innerHeight - e },
   };
   const inViewNow = r.bottom > 0 && r.top < innerHeight;
-  const side = places.find(k => at[k].fits && (!inViewNow || !covers(at[k].left, at[k].top, w, h, target)))
-    ?? (inViewNow ? null : places[0]);
+  // Off screen: no label (it could land on something while the page scrolls); the next look places it.
+  const side = inViewNow ? places.find(k => at[k].fits && !covers(at[k].left, at[k].top, w, h, target)) : null;
   if (!side) { p.hidden = true; return; }
   for (const k of Object.keys(at)) p.classList.toggle(k, k === side);
   const dx = fixed ? 0 : scrollX, dy = fixed ? 0 : scrollY;
@@ -2386,13 +2386,17 @@ function covers(left, top, w, h, target) {
   }
   return false;
 }
-$('#guide-expect').addEventListener('toggle', () => { if (expectSetting) expectSetting = false; else expectTouched = true; });
+$('#guide-expect > summary').addEventListener('click', () => { expectTouched = true; });   // a click, Enter or Space on it
 $('#guide-go').addEventListener('click', () => {
   const to = $('#guide-go').dataset.to;
   if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#say'); if (h && !h.matches('textarea')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
   const t = guideTarget; if (!t) return;
   t.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  t.focus?.({ preventScroll: true });
+  // Next to a confirmation, focus lands on the warning box, never on the confirm button: the warning is read first.
+  const box = t.closest('.confirm-box');
+  const f = box ?? t;
+  if (box) box.setAttribute('tabindex', '-1');
+  f.focus?.({ preventScroll: true });
 });
 $('#guide-hide').addEventListener('click', () => {
   guideForced = false;
@@ -2403,3 +2407,5 @@ $('#guide-hide').addEventListener('click', () => {
 });
 $('#guide-again').addEventListener('click', () => { guideForced = true; guideFinished = false; guideKey = ''; show('room'); guide(); window.scrollTo(0, 0); });
 addEventListener('resize', () => { if (guideTarget) guide(); });
+let guideFrame = 0;
+addEventListener('scroll', () => { if (!guideTarget || guideFrame) return; guideFrame = requestAnimationFrame(() => { guideFrame = 0; guide(); }); }, { passive: true });
