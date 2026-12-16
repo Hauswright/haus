@@ -501,7 +501,7 @@ export class Room {
         try {
           migratePlainFile(this.#file, pendingMigrateText, this.#keyInfo.imk, 'room');
           log('seal-plain-adopted', { file: 'room.json' });
-          this.#sealNotices.push('room.json was found in plain text and has been sealed. If you did not put it there, someone with access to this folder did.');
+          this.#sealNotices.push('room.json was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.');
         } catch (e: any) {
           const code = String(e?.code ?? e?.message ?? 'unknown');
           log('seal-migrate-failed', { file: 'room.json', code });
@@ -1891,7 +1891,7 @@ export function patinaSecretFor(dir = dataDir(), keyInfo?: OpenedInstallKey, onN
         try {
           migratePlainFile(f, t, imk, 'patina-secret');
           log('seal-plain-adopted', { file: 'patina-secret' });
-          onNotice?.('patina-secret was found in plain text and has been sealed. If you did not put it there, someone with access to this folder did.');
+          onNotice?.('patina-secret was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.');
         } catch (e: any) { log('seal-migrate-failed', { file: 'patina-secret', code: String(e?.code ?? 'unknown') }); }
       }
       return t;

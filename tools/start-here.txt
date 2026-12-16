@@ -210,9 +210,12 @@ GOOD TO KNOW
 - Starting Haus.exe again while it runs just opens Home in the browser.
 - If you move Haus.exe to another folder, click "Add Haus to Claude
   Desktop" again so Claude finds it in the new place.
-- Coming from v0.2.00: quit it (Help and data, "Quit Haus"), then
-  start this one. Your room, board, notes and connections are kept.
-  Restart your AI app so it starts the new Haus tool.
+- Coming from v0.2: quit it (Help and data, "Quit Haus"), then start
+  this one. Your room, board, notes, masks and connections are kept. On
+  this first run in an upgraded v0.2 folder, Haus seals your plain-text
+  data files once, shows a one-run notice while temporary *.v02-backup
+  copies remain, and deletes those backups automatically on your next
+  clean start. Restart your AI app so it starts the new Haus tool.
 - Coming from v0.1.00: close its black window first, then start this
   one. Your room is kept. Click "Add Haus to Claude Desktop" again.
 - Connected an AI with an earlier build of v0.2.00 or with v0.1.00?

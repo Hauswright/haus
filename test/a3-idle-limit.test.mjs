@@ -124,6 +124,19 @@ test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + read
     assert.equal(afterRestart.status, 429);
     assert.equal((await afterRestart.json()).code, 'idle_paused');
 
+    // 7b. L20: page reconnect plumbing (POST /api/events/ticket) must NOT move lastPersonAt or unpause AIs
+    const beforeTicketAt = srv.room.lastPersonAt();
+    const ticketRes = await fetch(`${base}/api/events/ticket`, { method: 'POST', headers: postHdr, body: '{}' });
+    assert.equal(ticketRes.status, 200);
+    assert.equal(srv.room.lastPersonAt(), beforeTicketAt, 'L20: /api/events/ticket must not move lastPersonAt');
+    const stillPaused = await fetch(`${base}/ai/messages`, {
+      method: 'POST',
+      headers: aiHdr,
+      body: JSON.stringify({ text: 'still paused after page ticket reconnect' }),
+    });
+    assert.equal(stillPaused.status, 429);
+    assert.equal((await stillPaused.json()).code, 'idle_paused');
+
     // 8. M9 case 3: non-chat human action (adding a task) counts as presence, lifts idle_paused, and resets calls to 0
     const humanTask = await fetch(`${base}/api/tasks`, {
       method: 'POST',

@@ -1006,9 +1006,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (remote && req.method !== 'GET' && !same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }); return; }
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
-      // M9: every authenticated person state-changing request (POST/DELETE under /api/*, local or signed-in Remote Mode)
-      // counts as presence (never GETs or SSE; never reachable by /ai/* or /mcp).
-      if (req.method === 'POST' || req.method === 'DELETE') room.touchPerson();
+      // M9 + L20: every authenticated person state-changing request (POST/DELETE under /api/*, local or signed-in
+      // Remote Mode) counts as presence — EXCEPT plumbing routes the page fires automatically on load/reconnect
+      // without a human click (POST /api/events/ticket). Never GETs/SSE; never reachable by /ai/* or /mcp.
+      const PRESENCE_PLUMBING = new Set(['/api/events/ticket']);
+      if ((req.method === 'POST' || req.method === 'DELETE') && !PRESENCE_PLUMBING.has(path)) room.touchPerson();
       // Whose task, as you say it: yours, nobody's, or a connected AI's by its name as Haus has it (v0.2.10: "claude"
       // used to make a second owner next to "Claude", whose tasks that AI never saw as its own).
       const ownerFor = (o: unknown): { owner?: string } | string => {

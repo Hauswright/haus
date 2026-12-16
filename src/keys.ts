@@ -145,7 +145,7 @@ export class AiKeys {
         migratePlainFile(this.#file, pendingMigrateText, this.#imk, 'ai-keys');
         this.#stamp = this.#stat();
         log('seal-plain-adopted', { file: 'ai-keys.json' });
-        const notice = 'ai-keys.json was found in plain text and has been sealed. If you did not put it there, someone with access to this folder did.';
+        const notice = 'ai-keys.json was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.';
         if (!this.#sealNotices.includes(notice)) this.#sealNotices.push(notice);
       } catch (e: any) {
         log('seal-migrate-failed', { file: 'ai-keys.json', code: String(e?.code ?? e?.message ?? 'unknown') });
