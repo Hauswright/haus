@@ -113,6 +113,8 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 - [`DESIGN.md`](DESIGN.md) & [`SPEC.md`](SPEC.md) — Architecture and protocol specs
 - [`CHANGELOG.md`](CHANGELOG.md) — Release history
 
+Merges, releases and replies here come from the founder's personal GitHub account for now, so Haus could be shared directly; a dedicated Hauswright account will take over later.
+
 ## Support Haus
 
 Haus is free and MIT-licensed, and security fixes are never paywalled.

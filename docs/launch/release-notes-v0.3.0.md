@@ -35,6 +35,8 @@ Full list: `CHANGELOG.md`.
 - Reviewed by several AIs, 440 automated tests. No independent human security audit yet.
 - Tested: Linux; Windows 10 [confirm after the owner's run]. Untested: Windows 11, macOS, browsers other than Chrome.
 
+Merges, releases and replies here come from the founder's personal GitHub account for now, so Haus could be shared directly; a dedicated Hauswright account will take over later.
+
 Security problems: report privately (Security tab, "Report a vulnerability"), never in a public issue.
 Ideas and questions: Discussions. Where Haus may go: `ROADMAP.md`.
 **For organizations:** for integration, training or using Haus in your team, write to hello@hauswright.com.
