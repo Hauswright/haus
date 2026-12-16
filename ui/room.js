@@ -2062,3 +2062,81 @@ $('#help-recovery-copy')?.addEventListener('click', async () => {
   const k = $('#help-recovery-key')?.textContent || '';
   if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
 });
+
+// ---- E2 Opt-in Human-only Locked store (#52) ----
+let lockedStatusNow = null;
+async function refreshLockedStore() {
+  const statusEl = $('#locked-status');
+  if (!statusEl) return;
+  try {
+    const s = await api('/api/locked/status');
+    lockedStatusNow = s;
+    const authBtn = $('#locked-auth-btn');
+    const lockBtn = $('#locked-lock-btn');
+    const phraseEl = $('#locked-phrase');
+    const bodyEl = $('#locked-body');
+    if (!s.exists) {
+      statusEl.textContent = 'Not set up yet. Choose a passphrase (12+ characters) to create locked-store.enc.';
+      if (authBtn) { authBtn.textContent = 'Set up'; authBtn.hidden = false; }
+      if (phraseEl) phraseEl.hidden = false;
+      if (lockBtn) lockBtn.hidden = true;
+      if (bodyEl) bodyEl.hidden = true;
+    } else if (!s.unlocked) {
+      statusEl.textContent = `Locked (${s.idleMinutes}-minute idle auto-lock).`;
+      if (authBtn) { authBtn.textContent = 'Unlock'; authBtn.hidden = false; }
+      if (phraseEl) phraseEl.hidden = false;
+      if (lockBtn) lockBtn.hidden = true;
+      if (bodyEl) bodyEl.hidden = true;
+    } else {
+      statusEl.textContent = `Unlocked (${s.entryCount ?? 0} entr${s.entryCount === 1 ? 'y' : 'ies'}; auto-locks after ${s.idleMinutes} min idle or on Quit Haus).`;
+      if (authBtn) authBtn.hidden = true;
+      if (phraseEl) { phraseEl.value = ''; phraseEl.hidden = true; }
+      if (lockBtn) lockBtn.hidden = false;
+      if (bodyEl) bodyEl.hidden = false;
+      const res = await api('/api/locked/entries');
+      const listEl = $('#locked-list');
+      if (listEl) {
+        listEl.replaceChildren(...(res.entries ?? []).map(e => {
+          const del = el('button', { type: 'button', class: 'ghost small', text: 'Delete' });
+          del.addEventListener('click', async () => {
+            await fetch(`/api/locked/entries/${e.id}`, { method: 'DELETE', headers: localToken ? { 'x-haus-session': localToken } : {} });
+            void refreshLockedStore();
+          });
+          return el('p', {}, el('strong', { text: `${e.label}: ` }), el('code', { text: e.value }), ' ', del);
+        }));
+      }
+    }
+  } catch { /* ignore until authenticated */ }
+}
+
+$('#locked-auth-form')?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  const phraseEl = $('#locked-phrase');
+  const phrase = phraseEl?.value || '';
+  try {
+    const path = lockedStatusNow?.exists ? '/api/locked/unlock' : '/api/locked/setup';
+    await api(path, { phrase });
+    if (phraseEl) phraseEl.value = '';
+    await refreshLockedStore();
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#locked-lock-btn')?.addEventListener('click', async () => {
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  try { await api('/api/locked/lock', {}); await refreshLockedStore(); } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#locked-add-form')?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  const labelEl = $('#locked-label'), valEl = $('#locked-val');
+  try {
+    await api('/api/locked/entries', { label: labelEl?.value || '', value: valEl?.value || '' });
+    if (labelEl) labelEl.value = '';
+    if (valEl) valEl.value = '';
+    await refreshLockedStore();
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { void refreshLockedStore(); });

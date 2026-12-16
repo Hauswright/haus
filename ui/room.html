@@ -263,8 +263,30 @@
         <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <span class="hint">Shown once; Haus never stores it in plain text.</span></p>
         <p class="said bad" id="help-recovery-said" role="alert"></p>
       </div>
-      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> &amp; <code>ai-token</code> (local security seals), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
+      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> &amp; <code>ai-token</code> (local security seals), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>locked-store.enc</code> (optional passphrase-locked personal notes), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
       <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
+    </section>
+    <section class="way" id="locked-store-section">
+      <h2>Locked store (optional, human-only)</h2>
+      <p>Keep personal notes in <code>locked-store.enc</code> under your own passphrase (12+ characters). <strong>Human-only:</strong> no AI route, MCP tool, Claude API prompt, or diagnostics ever sees anything here, locked or unlocked. Decryption happens inside the Haus process (in Remote Mode, that is the server) and locks automatically on Quit Haus or after 15 minutes idle.</p>
+      <p id="locked-status" class="hint" role="status">Checking…</p>
+      <form class="add" id="locked-auth-form">
+        <label class="sr" for="locked-phrase">Passphrase (12+ characters)</label>
+        <input id="locked-phrase" type="password" minlength="12" maxlength="256" autocomplete="off" placeholder="Passphrase (12+ characters; never stored)">
+        <button type="submit" class="solid small" id="locked-auth-btn">Set up</button>
+        <button type="button" class="ghost small" id="locked-lock-btn" hidden>Lock now</button>
+      </form>
+      <p class="said bad" id="locked-said" role="alert"></p>
+      <div id="locked-body" hidden>
+        <form class="add" id="locked-add-form">
+          <label class="sr" for="locked-label">Label</label>
+          <input id="locked-label" type="text" maxlength="120" autocomplete="off" placeholder="Label">
+          <label class="sr" for="locked-val">Secret note</label>
+          <input id="locked-val" type="text" maxlength="8000" autocomplete="off" placeholder="Value">
+          <button type="submit" class="ghost small">Save</button>
+        </form>
+        <div id="locked-list"></div>
+      </div>
     </section>
     <section class="way" id="friction-part">
       <h2>What slowed your AIs down in Haus</h2>

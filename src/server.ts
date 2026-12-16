@@ -21,7 +21,8 @@ import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
 import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, type Message, type Task } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
-import { openInstallKey } from './seal.js';
+import { openInstallKey, SealedStoreError } from './seal.js';
+import { LockedStore } from './locked.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, undoClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
@@ -113,6 +114,7 @@ export interface ServerOptions { port?: number; dir?: string; exePath?: string; 
   /** optional preloaded Claude API options (stays OFF by default unless enabled: true) */ claudeApi?: ClaudeApiOptions;
   /** shorthand/tests: optional Anthropic API key (still starts OFF unless claudeApi.enabled is true) */ anthropicApiKey?: string | null;
   /** tests: mock outbound transport for KeyBroker/ClaudeApi */ claudeApiSend?: Send;
+  /** tests: override Locked store idle auto-lock timeout in ms (default 15 min) */ lockedIdleMs?: number;
   /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
@@ -122,6 +124,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const room = new Room(dir, keyInfo);
   const token = aiToken(dir);                                    // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(dir, keyInfo);
+  const locked = new LockedStore(dir, { idleMs: opts.lockedIdleMs });
   const remote = opts.remote ? new RemoteGate(opts.remote) : null;
   const claudeApi = new ClaudeApi({
     ...opts.claudeApi,
@@ -1035,6 +1038,46 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         room.dismissRecoveryOffer();
         json(res, 200, { ok: true, protection: room.protection() }); return;
       }
+      // E2 opt-in Locked store (#52 item 6): strictly human-only. Never reachable by /ai/*, /mcp, Claude API, SSE, /api/export, or /api/diagnostics.
+      const lockedErr = (e: unknown) => {
+        if (e instanceof SealedStoreError) {
+          const code = e.code === 'LOCKED' ? 423 : e.code === 'WRONG_PHRASE' ? 401 : e.code === 'BACKOFF' ? 429 : e.code === 'ALREADY_EXISTS' ? 409 : e.code === 'NOT_FOUND' ? 404 : 400;
+          json(res, code, { error: e.message, code: e.code }); return;
+        }
+        json(res, 500, { error: String((e as any)?.message ?? e) });
+      };
+      if (req.method === 'GET' && path === '/api/locked/status') { json(res, 200, locked.status()); return; }
+      if (req.method === 'POST' && path === '/api/locked/setup') {
+        const j = (b && typeof b === 'object' ? b : null) as { phrase?: unknown } | null;
+        try { json(res, 200, { ok: true, status: locked.setup(j?.phrase) }); } catch (e) { lockedErr(e); }
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/locked/unlock') {
+        const j = (b && typeof b === 'object' ? b : null) as { phrase?: unknown } | null;
+        try { json(res, 200, { ok: true, status: locked.unlock(j?.phrase) }); } catch (e) { lockedErr(e); }
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/locked/lock') {
+        locked.lock('manual');
+        json(res, 200, { ok: true, status: locked.status() }); return;
+      }
+      if (req.method === 'GET' && path === '/api/locked/entries') {
+        try { json(res, 200, { entries: locked.entries(), status: locked.status() }); } catch (e) { lockedErr(e); }
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/locked/entries') {
+        const j = (b && typeof b === 'object' ? b : null) as { label?: unknown; value?: unknown } | null;
+        try { json(res, 200, { entry: locked.put(j?.label, j?.value), status: locked.status() }); } catch (e) { lockedErr(e); }
+        return;
+      }
+      const delLocked = /^\/api\/locked\/entries\/([a-f0-9]{16})$/.exec(path);
+      if (req.method === 'DELETE' && delLocked) {
+        try {
+          if (!locked.remove(delLocked[1])) { json(res, 404, { error: 'no such entry' }); return; }
+          json(res, 200, { ok: true, status: locked.status() });
+        } catch (e) { lockedErr(e); }
+        return;
+      }
       // Structured AI handoff cards (browser-only verify feeds the AI's keyed ExperienceChain; zero AI self-farming).
       if (req.method === 'GET' && path === '/api/handoffs') { json(res, 200, { handoffs: room.handoffs() }); return; }
       if (req.method === 'POST' && path === '/api/handoffs') {
@@ -1703,6 +1746,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
     server.listen(port, bind, () => {
       resolve({ server, room, keys, claudeApi, port, launchSecret, localToken, ...(remote ? { remote } : {}), close: () => new Promise(r => {
+        locked.lock('quit');
         claudeApi.abort();
         for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
         flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now

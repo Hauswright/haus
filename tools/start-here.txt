@@ -38,6 +38,7 @@ FIRST RUN (nothing hidden, nothing auto-starts)
      %APPDATA%\Haus\master.key.dpapi     - install key protected by your Windows account
                                            (or master.key if started with --allow-keyfile-fallback)
      %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created if you save a recovery key)
+     %APPDATA%\Haus\locked-store.enc     - optional passphrase-locked personal store (human-only; never seen by AIs)
      %APPDATA%\Haus\*.v02-backup         - temporary plain backup on v0.2 upgrade (auto-deleted next start)
      %APPDATA%\Haus\*.older-plain-*      - backup if an older build ran on a sealed folder
      %APPDATA%\Haus\ai-token             - local loopback identity seal
