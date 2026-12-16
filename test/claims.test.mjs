@@ -132,7 +132,8 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const aiPart = src.slice(a, b), browserPart = src.slice(b, c);
   const personOnly = ['room.decide(', 'room.decideSetup(', 'room.answerAsk(', 'room.setPerson(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo(',
     'room.setControl(', 'room.setSelfName(', 'room.tipDone(', 'room.decideDrafts(', 'room.undoDrafts(', 'keys.renameByPerson(',   // v0.2.10: the level, self-names, tips, draft cards, renaming an AI
-    'room.clearFriction(', 'room.ackModel(', 'keys.setCap(', 'frictionMarkdown(', 'modelsView('];   // v0.2.10: emptying the friction log and saving it, reading a model card, limiting one AI
+    'room.clearFriction(', 'room.ackModel(', 'keys.setCap(', 'frictionMarkdown(', 'modelsView(',   // v0.2.10: emptying the friction log and saving it, reading a model card, limiting one AI
+    'room.touchPerson(', 'room.setIdlePolicy(', 'room.resetIdle('];   // v0.3.0 (M9): person presence and idle policy/reset
   for (const name of personOnly) {
     assert.ok(!aiPart.includes(name), `the AI part calls ${name}`);
     assert.ok(browserPart.includes(name), `${name} is in the browser part (so this check looks for the right names)`);
