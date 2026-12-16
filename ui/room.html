@@ -68,7 +68,7 @@
       <p><strong>Save a recovery key for your Haus folder.</strong> Your data is protected by your Windows account. Copying this folder to another PC, another Windows account, reinstalling Windows, or an administrator resetting your Windows password will make it unopenable without a recovery key.</p>
       <p><button type="button" class="solid small" id="recovery-offer-create">Create recovery key</button></p>
       <div id="recovery-offer-result" hidden>
-        <p class="hint">Write this down or save it in a password manager. Haus will not show it again:</p>
+        <p class="hint">Write this down or save it in a password manager. You need it if you forget your Home password or move Haus to a new PC or Windows account. Haus will not show it again:</p>
         <p><code id="recovery-offer-key"></code> <button type="button" class="ghost small" id="recovery-offer-copy">Copy</button> <button type="button" class="ghost small" id="recovery-offer-done">I saved it</button></p>
       </div>
       <div id="recovery-offer-skip-wrap">
@@ -280,7 +280,7 @@
           <p class="hint"><strong>Warning:</strong> Replacing your recovery key makes your previous recovery key stop working immediately. Write down the new key once it appears.</p>
           <p><button type="button" class="solid small" id="help-recovery-confirm-yes">Confirm replace</button> <button type="button" class="ghost small" id="help-recovery-confirm-no">Cancel</button></p>
         </div>
-        <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <span class="hint">Shown once; Haus never stores it in plain text.</span></p>
+        <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <span class="hint">Shown once; Haus never stores it in plain text. Save it: you need it if you forget your Home password or move Haus to a new PC or Windows account.</span></p>
         <p class="said bad" id="help-recovery-said" role="alert"></p>
       </div>
       <div id="home-password" class="way-sub">

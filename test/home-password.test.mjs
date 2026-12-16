@@ -269,3 +269,25 @@ test('#68 review fixes: patina secret opens with a password (M1); a too-short ne
     } finally { await gate.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('#68 Vigil checks: new PC (device key unreadable) is opened by the recovery key; every set uses a fresh salt and nonce', () => {
+  const dir = fresh('newpc');
+  try {
+    const k = openInstallKey(dir, keyfileWrapper);
+    const rk = createRecoveryKeyFile(dir, k.imk);
+    setHomePassword(dir, k.imk, PW, keyfileWrapper);
+    const a = readFileSync(join(dir, PASSWORD_KEY_FILE));
+    setHomePassword(dir, k.imk, PW, keyfileWrapper);
+    const b = readFileSync(join(dir, PASSWORD_KEY_FILE));
+    const hdr = (x) => JSON.parse(x.subarray(12, 12 + x.readUInt32BE(8)).toString());
+    assert.notEqual(hdr(a).kdf.salt, hdr(b).kdf.salt, 'fresh salt each set');
+    const off = (x) => 12 + x.readUInt32BE(8);
+    assert.ok(!a.subarray(off(a), off(a) + 12).equals(b.subarray(off(b), off(b) + 12)), 'fresh nonce each seal');
+    // a new PC / Windows account: the device key can't be opened (here: it is gone)
+    rmSync(join(dir, 'master.key.device'));
+    assert.equal(code(() => unlockWithPassword(dir, PW, keyfileWrapper)), 'MISSING_DEVICE_KEY', 'the password alone does not open it');
+    const r = resetHomePasswordWithRecovery(dir, rk, PW2, keyfileWrapper);
+    assert.ok(r.imk.equals(k.imk));
+    assert.ok(unlockWithPassword(dir, PW2, keyfileWrapper).imk.equals(k.imk));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

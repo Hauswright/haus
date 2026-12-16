@@ -191,6 +191,8 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
         return;
       }
       tries.done(true);
+      // A recovery reset (Vigil's design read, #68): remote sign-ins made before it are signed out.
+      if (path === '/api/unlock-recovery' && remoteGate) log('remote-revoked-on-reset', { tokens: remoteGate.revokeAll() });
       try {
         const h = await openHome(keyInfo);
         log('home-unlocked', { how: path === '/api/unlock' ? 'password' : 'recovery' });
