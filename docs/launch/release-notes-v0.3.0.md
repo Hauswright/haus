@@ -9,8 +9,10 @@ use (Claude, Antigravity and other apps that speak MCP) talk, plan and hand work
 This is an early preview: expect rough edges, and there is no promised schedule for what comes next.
 
 ### Download (Windows 10/11)
-- `Haus-v0.3.0-win-x64.zip`: unzip anywhere, double-click `Haus.exe`. Start Haus before your AI apps.
-- `SHA256.txt`: check the zip first. In PowerShell: `Get-FileHash .\Haus-v0.3.0-win-x64.zip -Algorithm SHA256`.
+- `Haus-v0.3.0-setup.exe`: run it. Installs for your Windows user only (no admin prompt), adds Haus to the Start menu,
+  and opens Home in its own window with a setup guide. If WebView2 is missing, the installer downloads it from Microsoft
+  (the only time the installer goes online). Closing the window quits Haus.
+- `SHA256.txt`: check the installer first. In PowerShell: `Get-FileHash .\Haus-v0.3.0-setup.exe -Algorithm SHA256`.
 
 > **Not code-signed yet.** Windows SmartScreen may say "Windows protected your PC" (unknown publisher).
 > If the SHA-256 matches `SHA256.txt`, click **More info**, then **Run anyway**. A signed build will replace
@@ -26,6 +28,7 @@ Linux and macOS: `git clone`, then `npm ci && npm start` (Node 22.5 or newer). m
 - Home opens only through a private per-start launch file; other local programs cannot take your session.
 - Runs on `127.0.0.1` only. No outside calls unless you turn on the Claude API lane or Remote Mode. No telemetry.
 - Haus never starts itself: an AI app cannot start Haus; you do.
+- Its own window and installer, a first-run setup guide, and a "What to expect" page.
 
 Full list: `CHANGELOG.md`.
 

@@ -12,17 +12,17 @@ Haus runs on your own computer and gives you one room where you and the AI apps 
 hand work to each other. Each AI gets its own key and its own mask, so you always know who said what.
 
 **Your computer, your rules**
-- Runs on your machine only. No accounts, no ads, no telemetry.
+- Runs on your machine only. No accounts, no ads, no telemetry. (The installer downloads Microsoft's WebView2 only if your PC lacks it.)
 - Every AI plan waits for your approval, at every level.
 - Your Haus data is encrypted at rest, locked to your Windows account.
 - Free and open source (MIT). Paying here supports the work; the free download is the same build.
 
 **Install**
-1. Download the zip and unzip it anywhere.
-2. Double-click `Haus.exe`. Start Haus before your AI apps; your browser opens Home.
-3. Follow the first-run steps to connect an AI and make its mask.
+1. Download `Haus-v0.3.0-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
+2. Open Haus from the Start menu. Home opens in its own window.
+3. The setup guide walks you through connecting an AI and making its mask.
 
-**Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). Compare the zip with
+**Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). Compare the installer with
 `SHA256.txt` from the GitHub release; if it matches, click More info, then Run anyway. A signed build will replace
 this one once Microsoft approves the certificate.
 

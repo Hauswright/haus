@@ -6,9 +6,9 @@
 
 ## Install on Windows 10/11 (3 steps)
 
-1. Download `Haus-v0.3.0-win-x64.zip` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
-2. Unzip it anywhere and double-click `Haus.exe`. Start Haus **before** your AI apps; your browser opens Home.
-3. Follow the first-run steps to connect an AI app and make its mask.
+1. Download `Haus-v0.3.0-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+2. Run it. It installs for your Windows user only (no admin prompt), in `%LOCALAPPDATA%\Haus`, with a Start menu entry and an uninstaller under Installed apps. If your PC lacks Microsoft's WebView2, the installer downloads it from Microsoft: the only time the installer goes online.
+3. Open **Haus** from the Start menu. Home opens in its own window and the setup guide walks you through connecting an AI and making its mask. Closing the window quits Haus.
 
 **This build is not code-signed yet.** Windows SmartScreen may say "Windows protected your PC" (unknown publisher). If the file's SHA-256 matches `SHA256.txt`, click **More info → Run anyway**. A signed build will replace it once Microsoft approves the signing certificate.
 
