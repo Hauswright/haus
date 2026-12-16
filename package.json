@@ -11,6 +11,7 @@
     "start": "npx tsc -p . && node dist/main.js",
     "home": "npx tsc -p . && node dist/serve.js",
     "browser-check": "npx tsc -p . && node tools/browser-check.mjs",
+    "guide-check": "npx tsc -p . && node tools/guide-check.mjs",
     "check:session": "npx tsc -p . && node tools/check-local-session-browser.mjs",
     "build:exe": "node tools/build-exe.mjs",
     "verify:provenance": "node tools/verify-provenance.mjs",

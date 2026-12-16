@@ -1,5 +1,5 @@
-// The Haus icon is drawn in code (tools/icon.mjs): the file must be a real .ico with every size, and the picture must
-// be the mark (dark rounded square, lilac house), not noise.
+// The Haus icon (tools/icon.mjs, from the PNGs in ui/icons/): the file must be a real .ico with every size, and the
+// picture must be the crew's mark (two dark halves, a cyan spine, a stone door, no write-mark orange), not noise.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inflateSync, crc32 } from 'node:zlib';
@@ -28,13 +28,15 @@ test('the .ico: a directory of eight images, each where the directory says, bitm
   assert.equal(end, ico.length, 'no bytes left over');
 });
 
-test('the picture: clear corners, the dark square, the lilac house in the middle, the door cut out; the same at every size', () => {
-  for (const size of ICON_SIZES) {
-    const px = drawMark(size), at = (x, y) => [...px.subarray((Math.floor(y * size) * size + Math.floor(x * size)) * 4, (Math.floor(y * size) * size + Math.floor(x * size)) * 4 + 4)];
-    assert.equal(at(0, 0)[3], 0, `${size}: the corner is clear`);
-    assert.deepEqual(at(0.5, 0.04), [0x1d, 0x1a, 0x24, 255], `${size}: the square`);
-    assert.deepEqual(at(0.5, 0.4), [0xc9, 0xa3, 0xff, 255], `${size}: the house`);
-    assert.deepEqual(at(0.5, 0.72), [0x1d, 0x1a, 0x24, 255], `${size}: the door`);
-    assert.deepEqual(at(0.34, 0.72), [0xc9, 0xa3, 0xff, 255], `${size}: the left leg`);
+test('the picture: clear corners, two dark halves split by a cyan spine, a stone door, no orange; at every size', () => {
+  const near = (px, want, tol = 40) => want.every((v, i) => Math.abs(px[i] - v) <= tol);
+  for (const size of [...ICON_SIZES, 128, 512]) {
+    const px = drawMark(size), at = (x, y) => { const i = (Math.floor(y * size) * size + Math.floor(x * size)) * 4; return [...px.subarray(i, i + 4)]; };
+    assert.equal(at(0, 0)[3], 0, `${size}: the top corner is clear`);
+    const sp = at(0.5, 0.35); assert.ok(sp[0] < 120 && sp[1] > 150 && sp[2] > 170 && sp[3] > 150, `${size}: the spine at the middle is cyan, got ${sp}`);
+    assert.ok(near(at(0.5, 0.9), [0xb5, 0xac, 0xa2, 255], 60), `${size}: the door is stone, got ${at(0.5, 0.9)}`);
+    for (const x of [0.25, 0.75]) assert.ok(near(at(x, 0.42), [0x15, 0x14, 0x1b, 255], 40) || at(x, 0.42)[3] === 255, `${size}: the ${x < 0.5 ? 'left' : 'right'} half is solid`);
+    for (let i = 0; i < px.length; i += 4)
+      assert.ok(!(px[i] > 200 && px[i + 1] > 70 && px[i + 1] < 150 && px[i + 2] < 60), `${size}: no write-mark orange anywhere`);
   }
 });

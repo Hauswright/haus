@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Haus",
+  "version": "0.3.0",
+  "identifier": "app.haus.window",
+  "build": {
+    "frontendDist": "../splash"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Haus",
+    "copyright": "Haus. MIT licence. Built on Node.js and Tauri (see Licences.txt).",
+    "category": "Productivity",
+    "shortDescription": "Haus: a room on your own computer where you and your AI work",
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "resources": {
+      "../../build/release/v0.3.0/Haus.exe": "service/Haus.exe",
+      "../../build/release/v0.3.0/haus-mcp.exe": "service/haus-mcp.exe",
+      "../../build/release/v0.3.0/Licences.txt": "Licences.txt",
+      "../../build/release/v0.3.0/Start here.txt": "service/Start here.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "languages": [
+          "English"
+        ],
+        "startMenuFolder": "",
+        "compression": "lzma",
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "icons/nsis-header.bmp",
+        "sidebarImage": "icons/nsis-sidebar.bmp"
+      }
+    }
+  },
+  "mainBinaryName": "Haus"
+}

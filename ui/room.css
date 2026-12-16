@@ -337,3 +337,46 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .callout.sev-high .sev-badge { color: #ff9b9b; }
 .mask-range-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; color: var(--ink); min-width: 3.1rem; text-align: right; }
 
+
+/* ---- v0.3.0: the setup guide — one next step, a ring around the thing to press, and a label with an arrow ---- */
+.guide { margin: .8rem 0 0; padding: .65rem .85rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
+.guide[hidden] { display: none; }
+.guide p { margin: .15rem 0; }
+.guide-line { font-size: .95rem; }
+.guide-count { color: var(--accent); font-weight: 600; }
+.guide-say { color: var(--muted); font-size: .9rem; }
+.guide-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .45rem !important; }
+.guide-dots { list-style: none; display: flex; gap: .35rem; margin: 0 0 .4rem; padding: 0; }
+.guide-dots li { width: 1.6rem; height: .32rem; border-radius: 1rem; background: var(--line); }
+.guide-dots li.done { background: var(--accent2); }
+.guide-dots li.now { background: var(--accent); }
+.guide-target { outline: 3px solid var(--accent) !important; outline-offset: 3px; border-radius: var(--radius); animation: guide-ring 1.6s ease-in-out infinite; }
+@keyframes guide-ring { 0%, 100% { outline-color: var(--accent); } 50% { outline-color: color-mix(in srgb, var(--accent) 35%, transparent); } }
+.guide-pointer { position: absolute; z-index: 50; pointer-events: none; background: var(--accent); color: var(--bg); font-weight: 700; font-size: .85rem;
+  padding: .3rem .65rem; border-radius: var(--radius); white-space: nowrap; box-shadow: 0 4px 14px rgb(0 0 0 / .35); animation: guide-nudge 1.6s ease-in-out infinite; }
+.guide-pointer[hidden] { display: none; }
+.guide-pointer.fixed { position: fixed; }
+.guide-pointer::after { content: ''; position: absolute; left: var(--arrow-x, 50%); transform: translateX(-50%); top: 100%;
+  border: 8px solid transparent; border-top-color: var(--accent); }
+.guide-pointer.below::after { top: auto; bottom: 100%; border-top-color: transparent; border-bottom-color: var(--accent); }
+.guide-pointer.left::after, .guide-pointer.right::after { top: 50%; transform: translateY(-50%); border-top-color: transparent; }
+.guide-pointer.left::after { left: 100%; border-left-color: var(--accent); }
+.guide-pointer.right::after { left: auto; right: 100%; border-right-color: var(--accent); }
+@keyframes guide-nudge { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4px; } }
+.guide-pointer.below { animation-name: guide-nudge-up; }
+.guide-pointer.left { animation-name: guide-nudge-right; }
+.guide-pointer.right { animation-name: guide-nudge-left; }
+@keyframes guide-nudge-right { 0%, 100% { translate: 0 0; } 50% { translate: 4px 0; } }
+@keyframes guide-nudge-left { 0%, 100% { translate: 0 0; } 50% { translate: -4px 0; } }
+@keyframes guide-nudge-up { 0%, 100% { translate: 0 0; } 50% { translate: 0 4px; } }
+@media (prefers-reduced-motion: reduce) { .guide-target, .guide-pointer { animation: none !important; } }
+@media (forced-colors: active) { .guide-target { outline-color: Highlight !important; } .guide-pointer { border: 2px solid CanvasText; } }
+
+/* v0.3.0: the idle-limit number boxes (was an inline style, which the page CSP blocks) */
+.num-short { width: 4.5em; }
+.guide-expect { margin: .4rem 0 .1rem; font-size: .9rem; }
+.guide-expect summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.guide-expect ol { margin: .4rem 0 .2rem; padding-left: 1.3rem; color: var(--muted); }
+.guide-expect li { margin: .15rem 0; }
+.guide-expect strong { color: var(--ink); }
+.dedication { margin: 2rem 0 .5rem; text-align: center; color: var(--muted); font-size: .85rem; }

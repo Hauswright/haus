@@ -65,6 +65,9 @@ FIRST RUN (every program Haus starts is named below)
    (Pro / Quiet mode: run `Haus.exe --no-open` to start quietly in the
    background without opening a browser tab — open
    %APPDATA%\Haus\open-home.html whenever you're ready.)
+   A setup guide at the top of Home points at each next step below, one
+   at a time ("Hide the guide" hides it; Help and data, "Show the setup
+   guide" brings it back).
 6. In Home, open the "Connect your AI" tab.
 7. Read Claude's card (it is open) and press "I've read this". Every
    AI has the same card; the ways to connect one show after it.

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haus</title>
+<link rel="stylesheet" href="splash.css">
+</head>
+<body>
+<main>
+  <img class="mark" src="haus.svg" alt="" width="56" height="56">
+  <h1 id="title">Starting Haus</h1>
+  <ol class="steps" aria-live="polite">
+    <li id="s-start" class="now"><span class="dot"></span><span><b>Starting Haus on this computer</b><small>This takes a few seconds the first time.</small></span></li>
+    <li id="s-open"><span class="dot"></span><span><b>Opening your Home</b><small>Your own room, where you and your AI work.</small></span></li>
+  </ol>
+  <section id="trouble" hidden>
+    <p id="trouble-text"></p>
+    <p class="buttons"><a class="button" href="haus-shell://retry/" id="retry">Try again</a> <a class="button quiet" href="haus-shell://log-folder/">Open the folder with the log</a></p>
+  </section>
+  <section class="box">
+    <h2>What Haus does on your computer</h2>
+    <ul>
+      <li>Haus runs only on this computer. Other computers can't reach your Home.</li>
+      <li>Haus has no account and sends nothing over the internet on its own.</li>
+      <li>If you later give Haus an AI's key, it sends that AI's messages to that AI's company, and nowhere else.</li>
+      <li>Your room (chats, tasks and your AIs' keys) is saved in <code>%APPDATA%\Haus</code>. Uninstalling Haus leaves it there for you.</li>
+      <li>Closing this window stops Haus. Nothing keeps running in the background, and your AI apps can't reach Haus until you open it again.</li>
+      <li>This window uses Windows' own web view, Microsoft Edge WebView2. Microsoft keeps it updated, and it follows your Windows privacy settings. If your PC didn't have it, the Haus installer downloaded it from Microsoft.</li>
+    </ul>
+  </section>
+</main>
+<script src="splash.js"></script>
+</body>
+</html>
