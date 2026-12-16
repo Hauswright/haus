@@ -1,6 +1,8 @@
 # itch.io page text for Haus (paste into the project's edit page)
 
-**Short description (tagline field):** A home on your computer where you and your AIs work together.
+**Short description (tagline field):** A local-first, open-source room where you and your AIs (Claude, Gemini, MCP apps) work together. You approve every plan.
+
+**Tags (itch allows 10):** ai, mcp, local-first, open-source, self-hosted, privacy, productivity, claude, gemini, windows
 
 **Classification:** Tool. **Platforms:** Windows. **Pricing:** "$0 or donate", no suggested amount (owner, 12-16 afternoon).
 

@@ -1,5 +1,7 @@
 # Haus
 
+**Haus is a free, open-source (MIT), local-first app where you and several AIs (Claude, Gemini and other MCP apps) work together in one room, and every AI plan waits for your approval.** It runs on your own Windows PC (installer) or on Linux from source, works as an MCP server for the AI apps you already use, and can be self-hosted on your own server for remote use. Human-in-the-loop by design: each AI starts at "ask me first", gets its own revocable key and a visible mask, and only a person can sign a plan.
+
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
 
 > **Verification & Audit Notice (`verified: 2026-12-16`):** Haus `v0.3.0` passes `440` automated unit, security-claim, and attack-regression tests (`439` on Linux + `1` Windows-only DPAPI test) and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
