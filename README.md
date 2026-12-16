@@ -1,6 +1,6 @@
 # Haus
 
-**Haus is a free, open-source (MIT), local-first app where you and several AIs (Claude, Gemini and other MCP apps) work together in one room, and every AI plan waits for your approval.** It runs on your own Windows PC (installer) or on Linux from source, works as an MCP server for the AI apps you already use, and can be self-hosted on your own server for remote use. Human-in-the-loop by design: each AI starts at "ask me first", gets its own revocable key and a visible mask, and only a person can sign a plan.
+**Haus is a free, open-source (Apache-2.0), local-first app where you and several AIs (Claude, Gemini and other MCP apps) work together in one room, and every AI plan waits for your approval.** It runs on your own Windows PC (installer) or on Linux from source, works as an MCP server for the AI apps you already use, and can be self-hosted on your own server for remote use. Human-in-the-loop by design: each AI starts at "ask me first", gets its own revocable key and a visible mask, and only a person can sign a plan.
 
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
 
@@ -123,9 +123,9 @@ Merges, releases and replies here come from the founder's personal GitHub accoun
 
 ## Support Haus
 
-Haus is free and MIT-licensed, and security fixes are never paywalled.
+Haus is free and Apache-2.0 licensed, and security fixes are never paywalled.
 Optional: a convenience Windows installer and a transparent fund for future independent security audits, with funding principles and published reports in [`SUPPORT.md`](SUPPORT.md).
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [Apache License 2.0](LICENSE). If you redistribute Haus or build on it, keep the [NOTICE](NOTICE) file with it; that credit to Hauswright is all we ask.

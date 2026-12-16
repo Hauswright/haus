@@ -3,7 +3,7 @@ name = "haus-shell"
 version = "0.3.0"
 description = "Haus: the window and installer around the Haus service"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 publish = false
 
 [build-dependencies]

@@ -155,7 +155,9 @@ if (!flags.has('--no-windows')) {
     .replace(/\r?\n/g, '\r\n');
   writeFileSync(join(release, 'Start here.txt'), start);
   // Node.js is inside Haus.exe: its licence, with those of the parts built into it, ships next to it, unchanged.
-  const licence = Buffer.from(`Haus.exe contains Node.js ${nodeVersion} (nodejs.org). The licence of Node.js and of the software built into it follows, unchanged.\r\n\r\n` + nodeLicence(cache).replace(/\r?\n/g, '\r\n'));
+  // Haus's own NOTICE and Apache-2.0 licence come first (section 4(d): the NOTICE travels with every copy), then Node.js's.
+  const own = (readFileSync(join(ROOT, 'NOTICE'), 'utf8') + '\n' + '='.repeat(72) + '\n' + readFileSync(join(ROOT, 'LICENSE'), 'utf8') + '\n' + '='.repeat(72) + '\n\n').replace(/\r?\n/g, '\r\n');
+  const licence = Buffer.from(own + `Haus.exe contains Node.js ${nodeVersion} (nodejs.org). The licence of Node.js and of the software built into it follows, unchanged.\r\n\r\n` + nodeLicence(cache).replace(/\r?\n/g, '\r\n'));
   writeFileSync(join(release, 'Licences.txt'), licence);
   const zipName = `Haus-${VERSION}-win-x64.zip`;
   const zipped = zip([{ name: 'Haus.exe', data: done }, { name: 'haus-mcp.exe', data: consoleExe }, { name: 'Start here.txt', data: Buffer.from(start) }, { name: 'Licences.txt', data: licence }]);
@@ -204,7 +206,7 @@ function peLayout(b) {
 function versionParts() { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(VERSION); if (!m) throw new Error(`VERSION ${VERSION} is not vX.Y.ZZ`); return [Number(m[1]), Number(m[2]), Number(m[3])]; }
 function PROPERTIES() {
   return { ProductName: 'Haus', FileDescription: 'Haus', CompanyName: 'Haus', InternalName: 'Haus', OriginalFilename: 'Haus.exe',
-  FileVersion: versionParts().join('.'), ProductVersion: versionParts().join('.'), LegalCopyright: 'Haus. Built on Node.js (Copyright Node.js contributors, MIT licence; see Licences.txt).' };
+  FileVersion: versionParts().join('.'), ProductVersion: versionParts().join('.'), LegalCopyright: 'Copyright 2026 Hauswright. Apache License 2.0. Built on Node.js (Copyright Node.js contributors, MIT licence; see Licences.txt).' };
 }
 
 /** node.exe with Haus's icon and file properties in place of Node's (resedit). Everything else is left as it is. */

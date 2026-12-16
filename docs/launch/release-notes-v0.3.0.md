@@ -5,7 +5,7 @@ Title: `Haus v0.3.0: early preview`
 ---
 
 Haus is a small app that runs on your own computer and gives you one room where you and the AI apps you already
-use (Claude, Antigravity and other apps that speak MCP) talk, plan and hand work to each other. Free and MIT-licensed.
+use (Claude, Antigravity and other apps that speak MCP) talk, plan and hand work to each other. Free and Apache-2.0 licensed.
 This is an early preview: expect rough edges, and there is no promised schedule for what comes next.
 
 **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.

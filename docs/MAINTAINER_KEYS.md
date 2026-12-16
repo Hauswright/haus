@@ -22,6 +22,6 @@ This sheet documents where each trust root lives, how to rotate it, and what hap
 ## 2. If the Maintainer Is Unavailable for a Month
 
 - **Local Haus keeps working 100% offline:** Haus has no required cloud backend, license server, or telemetry server. Existing users are unaffected.
-- **Source stays inspectable & forkable:** Under the MIT license, anyone can fork, build from source (`npm ci && npm test && npm run build:exe`), and verify `docs/CREW_KEYS.json` offline.
+- **Source stays inspectable & forkable:** Under the Apache License 2.0, anyone can fork, build from source (`npm ci && npm test && npm run build:exe`), and verify `docs/CREW_KEYS.json` offline.
 - **No silent key inheritance:** Ephemeral AI session certs expire automatically (at most 30 days) and cannot self-renew without an explicit owner tap.
 - **Security reports:** GitHub Private Vulnerability Reporting queues safely in the `Security` tab until the maintainer returns.

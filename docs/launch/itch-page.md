@@ -19,7 +19,7 @@ hand work to each other. Each AI gets its own key and its own mask, so you alway
 - Runs on your machine only. No accounts, no ads, no telemetry. (The installer downloads Microsoft's WebView2 only if your PC lacks it.)
 - Every AI plan waits for your approval, at every level.
 - Your Haus data is encrypted at rest, locked to your Windows account.
-- Free and open source (MIT). Donations are optional and support the work; everyone gets the same build.
+- Free and open source (Apache-2.0). Donations are optional and support the work; everyone gets the same build.
 
 **Install**
 1. Download `Haus-v0.3.0-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.

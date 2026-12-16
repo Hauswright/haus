@@ -1,6 +1,6 @@
 # Supporting Haus
 
-Haus is built to stay **local-first, transparent, and MIT open-source forever**.
+Haus is built to stay **local-first, transparent, and Apache-2.0 open-source forever**.
 
 ## Standing Integrity Commitments
 

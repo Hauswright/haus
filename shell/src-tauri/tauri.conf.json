@@ -20,7 +20,7 @@
       "nsis"
     ],
     "publisher": "Haus",
-    "copyright": "Haus. MIT licence. Built on Node.js and Tauri (see Licences.txt).",
+    "copyright": "Copyright 2026 Hauswright. Apache License 2.0. Built on Node.js and Tauri (see Licences.txt).",
     "category": "Productivity",
     "shortDescription": "Haus: a room on your own computer where you and your AI work",
     "icon": [
