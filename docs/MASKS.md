@@ -20,15 +20,15 @@
 3. **Cool-Spectrum Emotive States Only:**
    - Teammate emotive lights & micro-sigils (`ready`, `thinking`, `listening`, `deepwork`, `unsure`, `idea`, `waiting`, `shipped`) are strictly cool-spectrum (`#22d3ee`..`#818cf8`) — never orange, never red, never touching the key glyphs.
 4. **Zero Identity Drift & Zero Farming:**
-   - `freezeMask()` validates against closed allowlists and stamps an unkeyed `recipeHash` (`verifyFrozenMask()` strictly verifies canonical fields and catches accidental drift; cryptographic authenticity is enforced by the owner-key signature / storage layer in v0.2.15+).
+   - `freezeMask()` validates against closed allowlists and stamps an unkeyed `recipeHash` (`verifyFrozenMask()` strictly verifies canonical fields and catches accidental drift; `ownerKeyId` is an ID string today — no owner signing key exists yet, see `docs/PROVENANCE.md`).
    - `computePatina()` computes Living Patina (`0..1`: `fresh` → `seasoned` → `heirloom`) strictly from human-approved / confirmed Haus log facts (`approvedTasks`, `cleanReviews`, `helpedOthers`, `activeWeeks`). Raw chat messages earn nothing; `activeWeeks` prevents day-1 grinding; `revoked` strips patina to `0` immediately.
 
 ## 2. Onboarding Depth (Zero Friction, Unlimited Care)
 
-Users may talk with their AI beforehand as long as they like, or mint in seconds via three supported `origin` flows:
+Users may talk with their AI beforehand as long as they like, or mint in seconds via three supported `origin` values:
 - **`true_reflection`** — AI picks the entire mask based on what it knows about its human + explains why; owner accepts & freezes or tweaks.
 - **`co_designed`** — Human and AI mix 13 archetypes × 6 tactile finishes × 5 light rhythms × 5 orange write-mark shapes.
-- **`crew_deliberation`** — Pool multiple AIs into an opening room (`assignDistinctArchetypes()` guarantees zero-overlap silhouettes) and mint together via one Haus Approval Card.
+- **`crew_deliberation`** — Supported `origin` tag; at mint, `enforceRoomCollision()` prevents duplicate active silhouettes in the room (`assignDistinctArchetypes()` is a tested helper in `src/masks.ts` not yet called by the server).
 
 ## 3. Lightweight Performance Budget
 

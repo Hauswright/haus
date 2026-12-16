@@ -1,3 +1,4 @@
+import { readStoredJson, writeStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the owner's asks of 2026-12-13: AIs that act in the person's favour, inside lines the person sets.
 //   B  picking up where it left off: the first read of a session is a small catch-up (measured: under 2 KB)
 //   C  Gemini as a second member: two AIs see each other's posts, statuses and tasks by the right names; a handover
@@ -14,6 +15,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const first = mkdtempSync(join(tmpdir(), 'haus-proactive-'));
 process.env.HAUS_HOME = first;                    // the event log (haus.log) of this file's services
@@ -37,7 +39,7 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const ai = (who, path, body, method) => req(path, { body, method, headers: { authorization: `Bearer ${keys[who]}` } });
 function tool(key) {
   const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: dir, HAUS_PORT: String(PORT), HAUS_AI_KEY: key }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -58,8 +60,8 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-proactive-'));
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
-  cookie = (await req('/')).cookie;
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
@@ -92,7 +94,7 @@ test('E: the vault net reads plain wording in all five kinds and takes the AI\'s
   // sign the one it can read as work inside Haus, and the rest wait for the person (test/round11.test.mjs).
   assert.deepEqual(normal.filter(([title, steps]) => verdict(readPlan(title, steps), 4) === 'auto').map(n => n[0]), []);
   assert.equal(verdict(readPlan('Tidy the board', ['Group the open tasks', 'Mark the doubles as done']), 4), 'tap', '"by topic" and "doubles" are no words of Haus\'s own');
-  assert.equal(verdict(readPlan('Tidy the board', ['Group the open tasks', 'Mark the done tasks as done']), 4), 'auto');
+  assert.equal(verdict(readPlan('Tidy the board', ['Group the open tasks', 'Mark the done tasks as done']), 4), 'tap', 'A1: verdict never returns auto at any level');
   for (const [cat, title, steps] of touching) assert.ok(vaultCheck([title, ...steps]).cats.includes(cat), `${cat}: "${title}" is held back`);
   // the AI's own flag holds a plan back whatever its words say; a flag that is not one of the five is refused
   assert.deepEqual(vaultCheck(['Tidy the board'], ['money']).cats, ['money']);
@@ -102,28 +104,21 @@ test('E: the vault net reads plain wording in all five kinds and takes the AI\'s
   assert.deepEqual(vaultCheck(['Settle up with the landlord', 'Hand over what we owe']).cats, []);
 });
 
-test('E: under full freedom Haus signs a normal plan for the person and writes it down; a plan that touches the vault always waits for their own tap', async () => {
+test('E (A1): even under full freedom, every plan waits for the person\'s signature; legacy auto-signed plans remain undoable', async () => {
   await open();
   const ask0 = await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['Group the open tasks'] });
   assert.equal(ask0.json.state, 'waiting', 'at ask me first nothing is signed for the person');
   await level(4);
-  const before = Date.now();
-  // round 11 (M1): work outside Haus is not signed for the person, whatever the net makes of its words
   const parser = (await ai('Claude', '/ai/plans', { title: 'Write the tests for the parser', steps: ['Read src/parser.ts', 'Check the tests'] })).json;
   assert.deepEqual([parser.state, parser.auto, parser.vault, parser.held.map(h => h.at)], ['waiting', undefined, undefined, [0, 1, 2]]);
+  // A1: even a plain in-Haus plan stays waiting under full freedom
   const p = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['Group the open tasks', 'Post a summary in the room'] })).json;
-  assert.equal(p.state, 'signed'); assert.equal(p.auto.level, 4); assert.ok(p.auto.at >= before && p.auto.at <= Date.now(), 'the level and the time are recorded on the plan');
-  assert.deepEqual(p.progress, ['todo', 'todo']);
-  assert.equal(home.room.plan(ask0.json.id).state, 'waiting', 'a plan proposed before the level was raised is not signed after the fact');
-  // every auto-signed action is logged: in the room file, in what the page shows, and in the event log
-  const log = home.room.autoLog();
-  assert.deepEqual([log.length, log[0].kind, log[0].ref, log[0].by, log[0].level], [1, 'plan', p.id, 'Claude', 4]);
-  assert.equal((await me('/api/room')).json.auto[0].ref, p.id);
-  assert.match(readFileSync(join(first, 'haus.log'), 'utf8'), new RegExp(`auto-signed \\{"kind":"plan","ref":"${p.id}","level":4,"by":"Claude","title":"Tidy the board","steps":\\["Group the open tasks","Post a summary in the room"\\]\\}`));
-  assert.ok(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).auto.some(a => a.ref === p.id), 'kept in the room file');
-  const told = home.room.messages(0).filter(m => m.sys === 'plan').pop();
-  assert.match(told.text, new RegExp(`^Haus signed plan ${p.id} by Claude for the person: auto-signed under full freedom \\(level 4\\)`));
-  assert.equal((await ai('Claude', `/ai/plans/${p.id}/steps`, { step: 1, state: 'done' })).status, 200, 'its steps can be marked');
+  assert.equal(p.state, 'waiting', 'A1: full freedom must never auto-sign a plan');
+  assert.equal(p.auto, undefined);
+  assert.equal((await ai('Claude', `/ai/plans/${p.id}/steps`, { step: 1, state: 'done' })).status, 409, 'no step moves before human sign');
+  // the person signs it explicitly, and only then steps can move
+  assert.equal((await me(`/api/plans/${p.id}`, { sign: true, planHash: p.planHash })).json.state, 'signed');
+  assert.equal((await ai('Claude', `/ai/plans/${p.id}/steps`, { step: 1, state: 'done' })).status, 200);
   // the vault: by the AI's own flag, and by Haus's reading of the words, one per kind
   const flagged = (await ai('Claude', '/ai/plans', { title: 'Tidy the notes', steps: ['Sort them'], vault: ['outside'] })).json;
   assert.deepEqual([flagged.state, flagged.vault, flagged.auto], ['waiting', ['outside'], undefined]);
@@ -133,23 +128,18 @@ test('E: under full freedom Haus signs a normal plan for the person and writes i
     assert.equal(v.state, 'waiting', `${title}: not signed for the person`); assert.ok(v.vault.includes(cat)); assert.equal(v.auto, undefined);
     assert.equal((await ai('Gemini', `/ai/plans/${v.id}/steps`, { step: 1, state: 'done' })).status, 409, 'and no step of it moves');
   }
-  assert.equal(home.room.autoLog().length, 1, 'nothing but the one normal plan was signed for the person');
-  // a connection on the old shared key (Haus can't tell which AI it is) gets nothing signed for it
+  assert.equal(home.room.autoLog().length, 0, 'A1: zero plans auto-signed');
+  // mandatory mask gate (#28): a connection on the old shared key has no minted mask and gets 403
   await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const oldKey = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
-  const un = (await req('/ai/plans', { body: { title: 'Tidy the board', steps: ['Group the open tasks'] }, headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } })).json;
-  assert.deepEqual([un.by, un.state, un.auto], ['Claude (unverified)', 'waiting', undefined]);
-  assert.equal(home.room.autoLog().length, 1);
+  const unRes = await req('/ai/plans', { body: { title: 'Tidy the board', steps: ['Group the open tasks'] }, headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } });
+  assert.equal(unRes.status, 403);
+  assert.equal(unRes.json.code, 'mask_required');
   // a vault plan is still theirs to sign, by their own tap
-  assert.equal((await me(`/api/plans/${flagged.id}`, { sign: true })).json.state, 'signed'); assert.equal(home.room.plan(flagged.id).auto, undefined);
-  // a signature Haus gave is theirs to take back: the plan is declined, its steps stop, the AI is told
-  const back = (await me(`/api/plans/${p.id}`, { sign: false, reason: 'not this week' })).json;
-  assert.deepEqual([back.state, back.reason], ['declined', 'not this week']);
-  assert.equal((await ai('Claude', `/ai/plans/${p.id}/steps`, { step: 2, state: 'done' })).status, 409);
-  assert.match(home.room.messages(0).pop().text, new RegExp(`^The person took back plan ${p.id} by Claude .*stop work on it\\. Why: not this week$`));
+  assert.equal((await me(`/api/plans/${flagged.id}`, { sign: true, planHash: flagged.planHash })).json.state, 'signed'); assert.equal(home.room.plan(flagged.id).auto, undefined);
 });
 
-test('E: no AI can raise the level; a setup suggestion that names level 4 changes nothing until the person approves; dropping the level stops auto-signing at once', async () => {
+test('E: no AI can raise the level; a setup suggestion that names level 4 changes nothing until the person approves; level 4 still requires human plan sign', async () => {
   await open();
   // every door an AI has, with every method, and the person's door with an AI's key
   let tries = 0;
@@ -171,22 +161,18 @@ test('E: no AI can raise the level; a setup suggestion that names level 4 change
   assert.equal((await me('/api/setup', { approve: true, id: s.id, confirm: true, doubleConfirm: true })).json.state, 'approved');
   assert.equal(home.room.control(), 4, 'the person approved it: now it holds');
   const kept = (await ai('Claude', '/ai/plans', { title: 'Sort the notes', steps: ['Sort my notes'] })).json;
-  assert.equal(kept.state, 'signed');
-  // the person drops the level: the very next plan waits
+  assert.equal(kept.state, 'waiting', 'A1: even at level 4, plans stay waiting');
   await level(0);
   const after = (await ai('Claude', '/ai/plans', { title: 'Sort the notes again', steps: ['By name'] })).json;
   assert.deepEqual([after.state, after.auto], ['waiting', undefined]);
-  // the line says what coming down does not do (round 11, Low a): what Haus signed stays signed, and which plans those are
-  assert.match(home.room.messages(0).filter(m => m.sys === 'control').pop().text, new RegExp(`ask me first \\(level 0; it was 4\\)\\. Haus signs nothing for them any more: every plan waits for their own signature\\. Plans Haus already signed stay signed \\(1: plan ${kept.id}\\); the person can take each back on its card or under Help and data\\.$`));
-  assert.equal(home.room.plan(kept.id).state, 'signed');
   assert.equal((await me('/api/control', { level: 5 })).status, 400); assert.equal((await me('/api/control', { level: '4' })).status, 400);
   // the level is kept across a restart, and a level the file should not hold is not taken
-  await level(4); await home.close(); home = await startServer({ port: PORT, dir }); cookie = (await req('/')).cookie;
+  await level(4); await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   assert.equal(home.room.control(), 4);
   const odd = mkdtempSync(join(tmpdir(), 'haus-proactive-odd-'));
   new Room(odd).post('you', false, 'x');
-  const file = join(odd, 'room.json'), j = JSON.parse(readFileSync(file, 'utf8'));
-  (await import('node:fs')).writeFileSync(file, JSON.stringify({ ...j, control: 9 }));
+  const j = readStoredJson(odd, 'room.json');
+  writeStoredJson(odd, 'room.json', { ...j, control: 9 });
   assert.equal(new Room(odd).control(), 0);
 });
 
@@ -263,12 +249,12 @@ test('D: from act and tell me up, drafts that touch no vault go on the board at 
   assert.equal(un.state, 'undone'); assert.equal(home.room.tasks(true).length, 0);
   assert.match(home.room.messages(0).pop().text, /^The person took the drafted tasks from Claude off the board again .*do not work on them\.$/);
   assert.equal((await me(`/api/drafts/${d.id}`, { undo: true })).status, 409);
-  // full freedom: the drafted plan is signed for the person and the AI is told it may start; a vault draft still waits
+  // A1: even under full freedom, a drafted plan waits for the person's signature; non-vault drafted tasks still go on the board
   await level(4);
   const free = (await claude.use('haus_draft_from_talk', { from: a, to: c, tasks: [{ title: 'Test the level loader', source: [b] }, { title: 'Renew the domain', source: [c] }], plan: { title: 'Notes on the talk', steps: ['Write my notes on the talk'], source: [b] } })).text;
   const d4 = home.room.drafts().pop();
-  assert.match(free, /The plan is plan [a-f0-9]{12}, signed by Haus for the person under full freedom \(every step read as work inside Haus\): you may start on it and on these tasks now\./);
-  assert.deepEqual([home.room.plan(d4.plan.plan).state, home.room.plan(d4.plan.plan).auto.level, d4.items[1].state, d4.items[1].vault], ['signed', 4, 'draft', ['money']]);
+  assert.match(free, /The plan is up as plan [a-f0-9]{12} and waits for the person's signature\./);
+  assert.deepEqual([home.room.plan(d4.plan.plan).state, home.room.plan(d4.plan.plan).auto, d4.items[1].state, d4.items[1].vault], ['waiting', undefined, 'draft', ['money']]);
   // a drafted plan Haus can't read as work inside Haus is put up as a plan, and waits for the signature there (round 11, M1)
   const outside = (await ai('Claude', '/ai/drafts', { from: a, to: c, plan: { title: 'Loader tests', steps: ['Write the tests'], source: [b] } })).json;
   assert.deepEqual([outside.plan.state, outside.planState, home.room.plan(outside.plan.plan).auto, outside.plan.held.map(h => h.at)], ['accepted', 'waiting', undefined, [0, 1]]);
@@ -296,7 +282,7 @@ test('B: the first read of a session is a catch-up with what changed, what waits
   await claude.stop(); tools.length = 0;
   await sleep(30);
   // ... while Claude is away: the person decides, hands a task over, writes; Gemini writes too
-  await me(`/api/plans/${plan}`, { sign: true }); await me(`/api/asks/${q}`, { option: 1 });
+  await me(`/api/plans/${plan}`, { sign: true, planHash: home.room.plan(plan).planHash }); await me(`/api/asks/${q}`, { option: 1 });
   await me('/api/tasks', { title: 'Check the save file', owner: 'Claude' });
   await me('/api/messages', { text: 'Claude, when you are back: the save file first.' });
   await ai('Gemini', '/ai/messages', { text: 'I took the loader.' });
@@ -339,7 +325,7 @@ test('B, measured: the catch-up stays under 2 KB in a busy room, and says what i
   const room = home.room;
   for (let i = 0; i < 150; i++) { room.post('you', false, `${i} ${long} Claude, see this.`); room.post(i % 2 ? 'Gemini' : 'Sol', true, `${i} ${long}`); }
   for (let i = 0; i < 40; i++) room.addTask('you', false, `A task with a fairly long title that says a lot about what is wanted, number ${i}`, { owner: 'Claude' });
-  for (let i = 0; i < 12; i++) { const p = room.propose('Claude', `A plan with a long title, number ${i}, about something that needs doing soon`, ['one', 'two', 'three']); if (i < 8) room.decide(p.id, true, 'a reason '.repeat(30)); }
+  for (let i = 0; i < 12; i++) { const p = room.propose('Claude', `A plan with a long title, number ${i}, about something that needs doing soon`, ['one', 'two', 'three']); if (i < 8) room.decide(p.id, true, 'a reason '.repeat(30), { planHash: p.planHash }); }
   for (let i = 0; i < 3; i++) room.ask('Claude', `Question ${i}?`, ['Yes', 'No']);
   room.writeNotes('Claude', 'Notes. '.repeat(2000));
   for (const name of ['Sol', 'Ada', 'Bo', 'Cy', 'Di', 'Eve']) await ai(name, '/ai/status', { text: 'working on something with a long description of what it is', minutes: 5 });
@@ -419,7 +405,7 @@ test('F: an AI names itself only when the person allows it, once; the name is ke
   await claude.use('haus_notes_write', { text: 'my notes' });
   await claude.use('haus_task_add', { title: 'Mine', owner: 'me', status: 'doing' });
   const plan = (await ai('Claude', '/ai/plans', { title: 'A plan', steps: ['one'] })).json.id;
-  await me(`/api/plans/${plan}`, { sign: true });
+  await me(`/api/plans/${plan}`, { sign: true, planHash: home.room.plan(plan).planHash });
   // not allowed yet
   const no = await claude.use('haus_choose_name', { name: 'Sol' });
   assert.equal(no.isError, true); assert.equal(no.text, `Haus: ${NO_SELF_NAME}`);
@@ -446,7 +432,7 @@ test('F: an AI names itself only when the person allows it, once; the name is ke
   const ok = (await claude.use('haus_choose_name', { name: 'Sol' })).text;
   assert.match(ok, /^You are Sol here now \(formerly Claude\)\. The name is kept with your connection; only the person can change it from here on\./);
   // sealed into the connection: the key file, the same key, the same id
-  const kept = JSON.parse(readFileSync(join(dir, 'ai-keys.json'), 'utf8')).keys[0];
+  const kept = readStoredJson(dir, 'ai-keys.json').keys[0];
   assert.deepEqual([kept.name, kept.key, kept.was.map(w => [w.name, w.by]), typeof kept.chose], ['Sol', keys.Claude, [['Claude', 'ai']], 'number']);
   assert.equal(new AiKeys(dir).find(keys.Claude).name, 'Sol', 'the same key, read again from the file');
   // everything follows: its task, notes, read mark, signed plan (whose steps it still marks), and earlier lines

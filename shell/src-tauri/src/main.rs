@@ -30,7 +30,6 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 const PORT: u16 = 4317;
-const HOME: &str = "http://127.0.0.1:4317/";
 const START_LIMIT: Duration = Duration::from_secs(45);
 /// Settings Haus.exe reads that would let it be reached from other computers, talk to the internet at start, or
 /// listen somewhere the window doesn't look. They are removed for the copy this window starts.
@@ -78,6 +77,18 @@ fn proves_haus() -> bool {
   let want: String = mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
   // Equal length, compared without stopping early.
   got.len() == want.len() && got.bytes().zip(want.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Since v0.3.0 (#29) Home opens only through a per-start secret: Haus writes it into open-home.html in the data
+/// folder as http://127.0.0.1:4317/?t=<64 hex>. The window reads that address (after the hello proof) and opens it;
+/// anything else in the file is refused.
+fn launch_url() -> Option<Url> {
+  let html = std::fs::read_to_string(data_dir().join("open-home.html")).ok()?;
+  let start = html.find("url=")? + 4;
+  let dest: String = html[start..].chars().take_while(|c| *c != '"' && *c != '>').collect();
+  let secret = dest.strip_prefix(&format!("http://127.0.0.1:{PORT}/?t="))?;
+  if secret.len() != 64 || !secret.bytes().all(|c| c.is_ascii_hexdigit()) { return None; }
+  Url::parse(&dest).ok()
 }
 
 /// Text for a JS string literal in the start screen (quotes, backslashes, line ends, `<`).
@@ -175,8 +186,12 @@ fn start(app: AppHandle, win: WebviewWindow) {
   }
   say(&win, "open", "");
   std::thread::sleep(Duration::from_millis(400));
+  let target = match launch_url() {
+    Some(u) => u,
+    None => { trouble(&win, "Haus could not open your Home", "Haus started, but the file it writes to open Home (open-home.html in your Haus folder) is missing or not as expected. Press Try again."); return; }
+  };
   shell.home_shown.store(true, Ordering::SeqCst);
-  if let Ok(u) = Url::parse(HOME) { let _ = win.navigate(u); }
+  let _ = win.navigate(target);
   // Home's "Quit Haus" stops the service: when it no longer answers, this window closes too.
   let mut misses = 0;
   loop {
@@ -205,12 +220,16 @@ fn http(req: &str) -> Option<String> {
   Some(String::from_utf8_lossy(&buf).into_owned())
 }
 fn ask_haus_to_quit() -> bool {
-  let page = match http(&format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nConnection: close\r\n\r\n")) { Some(p) => p, None => return false };
+  // The same steps as the page: open Home with the launch secret (cookie + session token), then "Quit Haus".
+  let Some(u) = launch_url() else { return false };
+  let q = u.query().unwrap_or("");
+  let page = match http(&format!("GET /?{q} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nConnection: close\r\n\r\n")) { Some(p) => p, None => return false };
   let cookie = page.lines().take_while(|l| !l.is_empty())
     .filter_map(|l| l.strip_prefix("Set-Cookie: ").or_else(|| l.strip_prefix("set-cookie: ")))
     .filter_map(|c| c.split(';').next()).find(|c| c.starts_with("haus=")).map(str::to_string);
-  let cookie = match cookie { Some(c) => c, None => return false };
-  let req = format!("POST /api/quit HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nOrigin: http://127.0.0.1:{PORT}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+  let token: String = page.split("#s=").nth(1).map(|t| t.chars().take_while(|c| c.is_ascii_hexdigit()).collect()).unwrap_or_default();
+  let (Some(cookie), true) = (cookie, token.len() == 64) else { return false };
+  let req = format!("POST /api/quit HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nOrigin: http://127.0.0.1:{PORT}\r\nCookie: {cookie}\r\nX-Haus-Session: {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
   http(&req).map(|r| r.starts_with("HTTP/1.1 200")).unwrap_or(false)
 }
 

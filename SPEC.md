@@ -1,5 +1,8 @@
 # Home v0: spec (2026-12-13)
-Step 1 of the Haus room (`/mnt/project-files/duo/PLAYPEN-ROADMAP.md`). v0 is the **security core**: the rules
+
+> **Shipping status (`v0.3.0`, Issue #50):** This document is the **v0 library spec**, not a list of features active in `Haus.exe`. In `v0.3.0`, `Haus.exe` loads **`broker.ts`** and **`safe.ts`** (for the `CSP` constant only). The other modules listed below (`policy.ts`, `tokens.ts`, `identity.ts`, `watcher.ts`, `flow.ts`, `passport.ts`, `audit.ts`, `deployer.ts`, `invites.ts`, `messages.ts`) are **tested libraries not yet wired into `Haus.exe`** — see [`docs/unwired.md`](docs/unwired.md).
+
+Step 1 of the Haus room. v0 is the **security core**: the rules
 every later part (server, client, AI harness, voice) must call. Built first so nothing is added on top of an
 unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript and @types/node pinned for building.
 
@@ -16,7 +19,7 @@ unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript
 | `broker.ts` | Keys write-only, added only to outbound headers, redacted from replies and errors; daily caps per member and room, reserved before the call; concurrency cap (T4, T11, fixes 5, 13) | `test/broker-invites.test.mjs` |
 | `invites.ts` | Secret in the link fragment, hashed, single use by default, used only at device-key registration, expiry, admin approval for admin invites, fingerprint words (T7, fixes 8, 10) | `test/broker-invites.test.mjs` |
 | `messages.ts` | Server-stamped sender; client fields ignored; only the user's own messages count as instructions for their AI; parameterized SQL; size limits (T1, T12) | `test/messages-safe.test.mjs` |
-| `safe.ts` | Escaped text only, links show their real host, no images or previews, strict CSP (T2, fix 3) | `test/messages-safe.test.mjs` |
+| `safe.ts` | Escaped text only, links show their real host, no images or previews, strict CSP (`Haus.exe` currently imports only `CSP` from `safe.ts`) | `test/messages-safe.test.mjs` |
 
 ## Not in v0 (next, in order)
 1. The HTTP and live-stream server that wires these together (every route calls `policy` and `tokens`).
@@ -26,10 +29,10 @@ unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript
 5. Prompt-injection regression suite against real models (needs the API pilot).
 
 ## How it's checked (the owner doesn't read specs, so the system checks itself)
-`npm test` (49 tests) · `REVIEWS.md` (three review rounds so far) · an independent reviewer reads the code cold after each step · once Gemini is on, the
-duo cross-reviews each step (scored catches) · the weekly security watch adds new attack cases.
+`npm test` (440 tests across the full repo) · `REVIEWS.md` · an independent reviewer reads the code cold after each step.
 
-## The defences in plain words (owner, 2026-12-13: "defend and secure data... in simple terms")
+## Planned v0 library defences in plain words (NOT all active in `Haus.exe` `v0.3.0` — see [`docs/unwired.md`](docs/unwired.md))
+> **Note:** Most bullets below describe the **planned v0 security libraries** (`watcher.ts`, `identity.ts`, `tokens.ts`, `audit.ts`, `deployer.ts`, `invites.ts`, `flow.ts`, `policy.ts`) that are unit-tested but **not yet loaded by `Haus.exe`**. For what `Haus.exe` actually enforces today, see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 - **Your AI only takes orders from you.** Messages from anyone else, a web page or a voice clip can't make it act;
   at most it shows you a suggestion to tap.
 - **The locked rooms need a person's key.** Who-can-do-what, sign-in, keys, money and data can only change when a

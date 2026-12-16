@@ -110,9 +110,9 @@ test('GET/POST /ai/expression lets verified AI evolve ONLY its own mask without 
   const home = await startServer({ port, dir });
   const base = `http://127.0.0.1:${port}`;
   try {
-    const homeRes = await fetch(`${base}/`);
+    const homeRes = await fetch(`${base}/?t=${home.launchSecret}`, { redirect: 'manual' });
     const cookie = homeRes.headers.get('set-cookie').split(';')[0];
-    const bHdr = { 'content-type': 'application/json', origin: base, cookie };
+    const bHdr = { 'content-type': 'application/json', origin: base, cookie, 'x-haus-session': home.localToken };
 
     // Mint two verified AI keys: Alpha and Beta
     const a = home.keys.mint('other', 'Alpha');
@@ -120,13 +120,13 @@ test('GET/POST /ai/expression lets verified AI evolve ONLY its own mask without 
     const keyA = a.key.key, idA = a.key.id;
     const keyB = b.key.key, idB = b.key.id;
 
-    // 1. Unminted AI gets 409 on POST /ai/expression
+    // 1. Unminted AI gets 403 mask_required on POST /ai/expression (mandatory mask gate, #28)
     const unminted = await fetch(`${base}/ai/expression`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${keyA}` },
       body: JSON.stringify({ patinaStyle: 'constellation' }),
     });
-    assert.equal(unminted.status, 409);
+    assert.equal(unminted.status, 403);
 
     // 2. Legacy unverified key gets 403
     home.keys.setLegacy(true);
@@ -173,7 +173,7 @@ test('GET/POST /ai/expression lets verified AI evolve ONLY its own mask without 
     assert.equal(crossTry.status, 400);
 
     // 6. GET /api/masks reflects Alpha's expression, keeps Beta default, and freezes recipeHash
-    const masksAfter = await (await fetch(`${base}/api/masks`, { headers: { cookie } })).json();
+    const masksAfter = await (await fetch(`${base}/api/masks`, { headers: { cookie, 'x-haus-session': home.localToken } })).json();
     const tA = masksAfter.targets.find(t => t.aiKeyId === idA);
     const tB = masksAfter.targets.find(t => t.aiKeyId === idB);
     assert.equal(tA.mask.recipeHash, hashBeforeA);
@@ -199,7 +199,7 @@ test('GET/POST /ai/expression lets verified AI evolve ONLY its own mask without 
       headers: { 'content-type': 'application/json', authorization: `Bearer ${keyA}` },
       body: JSON.stringify({ patinaStyle: 'rings' }),
     });
-    assert.equal(revRes.status, 409);
+    assert.equal(revRes.status, 403);
   } finally {
     await home.close();
     rmSync(dir, { recursive: true, force: true });
@@ -282,11 +282,11 @@ test('security regression (Opus H1/H?1/H?2): handoff_beacon uses open chevrons (
   const local = await startServer({ port: port2, dir: dir2 });
   const localBase = `http://127.0.0.1:${port2}`;
   try {
-    const c = (await fetch(`${localBase}/`)).headers.get('set-cookie').split(';')[0];
+    const c = (await fetch(`${localBase}/?t=${local.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
     const a = local.keys.mint('other', 'Spammer');
     const mintRes = await fetch(`${localBase}/api/masks/mint`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: localBase, cookie: c },
+      headers: { 'content-type': 'application/json', origin: localBase, cookie: c, 'x-haus-session': local.localToken },
       body: JSON.stringify({ aiKeyId: a.key.id, archetype: 'loom', material: 'obsidian', rhythm: 'breath', writeMark: 'orb', origin: 'co_designed' }),
     });
     assert.equal(mintRes.status, 200);
@@ -454,8 +454,8 @@ test('E2E: Day-1 mint with open continuous expression + /ai/expression updates w
   const home = await startServer({ port, dir });
   const base = `http://127.0.0.1:${port}`;
   try {
-    const cookie = (await fetch(`${base}/`)).headers.get('set-cookie').split(';')[0];
-    const bHdr = { 'content-type': 'application/json', origin: base, cookie };
+    const cookie = (await fetch(`${base}/?t=${home.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+    const bHdr = { 'content-type': 'application/json', origin: base, cookie, 'x-haus-session': home.localToken };
     const ai = home.keys.mint('other', 'ChatGPT');
 
     // Compose from one sentence and mint with Day-1 open expression
@@ -545,7 +545,7 @@ test('E2E: Day-1 mint with open continuous expression + /ai/expression updates w
     });
     assert.equal(goodUpd.status, 200);
 
-    const masks = await (await fetch(`${base}/api/masks`, { headers: { cookie } })).json();
+    const masks = await (await fetch(`${base}/api/masks`, { headers: { cookie, 'x-haus-session': home.localToken } })).json();
     const target = masks.targets.find(t => t.aiKeyId === ai.key.id);
     assert.equal(target.mask.recipeHash, hashBefore);
     assert.equal(target.expression.customHueDeg, 260);

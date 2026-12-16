@@ -13,10 +13,10 @@
 // revoke makes a new connection under the next free name ("Claude 2"): a new key is a new member of the room.
 // The file ai-keys.json sits in the data folder (0600 off Windows), written whole to a temp file and renamed.
 // A key reads `<id>.<secret>`: 16 hex characters that name it (not secret) and 64 that are.
-import { readFileSync, renameSync, statSync } from 'node:fs';
+import { renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { dataDir, plain, fold, reservedName, atomicWriteSync } from './store.js';
+import { dataDir, plain, fold, reservedName } from './store.js';
 
 export const KEYS = { max: 16, maxName: 40, maxOwnName: 24, maxOwnWords: 3, formerlyDays: 30, maxWas: 20 } as const;
 /** The connections Home offers by name, and what each AI is called. */
@@ -82,21 +82,41 @@ export const RECONNECT = 'This connection is unverified: it uses the old shared 
 const isKind = (k: unknown): k is Kind => k === 'other' || (typeof k === 'string' && Object.hasOwn(KINDS, k));
 const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(String(k.key)) && k.key.startsWith(k.id + '.') && typeof k.name === 'string' && !!k.name && k.name.length <= KEYS.maxName && isKind(k.kind);
 
+import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { log } from './log.js';
+
 export class AiKeys {
   #file: string;
+  #imk: Buffer;
+  #sealNotices: string[] = [];
   #keys: AiKey[] = [];
   #retired: Retired[] = [];     // connections the person revoked: their names are never given out again
   #legacy = false;              // safe by default: old shared secret (ai-token) is OFF until explicitly enabled
   #stamp = '';
-  constructor(dir = dataDir()) { this.#file = join(dir, 'ai-keys.json'); this.#load(); }
+  /** Non-secret notices from startup sealing (e.g. plain ai-keys.json adopted and sealed). */
+  sealNotices(): readonly string[] { return [...this.#sealNotices]; }
+  constructor(dir = dataDir(), keyInfo?: OpenedInstallKey) {
+    this.#file = join(dir, 'ai-keys.json');
+    this.#imk = (keyInfo ?? openInstallKey(dir)).imk;
+    const restored = recoverUnreadableSealedFiles(dir, ['ai-keys.json'], this.#imk);
+    if (restored.length) log('seal-restored-unreadable', { restored });
+    this.#load();
+  }
 
   #stat(): string { try { const s = statSync(this.#file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
   #load() {
     this.#keys = []; this.#retired = []; this.#legacy = false; this.#stamp = this.#stat();
     if (!this.#stamp) return;
+    let pendingMigrateText: string | null = null;
+    let wasSealed = false;
     try {
-      const j = JSON.parse(readFileSync(this.#file, 'utf8'));
+      const loaded = readSealedText(this.#file, this.#imk, 'ai-keys', { autoMigrate: false });
+      if (!loaded) return;
+      wasSealed = loaded.sealed;
+      if (loaded.cleanedBackup) log('seal-backup-removed', { file: loaded.cleanedBackup });
+      const j = JSON.parse(loaded.text);
       if (!j || j.v !== 1 || !Array.isArray(j.keys)) throw new Error('not a key file');
+      if (loaded.needsMigration) pendingMigrateText = loaded.text;
       const seen = new Set<string>();
       for (const k of j.keys as AiKey[]) {
         if (!valid(k) || seen.has(k.id) || seen.has(skel(k.name)) || this.#keys.length >= KEYS.max) continue;
@@ -111,16 +131,31 @@ export class AiKeys {
         const names = r.names.filter(n => typeof n === 'string' && !!n && n.length <= KEYS.maxName).slice(0, KEYS.maxWas + 1);
         if (names.length) this.#retired.push({ id: r.id, names, at: Number(r.at) || 0 });
       }
-    } catch {
-      // A file Haus can't read is set aside, never overwritten. No key is known then: every AI is asked to reconnect.
+    } catch (e) {
+      if (e instanceof SealedStoreError) throw e;
+      if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'ai-keys.json decrypted, but its contents are not valid Haus keys. Nothing was changed on disk; restore a backup of your Haus folder.');
+      // A plain file Haus can't read is set aside, never overwritten. No key is known then: every AI is asked to reconnect.
       try { renameSync(this.#file, `${this.#file}.unreadable-${Date.now()}`); } catch { /* ignore */ }
       this.#stamp = '';
+    }
+    // M2/M5: migrate validated plain ai-keys.json AFTER state is safely loaded, outside parse try/catch.
+    // Never silent: logs seal-plain-adopted and surfaces a standing Home notice.
+    if (pendingMigrateText !== null) {
+      try {
+        migratePlainFile(this.#file, pendingMigrateText, this.#imk, 'ai-keys');
+        this.#stamp = this.#stat();
+        log('seal-plain-adopted', { file: 'ai-keys.json' });
+        const notice = 'ai-keys.json was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.';
+        if (!this.#sealNotices.includes(notice)) this.#sealNotices.push(notice);
+      } catch (e: any) {
+        log('seal-migrate-failed', { file: 'ai-keys.json', code: String(e?.code ?? e?.message ?? 'unknown') });
+      }
     }
   }
   /** Another Haus program on the same folder (the tool, when it opened Home itself) may have written the file. */
   #fresh() { if (this.#stat() !== this.#stamp) this.#load(); }
   #save() {
-    atomicWriteSync(this.#file, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }, null, 1), 0o600);
+    writeSealedText(this.#file, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }, null, 1), this.#imk, 'ai-keys');
     this.#stamp = this.#stat();
   }
 

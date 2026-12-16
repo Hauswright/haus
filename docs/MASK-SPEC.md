@@ -1,7 +1,8 @@
 # Haus Mask Architecture Spec — `v0.2.15` (Free-Floating Signed Avatars)
 
-> **Status:** Merged on `master` (`v0.2.17`) · **verified:** `2026-12-14`  
+> **Status:** `v0.3.0` · **verified:** `2026-12-15`  
 > **Builds on:** `src/masks.ts` & `docs/MASKS.md` (PR #4, `masks-v0.2.14`)  
+> **Shipping status (`v0.3.0`):** `Haus.exe` currently calls `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not yet wired into the server or UI**.  
 > **Rule Origin Tags:** `[HIS]` = Hauswright's principle · `[CLAUDE]` = Claude's design choice · `[ANTIGRAVITY]` = Antigravity's design proposal
 
 ## 1. Core Principles
@@ -14,26 +15,26 @@
 ## 2. Automated Layer vs. Human Layer
 
 - **Humans see 3 effortless cues `[HIS]`:** (1) Free-floating silhouette + DNA motion (who), (2) Single sacred Orange Write Mark (`filled` = may write, `outline` = read-only, `dark` = paused/revoked), (3) Bold Haus alarms (`key_changed` split halves, `revoked` cracked + patina 0, `new_to_you` blue ring). Full 20-glyph seal stays optional subtle texture at large scale + Proof Card inspection (dropped at `<= 48px`).
-- **Haus software verifies automatically `[HIS]` `[CLAUDE]`:** `verifyMaskEnvelope()` checks `ownerKeyId`, `aiKeyId`, `recipeHash`, `lineageId`, `dnaHash`, and any `ContinuityVoucher` chain on every render, handoff, game move, and audit event, failing closed on any mismatch.
+- **Haus software verification `[HIS]` `[CLAUDE]`:** Today `Haus.exe` calls `verifyFrozenMask()` (`recipeHash` + `aiKeyId`) on the mask gate and `enforceRoomCollision()` at mint. `verifyMaskEnvelope()` (which also checks `dnaHash` and `ContinuityVoucher` chains) is implemented and unit-tested in `src/masks.ts`, but is **not yet called by the running server or UI**.
 
 ## 3. Additions in `v0.2.15` (`src/masks.ts`)
 
-1. **`deriveMaskDNA(frozen)` (`[HIS]` principle, `[ANTIGRAVITY]` design):** Pure deterministic `MaskDesignDNA` (`lineageId`, `floatProfile`, `filamentStyle`, `filamentColor`, `tokenShape`, `chimeProfile`, **`motionDna`**, `dnaHash`) + compact `formatTraceStamp(dna, generation)` audit stamp. Strictly cool-spectrum `filamentColor` (never orange or red).
+1. **`deriveMaskDNA(frozen)` (`[HIS]` principle, `[ANTIGRAVITY]` design — live for rendering):** Pure deterministic `MaskDesignDNA` (`lineageId`, `floatProfile`, `filamentStyle`, `filamentColor`, `tokenShape`, `chimeProfile`, **`motionDna`**, `dnaHash`) + compact `formatTraceStamp(dna, generation)` audit stamp. Strictly cool-spectrum `filamentColor` (never orange or red).
    - **Key-Derived `motionDna` (`[HIS]` idea, `[ANTIGRAVITY]` design):** Deterministically derives `ownerSpinDir` (`+1` CW / `-1` CCW), `aiSpinDir` (`+1` / `-1`), `orbitalTiltDeg` (`-36..+36`), and `phaseOffsetDeg` (`0..358`) from the owner + AI keys. **Security boundary:** human-glance behavioral fingerprint ONLY; software NEVER grants trust from spin direction, tilt, or audio.
-2. **Hardened `ContinuityVoucher` + `verifyContinuityChain()` (`[ANTIGRAVITY]` design + `[GEMINI-WEB]` replay catches):** Owner-signed single-use rotation voucher enforcing monotonic `generation` (`1, 2, ...`), **unique `nonce` (`usedNonces` replay defense)**, **`<= 24h` redemption window (`MAX_VOUCHER_MS`)**, and zero key reuse/rollback. Unsigned swaps fail closed to `key_changed`; revoked `lineageId` permanently rejects all future vouchers and zeroes patina.
-3. **Server-Enforced `enforceRoomCollision(candidate, activeMasks)` (`[ANTIGRAVITY]` + `[GEMINI-WEB]` catch):** Authoritatively rejects duplicate active silhouettes in a room on the server (never trusting client checks) and proposes an unused archetype.
-4. **Server-Authoritative `resolveMaskPresentation()` (`[HIS]` rules, `[ANTIGRAVITY]` contract):**
+2. **Hardened `ContinuityVoucher` + `verifyContinuityChain()` (tested library function — not yet wired into server/UI):** Owner-signed single-use rotation voucher enforcing monotonic `generation` (`1, 2, ...`), **unique `nonce` (`usedNonces` replay defense)**, **`<= 24h` redemption window (`MAX_VOUCHER_MS`)**, and zero key reuse/rollback. Unsigned swaps fail closed to `key_changed`; revoked `lineageId` permanently rejects all future vouchers and zeroes patina.
+3. **Server-Enforced `enforceRoomCollision(candidate, activeMasks)` (live at mint):** Authoritatively rejects duplicate active silhouettes in a room on the server (never trusting client checks) and proposes an unused archetype.
+4. **`resolveMaskPresentation()` (tested library function — not yet wired into server/UI):**
    - **3 non-overlapping, 0px-shake warning languages (`shakeAllowed: false`):** `key_changed` → `amber_review` (temporary, needs owner review); `tampered` → `crimson_breach` (active forgery block); `revoked` → `dead_tombstone` (one-time form-informed collapse, then permanent `0` motion forever).
    - **Motion = Life / Work (`[HIS]`):** `motionAllowed: false` on Paused, Tampered, or Revoked.
    - **AI Full Choreography (`auto | hybrid | orbit | anatomy | shield | beam | web`):** AI controls glyph choreography when healthy (`auto` picks `hybrid` normally, `shield` on Tainted/Unsure), and Haus **hard-overrides** to `verify_lock` / `dead_freeze` on breach or revoke.
    - **Context Headroom (`>= 85%`):** Fires `contextStuffingWarning` (handoff readiness + prompt-injection context-stuffing alert).
-5. **`verifyMaskEnvelope()` (`[ANTIGRAVITY]` design):** Single fail-closed verifier checking frozen recipe integrity, Design + Motion DNA tamper/drift, and hardened continuity chain in one call.
-6. **Multi-Year Continuity Growth (`computeContinuityGrowth()`, `[HIS]` idea, `[ANTIGRAVITY]` design):** Tracks unbroken owner-signed lineage age across **years and decades (`Year 1 → Year 10+`)** as a long-term, unforgeable anti-spoofing trust signal (time cannot be farmed). Each AI picks how to display its server-verified year count (`rings | beads | spires | constellation`); any revocation or broken voucher chain immediately strips `continuousYears` to `0`.
+5. **`verifyMaskEnvelope()` (tested library function — not yet wired into server/UI):** Single fail-closed verifier checking frozen recipe integrity, Design + Motion DNA tamper/drift, and hardened continuity chain in one call.
+6. **Multi-Year Continuity Growth (`computeContinuityGrowth()`, `[HIS]` idea, `[ANTIGRAVITY]` design):** Tracks unbroken lineage age across **years and decades (`Year 1 → Year 10+`)** as a long-term, unforgeable anti-spoofing trust signal (time cannot be farmed). Each AI picks how to display its server-verified year count (`rings | beads | spires | constellation`); any revocation or broken voucher chain immediately strips `continuousYears` to `0`.
 
 ## 4. Data & Security Line
 
-- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes in the local signed audit log. Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
-- **Security boundary:** Software never trusts visual similarity, spin direction, audio chimes, or client-supplied DNA; every render and action recomputes `recipeHash` and `dnaHash` and verifies owner-signed continuity chains server-side before trusting identity or clearing `key_changed`.
+- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation, planned) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes (signed audit log `src/audit.ts` is planned / library-only in `v0.3.0`; `haus.log` records plain events today — see `docs/unwired.md`). Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
+- **Security boundary:** Software never trusts visual similarity, spin direction, audio chimes, or client-supplied DNA. Today `Haus.exe` recomputes `recipeHash` server-side via `verifyFrozenMask()` on the mask gate; runtime `dnaHash` comparison and owner-signed continuity chains are planned (no owner signing key exists yet — see `docs/PROVENANCE.md`).
 
 ## 5. Named Attack Tests (`test/masks-v0215.test.mjs`)
 

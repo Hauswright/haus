@@ -30,7 +30,7 @@ test('the start screen says exactly these six things (a new claim needs its own 
     'Haus has no account and sends nothing over the internet on its own.',
     "If you later give Haus an AI's key, it sends that AI's messages to that AI's company, and nowhere else.",
     'Your room is saved in one folder: %APPDATA%\\Haus. Uninstalling Haus leaves it there for you.',
-    'Closing this window stops Haus. Nothing keeps running in the background.',
+    "Closing this window stops Haus. Nothing keeps running in the background, and your AI apps can't reach Haus until you open it again.",
     "This window uses Windows' own web view (Microsoft Edge WebView2), which follows your Windows privacy settings.",
   ]);
 });
@@ -84,7 +84,12 @@ test('"Closing this window stops Haus": a close asks Haus to quit the way the bu
   assert.match(RS, /WindowEvent::CloseRequested \{ \.\. \} = e \{ stop_haus\(/);
   assert.match(RS, /RunEvent::Exit = e \{ stop_haus\(/);
   assert.match(RS, /POST \/api\/quit HTTP\/1\.1/);
+  assert.match(RS, /X-Haus-Session: \{token\}/);
+  // Home opens only through the per-start launch secret Haus writes (v0.3.0, #29), checked before it is used.
+  assert.match(RS, /strip_prefix\(&format!\("http:\/\/127\.0\.0\.1:\{PORT\}\/\?t="\)\)/);
   assert.match(RS, /child\.kill\(\)/);
+  // ...and an AI app's Haus tool never starts Haus itself (v0.3.0, F9), so a closed window means Haus is off.
+  assert.doesNotMatch(read('src/mcp.ts'), /startServer|child_process|spawn\(/);
   // ...and Home says the same thing inside the window, not the browser-tab sentence.
   assert.match(read('ui/room.js'), /window\.__hausWindow \? 'Closing the Haus window stops Haus completely/);
   assert.match(RS, /initialization_script\("window\.__hausWindow = true;"\)/);

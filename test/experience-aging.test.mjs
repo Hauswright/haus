@@ -121,6 +121,7 @@ test('live server: structured AI handoffs + human verification drive real Experi
   const req = async (method, path, { headers = {}, body } = {}) => {
     const r = await fetch(`${origin}${path}`, {
       method,
+      redirect: 'manual',
       headers: { Connection: 'close', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
@@ -132,8 +133,8 @@ test('live server: structured AI handoffs + human verification drive real Experi
 
   let home = await startServer({ port, dir });
   try {
-    const cookie = String((await req('GET', '/')).headers['set-cookie']).split(';')[0];
-    const me = (method, path, body) => req(method, path, { headers: { Cookie: cookie, ...(method !== 'GET' ? { Origin: origin } : {}) }, body });
+    const cookie = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
+    const me = (method, path, body) => req(method, path, { headers: { Cookie: cookie, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: origin } : {}) }, body });
     const ag = home.keys.mint('other', 'Antigravity');
     const agKeyId = ag.key.id;
     const agHeaders = { Authorization: `Bearer ${ag.key.key}` };
@@ -187,7 +188,7 @@ test('live server: structured AI handoffs + human verification drive real Experi
     assert.equal(verHo.status, 200);
     assert.ok(verHo.json.handoff.verifiedAt > 0);
     const plan = (await req('POST', '/ai/plans', { headers: agHeaders, body: { title: 'Run final check', steps: ['Run tests'] } })).json;
-    assert.equal((await me('POST', `/api/plans/${plan.id}`, { sign: true })).status, 200);
+    assert.equal((await me('POST', `/api/plans/${plan.id}`, { sign: true, planHash: plan.planHash })).status, 200);
     const task = (await req('POST', '/ai/tasks', { headers: agHeaders, body: { title: 'Polish Masks UI', owner: 'Antigravity' } })).json;
     assert.equal((await me('POST', `/api/tasks/${task.id}`, { status: 'done' })).status, 200);
 
@@ -197,9 +198,10 @@ test('live server: structured AI handoffs + human verification drive real Experi
     assert.match(afterWork.experience.stamp, /^xp:[a-f0-9]{12}:n3$/);
     assert.ok(afterWork.view.svg.includes(' Q'), 'verified experience renders unique curved patina veins in SVG');
 
-    // 3. patina-secret is 0600 on disk and NEVER leaks in /api/room, /api/masks, or /api/export
+    // 3. patina-secret is 0600 on disk (E1 sealed) and NEVER leaks in /api/room, /api/masks, or /api/export
+    const { readStoredText, readStoredJson, writeStoredJson } = await import('./_seal-helper.mjs');
     const secretFile = join(dir, 'patina-secret');
-    const secret = readFileSync(secretFile, 'utf8').trim();
+    const secret = readStoredText(dir, 'patina-secret', 'patina-secret').trim();
     assert.match(secret, /^[a-f0-9]{64}$/);
     if (process.platform !== 'win32') assert.equal(statSync(secretFile).mode & 0o777, 0o600);
     for (const ep of ['/api/room', '/api/masks', '/api/export']) {
@@ -209,14 +211,13 @@ test('live server: structured AI handoffs + human verification drive real Experi
 
     // 4. Opus HIGH #2/#3: Tamper room.json experience digest on disk -> strips patina ONLY, never bricks key verdict/access!
     await home.close();
-    const roomPath = join(dir, 'room.json');
-    const raw = JSON.parse(readFileSync(roomPath, 'utf8'));
+    const raw = readStoredJson(dir, 'room.json');
     raw.masks[agKeyId].experience[0].digest = '0'.repeat(64);
-    writeFileSync(roomPath, JSON.stringify(raw));
+    writeStoredJson(dir, 'room.json', raw);
 
     home = await startServer({ port, dir });
-    const cookie2 = String((await req('GET', '/')).headers['set-cookie']).split(';')[0];
-    const tamperedTarget = (await req('GET', '/api/masks', { headers: { Cookie: cookie2 } })).json.targets.find(t => t.aiKeyId === agKeyId);
+    const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
+    const tamperedTarget = (await req('GET', '/api/masks', { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken } })).json.targets.find(t => t.aiKeyId === agKeyId);
     assert.equal(tamperedTarget.experience.valid, false);
     assert.equal(tamperedTarget.experience.tampered, true);
     assert.equal(tamperedTarget.patina.tier, 'stripped');

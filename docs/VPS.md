@@ -33,8 +33,15 @@ bash /opt/haus/tools/install-vps.sh --print-only haus.yourdomain.com
    sudo cat /var/lib/haus/remote-admin-secret
    ```
 2. Open `https://haus.yourdomain.com/` and sign in with that passphrase.
-3. Rotate the passphrase anytime (`POST /api/remote/rotate-secret`) — rotating immediately invalidates all old browser cookies, closes all open SSE event streams, and revokes active OAuth tokens.
-4. Connect remote AIs via OAuth MCP URL: `https://haus.yourdomain.com/mcp`.
+3. Rotate the passphrase anytime (`POST /api/remote/rotate-secret`) — rotating immediately invalidates all old browser cookies, closes all open SSE event streams, and revokes active OAuth tokens. **Keep your admin passphrase private:** whoever holds it can talk to your connected, tool-capable AI apps as you (messages sent through Remote Mode are marked `sent over the network` when AIs read them).
+4. Connect remote AIs via OAuth MCP URL: `https://haus.yourdomain.com/mcp`. Note: Haus's 4 owner-reserved OAuth registration slots only apply to registrations carrying the owner's signed-in cookie; an AI app's own unauthenticated registration request will still receive HTTP `429` during an active registration flood until the flood clears.
+
+## Emergency SSH tunnel fallback
+If you ever cannot reach your public domain (or want to sign in without going through the public reverse proxy), forward Haus's loopback port over SSH:
+```bash
+ssh -L 4317:127.0.0.1:4317 user@your-vps
+```
+Then open `http://127.0.0.1:4317/remote/login` in your local browser and sign in with your admin passphrase. Direct loopback connections over SSH are exempt from remote rate limits.
 
 ## Updating Haus later
 ```bash

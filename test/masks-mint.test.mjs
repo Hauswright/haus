@@ -35,10 +35,10 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' },
   });
   try {
-    const landing = await req('GET', '/');
+    const landing = await req('GET', `/?t=${home.launchSecret}`);
     const cookie = String(landing.headers['set-cookie']).split(';')[0];
     const me = (method, path, body) => req(method, path, {
-      headers: { Cookie: cookie, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) },
+      headers: { Cookie: cookie, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) },
       body,
     });
 
@@ -51,9 +51,9 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // 1. Security: AI bearer cannot reach /api/masks* and /ai/masks does not exist
     assert.equal((await req('GET', '/api/masks', { headers: { Authorization: `Bearer ${agBearer}` } })).status, 401);
     assert.equal((await req('POST', '/api/masks/mint', { headers: { Authorization: `Bearer ${agBearer}`, Origin: ORIGIN }, body: { aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' } })).status, 401);
-    assert.equal((await req('POST', '/ai/masks', { headers: { Authorization: `Bearer ${agBearer}` }, body: {} })).status, 404);
+    assert.equal((await req('POST', '/ai/masks', { headers: { Authorization: `Bearer ${agBearer}` }, body: {} })).status, 403);
     // Cross-origin browser request blocked (403)
-    assert.equal((await req('POST', '/api/masks/mint', { headers: { Cookie: cookie, Origin: 'https://evil.example' }, body: { aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' } })).status, 403);
+    assert.equal((await req('POST', '/api/masks/mint', { headers: { Cookie: cookie, 'X-Haus-Session': home.localToken, Origin: 'https://evil.example' }, body: { aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' } })).status, 403);
 
     // 2. Opus M4: GET /api/masks persists ownerKeyId BEFORE any mint so 8 owner glyphs never drift on restart
     const initial = await me('GET', '/api/masks');
@@ -66,8 +66,8 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // Restart BEFORE minting -> ownerKeyId MUST remain identical!
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' } });
-    const cookiePre = String((await req('GET', '/')).headers['set-cookie']).split(';')[0];
-    const mePre = (method, path, body) => req(method, path, { headers: { Cookie: cookiePre, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
+    const cookiePre = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
+    const mePre = (method, path, body) => req(method, path, { headers: { Cookie: cookiePre, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await mePre('GET', '/api/masks')).json.ownerKeyId, initial.json.ownerKeyId, 'ownerKeyId persists across restart before first mint');
 
     // 3. Live preview works without persisting and rejects >200 char reflectionNote (Opus M7)
@@ -138,8 +138,8 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // 7. Persistence across restart + key revocation strip
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey2, enabled: true, model: 'claude-haiku-5-5' } });
-    const cookie2 = String((await req('GET', '/')).headers['set-cookie']).split(';')[0];
-    const me2 = (method, path, body) => req(method, path, { headers: { Cookie: cookie2, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
+    const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
+    const me2 = (method, path, body) => req(method, path, { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await me2('GET', '/api/masks')).json.targets.find(t => t.aiKeyId === agKeyId).mask.archetype, 'astrolabe');
 
     assert.equal((await me2('POST', '/api/masks/mint', {

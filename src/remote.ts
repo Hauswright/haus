@@ -228,13 +228,13 @@ export class RemoteGate {
     return this.#allowRate(bucket, limit, windowMs);
   }
 
-  /** Verifies admin passphrase with constant-time compare + per-IP/subnet rate limit + global distributed ceiling. */
+  /** Verifies admin passphrase: per-IP limit (5/min) applies to ALL attempts so a limited IP cannot fast-guess (#33 N1);
+   *  a valid passphrase skips only the global 60/min ceiling so a distributed flood never locks out the owner. */
   verifyAdmin(secret: string, clientIp = 'unknown', exemptLockout = false): 'ok' | 'bad' | 'rate_limited' {
-    if (!exemptLockout) {
-      if (!this.#allowIpRate(this.#loginHitsByIp, clientIp, 5)) return 'rate_limited';
-      if (!this.#allowRate(this.#globalLoginHits, 60)) return 'rate_limited';
-    }
-    return secret && same(secret, this.#adminSecret) ? 'ok' : 'bad';
+    if (!exemptLockout && !this.#allowIpRate(this.#loginHitsByIp, clientIp, 5)) return 'rate_limited';
+    if (secret && same(secret, this.#adminSecret)) return 'ok';
+    if (!exemptLockout && !this.#allowRate(this.#globalLoginHits, 60)) return 'rate_limited';
+    return 'bad';
   }
 
   loginPage(nextPath: string, error?: string): string {
@@ -311,8 +311,8 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     };
   }
 
-  registerClient(body: unknown, clientIp = 'unknown'): { status: number; body: unknown } {
-    if (!this.#allowIpRate(this.#dcrHitsByIp, clientIp, 8)) {
+  registerClient(body: unknown, clientIp = 'unknown', isOwner = false): { status: number; body: unknown } {
+    if (!isOwner && !this.#allowIpRate(this.#dcrHitsByIp, clientIp, 8)) {
       return { status: 429, body: { error: 'slow_down', error_description: 'too many client registrations from this IP' } };
     }
     const j = body as { client_name?: unknown; redirect_uris?: unknown } | undefined;
@@ -333,12 +333,18 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
       ...[...this.#refresh.values()].map(r => r.clientId),
       ...[...this.#codes.values()].map(c => c.clientId),
     ]);
-    // Per-IP unapproved DCR cap so one scanner cannot evict another IP's in-progress OAuth registration.
+    // Issue #33: reserve 4 slots for signed-in owner requests; never evict a client registered in the last 5 minutes.
+    const now = Date.now();
+    const DCR_GRACE_MS = 5 * 60_000;
+    const OWNER_RESERVE = 4;
+    const capForCaller = isOwner ? MAX_CLIENTS : (MAX_CLIENTS - OWNER_RESERVE);
     const sameIpUnpinned = [...this.#clients.entries()].filter(([id, c]) => !pinned.has(id) && !c.keyId && c.ipBucket === ipBucket);
-    if (sameIpUnpinned.length >= MAX_UNPINNED_PER_IP) {
-      this.#clients.delete(sameIpUnpinned[0][0]);
-    } else if (this.#clients.size >= MAX_CLIENTS) {
-      const victim = [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId)?.[0];
+    if (!isOwner && sameIpUnpinned.length >= MAX_UNPINNED_PER_IP) {
+      const oldSameIp = sameIpUnpinned.find(([, c]) => now - c.at >= DCR_GRACE_MS);
+      if (!oldSameIp) return { status: 429, body: { error: 'too_many_clients', error_description: 'too many pending clients from this IP' } };
+      this.#clients.delete(oldSameIp[0]);
+    } else if (this.#clients.size >= capForCaller) {
+      const victim = [...this.#clients.entries()].find(([id, c]) => !pinned.has(id) && !c.keyId && (now - c.at) >= DCR_GRACE_MS)?.[0];
       if (!victim) return { status: 429, body: { error: 'too_many_clients', error_description: 'active client slots full' } };
       this.#clients.delete(victim);
     }
@@ -541,7 +547,7 @@ ${collisionBanner}
         const lines = ms.map(m => {
           if (m.ai && m.who !== me) return `#${m.id} ${fenceData(`${m.who} (an AI)`, m.text, m.taint)}`;
           if (m.taint) return `#${m.id} ${fenceData(m.ai ? m.who : room.person(), m.text, m.taint)}`;
-          return `#${m.id} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}`;
+          return `#${m.id}${m.via === 'remote' ? ' [sent over the network]' : ''} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}`;
         }).join('\n') || '(no messages)';
         return txt(`${head}\n${lines}`);
       }

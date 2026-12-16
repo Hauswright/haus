@@ -3,7 +3,7 @@
 // On Windows Haus.exe is a windowless program (v0.2): no black console. It runs until "Quit Haus" in Home; starting
 // it again while it runs only opens Home in the browser.
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { startServer, PORT, isExe, type HausServer } from './server.js';
@@ -15,6 +15,7 @@ import { VERSION } from './version.js';
 import { log } from './log.js';
 import { dataDir, aiToken, atomicWriteSync } from './store.js';
 import { winSystemExe, parseWhoamiSid, windowsOpenWays } from './connect.js';
+import { recoverInstallKey } from './seal.js';
 
 function hardenWindowsDataDir(dir: string) {
   if (process.platform !== 'win32') return;
@@ -81,6 +82,18 @@ async function main() {
   const argv = process.argv.slice(2);   // the same in Haus.exe: Node repeats the exe path where the script path would be
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
   hardenWindowsDataDir(dataDir());
+  if (argv.includes('--allow-keyfile-fallback')) {
+    process.env.HAUS_ALLOW_KEYFILE_FALLBACK = '1';
+    log('seal-keyfile-fallback', { explicit: true });
+  }
+  if (argv.includes('--recover-key')) {
+    const rawKey = (process.env.HAUS_RECOVERY_KEY || (process.stdin.isTTY ? '' : readFileSync(0, 'utf8'))).trim();
+    if (!rawKey) { fail('Pass your recovery key via HAUS_RECOVERY_KEY (environment variable) or stdin — never as a CLI argument.'); return; }
+    const opened = recoverInstallKey(dataDir(), rawKey);
+    opened.imk.fill(0);
+    console.log(`Haus install key recovered (${opened.statusLine}). You can now start Haus normally.`);
+    return;
+  }
   if (argv.includes('--mcp')) { runMcp(); return; }
   const argVal = (flag: string) => { const i = argv.indexOf(flag); const v = i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; return v.startsWith('--') ? '' : v; };
   const isRemote = argv.includes('--remote');
@@ -111,6 +124,10 @@ async function main() {
         saveSecretFile(secretFile, adminSecret);
       }
     }
+    if (!trustedProxies.length) {
+      console.warn('WARNING: --remote started without --trust-proxy. Behind a reverse proxy, all visitors will share one rate-limit bucket (127.0.0.1). Pass --trust-proxy 127.0.0.1 when running behind Caddy/nginx.');
+      log('remote-no-trust-proxy');
+    }
     remote = {
       publicUrl, bind,
       ...(trustedProxies.length ? { trustedProxies } : {}),
@@ -124,9 +141,11 @@ async function main() {
   if ('error' in claudeStartup) { fail(claudeStartup.error); return; }
   const url = `http://127.0.0.1:${PORT}/`;
   let home: HausServer;
+  let launchFile = join(dataDir(), 'open-home.html');
+  const cleanLaunchFile = () => { try { if (existsSync(launchFile)) unlinkSync(launchFile); } catch { /* best-effort */ } };
   try {
     // Quit Haus (the button in Home): the service closes, then this program ends. A stuck close can't keep it alive.
-    home = await startServer({ exePath: isExe() ? process.execPath : undefined, remote, claudeApi: claudeStartup, onQuit: () => { setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
+    home = await startServer({ exePath: isExe() ? process.execPath : undefined, remote, claudeApi: claudeStartup, onQuit: () => { cleanLaunchFile(); setTimeout(() => process.exit(0), 2000).unref(); void home.close().then(() => process.exit(0)); } });
   } catch (e: any) {
     if (e.code !== 'EADDRINUSE') throw e;
     // Started a second time: only if what holds the address proves it is this person's Haus, show it.
@@ -136,8 +155,12 @@ async function main() {
     // The browser is not sent there.
     if (there !== 'haus') { fail(`An older Haus (before v0.2), or another program that answers like one, is using Haus's address (${url}). It could not prove it is this Haus, so Home was not opened there. Close the older Haus (its black window) or that program, or restart the computer, then start Haus again.`); return; }
     console.log(`Haus is already open: ${url}`); log('second-start', { there });
-    if (!argv.includes('--no-open')) openBrowser(url);
+    if (!argv.includes('--no-open')) openLaunchTarget(launchFile, url);
     return;
+  }
+  if (!remote) {
+    launchFile = writeLaunchFile(dataDir(), url, home.launchSecret);
+    process.once('exit', cleanLaunchFile);
   }
   log('home-open', { version: VERSION, port: PORT, remote: isRemote });
   console.log(`Haus ${VERSION}\nYour Home is open at ${remote ? `${remote.publicUrl} (and ${url} — admin passphrase required on both)` : `${url} (this computer only)`}.\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
@@ -146,6 +169,26 @@ async function main() {
       ? `Remote admin passphrase stored (0600, never logged): ${secretFile}`
       : 'Remote admin passphrase loaded from HAUS_REMOTE_SECRET (never logged; update env & restart to rotate).');
   }
-  if (!argv.includes('--no-open') && !remote) openBrowser(url);
+  if (!argv.includes('--no-open') && !remote) openLaunchTarget(launchFile, url);
 }
+
+function writeLaunchFile(dir: string, url: string, secret: string): string {
+  const file = join(dir, 'open-home.html');
+  const dest = `${url}?t=${encodeURIComponent(secret)}`;
+  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${dest}"><title>Opening Haus…</title>`
+    + `<body style="font-family:system-ui,sans-serif;margin:48px auto;max-width:480px;color:#111">`
+    + `<p>Opening Haus… <a href="${dest}">Click here if your browser did not redirect.</a></p></body>\n`;
+  atomicWriteSync(file, html, 0o600);
+  try { chmodSync(file, 0o600); } catch { /* Windows uses ACLs on dataDir */ }
+  return file;
+}
+
+function openLaunchTarget(file: string, fallbackUrl: string) {
+  if (existsSync(file)) {
+    openBrowser(process.platform === 'win32' ? file : `file://${encodeURI(file)}`);
+  } else {
+    openBrowser(fallbackUrl);
+  }
+}
+
 main().catch(e => fail(String(e?.message ?? e)));

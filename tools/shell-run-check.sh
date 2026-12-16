@@ -19,13 +19,16 @@ run_shell() { HAUS_HOME=$H HAUS_SERVICE=$B ANTHROPIC_API_KEY=sk-ant-not-real HAU
 
 echo "== 1: start, then Quit Haus from Home"
 run_shell start
-for _ in $(seq 1 60); do curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4317/ | grep -q 200 && break; sleep 0.25; done
+for _ in $(seq 1 60); do curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4317/ | grep -qE '200|401|302' && break; sleep 0.25; done
 sleep 2; import -window root "$OUT/1-home.png"
 C=$(pgrep -f "$B" | head -1)
 [ "$(tr '\0' ' ' < /proc/$C/cmdline)" = "$B --no-open " ] && ok "Haus started with --no-open only" || bad "Haus started with other switches"
 tr '\0' '\n' < /proc/$C/environ | grep -qE '^(ANTHROPIC_API_KEY|HAUS_PORT)=' && bad "a removed setting reached Haus" || ok "API key and port settings removed"
-CK=$(curl -s -D - -o /dev/null http://127.0.0.1:4317/ | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(haus=[^;]*\).*/\1/p')
-curl -s -X POST -H "Origin: http://127.0.0.1:4317" -H "Cookie: $CK" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:4317/api/quit >/dev/null
+# Quit Haus the way the page does (v0.3.0: launch secret from open-home.html, then cookie + session token)
+Q=$(sed -n 's/.*url=http:\/\/127\.0\.0\.1:4317\/?\(t=[0-9a-f]*\).*/\1/p' "$H/open-home.html" | head -1)
+R=$(curl -s -D - "http://127.0.0.1:4317/?$Q" | tr -d '\r')
+CK=$(echo "$R" | sed -n 's/^[Ss]et-[Cc]ookie: \(haus=[^;]*\).*/\1/p'); TK=$(echo "$R" | sed -n 's/.*#s=\([0-9a-f]*\).*/\1/p' | head -1)
+curl -s -X POST -H "Origin: http://127.0.0.1:4317" -H "Cookie: $CK" -H "X-Haus-Session: $TK" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:4317/api/quit >/dev/null
 wait_gone $SH && ok "window closed after Quit Haus" || { bad "window still open after Quit Haus"; kill $SH; }
 service_up && bad "service left running" || ok "no service left"
 
@@ -44,7 +47,7 @@ wait_gone $SH || kill $SH
 
 echo "== 3: close the window with its X"
 run_shell close
-for _ in $(seq 1 60); do curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4317/ | grep -q 200 && break; sleep 0.25; done; sleep 3
+for _ in $(seq 1 60); do curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4317/ | grep -qE '200|401|302' && break; sleep 0.25; done; sleep 3
 xdotool windowactivate --sync "$(win)" key --clearmodifiers alt+F4
 wait_gone $SH && ok "window closed" || { bad "window did not close"; kill $SH; }
 sleep 1; service_up && bad "service left running after close" || ok "service stopped with the window"

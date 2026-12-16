@@ -13,8 +13,10 @@ a Haus window of its own and a normal Windows installer. It's built with Tauri 2
   open Haus to other computers or pass in an API key are removed first (`CLEAN_ENV` in `src-tauri/src/main.rs`).
   Home is shown only after the program on Haus's address passes the same hello proof the AI tool uses
   (`src/hello.ts`). An open port alone is not enough.
-- **Closing the window is "Quit Haus".** Nothing keeps running unseen. AI apps still work afterwards, because the
-  Haus tool (`haus-mcp.exe`) starts Haus when it needs it, as before.
+- **Closing the window is "Quit Haus".** Nothing keeps running unseen. Since v0.3.0 (F9), an AI app's Haus tool
+  never starts Haus by itself, so AI apps can reach Haus only while the window is open.
+- **Opening Home:** since v0.3.0 (#29), Home opens only through the per-start secret Haus writes in
+  `open-home.html`. The window reads that address once the hello proof holds.
 - **Data:** the room stays in `%APPDATA%\Haus`, as before. Uninstalling leaves it there.
 - **WebView2:** Windows 11 has it, and so do most Windows 10 PCs. When it is missing, the installer downloads
   Microsoft's WebView2 bootstrapper. That download is the only time the installer itself goes online.

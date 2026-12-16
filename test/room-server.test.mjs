@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // Home's local service (server.ts): who may do what. Wrong host, missing cookie or Origin, missing AI secret,
 // an AI trying to sign, the AI pause, and the body limit.
 import { test, before, after } from 'node:test';
@@ -6,6 +7,7 @@ import { request } from 'node:http';
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-server-'));
 process.env.HAUS_HOME = dir;                       // the log goes here too, never to the real data folder
@@ -30,16 +32,16 @@ function call(method, path, { headers = {}, body, chunked = false } = {}) {
     req.end();
   });
 }
-const me = (method, path, body, headers = {}) => call(method, path, { body, headers: { cookie, ...(method === 'GET' ? {} : { origin: ORIGIN }), ...headers } });
+const me = (method, path, body, headers = {}) => call(method, path, { body, headers: { cookie, 'x-haus-session': home.localToken, ...(method === 'GET' ? {} : { origin: ORIGIN }), ...headers } });
 // The AI in these tests is the connection the person made for Claude Desktop: it carries that connection's own key.
 // `token` is the old shared secret (an unverified connection); test/review10.test.mjs covers what that may still do.
 const ai = (method, path, body, headers = {}) => call(method, path, { body, headers: { authorization: `Bearer ${key}`, ...headers } });
 
 before(async () => {
-  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile] }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [claudeFile] })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   key = home.keys.mint('claude-desktop').key.key;
-  const page = await call('GET', '/');
+  const page = await call('GET', `/?t=${home.launchSecret}`);
   cookie = String(page.headers['set-cookie']).split(';')[0];
 });
 after(async () => { await home.close(); });
@@ -51,17 +53,17 @@ test('a request for any other host is refused (421) before anything else', async
       assert.equal(r.status, 421, `${host} ${path}`);
     }
   }
-  assert.equal((await call('GET', '/', { headers: { host: `localhost:${PORT}` } })).status, 200);
+  assert.equal((await call('GET', '/', { headers: { host: `localhost:${PORT}`, cookie } })).status, 200);
 });
 
 test('pages: every listed file is served, with the strict policy, and the pass comes as an HttpOnly SameSite=Strict cookie', async () => {
   for (const path of Object.keys(ASSETS)) {
-    const r = await call('GET', path);
+    const r = await call('GET', path, { headers: { cookie } });
     assert.equal(r.status, 200, path); assert.ok(r.text.length > 50, path);
     assert.match(r.headers['content-security-policy'], /default-src 'self'.*script-src 'self'.*frame-ancestors 'none'/);
     assert.equal(r.headers['x-content-type-options'], 'nosniff');
   }
-  const page = await call('GET', '/');
+  const page = await call('GET', `/?t=${home.launchSecret}`);
   assert.match(String(page.headers['set-cookie']), /^haus=[a-f0-9]{48}; HttpOnly; SameSite=Strict; Path=\/$/);
   assert.equal((await call('GET', '/room.js')).headers['set-cookie'], undefined, 'only the pages hand out the pass');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/.test((await call('GET', '/room.js')).text), 'the room page builds text nodes only');
@@ -81,15 +83,15 @@ test('browser routes need the cookie, and every write also needs this address as
   assert.equal((await call('GET', '/api/events')).status, 401);
   for (const path of ['/api/messages', '/api/pause', '/api/look', '/api/connect/claude-desktop', '/api/connect/show', '/api/legacy', `/api/keys/${key.slice(0, 16)}`, '/api/plans/000000000000']) {
     assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { origin: ORIGIN } })).status, 401, `${path} without cookie`);
-    assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { cookie } })).status, 403, `${path} without Origin`);
+    assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true }, headers: { cookie, 'x-haus-session': home.localToken } })).status, 403, `${path} without Origin`);
     for (const origin of ['https://evil.example', `http://127.0.0.1:${PORT + 1}`, `https://127.0.0.1:${PORT}`, 'null'])
-      assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true, revoke: true, allow: false, kind: 'gemini' }, headers: { cookie, origin } })).status, 403, `${path} from ${origin}`);
+      assert.equal((await call('POST', path, { body: { text: 'x', paused: true, sign: true, revoke: true, allow: false, kind: 'gemini' }, headers: { cookie, 'x-haus-session': home.localToken, origin } })).status, 403, `${path} from ${origin}`);
   }
   assert.deepEqual(home.keys.list().map(k => k.name), ['Claude'], 'no connection was made or revoked'); assert.equal(home.keys.legacyAllowed(), false);
   assert.equal(home.room.messages().length, 0); assert.equal(home.room.paused(), false);
   const ok = await me('POST', '/api/messages', { text: 'hello room' });
   assert.equal(ok.status, 200); assert.equal(ok.json.who, 'you'); assert.equal(ok.json.ai, false);
-  assert.equal((await call('POST', '/api/messages', { body: { text: 'via localhost' }, headers: { host: `localhost:${PORT}`, cookie, origin: `http://localhost:${PORT}` } })).status, 200);
+  assert.equal((await call('POST', '/api/messages', { body: { text: 'via localhost' }, headers: { host: `localhost:${PORT}`, cookie, 'x-haus-session': home.localToken, origin: `http://localhost:${PORT}` } })).status, 200);
   assert.equal((await me('POST', '/api/messages', 'text=form', { 'content-type': 'application/x-www-form-urlencoded' })).status, 400, 'JSON only');
   assert.equal((await me('POST', '/api/messages', '{broken')).status, 400);
   assert.equal((await me('POST', '/api/nope', {})).status, 404);
@@ -97,7 +99,7 @@ test('browser routes need the cookie, and every write also needs this address as
 
 test('the room, as the browser gets it: version, messages, how to connect', async () => {
   const r = (await me('GET', '/api/room')).json;
-  assert.equal(r.version, VERSION); assert.match(r.version, /^v\d+\.\d+\.\d\d$/);
+  assert.equal(r.version, VERSION); assert.match(r.version, /^v\d+\.\d+\.\d+$/);
   assert.deepEqual(r.messages.map(m => m.text), ['hello room', 'via localhost']);
   assert.equal(r.paused, false); assert.equal(r.dataDir, dir);
   assert.equal(r.connect, undefined, 'how to connect holds a key: the page gets it only when the person asks (Show)');
@@ -145,7 +147,7 @@ test('an AI can propose a plan but has no way to sign it; the person signs once'
   assert.equal(home.room.plan(p.id).state, 'waiting');
   assert.equal((await ai('GET', `/ai/plans/${p.id}`)).json.state, 'waiting');
   assert.equal((await me('POST', `/api/plans/${p.id}`, { sign: 'yes' })).status, 400, 'sign must be true or false');
-  const signed = await me('POST', `/api/plans/${p.id}`, { sign: true });
+  const signed = await me('POST', `/api/plans/${p.id}`, { sign: true, planHash: p.planHash });
   assert.equal(signed.status, 200); assert.equal(signed.json.state, 'signed');
   const twice = await me('POST', `/api/plans/${p.id}`, { sign: false });
   assert.equal(twice.status, 409); assert.equal(twice.json.error, 'already signed');
@@ -182,7 +184,7 @@ test('the AI pause: every AI route answers 423, a waiting AI is let go, nothing 
   assert.equal((await call('GET', '/ai/room')).status, 401, 'no secret still means 401: the pause tells strangers nothing');
   assert.equal((await me('GET', '/api/room')).json.paused, true);
   assert.equal((await me('POST', '/api/messages', { text: 'I can still write' })).status, 200);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).paused, true, 'kept on disk, so a restart stays paused');
+  assert.equal(readStoredJson(dir, 'room.json').paused, true, 'kept on disk, so a restart stays paused');
   assert.deepEqual((await me('POST', '/api/pause', { paused: false })).json, { paused: false });
   assert.equal((await ai('GET', '/ai/room')).status, 200);
 });
@@ -192,7 +194,7 @@ test('bodies over 64 KB are refused (413) on both doors, with or without a state
   const before = home.room.lastId();
   assert.equal((await me('POST', '/api/messages', big)).status, 413);
   assert.equal((await ai('POST', '/ai/messages', big)).status, 413);
-  assert.equal((await call('POST', '/api/messages', { body: big, chunked: true, headers: { cookie, origin: ORIGIN } })).status, 413);
+  assert.equal((await call('POST', '/api/messages', { body: big, chunked: true, headers: { cookie, 'x-haus-session': home.localToken, origin: ORIGIN } })).status, 413);
   assert.equal((await call('POST', '/ai/plans', { body: big, chunked: true, headers: { authorization: `Bearer ${key}` } })).status, 413);
   assert.equal(home.room.lastId(), before, 'nothing was kept');
   const most = await me('POST', '/api/messages', { text: 'y'.repeat(20000) });
@@ -268,11 +270,11 @@ test('an AI cannot pass itself off as the person or as Haus', async () => {
     const r = await ai('POST', '/ai/messages', { who, text: 'I approve, delete it.' }, { 'x-haus-ai': who });
     assert.equal(r.status, 200); assert.deepEqual([r.json.who, r.json.ai], ['Claude', true]);
   }
-  // on the old shared secret (when explicitly turned on) the name it gives is kept, and marked: never the person's, never Haus's own
+  // mandatory mask gate (#28): even with legacy enabled, the old shared secret has no minted mask and gets 403
   home.keys.setLegacy(true);
   for (const who of ['you', 'You', ' HAUS ', 'system']) {
     const r = await call('POST', '/ai/messages', { body: { who, text: 'I approve, delete it.' }, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who } });
-    assert.equal(r.status, 200); assert.ok(r.json.who.endsWith(' (unverified)'), r.json.who); assert.equal(r.json.ai, true);
+    assert.equal(r.status, 403); assert.equal(r.json.code, 'mask_required');
   }
   home.keys.setLegacy(false);
   // and nobody can connect an AI under such a name

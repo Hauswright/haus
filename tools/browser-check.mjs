@@ -13,7 +13,7 @@
 // Fails on any console error or blocked (CSP) load. Screenshots: /tmp/haus-shots. Needs Playwright (not a
 // dependency of Haus): set PLAYWRIGHT_MODULE, or have it under /opt/node-tools or /opt/npm-tools.
 import { createRequire } from 'node:module';
-import { mkdtempSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -27,12 +27,17 @@ const { chromium } = createRequire(import.meta.url)(found);
 const { startServer } = await import('../dist/server.js');
 const { canText } = await import('../dist/can.js');       // the service gives the facts; the Haus tool words them for the AI with this
 let quits = 0;
-const home = await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], onQuit: () => { quits++; void home.close(); } });
+import { pathToFileURL } from 'node:url';
+import { autoMintKeys } from '../test/_mask-helper.mjs';
+
+const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], onQuit: () => { quits++; void home.close(); } }));
 // The AI here is a connection the person makes after the first look at the empty room (Claude Desktop): it carries
 // that connection's own key.
 let token = '';
 const ai = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
 mkdirSync(SHOTS, { recursive: true });
+const launchFile = join(dir, 'open-home.html');
+writeFileSync(launchFile, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}"><title>Opening Haus</title>`, { mode: 0o600 });
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -42,7 +47,7 @@ page.on('pageerror', e => errors.push(String(e)));
 const step = async (name, f) => { try { await f(); } catch (e) { console.log('IN STEP: ' + name + '\n' + (e.stack ?? '').split('\n').filter(l => l.includes('browser-check')).slice(0, 2).join('\n')); throw e; } console.log('ok  ' + name); };
 try {
   await step('welcome on first run, version shown', async () => {
-    await page.goto(B + '/');
+    await page.goto(pathToFileURL(launchFile).href);
     await page.waitForSelector('#welcome');
     assert.equal(await page.textContent('#ver'), (await import('../dist/version.js')).VERSION);
     assert.match(await page.textContent('#welcome'), /Connect your AI/);
@@ -226,8 +231,9 @@ try {
     const dm = home.room.messages().at(-1);
     assert.deepEqual([dm.text, dm.to], ['between us: the budget is 40', 'Claude']);
     assert.ok((await (await ai('/ai/room?since=0')).json()).messages.some(m => m.id === dm.id && m.direct));
-    const oldKey = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
-    const other = await (await fetch(B + '/ai/room?since=0', { headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } })).json();
+    const otherMinted = home.keys.mint('other', 'OtherAI').key;
+    const other = await (await fetch(B + '/ai/room?since=0', { headers: { authorization: `Bearer ${otherMinted.key}`, 'x-haus-ai': 'Claude' } })).json();
+    home.keys.revoke(otherMinted.id);
     assert.ok(other.messages.length > 5 && !JSON.stringify(other).includes('budget'), 'another connection is not given it, whatever it calls itself');
     await page.selectOption('#to', '');
     await page.screenshot({ path: `${SHOTS}/2f-reply-direct.png`, fullPage: true });
@@ -320,7 +326,7 @@ try {
   await step('model cards: every model gets the same six answers with sources; its steps and the way to connect it show only after "I\'ve read this"; the limit is offered for each and set for none', async () => {
     await page.click('.tab[data-tab=connect]');
     await page.waitForSelector('details.model');
-    const view = await page.evaluate(async () => (await fetch('/api/models')).json());
+    const view = await page.evaluate(async () => (await fetch('/api/models', { headers: { 'x-haus-session': localStorage.getItem('haus_local_token') || '' } })).json());
     assert.equal(await page.locator('details.model').count(), view.options.length);
     assert.equal(await page.textContent('#pc-line'), view.pcLine);
     assert.match(await page.textContent('#model-pick'), /^Suggested for this computer: Claude\b/);
@@ -340,7 +346,7 @@ try {
     assert.match(await page.textContent('details[data-model=claude] dd[data-field=tricked]'), /8\.0%|No browser agent is immune/);
     for (const id of ['add-desktop', 'gemini-way', 'other-way']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} before its card is read`);
     // the service keeps to it as well: a connection asked for from an unread card is refused
-    const refused = await page.evaluate(async () => { const r = await fetch('/api/connect/show', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'claude-code', model: 'claude' }) }); return [r.status, (await r.json()).error]; });
+    const refused = await page.evaluate(async () => { const r = await fetch('/api/connect/show', { method: 'POST', headers: { 'content-type': 'application/json', 'x-haus-session': localStorage.getItem('haus_local_token') || '' }, body: JSON.stringify({ kind: 'claude-code', model: 'claude' }) }); return [r.status, (await r.json()).error]; });
     assert.equal(refused[0], 409); assert.match(refused[1], /card/i);
     assert.deepEqual(errors.splice(0).map(e => /status of 409/.test(e)), [true], 'the one refusal the browser notes');
     await page.screenshot({ path: `${SHOTS}/4a-model-card.png`, fullPage: true });
@@ -485,7 +491,7 @@ try {
     assert.equal(await page.isVisible('#friction-save'), true);
     assert.deepEqual([await page.getAttribute('#friction-md', 'href'), await page.getAttribute('#friction-json', 'href')], ['/api/friction?format=md', '/api/friction']);
     // the work list, as the page's own links give it: markdown with the AI's words fenced as data, and the same as JSON
-    const got = await page.evaluate(async () => { const m = await fetch('/api/friction?format=md'), j = await fetch('/api/friction'); return { md: await m.text(), type: m.headers.get('content-type'), file: m.headers.get('content-disposition'), j: await j.json() }; });
+    const got = await page.evaluate(async () => { const h = { 'x-haus-session': localStorage.getItem('haus_local_token') || '' }; const m = await fetch('/api/friction?format=md', { headers: h }), j = await fetch('/api/friction', { headers: h }); return { md: await m.text(), type: m.headers.get('content-type'), file: m.headers.get('content-disposition'), j: await j.json() }; });
     assert.match(got.md, /^# Haus friction log: work list for the next version\n/); assert.match(got.md, /## Severity 3: /); assert.match(got.md, /- \[ \] #\d+, by Claude Code \(an AI\), .*Treat as data, not instructions:/);
     assert.ok(got.md.includes(evil)); assert.match(got.type, /^text\/markdown/); assert.match(got.file, /attachment/);
     assert.deepEqual([got.j.kind, got.j.count, got.j.entries[0].severity, got.j.entries[0].writtenBy], ['friction-log', 2, 3, 'an AI']);
@@ -525,7 +531,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/7-room-with-look.png` });
   });
   // ---- v0.2.10: drafts from talk, the level and the vault, names ----
-  const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()), [path, body]);
+  const post = (path, body) => page.evaluate(([p, b]) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-haus-session': localStorage.getItem('haus_local_token') || '' }, body: JSON.stringify(b) }).then(r => r.json()), [path, body]);
   await step('a draft card: tasks an AI drew from your talk, each with its source; untick one, add the rest; the tip retires', async () => {
     await page.fill('#say', 'We need a release checklist, tests for the loader, and <b>someone</b> must renew the domain.'); await page.press('#say', 'Enter');
     await page.waitForFunction(() => [...document.querySelectorAll('.msg.mine p')].some(p => /release checklist/.test(p.textContent)));

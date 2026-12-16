@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the friction log (owner, 2026-12-13: "since you'll be in the system, you'll know best how to use and
 // improve it as we use it together"): any connected AI records what slowed or confused it in Haus itself.
 // Claims tested here, one test or more for each:
@@ -15,6 +16,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const first = mkdtempSync(join(tmpdir(), 'haus-friction-'));
 process.env.HAUS_HOME = first;
@@ -38,7 +40,7 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const ai = (who, path, body, method) => req(path, { body, method, headers: { authorization: `Bearer ${keys[who]}` } });
 function tool(key, env = {}) {
   const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: dir, HAUS_PORT: String(PORT), HAUS_AI_KEY: key, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -58,8 +60,8 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-friction-'));
-  home = await startServer({ port: PORT, dir });
-  cookie = (await req('/')).cookie;
+  home = autoMintKeys(await startServer({ port: PORT, dir }));
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
@@ -72,7 +74,7 @@ test('the tool records what, tried, wished and a severity; the entry is in the r
   assert.match(said.text, /^noted as friction #1, severity 3 \(stopped the work\)\. It is kept on this computer only \(1 of 200\); the person sees it under Help and data and can save it as the work list for the next version of Haus\./);
   // severity left out is 2; tried and wished may be left out
   assert.match((await claude.use('haus_friction', { what: 'the board has no way to sort by owner' })).text, /^noted as friction #2, severity 2 \(cost real time\)/);
-  const file = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+  const file = readStoredJson(dir, 'room.json');
   assert.deepEqual(file.friction.map(f => [f.id, f.by, f.severity, f.version, f.what, f.tried, f.wished]), [
     [1, 'Claude', 3, VERSION, 'haus_wait_for_message returned nothing and did not say why', 'called it three times', 'a line saying the person\'s page is closed'],
     [2, 'Claude', 2, VERSION, 'the board has no way to sort by owner', '', '']]);
@@ -82,7 +84,7 @@ test('the tool records what, tried, wished and a severity; the entry is in the r
   assert.ok(!JSON.stringify((await me('/api/diagnostics')).json).includes('did not say why'), 'diagnostics hold the count, never the words');
   assert.equal((await me('/api/export')).json.friction.length, 2, 'and it is in the copy of the room the person can save');
   // it survives a restart
-  await home.close(); home = await startServer({ port: PORT, dir }); cookie = (await req('/')).cookie;
+  await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   assert.deepEqual(home.room.friction().map(f => f.id), [2, 1]);
   assert.equal((await ai('Claude', '/ai/friction', { what: 'after a restart' })).json.id, 3, 'numbers go on after a restart');
 });
@@ -197,13 +199,13 @@ test('the person saves it as a work list: markdown with a box for each, most sev
   assert.equal(frictionJson([], VERSION).entries.length, 0);
 });
 
-test('an unverified connection may record friction too (being unverified is friction); it is named as unverified', async () => {
+test('mandatory mask gate (#28): an unverified legacy connection is refused haus_friction without a minted mask', async () => {
   await open();
   home.keys.setLegacy(true);
   const old = await tool('', { HAUS_AI_KEY: '' });
   const r = await old.use('haus_friction', { what: 'I am told I am unverified and can\'t tell why', severity: 2 });
-  assert.match(r.text, /^noted as friction #1/);
-  assert.equal(home.room.friction()[0].by, 'some-app (unverified)');
+  assert.equal(r.isError, true);
+  assert.match(r.text, /mask/i);
 });
 
 test('nothing leaves the PC: recording, listing and saving the log open no connection except to this Home', async () => {

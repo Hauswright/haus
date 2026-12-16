@@ -34,19 +34,36 @@ const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 3
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
 const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 const LEVEL_MEANS = [
-  'Your AIs ask before they act. Every plan waits for your signature.',
-  'Your AIs may bring ideas unasked. Every plan still waits for your signature.',
+  'In Haus, your AIs ask before they act. Every plan waits for your signature.',
+  'In Haus, your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
-  'Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus (the room, the board, notes, drafts); every other plan still waits for your tap, and so does the vault, always: security, permissions and keys, money, deleting data, anything outside Haus.',
+  'Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature — Haus never signs a plan for you.',
 ];
 const FULL = 4;
 let currentLook = null, setupNow = null;
 let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false, csrf = '';
 
+const LOCAL_TOKEN_KEY = 'haus_local_token';
+function readLocalToken() {
+  try {
+    const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
+    if (m) {
+      localStorage.setItem(LOCAL_TOKEN_KEY, m[1]);
+      history.replaceState(null, '', location.pathname + location.search);
+      return m[1];
+    }
+    return localStorage.getItem(LOCAL_TOKEN_KEY) || '';
+  } catch { return ''; }
+}
+const localToken = readLocalToken();
+function localHeaders(extra = {}) {
+  return { ...(localToken ? { 'x-haus-session': localToken } : {}), ...extra };
+}
+
 async function api(path, body) {
-  const headers = { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) };
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers, body: JSON.stringify(body) });
+  const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
+  const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
@@ -152,10 +169,10 @@ function fillPlan(card, m) {
     const forTask = p.task !== undefined ? [`It is for task ${p.task} on the board.`] : [];
     const row = el('div', { class: 'row' });
     if (p.state === 'signed' && p.auto) {
-      // Haus signed it for you (full freedom). The same five parts; it is yours to take back, in one press.
-      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `put up a plan it calls "${p.title}", and Haus signed it for you.`,
-        conclusion: `Haus signed this for you under full freedom (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} now.`,
-        follows: [...v.follows, ...forTask, 'The signature covers the steps as written, nothing else. Haus runs none of them itself: the AI does the work.', 'You can take the signature back: the plan is then declined and the AI is told to stop.'],
+      // Legacy plan signed in an earlier Haus version before v0.3.0: shown honestly and still undoable in one press.
+      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `put up a plan it calls "${p.title}" (signed in an earlier version of Haus).`,
+        conclusion: `Signed in an earlier version of Haus (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} unless you take it back.`,
+        follows: [...v.follows, ...forTask, 'Current Haus never auto-signs plans. You can take this legacy signature back: the plan is then declined and the AI is told to stop.'],
         flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }), bar());
       const note = el('span', { class: 'state', role: 'status' });
       const back = el('button', { type: 'button', class: 'ghost small', text: 'Take it back', on: { click: async () => {
@@ -164,29 +181,89 @@ function fillPlan(card, m) {
       } } });
       const ok = p.auto.seen ? el('span', { class: 'hint', text: `You looked at this, ${when(p.auto.seen)}.` }) : el('button', { type: 'button', class: 'ghost small', text: 'I\'ve seen this' });
       if (!p.auto.seen) ok.addEventListener('click', () => seen(p.id, ok, note));
-      row.append(el('span', { class: 'state signed auto', text: `Signed for you under full freedom, ${when(p.auto.at)}.` }), back, ok, note);
+      row.append(el('span', { class: 'state signed auto', text: `Signed in an earlier version, ${when(p.auto.at)}.` }), back, ok, note);
     } else if (p.state === 'waiting') {
+      const EFFECT_META = {
+        keys: { icon: '🔑', label: 'Touches keys or sign-in' },
+        money: { icon: '💳', label: 'Can spend or move money' },
+        delete: { icon: '🗑', label: 'Deletes things' },
+        outside: { icon: '🌐', label: 'Sends or fetches outside Haus' },
+        files: { icon: '📄', label: 'Changes files or runs commands' },
+        in_haus: { icon: '🏠', label: 'Stays inside Haus (room/board only)' },
+        unknown: { icon: '❓', label: "Haus can't tell what this does" },
+      };
+      const fxList = Array.isArray(p.effects) && p.effects.length ? p.effects : ['unknown'];
+      const topEffect = EFFECT_META[fxList[0]] ?? EFFECT_META.unknown;
+      const hasMismatch = Array.isArray(p.mismatches) && p.mismatches.length > 0;
+      const hasUnknown = fxList.includes('unknown');
+      const aiOneLiner = String(p.summary || p.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const badge = (code) => {
+        const meta = EFFECT_META[code] ?? EFFECT_META.unknown;
+        return el('span', { class: `tag ${code === 'in_haus' ? 'state-on' : 'risk-high'}`, text: `${meta.icon} ${meta.label}` });
+      };
+
+      // Layer 0 (collapsed): Haus reads this plan as [badges] + quoted AI 1-liner + standing boundary + mismatch/unknown callouts
+      const layer0 = el('div', { class: 'layered-approval' },
+        el('p', { class: 'haus-effect-line' }, el('strong', { text: 'Haus reads this plan as: ' }), ...fxList.map(badge)),
+        el('p', { class: 'hint', text: "Haus reads the plan's words. It cannot see what an AI app does with its own tools." }),
+        el('blockquote', { class: 'ai-quote' },
+          el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
+          el('span', { text: aiOneLiner })),
+        hasMismatch ? el('p', { class: 'said bad', role: 'alert', text: `Heads up: the AI's summary doesn't mention that this ${p.mismatches.map(c => (EFFECT_META[c]?.label ?? c).toLowerCase()).join(', ')}. Go by how Haus reads the plan.` }) : null,
+        hasUnknown ? el('p', { class: 'hint', text: "Haus can't tell what some steps do. Check the steps before signing." }) : null,
+      );
+
+      // Layer 1 (what and why)
+      if (p.reading) {
+        layer0.append(el('details', { class: 'layer-1' },
+          el('summary', { text: 'Layer 1: What and why' }),
+          el('blockquote', { class: 'ai-quote' },
+            el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
+            el('span', { text: String(p.reading) }))));
+      }
+
+      // Layer 2 (steps & per-step effects; opens automatically on mismatch per A4)
+      const misSteps = new Set(Array.isArray(p.mismatchedSteps) ? p.mismatchedSteps : []);
+      const layer2 = el('details', { class: 'layer-2', ...(hasMismatch ? { open: '' } : {}) },
+        el('summary', { text: `Layer 2: Steps and effects (${steps})` }),
+        el('ol', {}, ...p.steps.map((s, idx) => {
+          const se = Array.isArray(p.stepEffects?.[idx]) ? p.stepEffects[idx] : ['unknown'];
+          return el('li', {},
+            el('span', { text: `"${s}" ` }),
+            ...se.map(badge),
+            misSteps.has(idx + 1) ? el('span', { class: 'tag risk-high', text: 'Not mentioned in summary' }) : null);
+        })));
+      layer0.append(layer2);
+
+      // Layer 3 (exact plan bytes + SHA-256 planHash bound to signature)
+      const exactRaw = JSON.stringify({ title: p.title, steps: p.steps, effects: fxList, planHash: p.planHash ?? '' }, null, 2);
+      layer0.append(el('details', { class: 'layer-3' },
+        el('summary', { text: 'Layer 3: Exact plan (This is the exact text you are signing.)' }),
+        el('p', { class: 'hint', text: 'This is the exact text you are signing.' }),
+        el('pre', { text: exactRaw })));
+
       card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `asks you to sign a plan it calls "${p.title}".`,
         conclusion: `If you sign: ${p.by} may start on its ${steps}. Haus runs none of them itself: the AI does the work with its own tools.`,
-        vault: v.vault, follows: [...v.follows, ...(control >= FULL && !v.vault ? ['Full freedom is on, and Haus still did not sign this by itself, for the reason above.'] : []), ...forTask,
+        vault: v.vault, follows: [...v.follows, ...forTask,
           'Your signature can\'t be taken back afterwards; you can tell the AI to stop in the room. Declining costs nothing.'],
-        flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }));
+        flags: v.flags, mismatch: v.mismatch, details: null, aiWords: v.said }), layer0);
       const note = el('span', { class: 'state', role: 'status' });
       // Declining stays one press; a reason is yours to give or not. Your AI is told either way.
       const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you decline)', 'aria-label': 'Why you decline (optional)' });
       const decide = (sign) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
-        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign } : { sign, reason: why.value })); retire('sign'); }
+        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign, ...(p.planHash ? { planHash: p.planHash } : {}) } : { sign, reason: why.value })); retire('sign'); }
         catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
-      // Sign plan, then Confirm sign: the first press only arms the button, and it goes back by itself.
+      // Sign plan, then Confirm sign (restating top effect per A4): the first press only arms the button, and it goes back by itself.
       let armedAt = 0, back = 0;
       const sign = el('button', { type: 'button', class: 'solid', text: 'Sign plan' });
+      const confirmLabel = `Confirm sign: ${topEffect.label.toLowerCase()}`;
       const disarm = () => { armedAt = 0; clearTimeout(back); sign.textContent = 'Sign plan'; sign.classList.remove('confirm'); note.textContent = ''; };
       sign.addEventListener('click', () => {
         if (!armedAt) {
-          armedAt = Date.now(); sign.textContent = 'Confirm sign'; sign.classList.add('confirm');
-          note.textContent = `Press Confirm sign within ${CONFIRM_MS / 1000} seconds to sign.`;
+          armedAt = Date.now(); sign.textContent = confirmLabel; sign.classList.add('confirm');
+          note.textContent = `Press "${confirmLabel}" within ${CONFIRM_MS / 1000} seconds to sign.`;
           back = setTimeout(disarm, CONFIRM_MS); return;
         }
         if (Date.now() - armedAt < ARM_MS) return;
@@ -329,7 +406,7 @@ function fillDrafts(card, m) {
       vaulted ? `${vaulted} of them touch${vaulted === 1 ? 'es' : ''} the vault: ${vaultWords([...new Set(all.flatMap(it => it.vault ?? []))])}. ${vaulted === 1 ? 'It waits' : 'They wait'} for your tap at every level.` : 'Haus found nothing of the vault in them.',
       named ? `${named} more name${named === 1 ? 's' : ''} something Haus can't read (a file, a command, a message by its number) or work outside Haus; Haus adds ${named === 1 ? 'it' : 'them'} only on your tap.` : '',
       toYou ? `${toYou} would be yours to do: only you can close ${toYou === 1 ? 'it' : 'them'}.` : '',
-      d.plan ? (d.plan.state === 'accepted' ? 'The plan was put up as a plan of its own: see its card.' : 'A plan you add is put up as any plan: it then waits for your signature on its own card, unless full freedom is on and every line of it reads as work inside Haus.') : '',
+      d.plan ? (d.plan.state === 'accepted' ? 'The plan was put up as a plan of its own: see its card.' : 'A plan you add is put up as any plan: it always waits for your signature on its own card.') : '',
       'A task on the board is a note of work to do. It does not let an AI change anything outside Haus: that takes a plan you sign.'].filter(Boolean);
     const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
     const exact = el('div', {}, list, open && boxes.length > 1 ? el('button', { type: 'button', class: 'ghost pick', text: 'Add the ticked ones', on: { click: () => send(ticked())() } }) : null);
@@ -382,7 +459,7 @@ function addMessage(m, mine = false) {
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
   else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
-  else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
+  else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.via === 'remote' ? el('span', { class: 'tag', title: 'Sent through Remote Mode over the network', text: 'sent over the network' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
     quoteOf(m), ...rich(m.text), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
@@ -447,6 +524,8 @@ function fill(j) {
   control = j.control ?? 0; selfName = j.selfName === true; taints = j.taints ?? []; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
   permsNow = j.permissions ?? permsNow;
   masksNow = j.masks ?? masksNow;
+  if (j.idlePolicy) idlePolicyNow = j.idlePolicy;
+  if (j.idleUsage) idleUsageNow = j.idleUsage;
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
@@ -465,7 +544,7 @@ function fill(j) {
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); calm(); loaded = true;
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -486,9 +565,16 @@ async function load() {
   }
 }
 
-function listen() {
+async function listen() {
   stream?.close();
-  const es = stream = new EventSource('/api/events');
+  let sseUrl = '/api/events';
+  if (localToken) {
+    try {
+      const tk = await api('/api/events/ticket', {});
+      if (tk?.ticket) sseUrl = `/api/events?ticket=${encodeURIComponent(tk.ticket)}`;
+    } catch { /* fall through; reconnect loop will retry */ }
+  }
+  const es = stream = new EventSource(sseUrl);
   const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
@@ -510,7 +596,7 @@ function listen() {
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
-  on('routing', () => { fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
+  on('routing', () => { fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
   on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
   on('permissions', () => { refreshPermissions(); });
@@ -572,7 +658,7 @@ function calm() {
   appear($('#notes-part'), notes.size > 0);
   const chip = $('#level-chip');
   chip.hidden = !(control > 0 && control < FULL); chip.textContent = `AIs: ${CONTROL[control] ?? control}`;
-  appear($('#freedom'), control >= FULL, 'Full freedom is on: your AIs act without asking, and Haus signs only plans that stay inside Haus. The button Back to ask me first is at the top of the page.');
+  appear($('#freedom'), control >= FULL, 'Full freedom is on: drafted tasks go on the board at once, and every AI plan still waits for your signature. The button Back to ask me first is at the top of the page.');
   const logged = $('#freedom-log');
   logged.hidden = !autoLog.length; logged.textContent = `Signed or added for you: ${autoLog.length}`;
   appear($('#auto-part'), autoLog.length > 0);
@@ -866,7 +952,7 @@ function drawTokens() {
   const adjust = el('button', { type: 'button', class: 'ghost small', text: 'Adjust model or cap' });
   adjust.addEventListener('click', () => { show('connect'); $('#claude-api-way')?.scrollIntoView({ block: 'nearest' }); });
   const trajWords = over
-    ? 'Daily cap reached — raise the cap or wait until tomorrow.'
+    ? 'Daily cap reached — raise the cap, wait until the next UTC day, or restart Haus.'
     : t.lastHourCalls === 0
       ? 'Idle in the last hour.'
       : t.hoursToCapAtPace !== null
@@ -878,7 +964,7 @@ function drawTokens() {
   const kids = [
     el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
     el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
-    el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}.` }),
+    el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}. Resets each day (UTC) and whenever Haus restarts.` }),
     el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
     el('p', { text: `Today: ${t.todayTotal.toLocaleString()} tok (${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out) across ${t.callsToday} ${t.callsToday === 1 ? 'call' : 'calls'}.` }),
   ];
@@ -1038,6 +1124,7 @@ const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code',
 // Revoke, then Confirm revoke: the same two presses as signing. Which line is armed is kept here, not on the
 // button, because the list is drawn again whenever an AI checks in.
 let aisNow = null, revoking = { id: '', at: 0, back: 0 }, renaming = { id: '', value: '' };
+let idlePolicyNow = { timeoutMinutes: 15, maxCalls: 20 }, idleUsageNow = {};
 $('#self-name').addEventListener('change', async () => {
   const box = $('#self-name'), cbox = $('#self-name-confirm');
   if (!box.checked) {
@@ -1114,12 +1201,33 @@ function drawAis(a) {
     const rename = el('button', { type: 'button', class: 'ghost small', text: 'Rename', 'aria-label': `Rename ${k.name}`, on: { click: () => { renaming = { id: k.id, value: k.name }; drawAis(aisNow); $('#rename-name')?.focus(); } } });
     // Every name it had, for good: who changed it and when.
     const names = (k.was ?? []).map(w => `${w.name} until ${when(w.at)} (${w.by === 'ai' ? 'it chose a new name itself' : 'you renamed it'})`).join('; ');
+    const iu = idleUsageNow[k.id] ?? { calls: 0, minutes: 0, paused: false };
+    const idleReset = (iu.calls > 0 || iu.paused) ? el('button', { type: 'button', class: 'ghost small', text: 'Reset idle', on: { click: async () => {
+      try { const r = await api('/api/idle-policy', { resetAiKeyId: k.id }); idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; drawAis(aisNow); }
+      catch (e) { $('#ais-said').textContent = e.message; }
+    } } }) : null;
     return el('p', { class: 'conn', 'data-id': k.id },
       face(k.id), el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
       el('span', { class: 'tag', title: `Key-derived tamper cue (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
+      iu.paused ? el('span', { class: 'tag risk-high', text: 'idle_paused' }) : null,
       formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
-      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''} ` }), limit, el('span', { text: ' ' }), rename, b);
+      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''}. Idle: ${iu.calls}/${idlePolicyNow.maxCalls} Haus requests, ${iu.minutes}/${idlePolicyNow.timeoutMinutes} min. ` }),
+      limit, el('span', { text: ' ' }), rename, idleReset, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
+  if (list.length) {
+    const minIn = el('input', { type: 'number', min: '1', max: '1440', value: String(idlePolicyNow.timeoutMinutes), style: 'width:4.5em', 'aria-label': 'Idle timeout minutes' });
+    const callIn = el('input', { type: 'number', min: '1', max: '1000', value: String(idlePolicyNow.maxCalls), style: 'width:4.5em', 'aria-label': 'Max idle Haus requests' });
+    const saveIdle = el('button', { type: 'button', class: 'ghost small', text: 'Save idle limit', on: { click: async () => {
+      try {
+        const r = await api('/api/idle-policy', { timeoutMinutes: Number(minIn.value), maxCalls: Number(callIn.value) });
+        idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; $('#ais-said').textContent = 'Idle limit saved.'; drawAis(aisNow);
+      } catch (e) { $('#ais-said').textContent = e.message; }
+    } } });
+    box.append(el('p', { class: 'hint idle-policy-bar' },
+      el('strong', { text: 'Idle limit (human-only): ' }),
+      el('span', { text: 'After ' }), minIn, el('span', { text: ' min with no activity from you (in Home or signed-in Remote Mode), Haus counts every AI read and write (except progress on a plan you signed) up to ' }), callIn,
+      el('span', { text: ' Haus requests, then returns idle_paused until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or tap Reset. A long job you asked for in words pauses after the limit unless it is a signed plan (survives restarts). ' }), saveIdle));
+  }
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;
   const old = a.legacy ?? { allowed: false, last: null };
@@ -1298,7 +1406,7 @@ function setSetup(p) {
     approval({ who: p.by, key: p.key, asks: 'suggests a setup for your Home.',
       conclusion: `If you use it: your Home takes the look "${p.look?.name ?? 'custom'}", and all your AIs may act at "${CONTROL[p.control] ?? p.control}" (level ${p.control}).`,
       vault: p.control >= FULL ? LEVEL_MEANS[FULL] : '',
-      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Under full freedom Haus signs for you only a plan whose every line reads as work inside Haus; you see each one under Help and data and can take it back.']),
+      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature at every level.']),
         'Both are yours to change again at any time: the look under "Change the look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
       details: el('ul', { class: 'look-fields' }, el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control} (level ${p.control})` }), ...fields.map(([k, v]) => el('li', { text: `${k}: ${v}` }))),
       label: `Details: the ${fields.length} look values and the level, as ${p.by} sent them`, aiWords: [p.why || 'It gave no reason.'] }),
@@ -1340,7 +1448,23 @@ $('#routing-save').addEventListener('click', () => {
   const table = {}; for (const tr of document.querySelectorAll('#routing-table tbody tr')) { const [t, e] = tr.querySelectorAll('select'); table[tr.dataset.kind] = { tier: t.value, effort: e.value }; }
   void saveRouting(table);
 });
-fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json']]) {
+  const link = $(id);
+  if (link) link.addEventListener('click', async (ev) => {
+    if (!localToken) return;
+    ev.preventDefault();
+    try {
+      const r = await fetch(link.getAttribute('href'), { headers: localHeaders() });
+      if (!r.ok) return;
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fallback; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { /* ignore */ }
+  });
+}
 
 // ---- v0.2.12: safe-by-default first-launch setup & unified Permissions view ----
 let permsRefreshTimer = 0;
@@ -1398,7 +1522,7 @@ function drawFirstRun(force = false) {
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' },
         el('span', { class: 'perm-name', text: 'Exact files & how to stop: ' }),
-        el('span', { class: 'hint', text: `Saves only to ${$('#data-dir')?.textContent || 'your Haus data folder'} (room.json, ai-keys.json, patina-secret, ai-token, haus.log). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
+        el('span', { class: 'hint', text: `Saves only in ${$('#data-dir')?.textContent || 'your Haus data folder'} (the full list of files is under Help and data). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
       el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),
@@ -1436,7 +1560,7 @@ function drawPermissions() {
     actionBtn);
   const rows = [
     row('AI freedom level', `level ${c.control}: ${c.controlWord}`, c.control > 0,
-      `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Auto-sign Haus-only plans: ${c.autoSign ? 'ON' : 'OFF'}.`,
+      `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Plan auto-signing: OFF (every plan waits for your signature).`,
       c.control > 0 ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (back to level 0)', on: { click: () => undoPerm('control') } }) : null,
       c.control >= 3),
     row('AI access (kill switch)', c.paused ? 'PAUSED' : 'OPEN', !c.paused,
@@ -1923,3 +2047,180 @@ function drawHandoffs() {
         verifyBtn));
   }));
 }
+
+// ---- Data protection status (#52 item 7) & DPAPI recovery key offer (#52 item 2 & M7) ----
+// Honest wording only: never show a padlock or the bare word "encrypted" in key-file mode.
+let protectionNow = null;
+function drawProtection(p, notices) {
+  protectionNow = p ?? protectionNow;
+  const statusEl = $('#protection-status');
+  if (statusEl && p?.statusLine) {
+    statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key created)' : ''}.`;
+  }
+  const helpBtn = $('#help-recovery-create');
+  if (helpBtn && p) {
+    helpBtn.textContent = p.hasRecoveryKey ? 'Replace recovery key' : 'Create recovery key';
+  }
+  const noticesEl = $('#seal-notices');
+  if (noticesEl && Array.isArray(notices)) {
+    const list = notices.filter(Boolean);
+    noticesEl.hidden = list.length === 0;
+    if (list.length) {
+      noticesEl.replaceChildren(...list.map(n => el('p', { text: n })));
+    }
+  }
+  const offer = $('#recovery-offer');
+  if (offer && p) {
+    const showOffer = p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed;
+    offer.hidden = !showOffer;
+  }
+}
+
+$('#recovery-skip-check')?.addEventListener('change', (e) => {
+  const btn = $('#recovery-offer-skip');
+  if (btn) btn.disabled = !e.target.checked;
+});
+
+$('#recovery-offer-create')?.addEventListener('click', async () => {
+  const said = $('#recovery-offer-said'); if (said) said.textContent = '';
+  try {
+    const r = await api('/api/recovery-key/create', {});
+    const k = $('#recovery-offer-key'); if (k) k.textContent = r.recoveryKey;
+    const res = $('#recovery-offer-result'); if (res) res.hidden = false;
+    const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
+    const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
+    if (r.protection) {
+      protectionNow = r.protection;
+      const statusEl = $('#protection-status');
+      if (statusEl) statusEl.textContent = `Data protection: ${r.protection.statusLine} (recovery key created).`;
+    }
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#recovery-offer-copy')?.addEventListener('click', async () => {
+  const k = $('#recovery-offer-key')?.textContent || '';
+  if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
+});
+
+$('#recovery-offer-done')?.addEventListener('click', () => {
+  const k = $('#recovery-offer-key'); if (k) k.textContent = '';
+  const offer = $('#recovery-offer'); if (offer) offer.hidden = true;
+});
+
+$('#recovery-offer-skip')?.addEventListener('click', async () => {
+  const said = $('#recovery-offer-said'); if (said) said.textContent = '';
+  const chk = $('#recovery-skip-check');
+  if (!chk?.checked) return;
+  try {
+    const r = await api('/api/recovery-key/skip', { understood: true });
+    drawProtection(r.protection);
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+async function runHelpRecoveryCreate(confirmReplace) {
+  const said = $('#help-recovery-said'); if (said) said.textContent = '';
+  try {
+    const r = await api('/api/recovery-key/create', confirmReplace ? { confirmReplace: true } : {});
+    const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
+    const k = $('#help-recovery-key'); if (k) k.textContent = r.recoveryKey;
+    const out = $('#help-recovery-out'); if (out) out.hidden = false;
+    drawProtection(r.protection);
+  } catch (e) { if (said) said.textContent = e.message; }
+}
+
+$('#help-recovery-create')?.addEventListener('click', () => {
+  if (protectionNow?.hasRecoveryKey) {
+    const box = $('#help-recovery-confirm');
+    if (box) box.hidden = false;
+    return;
+  }
+  void runHelpRecoveryCreate(false);
+});
+
+$('#help-recovery-confirm-yes')?.addEventListener('click', () => { void runHelpRecoveryCreate(true); });
+$('#help-recovery-confirm-no')?.addEventListener('click', () => {
+  const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
+});
+
+$('#help-recovery-copy')?.addEventListener('click', async () => {
+  const k = $('#help-recovery-key')?.textContent || '';
+  if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
+});
+
+// ---- E2 Opt-in Human-only Locked store (#52) ----
+let lockedStatusNow = null;
+async function refreshLockedStore() {
+  const statusEl = $('#locked-status');
+  if (!statusEl) return;
+  try {
+    const s = await api('/api/locked/status');
+    lockedStatusNow = s;
+    const authBtn = $('#locked-auth-btn');
+    const lockBtn = $('#locked-lock-btn');
+    const phraseEl = $('#locked-phrase');
+    const bodyEl = $('#locked-body');
+    if (!s.exists) {
+      statusEl.textContent = 'Not set up yet. Choose a passphrase (12+ characters) to create locked-store.enc.';
+      if (authBtn) { authBtn.textContent = 'Set up'; authBtn.hidden = false; }
+      if (phraseEl) phraseEl.hidden = false;
+      if (lockBtn) lockBtn.hidden = true;
+      if (bodyEl) bodyEl.hidden = true;
+    } else if (!s.unlocked) {
+      statusEl.textContent = `Locked (${s.idleMinutes}-minute idle auto-lock).`;
+      if (authBtn) { authBtn.textContent = 'Unlock'; authBtn.hidden = false; }
+      if (phraseEl) phraseEl.hidden = false;
+      if (lockBtn) lockBtn.hidden = true;
+      if (bodyEl) bodyEl.hidden = true;
+    } else {
+      statusEl.textContent = `Unlocked (${s.entryCount ?? 0} entr${s.entryCount === 1 ? 'y' : 'ies'}; auto-locks after ${s.idleMinutes} min idle or on Quit Haus).`;
+      if (authBtn) authBtn.hidden = true;
+      if (phraseEl) { phraseEl.value = ''; phraseEl.hidden = true; }
+      if (lockBtn) lockBtn.hidden = false;
+      if (bodyEl) bodyEl.hidden = false;
+      const res = await api('/api/locked/entries');
+      const listEl = $('#locked-list');
+      if (listEl) {
+        listEl.replaceChildren(...(res.entries ?? []).map(e => {
+          const del = el('button', { type: 'button', class: 'ghost small', text: 'Delete' });
+          del.addEventListener('click', async () => {
+            await fetch(`/api/locked/entries/${e.id}`, { method: 'DELETE', headers: localToken ? { 'x-haus-session': localToken } : {} });
+            void refreshLockedStore();
+          });
+          return el('p', {}, el('strong', { text: `${e.label}: ` }), el('code', { text: e.value }), ' ', del);
+        }));
+      }
+    }
+  } catch { /* ignore until authenticated */ }
+}
+
+$('#locked-auth-form')?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  const phraseEl = $('#locked-phrase');
+  const phrase = phraseEl?.value || '';
+  try {
+    const path = lockedStatusNow?.exists ? '/api/locked/unlock' : '/api/locked/setup';
+    await api(path, { phrase });
+    if (phraseEl) phraseEl.value = '';
+    await refreshLockedStore();
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#locked-lock-btn')?.addEventListener('click', async () => {
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  try { await api('/api/locked/lock', {}); await refreshLockedStore(); } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#locked-add-form')?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  const labelEl = $('#locked-label'), valEl = $('#locked-val');
+  try {
+    await api('/api/locked/entries', { label: labelEl?.value || '', value: valEl?.value || '' });
+    if (labelEl) labelEl.value = '';
+    if (valEl) valEl.value = '';
+    await refreshLockedStore();
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { void refreshLockedStore(); });

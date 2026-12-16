@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the model cards (owner, 2026-12-13: "one-click add a free model"; frontier models stay the default and the
 // preference, open local and open-weight models are for advanced users; "people will think we're trying to keep them
 // down, we're not. we just want to ensure people using them understand associated risks that still fairly exist for
@@ -17,6 +18,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir, totalmem, cpus, platform, arch } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-models-'));
 process.env.HAUS_HOME = dir;
@@ -25,7 +27,7 @@ const { OPTIONS, SOURCES, CARD_FIELDS, CARD_LABELS, MODELS_READ, FIT, pcFacts, p
 const { CONTROL_WORDS } = await import('../dist/store.js');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PORT = 4531, B = `http://127.0.0.1:${PORT}`;
-const home = await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] });
+const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }));
 after(() => home.close());
 
 function req(path, { body, headers = {}, method } = {}) {
@@ -38,8 +40,8 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const cookie = (await req('/')).cookie;
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const pc = (over = {}) => ({ os: 'win32', osName: 'Windows', release: '10.0.26100', arch: 'x64', ramGb: 16, cores: 8, cpu: 'Some CPU', diskFreeGb: 200, gpu: 'unknown', appleSilicon: false, ...over });
 const frontier = OPTIONS.filter(o => o.group === 'frontier'), open = OPTIONS.filter(o => o.group === 'open-local' || o.group === 'open-hosted'), locals = OPTIONS.filter(o => o.local);
 
@@ -225,7 +227,7 @@ test('a card must be read before its connect steps: one tap, the person\'s alone
   // kept in the room file; a second tap keeps the first day
   await me('/api/models/claude', { read: true });
   assert.equal(home.room.modelAcks().claude.at, ack.json.at);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).models.claude.at, ack.json.at);
+  assert.equal(readStoredJson(dir, 'room.json').models.claude.at, ack.json.at);
   // the page: the parts of the Connect tab that belong to a model are hidden until its card was read
   const html = readFileSync(join(ROOT, 'ui', 'room.html'), 'utf8');
   assert.deepEqual([...html.matchAll(/<section class="way"[^>]* data-needs="([a-z-]+)" hidden>\s*<h2>([^<]+)</g)].map(m => [m[1], m[2]]),
@@ -253,15 +255,18 @@ test('the limit on a model\'s freedom level: there for every model alike, set fo
   const llama = shown.desktop.mcpServers.haus.env.HAUS_AI_KEY, as = (key, path, body) => req(path, { body, headers: { authorization: `Bearer ${key}` } });
   assert.equal((await as(llama, '/ai/room')).json.control, 0);
   assert.equal((await as(llama, '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json.state, 'waiting', 'limited to "ask me first": its plan waits');
-  // a frontier model with no limit, in the same room: signed for at once. And with the same limit: it waits, the same way.
+  // Under A1, plans always wait for the person's tap even at level 4; the model cap still governs the AI's effective control level.
   const claude = home.keys.mint('claude-desktop').key.key;
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json.state, 'signed');
+  assert.equal((await as(claude, '/ai/room')).json.control, 4);
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json.state, 'waiting');
   await me('/api/models/claude', { read: true, limit: 0 });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, 0, 'a limit set on the card reaches the connection already made from it');
+  assert.equal((await as(claude, '/ai/room')).json.control, 0);
   assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board', steps: ['group the open tasks'] })).json.state, 'waiting');
   // lifting it on the card lifts it on the connection
   await me('/api/models/claude', { read: true, limit: null });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, undefined);
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board again', steps: ['group the tasks again'] })).json.state, 'signed');
+  assert.equal((await as(claude, '/ai/room')).json.control, 4);
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board again', steps: ['group the tasks again'] })).json.state, 'waiting');
   await me('/api/control', { level: 0 });
 });

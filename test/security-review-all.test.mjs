@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import { startServer } from '../dist/server.js';
+import { autoMintKeys } from './_mask-helper.mjs';
 import { Room, dataDir } from '../dist/store.js';
 import { s256, normalizeIp, rateBucketKey } from '../dist/remote.js';
 
@@ -47,7 +48,7 @@ test('attack: SSE /api/events stream is severed on logout & rotate-secret, rotat
   const port = nextPort++;
   const publicUrl = 'https://haus.sec.test';
   const publicHost = 'haus.sec.test';
-  const h = await startServer({ port, dir, remote: { publicUrl } });
+  const h = autoMintKeys(await startServer({ port, dir, remote: { publicUrl } }));
   try {
     const loginA = await rawReq(port, {
       method: 'POST', path: '/remote/login', host: publicHost,
@@ -131,7 +132,7 @@ test('attack: per-IP DCR/token isolation, ::ffff: proxy normalization, IPv6 /64 
   const port = nextPort++;
   const publicUrl = 'https://haus.sec.test';
   const publicHost = 'haus.sec.test';
-  const h = await startServer({ port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1'] } });
+  const h = autoMintKeys(await startServer({ port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1'] } }));
   try {
     const cb = 'https://claude.ai/api/mcp/auth_callback';
 
@@ -313,11 +314,11 @@ test('attack: Sec-Fetch-Site blocks cross-site browser requests, dataDir sets 07
 
   // Sec-Fetch-Site: cross-site GET / does NOT mint local cookie, and cross-site /api/room gets 403
   const port = nextPort++;
-  const srv = await startServer({ port, dir: created });
+  const srv = autoMintKeys(await startServer({ port, dir: created }));
   try {
     const crossHome = await rawReq(port, { path: '/', headers: { 'sec-fetch-site': 'cross-site' } });
     assert.equal(crossHome.headers['set-cookie'], undefined, 'cross-site navigation must not receive local session cookie');
-    const legitHome = await rawReq(port, { path: '/' });
+    const legitHome = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = String(legitHome.headers['set-cookie']).split(';')[0];
     const crossApi = await rawReq(port, { path: '/api/room', headers: { cookie, 'sec-fetch-site': 'cross-site' } });
     assert.equal(crossApi.status, 403, 'cross-site Sec-Fetch-Site on /api/* must be refused');
@@ -409,7 +410,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
   const port = nextPort++;
   const srv = await startServer({ port, dir });
   try {
-    const home = await rawReq(port, { path: '/' });
+    const home = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = String(home.headers['set-cookie']).split(';')[0];
     const m1 = srv.keys.mint('other', 'Alpha');
     const m2 = srv.keys.mint('other', 'Beta');
@@ -419,8 +420,16 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     const k2 = m2.key;
     srv.room.setSelfName(true);
 
+    // Mint Beta's mask so Beta can reach /ai/name to test callsign anti-impersonation (#28)
+    const mintBeta = await rawReq(port, {
+      method: 'POST', path: '/api/masks/mint',
+      headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ aiKeyId: k2.id, archetype: 'slab', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' }),
+    });
+    assert.equal(mintBeta.status, 200);
+
     // Fetch server-assigned signature names
-    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie } })).text);
+    const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie, 'x-haus-session': srv.localToken } })).text);
     const t1 = masksRes.targets.find(t => t.aiKeyId === k1.id);
     const t2 = masksRes.targets.find(t => t.aiKeyId === k2.id);
     assert.ok(t1?.signatureName?.callsign && t2?.signatureName?.callsign);
@@ -437,20 +446,20 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     // Attack: person rename also refuses Alpha's callsign on Beta
     const spoofPerson = await rawReq(port, {
       method: 'POST', path: `/api/keys/${k2.id}`,
-      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
       body: JSON.stringify({ rename: t1.signatureName.callsign }),
     });
     assert.equal(spoofPerson.status, 400, 'rename must not assign another AI callsign');
 
-    // Solo/Apart onboarding: GET /ai/expression returns readyToMint=true + key-born badge before minting,
+    // Mandatory mask gate (#28): unminted k1 gets 403 mask_required on GET /ai/expression,
     // and readyToMint=false + identical badge after minting (idempotent, never re-rolls callsign).
-    const preExpr = JSON.parse((await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${k1.key}` } })).text);
-    assert.equal(preExpr.onboarding.readyToMint, true);
-    assert.equal(preExpr.signatureName.callsign, t1.signatureName.callsign);
+    const preExprRes = await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${k1.key}` } });
+    assert.equal(preExprRes.status, 403);
+    assert.equal(JSON.parse(preExprRes.text).code, 'mask_required');
 
     const mintRes = await rawReq(port, {
       method: 'POST', path: '/api/masks/mint',
-      headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+      headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
       body: JSON.stringify({ aiKeyId: k1.id, archetype: 'astrolabe', material: 'titanium', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed' }),
     });
     assert.equal(mintRes.status, 200);
