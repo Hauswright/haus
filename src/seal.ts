@@ -806,7 +806,11 @@ export function turnOffHomePassword(dir: string, imk: Buffer, wrapper: KeyWrappe
     removePasswordFiles(dir, wrapper);
   } catch (e) {
     // Turning off failed halfway: take the password-less key file back out so the password stays fully on.
-    if (hasHomePassword(dir)) { try { unlinkSync(keyPath); } catch { /* removed at the next unlock */ } }
+    if (hasHomePassword(dir)) {
+      try { unlinkSync(keyPath); } catch {
+        throw new SealedStoreError('KEYFILE_LEFT', `Haus could not turn the password off, and ${wrapper.keyFileName}, which opens the folder without the password, could not be removed. Haus still asks for the password and removes that file at the next unlock; until then a copy of the folder opens without it. Close other programs using the Haus folder and try again.`);
+      }
+    }
     throw e instanceof SealedStoreError ? e : new SealedStoreError('OFF_FAILED', 'Haus could not turn the password off (a key file is in use). The password is still on. Close other programs using the Haus folder and try again.');
   }
   return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };

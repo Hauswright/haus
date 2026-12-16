@@ -1835,7 +1835,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       log('server-error', { error: String((e as Error)?.message ?? e).slice(0, 120) });
       // Home password (#68): a request still running when Home locked meets a closed key; nothing was written.
       const closed = e instanceof SealedStoreError && e.code === 'KEY_CLOSED';
-      try { if (!res.headersSent) json(res, closed ? 423 : 500, closed ? { error: 'Home locked while this was being done. Nothing was saved; unlock Home and try again.', code: 'home-locked' } : { error: 'Haus hit an error. The Help tab has diagnostics.' }); else res.end(); } catch { /* the connection is gone */ }
+      try { if (!res.headersSent) json(res, closed ? 423 : 500, closed ? { error: 'Home locked while this was being done, so it may not have finished. Unlock Home and check it.', code: 'home-locked' } : { error: 'Haus hit an error. The Help tab has diagnostics.' }); else res.end(); } catch { /* the connection is gone */ }
     });
   });
 

@@ -549,7 +549,7 @@ function fill(j) {
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); calm(); loaded = true; guide();
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); { const n = $('#pw-remote-note'); if (n) n.hidden = !j.remote; } calm(); loaded = true; guide();
   // First look: with the setup guide on, the top of the page (the guide) is what the person sees first.
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, $('#guide').hidden ? document.documentElement.scrollHeight : 0); }
 }
