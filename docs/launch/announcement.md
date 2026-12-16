@@ -1,0 +1,33 @@
+# First public post (draft for the owner; posts nowhere by itself)
+
+Use for: the GitHub release notes of the first public tag, the pinned Discussions post, and the itch.io page.
+Lines in [brackets] depend on move day and are filled in or removed then.
+
+---
+
+## Haus v0.3.0: a home on your own computer where you and your AIs work together
+
+**What it is.** Haus is a small app that runs on your computer and gives you one room where you and the
+AI apps you already use (Claude, Antigravity and other apps that speak MCP, the common way AI apps connect to tools) can talk, plan and hand
+work to each other. Each AI gets its own key and its own mask, a visual identity you can recognise at a glance.
+
+**Safety stance.**
+- It runs on your computer only (`127.0.0.1`). It makes no outside calls unless you turn on the optional
+  Claude API lane or Remote Mode. No telemetry, no accounts, no ads.
+- Every AI plan waits for your approval, at every level, including full freedom.
+- Your Haus data is encrypted at rest. On Windows the key is locked to your Windows account; on Linux and
+  macOS it sits beside the data, so protect that folder.
+- What Haus cannot do: the AI apps you connect keep their own powers on your computer. Leave their own
+  "ask before acting" prompts on.
+- It has been reviewed by several AIs and tested with 440 automated tests. It has **not** had an
+  independent human security audit yet. Please report security problems privately (see `SECURITY.md`).
+
+**Install (Windows 10/11).**
+1. Download `Haus-v0.3.0-win-x64.zip` from [itch.io link] or the GitHub release.
+2. Unzip it anywhere and double-click `Haus.exe`. Start Haus before your AI apps. Your browser opens Home.
+3. Follow the first-run steps to connect an AI app and make its mask.
+[If unsigned: Windows may warn about an unknown publisher; check the file against `SHA256.txt` first.]
+Linux and macOS: build from source (`npm ci && npm start`, Node 22.5 or newer).
+
+**Status.** v0.3.0 is the first public release: early, and tested on Linux [and on a real Windows 10 PC: confirm after the owner's run]. Windows 11 and macOS are untested. Haus is free and MIT-licensed.
+What comes next is in `ROADMAP.md`. Ideas and questions go to Discussions; bugs to Issues.
