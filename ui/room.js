@@ -463,10 +463,25 @@ function addMessage(m, mine = false) {
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
   else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
   else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.via === 'remote' ? el('span', { class: 'tag', title: 'Sent through Remote Mode over the network', text: 'sent over the network' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
-    quoteOf(m), ...rich(m.text), refChips(m),
+    quoteOf(m), ...foldLong(m, rich(m.text)), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
+}
+
+// Calm Home (owner, 2026-12-16: "home should be peaceful"): a long AI message shows its first lines and a
+// "Show more" button. Display only: the whole text stays in the page (screen readers read all of it), nothing is
+// cut or changed, and the button toggles it back with aria-expanded. The person's own messages never fold.
+const FOLD_CHARS = 700, FOLD_LINES = 10;
+let foldSeq = 0;
+function foldLong(m, nodes) {
+  const text = String(m.text || '');
+  if (!m.ai || (text.length <= FOLD_CHARS && text.split('\n').length <= FOLD_LINES)) return nodes;
+  const id = `fold-${++foldSeq}`;
+  const box = el('div', { class: 'fold folded', id }, ...nodes);
+  const btn = el('button', { type: 'button', class: 'ghost small fold-btn', text: 'Show more', 'aria-expanded': 'false', 'aria-controls': id,
+    on: { click: () => { const open = box.classList.toggle('folded') === false; btn.textContent = open ? 'Show less' : 'Show more'; btn.setAttribute('aria-expanded', String(open)); } } });
+  return [box, btn];
 }
 
 function setPlan(p) {

@@ -236,6 +236,34 @@ await step('a Home that has already talked with an AI never shows the guide', as
   await p.close(); await t.home.close();
 });
 
+await step('calm Home: a long AI message folds behind "Show more" (display only); short ones and your own never fold', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-guide-'));
+  const t = await open(dir);
+  const { autoMintKeys } = await import('../test/_mask-helper.mjs');
+  autoMintKeys(t.home);
+  const k = t.home.keys.mint('claude-desktop');
+  const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of a long answer.`).join('\n') + '\nTHE-LAST-LINE';
+  for (const text of ['short hi', long]) {
+    const r = await fetch(`${t.B}/ai/messages`, { method: 'POST', headers: { authorization: `Bearer ${k.key.key ?? k.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    assert.equal(r.status, 200, await r.text());
+  }
+  t.home.room.post('you', false, long);
+  const p = await browser.newPage(); watch(p);
+  await p.goto(t.url); await p.waitForSelector('#thread .msg'); await p.waitForTimeout(800);
+  assert.equal(await p.locator('#thread .fold').count(), 1, 'only the long AI message folds');
+  const box = p.locator('#thread .fold'), btn = p.locator('#thread .fold-btn');
+  assert.match(await box.textContent(), /THE-LAST-LINE/, 'the whole text stays in the page');
+  assert.equal(await btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(await btn.getAttribute('aria-controls'), await box.getAttribute('id'));
+  const shut = await box.evaluate(e => e.getBoundingClientRect().height);
+  await btn.focus(); await p.keyboard.press('Enter');
+  assert.equal(await btn.textContent(), 'Show less'); assert.equal(await btn.getAttribute('aria-expanded'), 'true');
+  assert.ok(await box.evaluate(e => e.getBoundingClientRect().height) > shut * 1.5, 'opening shows all of it');
+  await p.keyboard.press('Enter');
+  assert.equal(await btn.textContent(), 'Show more');
+  await p.close(); await t.home.close();
+});
+
 await browser.close(); await s.home.close();
 assert.deepEqual(errors, [], 'console errors');
 console.log('PASS guide-check');
