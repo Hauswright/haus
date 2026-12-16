@@ -354,7 +354,7 @@ test('attack (Windows 10 EOL hardening): System32 full-path pinning blocks CWD/U
   assert.deepEqual(windowsOpenWays('http://127.0.0.1:4317/\r\ncalc.exe'), [], 'CRLF control characters refused');
 
   // 3. Exact numeric SID parsing for Windows 10 Home (COMPUTERNAME === USERNAME, Microsoft Account, non-English)
-  assert.equal(parseWhoamiSid('"Hauswright\\Hauswright","S-1-5-21-3623811015-3361044348-30300820-1013"\r\n'), 'S-1-5-21-3623811015-3361044348-30300820-1013');
+  assert.equal(parseWhoamiSid('"Hauswright\\Hauswright","S-1-5-21-1111111111-2222222222-3333333333-1001"\r\n'), 'S-1-5-21-1111111111-2222222222-3333333333-1001');
   assert.equal(parseWhoamiSid('invalid output'), null);
 
   // 4. Windows 10 DOS device stream names rejected in deployer normalisePath

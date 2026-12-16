@@ -11,7 +11,8 @@ Haus Remote Mode (`--remote`) stays strictly on `127.0.0.1:4317` behind **Caddy*
 Because `hauswright/haus` is a private repository, clone it once using a **read-only GitHub deploy key** (recommended over personal tokens) to `/opt/haus`, then run the installer:
 
 ```bash
-git clone git@github.com:hauswright/haus.git /opt/haus
+git clone https://github.com/hauswright/haus.git /opt/haus
+sudo git -C /opt/haus checkout --detach v0.3.0   # install a release tag, not whatever master is
 sudo bash /opt/haus/tools/install-vps.sh --install haus.yourdomain.com
 ```
 
@@ -45,6 +46,6 @@ Then open `http://127.0.0.1:4317/remote/login` in your local browser and sign in
 
 ## Updating Haus later
 ```bash
-cd /opt/haus && sudo git pull --ff-only origin master && sudo npm ci --ignore-scripts && sudo npm run build
+cd /opt/haus && sudo git fetch --tags && sudo git checkout --detach vX.Y.Z && sudo npm ci --ignore-scripts && sudo npm run build   # vX.Y.Z = the new release tag
 sudo systemctl restart haus-remote.service
 ```

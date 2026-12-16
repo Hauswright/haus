@@ -1,5 +1,8 @@
 # Haus Mask Architecture Spec — `v0.2.15` (Free-Floating Signed Avatars)
 
+> **History note:** this is a design spec written from the private workshop repository. PR and issue numbers and commit ids in it refer to that repository, not this one.
+
+
 > **Status:** `v0.3.0` · **verified:** `2026-12-15`  
 > **Builds on:** `src/masks.ts` & `docs/MASKS.md` (PR #4, `masks-v0.2.14`)  
 > **Shipping status (`v0.3.0`):** `Haus.exe` currently calls `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not yet wired into the server or UI**.  

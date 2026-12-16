@@ -1,7 +1,7 @@
 // Dry-run & hardening tests for tools/install-vps.sh (writes nothing to the host).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -48,4 +48,12 @@ test('install-vps.sh rejects malformed or injected domain names', { skip: proces
       `must reject invalid domain: ${JSON.stringify(bad)}`,
     );
   }
+});
+
+test('install-vps.sh installs a pinned release tag, never whatever master is, and refuses option-like refs', { skip: process.platform === 'win32' ? 'Ubuntu bash installer test' : false }, () => {
+  const src = readFileSync(SCRIPT, 'utf8');
+  assert.ok(src.includes('REPO_REF="${HAUS_REF:-v0.3.0}"'), 'default ref is the release tag');
+  assert.ok(!/checkout master|pull --ff-only origin master/.test(src), 'no install from moving master');
+  const r = spawnSync('bash', [SCRIPT, '--print-only', 'haus.example.com'], { env: { ...process.env, HAUS_REF: '--upload-pack=touch /tmp/x' }, encoding: 'utf8' });
+  assert.equal(r.status, 2, 'option-like ref refused');
 });

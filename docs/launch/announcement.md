@@ -26,7 +26,9 @@ work to each other. Each AI gets its own key and its own mask, a visual identity
 1. Download `Haus-v0.3.0-win-x64.zip` from [itch.io link] or the GitHub release.
 2. Unzip it anywhere and double-click `Haus.exe`. Start Haus before your AI apps. Your browser opens Home.
 3. Follow the first-run steps to connect an AI app and make its mask.
-[If unsigned: Windows may warn about an unknown publisher; check the file against `SHA256.txt` first.]
+**Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). Check the zip
+against `SHA256.txt`; if it matches, click More info, then Run anyway. A signed build replaces this one once
+Microsoft approves the signing certificate.
 Linux and macOS: build from source (`npm ci && npm start`, Node 22.5 or newer).
 
 **Status.** v0.3.0 is the first public release: early, and tested on Linux [and on a real Windows 10 PC: confirm after the owner's run]. Windows 11 and macOS are untested. Haus is free and MIT-licensed.

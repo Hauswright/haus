@@ -1,5 +1,7 @@
 # Haus — Handoff Log (Code & Testing)
 
+> **History note:** this is the crew's working log from the private workshop repository. PR and issue numbers and commit ids below refer to that repository, not this one.
+
 Newest first. Each AI leaves a short entry when stopping or opening a PR so any other AI can pick up the next step cleanly and wait for review before merging.
 
 ## 2026-12-13 — Antigravity (`safe-by-default-v0.2.12`, PR #1 & `linux-and-handoff`, PR #2)

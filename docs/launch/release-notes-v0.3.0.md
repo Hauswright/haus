@@ -1,0 +1,38 @@
+# GitHub release text for v0.3.0 (paste into the release form on move day)
+
+Title: `Haus v0.3.0: first public release`
+
+---
+
+Haus is a small app that runs on your own computer and gives you one room where you and the AI apps you already
+use (Claude, Antigravity and other apps that speak MCP) talk, plan and hand work to each other. Free and MIT-licensed.
+
+### Download (Windows 10/11)
+- `Haus-v0.3.0-win-x64.zip`: unzip anywhere, double-click `Haus.exe`. Start Haus before your AI apps.
+- `SHA256.txt`: check the zip first. In PowerShell: `Get-FileHash .\Haus-v0.3.0-win-x64.zip -Algorithm SHA256`.
+
+> **Not code-signed yet.** Windows SmartScreen may say "Windows protected your PC" (unknown publisher).
+> If the SHA-256 matches `SHA256.txt`, click **More info**, then **Run anyway**. A signed build will replace
+> this one once Microsoft approves the signing certificate; this page will say when.
+
+Linux and macOS: `git clone`, then `npm ci && npm start` (Node 22.5 or newer). macOS is untested.
+
+### What is in this release
+- Every AI needs its own key and a mask before it can read or write the room.
+- Every AI plan waits for your two-press approval, at every level, including full freedom.
+- Your Haus data is encrypted at rest (on Windows, locked to your Windows account), with an optional recovery key
+  and an optional passphrase-locked store that no AI can reach.
+- Home opens only through a private per-start launch file; other local programs cannot take your session.
+- Runs on `127.0.0.1` only. No outside calls unless you turn on the Claude API lane or Remote Mode. No telemetry.
+- Haus never starts itself: an AI app cannot start Haus; you do.
+
+Full list: `CHANGELOG.md`.
+
+### Limits, plainly
+- The AI apps you connect keep their own powers on your computer; Haus cannot see or stop those. Leave their own
+  "ask before acting" prompts on.
+- Reviewed by several AIs, 440 automated tests. No independent human security audit yet.
+- Tested: Linux; Windows 10 [confirm after the owner's run]. Untested: Windows 11, macOS, browsers other than Chrome.
+
+Security problems: report privately (Security tab, "Report a vulnerability"), never in a public issue.
+Ideas and questions: Discussions. Where Haus is heading: `ROADMAP.md`.

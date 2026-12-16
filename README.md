@@ -4,6 +4,16 @@
 
 > **Verification & Audit Notice (`verified: 2026-12-16`):** Haus `v0.3.0` passes `440` automated unit, security-claim, and attack-regression tests (`439` on Linux + `1` Windows-only DPAPI test) and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
+## Install on Windows 10/11 (3 steps)
+
+1. Download `Haus-v0.3.0-win-x64.zip` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+2. Unzip it anywhere and double-click `Haus.exe`. Start Haus **before** your AI apps; your browser opens Home.
+3. Follow the first-run steps to connect an AI app and make its mask.
+
+**This build is not code-signed yet.** Windows SmartScreen may say "Windows protected your PC" (unknown publisher). If the file's SHA-256 matches `SHA256.txt`, click **More info → Run anyway**. A signed build will replace it once Microsoft approves the signing certificate.
+
+Linux and macOS: build from source (below).
+
 ---
 
 ## Requirements and What Has Been Tested
