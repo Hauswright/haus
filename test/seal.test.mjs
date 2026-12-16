@@ -231,7 +231,7 @@ test('E1 N1: 8 concurrent starts converge with 0 BAD_KEY errors, and empty maste
   const unsealedDir = mkdtempSync(join(tmpdir(), 'haus-n1-empty-unsealed-'));
   try {
     writeFileSync(join(unsealedDir, 'master.key'), Buffer.alloc(0));
-    const opened = openInstallKey(unsealedDir);
+    const opened = openInstallKey(unsealedDir, keyfileWrapper);
     assert.equal(opened.imk.length, 32);
     assert.equal(readFileSync(join(unsealedDir, 'master.key')).length, 32);
   } finally {
@@ -241,11 +241,11 @@ test('E1 N1: 8 concurrent starts converge with 0 BAD_KEY errors, and empty maste
   // Empty 0-byte master.key in a folder with a sealed room.json -> fail closed (BAD_KEY)
   const sealedDir = mkdtempSync(join(tmpdir(), 'haus-n1-empty-sealed-'));
   try {
-    const { imk } = openInstallKey(sealedDir);
+    const { imk } = openInstallKey(sealedDir, keyfileWrapper);
     writeSealedText(join(sealedDir, 'room.json'), '{"v":1}', imk, 'room');
     writeFileSync(join(sealedDir, 'master.key'), Buffer.alloc(0));
     assert.throws(
-      () => openInstallKey(sealedDir),
+      () => openInstallKey(sealedDir, keyfileWrapper),
       (e) => e instanceof SealedStoreError && e.code === 'BAD_KEY' && /empty \(0 bytes\)/.test(e.message),
     );
   } finally {
