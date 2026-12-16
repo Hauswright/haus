@@ -1223,9 +1223,9 @@ function drawAis(a) {
       } catch (e) { $('#ais-said').textContent = e.message; }
     } } });
     box.append(el('p', { class: 'hint idle-policy-bar' },
-      el('strong', { text: 'Unprompted idle limit (human-only): ' }),
-      el('span', { text: 'Pause unprompted AI calls after ' }), minIn, el('span', { text: ' min with no person present or ' }), callIn,
-      el('span', { text: ' Haus calls (for MCP lanes Haus counts calls and minutes; survives restarts; asked-for work still runs). ' }), saveIdle));
+      el('strong', { text: 'Idle limit (human-only): ' }),
+      el('span', { text: 'After ' }), minIn, el('span', { text: ' min with no local activity from you, Haus counts every AI read and write (except progress on a plan you signed) up to ' }), callIn,
+      el('span', { text: ' Haus calls, then returns idle_paused until you return locally or tap Reset. A long job you asked for in words pauses after the limit unless it is a signed plan (survives restarts). ' }), saveIdle));
   }
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;

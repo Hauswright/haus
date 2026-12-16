@@ -1785,6 +1785,12 @@ export class Room {
   lastPersonAt(): number { return this.#s.lastPersonAt ?? 0; }
   touchPerson(now = Date.now()): void {
     this.#s.lastPersonAt = now;
+    // Only a live local human action (not a past timestamp set in tests) clears an active idle_paused state.
+    if (now >= Date.now() - 60_000 && this.#s.idleUsage) {
+      for (const u of Object.values(this.#s.idleUsage)) {
+        if (u.paused) { u.paused = false; delete u.pausedReason; }
+      }
+    }
     this.#save();
   }
   setIdlePolicy(patch: { timeoutMinutes?: unknown; maxCalls?: unknown }): IdlePolicy | string {
@@ -1814,28 +1820,39 @@ export class Room {
     log('idle-reset', { aiKeyId: aiKeyId ?? 'all' });
     return this.idleUsage();
   }
-  recordUnpromptedCall(aiKeyId: string, aiName: string, now = Date.now()):
-    | { ok: true; usage: IdleUsage; policy: IdlePolicy }
+  /** M8: Haus decides when an AI call is idle from lastPersonAt (never relies on the AI marking itself).
+   *  An AI's own unprompted mark may only add to the count, never bypass it. Once paused, every non-exempt
+   *  call (read or write, marked or unmarked) returns idle_paused until the person returns locally or resets. */
+  checkIdleCall(aiKeyId: string, aiName: string, opts: { forcedUnprompted?: boolean; now?: number } = {}):
+    | { ok: true; counted: boolean; usage: IdleUsage; policy: IdlePolicy }
     | { ok: false; code: 'idle_paused'; error: string; usage: IdleUsage; policy: IdlePolicy } {
+    const now = opts.now ?? Date.now();
     const policy = this.idlePolicy();
     if (!this.#s.idleUsage) this.#s.idleUsage = {};
     const prev = this.#s.idleUsage[aiKeyId] ?? { calls: 0, minutes: 0, lastUnpromptedAt: 0 };
     const idleMinutes = this.#s.lastPersonAt && now > this.#s.lastPersonAt
       ? Math.floor((now - this.#s.lastPersonAt) / 60_000)
       : 0;
+    const isPersonAway = this.#s.lastPersonAt !== undefined && this.#s.lastPersonAt > 0 && idleMinutes >= policy.timeoutMinutes;
+    const shouldCount = isPersonAway || opts.forcedUnprompted === true;
+
+    if (!prev.paused && !shouldCount) {
+      return { ok: true, counted: false, usage: { ...prev }, policy };
+    }
+
     const u: IdleUsage = { ...prev, minutes: Math.max(prev.minutes, idleMinutes) };
-    if (u.paused || idleMinutes >= policy.timeoutMinutes || u.calls >= policy.maxCalls) {
+    if (u.paused || u.calls >= policy.maxCalls) {
       u.paused = true;
-      u.pausedReason = idleMinutes >= policy.timeoutMinutes
-        ? `no person present for ${idleMinutes} min (limit ${policy.timeoutMinutes} min)`
-        : `used ${u.calls}/${policy.maxCalls} unprompted Haus calls`;
+      u.pausedReason = isPersonAway
+        ? `no person active locally for ${idleMinutes} min (limit ${policy.timeoutMinutes} min) and used ${u.calls}/${policy.maxCalls} idle Haus calls`
+        : `used ${u.calls}/${policy.maxCalls} idle Haus calls`;
       this.#s.idleUsage[aiKeyId] = u;
       this.#save();
       log('idle-paused', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
       return {
         ok: false,
         code: 'idle_paused',
-        error: `idle_paused: ${aiName} reached its unprompted idle limit (${u.calls}/${policy.maxCalls} Haus calls, ${u.minutes}/${policy.timeoutMinutes} min with no person present). Asked-for work still runs.`,
+        error: `idle_paused: ${aiName} reached its idle limit (${u.calls}/${policy.maxCalls} Haus calls; ${u.minutes}/${policy.timeoutMinutes} min with no person active locally). Stop calling and polling Haus until the person is back or resets your idle limit. Progress updates on a plan the person already signed still run.`,
         usage: { ...u },
         policy,
       };
@@ -1845,7 +1862,10 @@ export class Room {
     this.#s.idleUsage[aiKeyId] = u;
     this.#save();
     log('idle-call', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
-    return { ok: true, usage: { ...u }, policy };
+    return { ok: true, counted: true, usage: { ...u }, policy };
+  }
+  recordUnpromptedCall(aiKeyId: string, aiName: string, now = Date.now()) {
+    return this.checkIdleCall(aiKeyId, aiName, { forcedUnprompted: true, now });
   }
   /** Everything in the room, for the person's own copy (never includes patina-secret). */
   export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; masks: Record<string, StoredMask>; handoffs: HandoffCard[]; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {

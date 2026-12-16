@@ -594,6 +594,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         while (hits.length && now - hits[0] > 60_000) hits.shift();
         if (hits.length >= cap) { json(res, 429, { error: `slow down: Home takes ${cap} ${isWrite ? 'writes' : 'reads'} a minute from each AI` }, NO_STORE); return; }
         hits.push(now); bucketMap.set(slot, hits);
+        if (rpcMethod === 'tools/call' && toolName !== 'haus_step_plan') {
+          const idleCheck = room.checkIdleCall(key.id, key.name);
+          if (!idleCheck.ok) { json(res, 429, { error: idleCheck.error, code: idleCheck.code, usage: idleCheck.usage, policy: idleCheck.policy }, NO_STORE); return; }
+        }
         used.set(key.id, now); lastAi = { who: key.name, at: now, verified: true };
         const r = remote.handleMcp(b, key, room);
         if (r.status === 202) { res.writeHead(202, { ...base, ...NO_STORE }).end(); return; }
@@ -703,6 +707,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           ...(was ? { formerly: was.name } : {}), canName: canName(), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
+      // M8: Haus decides idle from lastPersonAt (never relies on AI self-marking). Counts both reads & writes;
+      // only progress updates on a plan the person already signed (/ai/plans/:id/steps) are exempt.
+      const isSignedPlanStep = req.method === 'POST' && /^\/ai\/plans\/[^/]+\/steps$/.test(path);
+      if (!isSignedPlanStep) {
+        const forcedUnprompted = Boolean(req.headers['x-haus-unprompted'] === '1' || req.headers['x-haus-unprompted'] === 'true' || (b && typeof b === 'object' && (b as { unprompted?: unknown }).unprompted === true));
+        const idleCheck = room.checkIdleCall(slot, me, { forcedUnprompted });
+        if (!idleCheck.ok) { json(res, 429, { error: idleCheck.error, code: idleCheck.code, usage: idleCheck.usage, policy: idleCheck.policy }); return; }
+      }
       if (req.method === 'GET' && path === '/ai/room') {
         // With no `since`: what is new since this AI last read; nothing new, the last few for context; a first
         // visit, the last 30. Each message says whether it is new to this AI and whether it calls it by name.
@@ -805,11 +817,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (w.length >= LIMITS.aiWritesPerMinute) { json(res, 429, { error: 'slow down: Home takes 30 writes a minute from each AI' }); return; }
         const bad = aiRefused.get(slot) ?? []; while (bad.length && now - bad[0] > 60_000) bad.shift();
         if (bad.length >= LIMITS.aiRefusedPerMinute) { json(res, 429, { error: `slow down: ${LIMITS.aiRefusedPerMinute} of your calls this minute were refused for what they sent. Read the tool's description, then try again in a moment` }); return; }
-        const isUnprompted = req.headers['x-haus-unprompted'] === '1' || req.headers['x-haus-unprompted'] === 'true' || (b && typeof b === 'object' && (b as { unprompted?: unknown }).unprompted === true);
-        if (isUnprompted) {
-          const idleCheck = room.recordUnpromptedCall(key?.id ?? slot, me);
-          if (!idleCheck.ok) { json(res, 429, { error: idleCheck.error, code: idleCheck.code, usage: idleCheck.usage, policy: idleCheck.policy }); return; }
-        }
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
@@ -1321,7 +1328,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(), log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
-        room.touchPerson();
+        if (!remote) room.touchPerson();
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.
         const j = b as { text?: unknown; to?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;
