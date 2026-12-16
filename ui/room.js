@@ -68,6 +68,8 @@ async function api(path, body) {
   const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
   const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
+  // Home password (#68): Home locked (Lock now, auto-lock): this tab goes to the lock page.
+  if (r.status === 423 && j.code === 'home-locked') { location.replace('/'); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
 }
@@ -2074,6 +2076,7 @@ function drawProtection(p, notices) {
       noticesEl.replaceChildren(...list.map(n => el('p', { text: n })));
     }
   }
+  drawPassword(p);
   const offer = $('#recovery-offer');
   if (offer && p) {
     const showOffer = p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed;
@@ -2094,11 +2097,7 @@ $('#recovery-offer-create')?.addEventListener('click', async () => {
     const res = $('#recovery-offer-result'); if (res) res.hidden = false;
     const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
     const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
-    if (r.protection) {
-      protectionNow = r.protection;
-      const statusEl = $('#protection-status');
-      if (statusEl) statusEl.textContent = `Data protection: ${r.protection.statusLine} (recovery key created).`;
-    }
+    if (r.protection) drawProtection(r.protection);
   } catch (e) { if (said) said.textContent = e.message; }
 });
 
@@ -2423,3 +2422,49 @@ $('#guide-again').addEventListener('click', () => { guideForced = true; guideFin
 addEventListener('resize', () => { if (guideTarget) guide(); });
 let guideFrame = 0;
 addEventListener('scroll', () => { if (!guideTarget || guideFrame) return; guideFrame = requestAnimationFrame(() => { guideFrame = 0; guide(); }); }, { passive: true });
+
+// ---- Home password (#68): set, change, turn off, Lock now, auto-lock ----
+function drawPassword(p) {
+  if (!p) return;
+  for (const w of document.querySelectorAll('#home-password .win-only')) w.hidden = p.mode !== 'dpapi';
+  const on = p.password === true;
+  const set = $('#pw-set'), onBox = $('#pw-on'), need = $('#pw-need-recovery');
+  if (set) set.hidden = on || !p.hasRecoveryKey;
+  if (need) need.hidden = on || !!p.hasRecoveryKey;
+  if (onBox) onBox.hidden = !on;
+  const auto = $('#pw-auto');
+  if (auto && document.activeElement !== auto) auto.value = String(p.autoLockMin ?? 30);
+  const statusEl = $('#protection-status');
+  if (statusEl && p.statusLine) statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key created)' : ''}.`;
+}
+function pwSay(text, bad) { const s = $('#pw-said'); if (!s) return; s.textContent = text; s.classList.toggle('bad', !!bad); }
+function clearPw(...ids) { for (const id of ids) { const i = $(id); if (i) i.value = ''; } }
+$('#pw-set')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const a = $('#pw-set-new').value, b = $('#pw-set-again').value;
+  if (a !== b) { pwSay('The two passwords are not the same.', true); return; }
+  pwSay('Setting the password…');
+  try { const r = await api('/api/home-password/set', { password: a }); clearPw('#pw-set-new', '#pw-set-again'); drawProtection(r.protection); pwSay('Password set. Haus asks for it the next time it starts, and when Home locks.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-change')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const a = $('#pw-change-new').value, b = $('#pw-change-again').value;
+  if (a !== b) { pwSay('The two new passwords are not the same.', true); return; }
+  pwSay('Changing the password…');
+  try { const r = await api('/api/home-password/change', { current: $('#pw-current').value, password: a }); clearPw('#pw-current', '#pw-change-new', '#pw-change-again'); drawProtection(r.protection); pwSay('Password changed.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-off-go')?.addEventListener('click', async () => {
+  pwSay('Turning the password off…');
+  try { const r = await api('/api/home-password/off', { current: $('#pw-current').value }); clearPw('#pw-current', '#pw-change-new', '#pw-change-again'); drawProtection(r.protection); pwSay('Password off. Haus opens without a lock screen again.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-auto')?.addEventListener('change', async (e) => {
+  try { const r = await api('/api/home-password/auto-lock', { minutes: Number(e.target.value) }); drawProtection(r.protection); pwSay(Number(e.target.value) ? `Home locks by itself after ${e.target.value} minutes with nothing sent or changed by you in Home.` : 'Home locks only when you press Lock now or Haus starts.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-lock-now')?.addEventListener('click', async () => {
+  try { await api('/api/lock', {}); setTimeout(() => location.replace('/'), 300); }
+  catch (err) { pwSay(err.message, true); }
+});

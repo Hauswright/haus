@@ -18,17 +18,22 @@ export function helloProof(token: string, port: number, nonce: string): string {
 
 export const NOT_HAUS = 'Something else is answering on Haus\'s address on this computer, and it could not prove it is your Haus. Nothing was sent to it. Tell the person: quit Haus if it is open, restart the computer if that doesn\'t help, then start Haus again.';
 export const OLD_HAUS = 'An older Haus (before v0.2) is running. Tell the person: close it (the black Haus window), then start the new Haus.';
+/** Home password (#68): what every AI tool is told while Home is locked. */
+export const HOME_LOCKED = 'Haus is locked. Ask the person to unlock Home; then try again. Nothing was read or changed.';
+export const HOME_LOCKED_CODE = 'home-locked';
 export const REVOKED = 'Haus doesn\'t know this connection\'s key: the person revoked it, or it was made for another Haus. Nothing was sent. Ask the person to reconnect you: in Haus, the "Connect your AI" tab.';
 
 /** 'haus': the proof holds. 'old': something that knows no hello (Haus v0.1 answers 401 here). 'revoked': it says it
- *  has no key by that id (only asked with `keyId`). 'other': a wrong or missing proof. Throws what fetch throws when
+ *  has no key by that id (only asked with `keyId`). 'locked': Home has a password and is locked (#68). 'other': a wrong or missing proof. Throws what fetch throws when
  *  nothing is listening. No secret is sent. `secret` is the whole key when `keyId` is given, else the shared one. */
-export async function whoAnswers(base: string, port: number, secret: string, keyId = '', timeoutMs = 4000): Promise<'haus' | 'old' | 'revoked' | 'other'> {
+export async function whoAnswers(base: string, port: number, secret: string, keyId = '', timeoutMs = 4000): Promise<'haus' | 'old' | 'revoked' | 'locked' | 'other'> {
   const nonce = randomBytes(16).toString('hex');
   const r = await fetch(`${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : ''}`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
   const j = await r.json().catch(() => null) as { proof?: unknown; error?: unknown } | null;
   if (r.status === 401 && j?.error === 'not connected') return 'old';
   if (keyId && r.status === 404 && j?.error === NO_KEY) return 'revoked';
+  // A locked Home (#68) can't prove a connection key (its keys are sealed): nothing is sent, the AI is told it is locked.
+  if (r.status === 423 && (j as { code?: unknown } | null)?.code === HOME_LOCKED_CODE) return 'locked';
   const token = secret;
   const want = Buffer.from(helloProof(token, port, nonce)), got = Buffer.from(typeof j?.proof === 'string' ? j.proof : '');
   return r.status === 200 && got.length === want.length && timingSafeEqual(got, want) ? 'haus' : 'other';

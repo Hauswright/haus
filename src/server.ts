@@ -21,7 +21,8 @@ import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
 import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, type Message, type Task } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
-import { openInstallKey, SealedStoreError } from './seal.js';
+import { openInstallKey, SealedStoreError, setHomePassword, turnOffHomePassword, unlockWithPassword, hasHomePassword, type OpenedInstallKey } from './seal.js';
+import { PasswordTries } from './tries.js';
 import { LockedStore } from './locked.js';
 import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
@@ -67,7 +68,7 @@ export const ASSETS: Record<string, string> = {
   '/': 'ui/room.html', '/room.css': 'ui/room.css', '/room.js': 'ui/room.js', '/icon.svg': 'ui/icon.svg',
   '/setup': 'ui/index.html', '/app.css': 'ui/app.css', '/app.js': 'ui/app.js',
   '/theme.js': 'dist/theme.js', '/mood.js': 'dist/mood.js', '/packs.js': 'dist/packs.js', '/play.js': 'dist/play.js',
-  '/chime.js': 'dist/chime.js', '/duet.js': 'dist/duet.js', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js',
+  '/chime.js': 'dist/chime.js', '/lock.js': 'ui/lock.js', '/lock.html': 'ui/lock.html', '/duet.js': 'dist/duet.js', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js',
 };
 
 let sea: { isSea(): boolean; getAsset(n: string, enc: string): string } | null = null;
@@ -108,24 +109,30 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; launchSecret: string; localToken: string; remote?: RemoteGate; close(): Promise<void> }
+export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; launchSecret: string; localToken: string; /** the person's cookie for this run (local mode) */ localSession: string; keyInfo: OpenedInstallKey; remote?: RemoteGate; close(): Promise<void> }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
   /** opt-in Remote Mode (--remote); omitted/undefined stays strictly 127.0.0.1-only */ remote?: RemoteOptions;
   /** optional preloaded Claude API options (stays OFF by default unless enabled: true) */ claudeApi?: ClaudeApiOptions;
   /** shorthand/tests: optional Anthropic API key (still starts OFF unless claudeApi.enabled is true) */ anthropicApiKey?: string | null;
   /** tests: mock outbound transport for KeyBroker/ClaudeApi */ claudeApiSend?: Send;
   /** tests: override Locked store idle auto-lock timeout in ms (default 15 min) */ lockedIdleMs?: number;
-  /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void }
+  /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void;
+  /** Home password (#68): the install key, already opened with the password by the lock gate (homelock.ts) */ keyInfo?: OpenedInstallKey;
+  /** false: don't listen; the lock gate passes requests in (server.emit('request')) */ listen?: boolean;
+  /** Home password (#68): the person pressed "Lock now"; whoever opened the service locks it */ onLock?: () => void;
+  /** Home password (#68): the lock gate's Remote Mode sign-ins, kept across a lock */ remoteGate?: RemoteGate;
+  /** Home password (#68): wrong-try count shared with the lock screen */ passwordTries?: PasswordTries }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const port = opts.port ?? PORT;
   const dir = opts.dir ?? dataDir();
-  const keyInfo = openInstallKey(dir);
+  let keyInfo = opts.keyInfo ?? openInstallKey(dir);
   const room = new Room(dir, keyInfo);
+  const tries = opts.passwordTries ?? new PasswordTries();
   const token = aiToken(dir);                                    // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(dir, keyInfo);
   const locked = new LockedStore(dir, { idleMs: opts.lockedIdleMs });
-  const remote = opts.remote ? new RemoteGate(opts.remote) : null;
+  const remote = opts.remoteGate ?? (opts.remote ? new RemoteGate(opts.remote) : null);
   const claudeApi = new ClaudeApi({
     ...opts.claudeApi,
     ...(opts.anthropicApiKey !== undefined ? { apiKey: opts.anthropicApiKey } : {}),
@@ -1068,6 +1075,64 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         room.dismissRecoveryOffer();
         json(res, 200, { ok: true, protection: room.protection() }); return;
       }
+      // Home password (#68): human-only, never reachable by /ai/*, /mcp or the Claude API; nothing typed is logged.
+      // Changing or turning it off asks for the current password again (shared wrong-try count with the lock screen).
+      if (req.method === 'POST' && path.startsWith('/api/home-password/')) {
+        const j = (b && typeof b === 'object' ? b : {}) as { password?: unknown; current?: unknown; minutes?: unknown };
+        const what = path.slice('/api/home-password/'.length);
+        const pwErr = (e: unknown) => {
+          const code = e instanceof SealedStoreError ? e.code : 'ERROR';
+          log('home-password-failed', { what, code });
+          json(res, code === 'WRONG_PASSWORD' ? 401 : code === 'NEED_RECOVERY' ? 409 : code === 'BAD_PASSWORD' ? 400 : 500,
+            { error: e instanceof SealedStoreError ? e.message : 'Haus could not change the password. Nothing was changed.', code });
+        };
+        const checkCurrent = (): boolean => {
+          const why = tries.begin();
+          if (why) { json(res, 429, { error: why, code: 'BACKOFF' }); return false; }
+          let ok = false;
+          try {
+            const k = unlockWithPassword(dir, typeof j.current === 'string' ? j.current : '');
+            ok = k.kid === keyInfo.kid; k.imk.fill(0);
+          } catch (e) { if (!(e instanceof SealedStoreError && e.code === 'WRONG_PASSWORD')) { tries.done(false); pwErr(e); return false; } }
+          tries.done(ok);
+          if (!ok) { log('home-password-failed', { what, code: 'WRONG_PASSWORD' }); json(res, 401, { error: 'The current password is not right.', code: 'WRONG_PASSWORD' }); }
+          return ok;
+        };
+        if (what === 'set') {
+          if (hasHomePassword(dir)) { json(res, 409, { error: 'A Home password is already set. Use Change instead.', code: 'ALREADY_SET' }); return; }
+          try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
+          log('home-password-set');
+          json(res, 200, { ok: true, protection: room.protection() }); return;
+        }
+        if (what === 'change') {
+          if (!hasHomePassword(dir)) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
+          if (!checkCurrent()) return;
+          try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
+          log('home-password-changed');
+          json(res, 200, { ok: true, protection: room.protection() }); return;
+        }
+        if (what === 'off') {
+          if (!hasHomePassword(dir)) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
+          if (!checkCurrent()) return;
+          try { keyInfo = turnOffHomePassword(dir, keyInfo.imk); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
+          log('home-password-off');
+          json(res, 200, { ok: true, protection: room.protection() }); return;
+        }
+        if (what === 'auto-lock') {
+          const err = room.setAutoLockMinutes(j.minutes);
+          if (err) { json(res, 400, { error: err }); return; }
+          json(res, 200, { ok: true, protection: room.protection() }); return;
+        }
+        json(res, 404, { error: 'no such route' }); return;
+      }
+      if (req.method === 'POST' && path === '/api/lock') {
+        if (!hasHomePassword(dir)) { json(res, 409, { error: 'Set a Home password first: Help and data, Home password.', code: 'NO_PASSWORD' }); return; }
+        if (!opts.onLock) { json(res, 409, { error: 'This Home was started without the lock screen, so it cannot lock. Quit Haus instead.', code: 'NO_GATE' }); return; }
+        json(res, 200, { ok: true });
+        const lockNow = opts.onLock;
+        setImmediate(() => lockNow());
+        return;
+      }
       // E2 opt-in Locked store (#52 item 6): strictly human-only. Never reachable by /ai/*, /mcp, Claude API, SSE, /api/export, or /api/diagnostics.
       const lockedErr = (e: unknown) => {
         if (e instanceof SealedStoreError) {
@@ -1773,16 +1838,21 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   });
 
   const bind = remote ? remote.bind : '127.0.0.1';
+  const closeHome = () => new Promise<void>(r => {
+    locked.lock('quit');
+    claudeApi.abort();
+    for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
+    flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now
+    server.closeAllConnections?.(); server.close(() => r());
+  });
+  if (opts.listen === false) {
+    // Behind the lock gate (homelock.ts): the gate listens and passes requests in; closing ends only what Home holds.
+    return Promise.resolve({ server, room, keys, claudeApi, port, launchSecret, localToken, localSession, keyInfo, ...(remote ? { remote } : {}), close: closeHome });
+  }
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
     server.listen(port, bind, () => {
-      resolve({ server, room, keys, claudeApi, port, launchSecret, localToken, ...(remote ? { remote } : {}), close: () => new Promise(r => {
-        locked.lock('quit');
-        claudeApi.abort();
-        for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
-        flushOnExit(); process.off('exit', flushOnExit);          // read marks still waiting are written now
-        server.closeAllConnections?.(); server.close(() => r());
-      }) });
+      resolve({ server, room, keys, claudeApi, port, launchSecret, localToken, localSession, keyInfo, ...(remote ? { remote } : {}), close: closeHome });
     });
   });
 }

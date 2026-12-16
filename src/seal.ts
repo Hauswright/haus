@@ -18,7 +18,7 @@ export const TAG_BYTES = 16;
 export const KEY_BYTES = 32;
 export const RECOVERY_KEY_FILE = 'master.key.recovery';
 
-export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store'] as const;
+export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store', 'imk-password'] as const;
 export type SealPurpose = (typeof SEAL_PURPOSES)[number];
 
 /** Clamped scrypt allowlist (Lathe #52 item 4 + L6): accept only N=2^17 (what Haus writes) until a setting exists. */
@@ -184,6 +184,9 @@ export function deriveKeyId(imk: Buffer): string {
 /** Derives a distinct 256-bit AES key per file purpose via HKDF-SHA256. Different purposes never share a key. */
 export function derivePurposeKey(imk: Buffer, purpose: SealPurpose): Buffer {
   if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'IMK must be 32 bytes');
+  // Home password (#68): a lock zero-fills the install key. Anything still running after that is refused here,
+  // so a late write can never seal a file with a key made of zeros (which would make it unopenable).
+  if (imk.every(b => b === 0)) throw new SealedStoreError('KEY_CLOSED', 'Home is locked: the install key is closed. Nothing was read or written.');
   if (!SEAL_PURPOSES.includes(purpose)) throw new SealedStoreError('BAD_PURPOSE', `unknown seal purpose: ${String(purpose)}`);
   return Buffer.from(hkdfSync('sha256', imk, Buffer.from('haus-e1-v1', 'ascii'), Buffer.from(`haus:${purpose}`, 'ascii'), KEY_BYTES));
 }
@@ -365,7 +368,10 @@ export function recoverInstallKey(dir: string, recoveryKey: string, wrapper: Key
   } finally {
     verify.fill(0);
   }
-  return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };
+  // Home password (#68): the recovery key opened the install key and it is now protected the way it is without a
+  // password, so the password files go (the person sets a new password in Home). Order: new key file verified first.
+  const hadPassword = removePasswordFiles(dir, wrapper);
+  return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false, ...(hadPassword ? { passwordRemoved: true } : {}) };
 }
 
 function purposeForFile(name: string): SealPurpose | null {
@@ -450,6 +456,10 @@ export interface OpenedInstallKey {
   readonly mode: ProtectionMode;
   readonly statusLine: string;
   readonly created: boolean;
+  /** recoverInstallKey only: a Home password was set and is now off. */
+  readonly passwordRemoved?: boolean;
+  /** Home password on (#68): opened with the password (and, on Windows, the account). */
+  readonly password?: boolean;
 }
 
 function hasAnySealedFile(dir: string, files: readonly string[]): string | null {
@@ -468,6 +478,8 @@ function hasAnySealedFile(dir: string, files: readonly string[]): string | null 
  */
 export function openInstallKey(dir: string, wrapper: KeyWrapper = defaultKeyWrapper(), sealedCheckFiles: readonly string[] = ['room.json', 'ai-keys.json', 'patina-secret']): OpenedInstallKey {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Home password (#68): with a password set the install key opens only through unlockWithPassword; never make a new one.
+  if (hasHomePassword(dir)) throw new SealedStoreError('HOME_LOCKED', 'This Haus folder has a Home password. Unlock it on the lock screen. Nothing was changed on disk.');
   const keyPath = join(dir, wrapper.keyFileName);
   const readExisting = (): OpenedInstallKey | null => {
     let wrapped = readFileSync(keyPath);
@@ -629,4 +641,182 @@ export function readSealedText(
   }
   const backupPath = migratePlainFile(file, text, imk, purpose);
   return { text, sealed: true, migrated: true, backupPath };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Home password (#68). Optional; set by the person in Home.
+// Password on:  master.key.device(.dpapi) = a random 32-byte device key D, wrapped like the install key is without a
+//               password (DPAPI CurrentUser on Windows, a plain file elsewhere);
+//               master.key.password = the install key (IMK) sealed (HAUSENC1, purpose imk-password) with
+//               HKDF-SHA256(scrypt(password) || D). Opening needs the password and, on Windows, this Windows account.
+//               The usual master.key.dpapi / master.key is removed once the new files are verified.
+// Password off: as before (#52). master.key.recovery wraps the IMK either way and resets a forgotten password.
+// ---------------------------------------------------------------------------------------------------------------
+export const PASSWORD_KEY_FILE = 'master.key.password';
+export const MIN_HOME_PASSWORD = 12;
+export const MAX_HOME_PASSWORD = 256;
+
+export function hasHomePassword(dir: string): boolean {
+  return existsSync(join(dir, PASSWORD_KEY_FILE));
+}
+
+/** The device-key file for a wrapper: master.key.dpapi -> master.key.device.dpapi, master.key -> master.key.device. */
+export function deviceKeyFileName(wrapper: KeyWrapper): string {
+  return wrapper.keyFileName.replace(/^master\.key/, 'master.key.device');
+}
+
+/** Why a password can't be used, or null. Counted in characters, not bytes. */
+export function homePasswordProblem(password: unknown): string | null {
+  if (typeof password !== 'string') return 'Type a password.';
+  const n = [...password].length;
+  if (n < MIN_HOME_PASSWORD) return `Use at least ${MIN_HOME_PASSWORD} characters. A few words in a row works well.`;
+  if (n > MAX_HOME_PASSWORD) return `Use at most ${MAX_HOME_PASSWORD} characters.`;
+  return null;
+}
+
+function passwordWrappingKey(password: string, device: Buffer, kdf: unknown): Buffer {
+  const stretched = deriveScryptKey(password, kdf);
+  const ikm = Buffer.concat([stretched, device]);
+  try {
+    return Buffer.from(hkdfSync('sha256', ikm, Buffer.from('haus-pw-v1', 'ascii'), Buffer.from('haus:imk-password', 'ascii'), KEY_BYTES));
+  } finally {
+    stretched.fill(0);
+    ikm.fill(0);
+  }
+}
+
+function readDeviceKey(dir: string, wrapper: KeyWrapper): Buffer {
+  const file = join(dir, deviceKeyFileName(wrapper));
+  if (!existsSync(file)) throw new SealedStoreError('MISSING_DEVICE_KEY', `${deviceKeyFileName(wrapper)} is missing. Nothing was changed on disk; use your recovery key on the lock screen.`);
+  const d = wrapper.unwrap(readFileSync(file));
+  if (d.length !== KEY_BYTES) { d.fill(0); throw new SealedStoreError('BAD_KEY', `${deviceKeyFileName(wrapper)} is not a valid device key. Nothing was changed on disk.`); }
+  return d;
+}
+
+function sealImkWithPassword(imk: Buffer, password: string, device: Buffer): Buffer {
+  const kdf: ScryptHeaderParams = { alg: 'scrypt', N: DEFAULT_SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P, salt: randomBytes(32).toString('base64') };
+  const wk = passwordWrappingKey(password, device, kdf);
+  try {
+    return sealBytes(imk, wk, 'imk-password', { kid: deriveKeyId(imk), kdf });
+  } finally {
+    wk.fill(0);
+  }
+}
+
+function openImkWithPassword(blob: Buffer, password: string, device: Buffer): Buffer {
+  const { header } = parseSealHeader(blob);
+  if (header.purpose !== 'imk-password') throw new SealedStoreError('PURPOSE_MISMATCH', `${PASSWORD_KEY_FILE} is not a password key file. Nothing was changed on disk.`);
+  const wk = passwordWrappingKey(password, device, header.kdf);
+  try {
+    const { plaintext } = unsealBytes(blob, wk, 'imk-password', { fileLabel: PASSWORD_KEY_FILE });
+    if (plaintext.length !== KEY_BYTES) { plaintext.fill(0); throw new SealedStoreError('BAD_KEY', 'opened install key has an invalid length'); }
+    if (typeof header.kid === 'string' && header.kid !== deriveKeyId(plaintext)) { plaintext.fill(0); throw new SealedStoreError('BAD_KEY', `${PASSWORD_KEY_FILE} does not match its key id.`); }
+    return plaintext;
+  } catch (e) {
+    if (e instanceof SealedStoreError && e.code === 'AUTH_FAILED') throw new SealedStoreError('WRONG_PASSWORD', 'That password is not right.');
+    throw e;
+  } finally {
+    wk.fill(0);
+  }
+}
+
+function passwordStatusLine(wrapper: KeyWrapper): string {
+  return wrapper.mode === 'dpapi' ? 'Protected by your Home password and your Windows account' : 'Protected by your Home password';
+}
+
+/** Opens the install key with the Home password. Wrong password: SealedStoreError WRONG_PASSWORD; nothing changes on disk
+ *  except that a leftover password-less key file (from a set or turn-off cut short) is removed after a good unlock. */
+export function unlockWithPassword(dir: string, password: string, wrapper: KeyWrapper = defaultKeyWrapper()): OpenedInstallKey {
+  if (typeof password !== 'string' || !password) throw new SealedStoreError('WRONG_PASSWORD', 'That password is not right.');
+  if ([...password].length > MAX_HOME_PASSWORD) throw new SealedStoreError('WRONG_PASSWORD', 'That password is not right.');
+  const file = join(dir, PASSWORD_KEY_FILE);
+  if (!existsSync(file)) throw new SealedStoreError('NO_PASSWORD', 'This Haus folder has no Home password.');
+  const blob = readFileSync(file);
+  const device = readDeviceKey(dir, wrapper);
+  let imk: Buffer;
+  try {
+    imk = openImkWithPassword(blob, password, device);
+  } finally {
+    device.fill(0);
+  }
+  // A set that was cut short after master.key.password was written leaves the old key file: it would open the folder
+  // without the password, so it goes now that the password file is proven to work.
+  const plainKey = join(dir, wrapper.keyFileName);
+  if (existsSync(plainKey)) { try { unlinkSync(plainKey); } catch { /* tried again at the next unlock */ } }
+  return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: passwordStatusLine(wrapper), created: false, password: true };
+}
+
+/**
+ * Sets or changes the Home password for an open install key. Needs master.key.recovery (the only way back from a
+ * forgotten password). Change keeps the device key, so master.key.password is the one file replaced (atomically).
+ * A first set (or a device key this account can't open, after a reset on another PC) writes a new device key first.
+ * Every new file is verified by opening it again from disk before the password-less key file is removed.
+ */
+export function setHomePassword(dir: string, imk: Buffer, password: string, wrapper: KeyWrapper = defaultKeyWrapper()): OpenedInstallKey {
+  const problem = homePasswordProblem(password);
+  if (problem) throw new SealedStoreError('BAD_PASSWORD', problem);
+  if (!hasRecoveryKey(dir)) throw new SealedStoreError('NEED_RECOVERY', 'Create a recovery key first: it is the only way back if you forget the password.');
+  if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'install master key must be 32 bytes');
+  const deviceFile = join(dir, deviceKeyFileName(wrapper));
+  let device: Buffer | null = null;
+  if (hasHomePassword(dir) && existsSync(deviceFile)) {
+    try { device = readDeviceKey(dir, wrapper); } catch { device = null; }
+  }
+  if (!device) {
+    device = randomBytes(KEY_BYTES);
+    atomicWriteBufferSync(deviceFile, wrapper.wrap(device), 0o600);
+    const back = readDeviceKey(dir, wrapper);
+    try { if (!back.equals(device)) throw new SealedStoreError('BAD_KEY', `${deviceKeyFileName(wrapper)} failed round-trip verification.`); } finally { back.fill(0); }
+  }
+  try {
+    atomicWriteBufferSync(join(dir, PASSWORD_KEY_FILE), sealImkWithPassword(imk, password, device), 0o600);
+  } finally {
+    device.fill(0);
+  }
+  const check = unlockWithPassword(dir, password, wrapper);   // also removes the password-less key file
+  try {
+    if (!check.imk.equals(imk)) throw new SealedStoreError('BAD_KEY', `${PASSWORD_KEY_FILE} failed round-trip verification.`);
+  } finally {
+    check.imk.fill(0);
+  }
+  if (existsSync(join(dir, wrapper.keyFileName))) {
+    throw new SealedStoreError('KEYFILE_LEFT', `${wrapper.keyFileName} could not be removed, so the folder still opens without the password. Close other programs using the Haus folder and try again.`);
+  }
+  return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: passwordStatusLine(wrapper), created: false, password: true };
+}
+
+/** Removes the password files (after the password-less key file is in place). Returns whether there were any. */
+function removePasswordFiles(dir: string, wrapper: KeyWrapper): boolean {
+  const pw = join(dir, PASSWORD_KEY_FILE), dev = join(dir, deviceKeyFileName(wrapper));
+  const had = existsSync(pw);
+  if (had) unlinkSync(pw);
+  if (existsSync(dev)) { try { unlinkSync(dev); } catch { /* harmless without master.key.password */ } }
+  return had;
+}
+
+/** Turns the Home password off: the install key is protected as it is without one (#52), verified, then the password
+ *  files go. A turn-off cut short leaves the password on (the leftover key file is removed at the next unlock). */
+export function turnOffHomePassword(dir: string, imk: Buffer, wrapper: KeyWrapper = defaultKeyWrapper()): OpenedInstallKey {
+  if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'install master key must be 32 bytes');
+  const keyPath = join(dir, wrapper.keyFileName);
+  atomicWriteBufferSync(keyPath, wrapper.wrap(imk), 0o600);
+  const verify = wrapper.unwrap(readFileSync(keyPath));
+  try { if (!verify.equals(imk)) throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} failed round-trip verification.`); } finally { verify.fill(0); }
+  removePasswordFiles(dir, wrapper);
+  return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };
+}
+
+/** Forgot the password: the recovery key opens the install key, and a new password replaces the old one. */
+export function resetHomePasswordWithRecovery(dir: string, recoveryKey: string, newPassword: string, wrapper: KeyWrapper = defaultKeyWrapper()): OpenedInstallKey {
+  const problem = homePasswordProblem(newPassword);
+  if (problem) throw new SealedStoreError('BAD_PASSWORD', problem);
+  const recPath = join(dir, RECOVERY_KEY_FILE);
+  if (!existsSync(recPath)) throw new SealedStoreError('MISSING_RECOVERY', `No ${RECOVERY_KEY_FILE} file found. Nothing was changed on disk.`);
+  const imk = unwrapImkWithRecovery(readFileSync(recPath), recoveryKey);
+  try {
+    return setHomePassword(dir, imk, newPassword, wrapper);
+  } catch (e) {
+    imk.fill(0);
+    throw e;
+  }
 }

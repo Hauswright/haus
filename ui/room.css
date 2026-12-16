@@ -380,3 +380,9 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .guide-expect li { margin: .15rem 0; }
 .guide-expect strong { color: var(--ink); }
 .dedication { margin: 2rem 0 .5rem; text-align: center; color: var(--muted); font-size: .85rem; }
+/* Lock page (#68) */
+.lock-pane { max-width: 28rem; margin: 2rem auto; width: 100%; }
+.lock-pane h1 { font-size: 1.5rem; margin: 0 0 .4rem; }
+.lock-form { display: flex; flex-direction: column; gap: .35rem; margin: 1rem 0; }
+.lock-form input { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .7rem; }
+.lock-quit { margin-top: 2rem; }
