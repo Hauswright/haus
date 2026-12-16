@@ -1,40 +1,41 @@
-// The Haus mark as a Windows icon, drawn here in code: the same house as ui/icon.svg (a roof over two legs and a
-// bar, which also reads as an H), lilac on the dark rounded square. One .ico with eight sizes; 16 to 64 px are
-// 32-bit bitmaps (read by every Windows), 256 px is a PNG (Vista and later). Node built-ins only.
-import { deflateSync, crc32 } from 'node:zlib';
+// The Haus mark as a Windows icon: the crew's pick (issue #19, tools/icon-art.mjs), read from the PNGs rendered into
+// ui/icons/ (one a size, each drawn at its own level of detail). One .ico with eight sizes; 16 to 64 px are 32-bit
+// bitmaps (read by every Windows), 256 px is a PNG (Vista and later). Node built-ins only.
+import { deflateSync, inflateSync, crc32 } from 'node:zlib';
+import { readFileSync } from 'node:fs';
 
 export const ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 256];
-const BG = [0x1d, 0x1a, 0x24], FG = [0xc9, 0xa3, 0xff];             // --bg and --accent of the page
-// ui/icon.svg's path on its 32-unit grid: M16 6 5 15.5h3.2V26h5.6v-6.5h4.4V26h5.6V15.5H27z
-const HOUSE = [[16, 6], [5, 15.5], [8.2, 15.5], [8.2, 26], [13.8, 26], [13.8, 19.5], [18.2, 19.5], [18.2, 26], [23.8, 26], [23.8, 15.5], [27, 15.5]];
-const RADIUS = 7, SS = 8;                                           // corner radius on the 32 grid; samples per pixel side
+const ICONS = new URL('../ui/icons/', import.meta.url);
 
-function inHouse(x, y) {
-  let inside = false;
-  for (let i = 0, j = HOUSE.length - 1; i < HOUSE.length; j = i++) {
-    const [xi, yi] = HOUSE[i], [xj, yj] = HOUSE[j];
-    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+/** RGBA pixels (top row first) of an 8-bit RGBA, non-interlaced PNG: the kind ui/icons/ holds. */
+export function decodePng(buf) {
+  if (buf.toString('latin1', 1, 4) !== 'PNG') throw new Error('not a PNG');
+  let at = 8, w = 0, h = 0; const idat = [];
+  while (at < buf.length) {
+    const len = buf.readUInt32BE(at), type = buf.toString('latin1', at + 4, at + 8), data = buf.subarray(at + 8, at + 8 + len);
+    if (type === 'IHDR') {
+      w = data.readUInt32BE(0); h = data.readUInt32BE(4);
+      if (data[8] !== 8 || data[9] !== 6 || data[12] !== 0) throw new Error('ui/icons PNGs must be 8-bit RGBA, not interlaced');
+    } else if (type === 'IDAT') idat.push(data);
+    at += 12 + len;
   }
-  return inside;
-}
-function inSquare(x, y) {
-  const cx = Math.min(Math.max(x, RADIUS), 32 - RADIUS), cy = Math.min(Math.max(y, RADIUS), 32 - RADIUS);
-  return (x - cx) ** 2 + (y - cy) ** 2 <= RADIUS * RADIUS;
-}
-/** RGBA pixels (top row first) of the mark at `size` px, edges smoothed by SS x SS samples a pixel. */
-export function drawMark(size) {
-  const px = Buffer.alloc(size * size * 4), unit = 32 / size;
-  for (let py = 0; py < size; py++) for (let pxl = 0; pxl < size; pxl++) {
-    let square = 0, house = 0;
-    for (let sy = 0; sy < SS; sy++) for (let sx = 0; sx < SS; sx++) {
-      const x = (pxl + (sx + 0.5) / SS) * unit, y = (py + (sy + 0.5) / SS) * unit;
-      if (inSquare(x, y)) { square++; if (inHouse(x, y)) house++; }
+  const raw = inflateSync(Buffer.concat(idat)), stride = w * 4, out = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const ft = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)), o = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= 4 ? out[o + x - 4] : 0, b = y ? out[o - stride + x] : 0, c = x >= 4 && y ? out[o - stride + x - 4] : 0;
+      const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
+      const pred = ft === 0 ? 0 : ft === 1 ? a : ft === 2 ? b : ft === 3 ? (a + b) >> 1 : (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+      out[o + x] = (line[x] + pred) & 255;
     }
-    const o = (py * size + pxl) * 4, mix = square ? house / square : 0;
-    for (let c = 0; c < 3; c++) px[o + c] = Math.round(BG[c] + (FG[c] - BG[c]) * mix);
-    px[o + 3] = Math.round(255 * square / (SS * SS));
   }
-  return px;
+  return { w, h, rgba: out };
+}
+/** RGBA pixels (top row first) of the mark at `size` px. */
+export function drawMark(size) {
+  const { w, h, rgba } = decodePng(readFileSync(new URL(`haus-${size}.png`, ICONS)));
+  if (w !== size || h !== size) throw new Error(`ui/icons/haus-${size}.png is ${w}x${h}`);
+  return rgba;
 }
 
 function png(size, rgba) {
