@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // What Haus says about itself, each claim checked end to end against a running service (v0.2). A claim that is only
 // stated is not a claim: every line in "Kept from the security core" and "Plans only you sign" has its check here.
 // What needs a real page (text shown as text in the DOM, the two-press signature) is in tools/browser-check.mjs.
@@ -70,7 +71,7 @@ test('claim: nothing from a setup suggestion applies before the person approves 
   assert.deepEqual([before_.look, before_.control], [null, 0]);
   const s = (await ai('POST', '/ai/setup', { look: { name: 'Night', bg: '#101820', accent: '#ffcc00' }, control: 3, why: 'You work late.' })).json;
   assert.equal(s.state, 'waiting');
-  const waiting = (await me('GET', '/api/room')).json, onDisk = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+  const waiting = (await me('GET', '/api/room')).json, onDisk = readStoredJson(dir, 'room.json');
   assert.deepEqual([waiting.look, waiting.control, waiting.setup.state], [null, 0, 'waiting'], 'suggested, shown, not applied');
   assert.deepEqual([onDisk.look, onDisk.control], [undefined, undefined], 'nor in the file');
   // the AI cannot approve its own suggestion on any door

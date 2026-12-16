@@ -3,6 +3,7 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
+import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -319,18 +320,26 @@ export class Room {
   /** How freely this one AI may act right now: the level the person set for all, or its own lower limit. */
   levelFor(ai: string): number { const cap = this.#caps(name(ai)); return Number.isInteger(cap) ? Math.max(0, Math.min(this.control(), cap as number)) : this.control(); }
   #dir: string;
+  #keyInfo: OpenedInstallKey;
   #patinaSecretCache: string | null = null;
   #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   #maxExpSeq = new Map<string, bigint>();
+  /** Honest protection posture currently in effect for this data folder (#52 item 7). */
+  protection(): { mode: string; statusLine: string } { return { mode: this.#keyInfo.mode, statusLine: this.#keyInfo.statusLine }; }
   constructor(dir = dataDir()) {
     this.#dir = dir;
     this.#file = join(dir, 'room.json');
+    recoverUnreadableSealedFiles(dir, ['room.json', 'ai-keys.json', 'patina-secret']);
+    this.#keyInfo = openInstallKey(dir);
     this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [], asks: [], changes: [], nextChange: 1, drafts: [], auto: [], friction: [], nextFriction: 1, models: {}, handoffs: [] };
     if (existsSync(this.#file)) {
-      // A file Haus can't read (damaged, or not a room) is set aside under a new name, never overwritten.
+      // A plain file Haus can't read (damaged, or not a room) is set aside under a new name, never overwritten.
+      // A sealed HAUSENC1 file that fails decryption throws SealedStoreError (never renamed or overwritten).
       try {
-        const j = JSON.parse(readFileSync(this.#file, 'utf8'));
+        const loaded = readSealedText(this.#file, this.#keyInfo.imk, 'room', { autoMigrate: false });
+        const j = loaded ? JSON.parse(loaded.text) : null;
         if (j && j.v === 1 && Array.isArray(j.messages) && Array.isArray(j.plans)) {
+          if (loaded?.needsMigration) migratePlainFile(this.#file, loaded.text, this.#keyInfo.imk, 'room');
           const top = j.messages.reduce((n: number, m: Message) => Math.max(n, Number(m?.id) || 0), 0);
           // A room from v0.1 has no board, notes or read marks yet: they start empty.
           const tasks: Task[] = Array.isArray(j.tasks) ? j.tasks.filter((t: Task) => t && Number.isInteger(t.id) && typeof t.title === 'string') : [];
@@ -422,13 +431,13 @@ export class Room {
           this.#s.nextChange = Math.max(Number(j.nextChange) || 1, this.#s.changes.reduce((n, c) => Math.max(n, c.seq), 0) + 1);
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
         } else this.#backup();
-      } catch { this.#backup(); }
+      } catch (e) { if (e instanceof SealedStoreError) throw e; this.#backup(); }
     }
   }
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
   #save() {
     if (this.#later) { clearTimeout(this.#later); this.#later = null; }
-    atomicWriteSync(this.#file, JSON.stringify(this.#s), 0o600);
+    writeSealedText(this.#file, JSON.stringify(this.#s), this.#keyInfo.imk, 'room');
   }
   /** Writes what is still waiting (read marks). Called when the service closes and when the program ends. */
   flush() { if (this.#later) this.#save(); }
@@ -1697,13 +1706,15 @@ export class Room {
     return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), firstRun: this.firstRun(), permissionsLog: this.permissionsLog(STORE.maxPermLog), masks: this.masks(), handoffs: this.handoffs(STORE.maxHandoffs), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
 }
 
-/** Server-only 256-bit HMAC secret for ExperienceChain authenticity (0600 file; never exported or sent over API). */
+/** Server-only 256-bit HMAC secret for ExperienceChain authenticity (E1 sealed; never exported or sent over API). */
 export function patinaSecretFor(dir = dataDir()): string {
   mkdirSync(dir, { recursive: true });
   const f = join(dir, 'patina-secret');
-  if (existsSync(f)) { const t = readFileSync(f, 'utf8').trim(); if (/^[a-f0-9]{64}$/.test(t)) return t; }
+  const { imk } = openInstallKey(dir);
+  const existing = readSealedText(f, imk, 'patina-secret');
+  if (existing) { const t = existing.text.trim(); if (/^[a-f0-9]{64}$/.test(t)) return t; }
   const t = randomBytes(32).toString('hex');
-  writeFileSync(f, t, { mode: 0o600 });
+  writeSealedText(f, t, imk, 'patina-secret');
   try { chmodSync(f, 0o600); } catch { /* Windows: profile folder is owner-only */ }
   return t;
 }

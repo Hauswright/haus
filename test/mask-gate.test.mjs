@@ -219,9 +219,9 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
 
     // Tampered mask recipeHash on disk (room.json) immediately triggers 403 fail-closed after reload
     await srv.close();
-    const { writeFileSync } = await import('node:fs');
-    const roomFile = join(dir, 'room.json');
-    writeFileSync(roomFile, readFileSync(roomFile, 'utf8').replace('"loom"', '"sundial"'), 'utf8');
+    const { readStoredText, writeStoredJson } = await import('./_seal-helper.mjs');
+    const tamperedJson = JSON.parse(readStoredText(dir, 'room.json', 'room').replace('"loom"', '"sundial"'));
+    writeStoredJson(dir, 'room.json', tamperedJson);
     const srv2 = await startServer({ port: nextPort++, dir, quiet: true, remote: { publicUrl, adminSecret, dataDir: dir } });
     try {
       const persistedKey = srv2.keys.byId(a.keyId)?.key;

@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the model cards (owner, 2026-12-13: "one-click add a free model"; frontier models stay the default and the
 // preference, open local and open-weight models are for advanced users; "people will think we're trying to keep them
 // down, we're not. we just want to ensure people using them understand associated risks that still fairly exist for
@@ -226,7 +227,7 @@ test('a card must be read before its connect steps: one tap, the person\'s alone
   // kept in the room file; a second tap keeps the first day
   await me('/api/models/claude', { read: true });
   assert.equal(home.room.modelAcks().claude.at, ack.json.at);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).models.claude.at, ack.json.at);
+  assert.equal(readStoredJson(dir, 'room.json').models.claude.at, ack.json.at);
   // the page: the parts of the Connect tab that belong to a model are hidden until its card was read
   const html = readFileSync(join(ROOT, 'ui', 'room.html'), 'utf8');
   assert.deepEqual([...html.matchAll(/<section class="way"[^>]* data-needs="([a-z-]+)" hidden>\s*<h2>([^<]+)</g)].map(m => [m[1], m[2]]),

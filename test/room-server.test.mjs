@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // Home's local service (server.ts): who may do what. Wrong host, missing cookie or Origin, missing AI secret,
 // an AI trying to sign, the AI pause, and the body limit.
 import { test, before, after } from 'node:test';
@@ -183,7 +184,7 @@ test('the AI pause: every AI route answers 423, a waiting AI is let go, nothing 
   assert.equal((await call('GET', '/ai/room')).status, 401, 'no secret still means 401: the pause tells strangers nothing');
   assert.equal((await me('GET', '/api/room')).json.paused, true);
   assert.equal((await me('POST', '/api/messages', { text: 'I can still write' })).status, 200);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).paused, true, 'kept on disk, so a restart stays paused');
+  assert.equal(readStoredJson(dir, 'room.json').paused, true, 'kept on disk, so a restart stays paused');
   assert.deepEqual((await me('POST', '/api/pause', { paused: false })).json, { paused: false });
   assert.equal((await ai('GET', '/ai/room')).status, 200);
 });

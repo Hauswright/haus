@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // Review round 10 (2026-12-13, Haus v0.2.00): one test for each finding, written to fail without its fix.
 //   M1  any AI could write as any other (one shared secret, a self-chosen name)  -> one key per connection
 //   M2  an AI could take or close the person's tasks, and push them off a full board
@@ -81,7 +82,7 @@ test('M1: the person\'s Connect actions each make that connection\'s own key, an
   assert.equal((await me('/api/connect/show', { kind: 'gemini' })).json.desktop.mcpServers.haus.env.HAUS_AI_KEY, keys.Gemini);
   assert.equal((await me('/api/connect/show', { kind: 'claude-desktop' })).json.desktop.mcpServers.haus.env.HAUS_AI_KEY, keys.Claude);
   // the file: in the data folder, the person's own
-  const file = join(dir, 'ai-keys.json'), stored = JSON.parse(readFileSync(file, 'utf8'));
+  const file = join(dir, 'ai-keys.json'), stored = readStoredJson(dir, 'ai-keys.json');
   assert.deepEqual(stored.keys.map(k => [k.name, k.kind]), [['Claude', 'claude-desktop'], ['Claude Code', 'claude-code'], ['Gemini', 'gemini']]);
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   // the page that lists the connections never carries a key
@@ -224,7 +225,7 @@ test('M1: the person sees the connections and revokes one; that AI gets 401 at o
   const off = await old('Claude', '/ai/room');
   assert.deepEqual([off.status, off.json.error], [401, LEGACY_OFF]);
   assert.equal((await ai('Claude', '/ai/ping')).status, 200);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'ai-keys.json'), 'utf8')).legacy, false, 'kept across a restart');
+  assert.equal(readStoredJson(dir, 'ai-keys.json').legacy, false, 'kept across a restart');
   assert.equal((await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true })).json.ais.legacy.allowed, true);
   assert.equal((await old('Claude', '/ai/ping')).status, 403);
 });
@@ -303,21 +304,21 @@ test('L3: reading the room does not rewrite room.json each time; read marks are 
   const file = join(dir, 'room.json');
   // a first read may taint Claude (the old shared key's posts above are tainted: round 12), which is saved at once
   await ai('Claude', '/ai/room'); home.room.post('you', false, 'something to read'); home.room.flush();
-  const before_ = readFileSync(file, 'utf8'), was = JSON.parse(before_).seen.find(s => s.ai === 'Claude')?.id ?? 0;
+  const before_ = readFileSync(file), was = readStoredJson(dir, 'room.json').seen.find(s => s.ai === 'Claude')?.id ?? 0;
   let writes = 0; const real = statSync(file).mtimeMs;
   for (let i = 0; i < 25; i++) { assert.equal((await ai('Claude', '/ai/room')).status, 200); if (statSync(file).mtimeMs !== real) writes++; }
   assert.equal(home.room.seen('Claude'), home.room.lastId(), 'the mark moved in memory');
-  assert.equal(writes, 0, '25 reads, no write yet'); assert.equal(readFileSync(file, 'utf8'), before_);
+  assert.equal(writes, 0, '25 reads, no write yet'); assert.ok(readFileSync(file).equals(before_));
   await sleep(STORE.markSaveMs + 400);
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).seen.find(s => s.ai === 'Claude').id, home.room.lastId(), 'written once, a moment later');
+  assert.equal(readStoredJson(dir, 'room.json').seen.find(s => s.ai === 'Claude').id, home.room.lastId(), 'written once, a moment later');
   assert.ok(home.room.lastId() > was);
   // a mark still waiting when the service closes is written then
   const d = tmp(), h = autoMintKeys(await startServer({ port: PORT + 2, dir: d })), k = h.keys.mint('gemini').key.key;
   h.room.post('you', false, 'one');
   assert.equal((await req(`http://127.0.0.1:${PORT + 2}`, '/ai/room', { headers: { authorization: `Bearer ${k}` } })).status, 200);
-  assert.equal(JSON.parse(readFileSync(join(d, 'room.json'), 'utf8')).seen.length, 0, 'not yet');
+  assert.equal(readStoredJson(d, 'room.json').seen.length, 0, 'not yet');
   await h.close();
-  assert.deepEqual(JSON.parse(readFileSync(join(d, 'room.json'), 'utf8')).seen.map(x => [x.ai, x.id, x.at > 0]), [['Gemini', 1, true]], 'flushed on close, with when it last read');
+  assert.deepEqual(readStoredJson(d, 'room.json').seen.map(x => [x.ai, x.id, x.at > 0]), [['Gemini', 1, true]], 'flushed on close, with when it last read');
   assert.equal(STORE.markSaveMs, 2000);
 });
 

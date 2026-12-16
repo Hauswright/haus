@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the friction log (owner, 2026-12-13: "since you'll be in the system, you'll know best how to use and
 // improve it as we use it together"): any connected AI records what slowed or confused it in Haus itself.
 // Claims tested here, one test or more for each:
@@ -73,7 +74,7 @@ test('the tool records what, tried, wished and a severity; the entry is in the r
   assert.match(said.text, /^noted as friction #1, severity 3 \(stopped the work\)\. It is kept on this computer only \(1 of 200\); the person sees it under Help and data and can save it as the work list for the next version of Haus\./);
   // severity left out is 2; tried and wished may be left out
   assert.match((await claude.use('haus_friction', { what: 'the board has no way to sort by owner' })).text, /^noted as friction #2, severity 2 \(cost real time\)/);
-  const file = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+  const file = readStoredJson(dir, 'room.json');
   assert.deepEqual(file.friction.map(f => [f.id, f.by, f.severity, f.version, f.what, f.tried, f.wished]), [
     [1, 'Claude', 3, VERSION, 'haus_wait_for_message returned nothing and did not say why', 'called it three times', 'a line saying the person\'s page is closed'],
     [2, 'Claude', 2, VERSION, 'the board has no way to sort by owner', '', '']]);

@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // The room kept on this computer (store.ts): text is made plain, the file is written whole, a plan is decided once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,7 +39,7 @@ test('saved whole: the file is valid after every write, no temp file is left, an
   const r = new Room(dir);
   for (let i = 0; i < 25; i++) {
     r.post('you', false, `message ${i}`);
-    const j = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+    const j = readStoredJson(dir, 'room.json');
     assert.equal(j.messages.length, i + 1);
   }
   assert.deepEqual(readdirSync(dir).filter(f => f.endsWith('.tmp')), []);
@@ -57,7 +58,7 @@ test('a damaged or foreign room file is set aside, never overwritten', () => {
     const aside = readdirSync(dir).filter(f => f.startsWith('room.json.unreadable-'));
     assert.equal(aside.length, 1, bad);
     assert.equal(readFileSync(join(dir, aside[0]), 'utf8'), bad, 'the old bytes are kept');
-    assert.equal(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).messages.length, 1);
+    assert.equal(readStoredJson(dir, 'room.json').messages.length, 1);
   }
 });
 

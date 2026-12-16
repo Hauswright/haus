@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the owner's asks of 2026-12-13: AIs that act in the person's favour, inside lines the person sets.
 //   B  picking up where it left off: the first read of a session is a small catch-up (measured: under 2 KB)
 //   C  Gemini as a second member: two AIs see each other's posts, statuses and tasks by the right names; a handover
@@ -121,7 +122,7 @@ test('E: under full freedom Haus signs a normal plan for the person and writes i
   assert.deepEqual([log.length, log[0].kind, log[0].ref, log[0].by, log[0].level], [1, 'plan', p.id, 'Claude', 4]);
   assert.equal((await me('/api/room')).json.auto[0].ref, p.id);
   assert.match(readFileSync(join(first, 'haus.log'), 'utf8'), new RegExp(`auto-signed \\{"kind":"plan","ref":"${p.id}","level":4,"by":"Claude","title":"Tidy the board","steps":\\["Group the open tasks","Post a summary in the room"\\]\\}`));
-  assert.ok(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).auto.some(a => a.ref === p.id), 'kept in the room file');
+  assert.ok(readStoredJson(dir, 'room.json').auto.some(a => a.ref === p.id), 'kept in the room file');
   const told = home.room.messages(0).filter(m => m.sys === 'plan').pop();
   assert.match(told.text, new RegExp(`^Haus signed plan ${p.id} by Claude for the person: auto-signed under full freedom \\(level 4\\)`));
   assert.equal((await ai('Claude', `/ai/plans/${p.id}/steps`, { step: 1, state: 'done' })).status, 200, 'its steps can be marked');
@@ -187,7 +188,7 @@ test('E: no AI can raise the level; a setup suggestion that names level 4 change
   assert.equal(home.room.control(), 4);
   const odd = mkdtempSync(join(tmpdir(), 'haus-proactive-odd-'));
   new Room(odd).post('you', false, 'x');
-  const file = join(odd, 'room.json'), j = JSON.parse(readFileSync(file, 'utf8'));
+  const file = join(odd, 'room.json'), j = readStoredJson(odd, 'room.json');
   (await import('node:fs')).writeFileSync(file, JSON.stringify({ ...j, control: 9 }));
   assert.equal(new Room(odd).control(), 0);
 });
@@ -448,7 +449,7 @@ test('F: an AI names itself only when the person allows it, once; the name is ke
   const ok = (await claude.use('haus_choose_name', { name: 'Sol' })).text;
   assert.match(ok, /^You are Sol here now \(formerly Claude\)\. The name is kept with your connection; only the person can change it from here on\./);
   // sealed into the connection: the key file, the same key, the same id
-  const kept = JSON.parse(readFileSync(join(dir, 'ai-keys.json'), 'utf8')).keys[0];
+  const kept = readStoredJson(dir, 'ai-keys.json').keys[0];
   assert.deepEqual([kept.name, kept.key, kept.was.map(w => [w.name, w.by]), typeof kept.chose], ['Sol', keys.Claude, [['Claude', 'ai']], 'number']);
   assert.equal(new AiKeys(dir).find(keys.Claude).name, 'Sol', 'the same key, read again from the file');
   // everything follows: its task, notes, read mark, signed plan (whose steps it still marks), and earlier lines

@@ -198,9 +198,10 @@ test('live server: structured AI handoffs + human verification drive real Experi
     assert.match(afterWork.experience.stamp, /^xp:[a-f0-9]{12}:n3$/);
     assert.ok(afterWork.view.svg.includes(' Q'), 'verified experience renders unique curved patina veins in SVG');
 
-    // 3. patina-secret is 0600 on disk and NEVER leaks in /api/room, /api/masks, or /api/export
+    // 3. patina-secret is 0600 on disk (E1 sealed) and NEVER leaks in /api/room, /api/masks, or /api/export
+    const { readStoredText, readStoredJson, writeStoredJson } = await import('./_seal-helper.mjs');
     const secretFile = join(dir, 'patina-secret');
-    const secret = readFileSync(secretFile, 'utf8').trim();
+    const secret = readStoredText(dir, 'patina-secret', 'patina-secret').trim();
     assert.match(secret, /^[a-f0-9]{64}$/);
     if (process.platform !== 'win32') assert.equal(statSync(secretFile).mode & 0o777, 0o600);
     for (const ep of ['/api/room', '/api/masks', '/api/export']) {
@@ -210,10 +211,9 @@ test('live server: structured AI handoffs + human verification drive real Experi
 
     // 4. Opus HIGH #2/#3: Tamper room.json experience digest on disk -> strips patina ONLY, never bricks key verdict/access!
     await home.close();
-    const roomPath = join(dir, 'room.json');
-    const raw = JSON.parse(readFileSync(roomPath, 'utf8'));
+    const raw = readStoredJson(dir, 'room.json');
     raw.masks[agKeyId].experience[0].digest = '0'.repeat(64);
-    writeFileSync(roomPath, JSON.stringify(raw));
+    writeStoredJson(dir, 'room.json', raw);
 
     home = await startServer({ port, dir });
     const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
