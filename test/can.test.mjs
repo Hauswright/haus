@@ -105,23 +105,22 @@ test('the first read of a session ends with what the AI can do here: its name an
 test('it matches the state at every level, and Haus then does what the text says', async () => {
   const says = [/ask before you act\. Every plan and every drafted task waits for the person\./, /bring ideas unasked\. Every plan and every drafted task still waits for the person\./,
     /tasks you draft from talk go on the board at once, and they are told\. Plans wait for their signature\./, /as level 2, and your own work is yours to arrange\. Plans wait for their signature\./,
-    /act without asking\. Drafted tasks go on the board\. Haus signs a plan for the person at once only if each step is plain work inside Haus \(post, board, notes, drafts; subjects in "quotes"\); dry_run shows its reading\. All else waits\./];
+    /act without asking on room\/board drafts \(drafted tasks go on the board, undoable\)\. Every plan still waits for the person's signature\./];
   for (let n = 0; n <= 4; n++) {
     await open(); await level(n);
     const claude = await tool(keys.Claude);
     const can = canPart((await claude.use('haus_read_room')).text);
     assert.ok(can.includes(`Level ${n} of 4, "${CONTROL_WORDS[n]}" (theirs to set): `), `level ${n}: ${can.split('\n')[2]}`);
     assert.match(can, says[n]);
-    assert.equal(can.includes('Needs their own tap: a plan Haus can\'t read as work inside Haus,'), n === 4); assert.equal(can.includes('Needs their own tap: signing a plan,'), n < 4);
+    assert.equal(can.includes('Needs their own tap: signing a plan,'), true);
     assert.equal(home.room.control(), n, 'the level in the text is the level in the room');
     // what it says about drafted tasks is what happens to one
     const line = (await me('/api/messages', { text: 'We should write the changelog.' })).json;
     const d = (await ai('Claude', '/ai/drafts', { from: line.id, to: line.id, tasks: [{ title: 'Write the changelog', source: [line.id] }] })).json;
     assert.equal(d.items[0].state, n >= 2 ? 'accepted' : 'draft', `level ${n}: a drafted task ${n >= 2 ? 'goes on the board at once' : 'waits'}`);
-    // what it says about plans is what happens to one; and the vault holds at every level
+    // A1: every plan waits for human signature at every level (0-4), including level 4 full freedom
     const plan = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json;
-    assert.equal(plan.state, n === 4 ? 'signed' : 'waiting', `level ${n}: a plan of work inside Haus ${n === 4 ? 'is signed for the person' : 'waits for the signature'}`);
-    // "All else waits": a plan Haus can't read as work inside Haus waits at level 4 too, with no vault word in it
+    assert.equal(plan.state, 'waiting', `level ${n}: every plan waits for the person's signature`);
     const other = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['Reformat the changelog'] })).json;
     assert.deepEqual([other.state, other.vault, other.held.map(h => h.at)], ['waiting', undefined, [1]], `level ${n}: what is not work inside Haus waits`);
     const vault = (await ai('Claude', '/ai/plans', { title: 'Renew the hosting', steps: ['pay the invoice'] })).json;
@@ -211,10 +210,10 @@ test('a limit on one AI: optional, only the person sets it, and that AI then act
   const can = canPart((await claude.use('haus_read_room')).text);
   assert.match(can, /\nLevel 1 of 4, "suggest" \(theirs to set\): bring ideas unasked\. Every plan and every drafted task still waits for the person\. They set level 4 for all and limit you to 1\.\n/);
   assert.match(can, /Needs their own tap: signing a plan,/);
-  // it holds: Claude's plan waits and its draft waits; Gemini, with no limit, is signed for at once
+  // A1: both Claude's (limited to 1) and Gemini's (level 4) plans wait for the person's signature; only Claude's draft waits
   const mine = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json;
   const theirs = (await ai('Gemini', '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json;
-  assert.deepEqual([mine.state, mine.control, theirs.state, theirs.control], ['waiting', 1, 'signed', 4]);
+  assert.deepEqual([mine.state, mine.control, theirs.state, theirs.control], ['waiting', 1, 'waiting', 4]);
   const line = (await me('/api/messages', { text: 'We should write the changelog.' })).json;
   const d = (await ai('Claude', '/ai/drafts', { from: line.id, to: line.id, tasks: [{ title: 'Write the changelog', source: [line.id] }], plan: { title: 'Changelog plan', steps: ['write it'], source: [line.id] } })).json;
   assert.deepEqual([d.items[0].state, d.plan.state, d.control], ['draft', 'draft', 1]);

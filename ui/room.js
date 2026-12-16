@@ -38,7 +38,7 @@ const LEVEL_MEANS = [
   'Your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
-  'Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus (the room, the board, notes, drafts); every other plan still waits for your tap, and so does the vault, always: security, permissions and keys, money, deleting data, anything outside Haus.',
+  'Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature — Haus never signs a plan for you.',
 ];
 const FULL = 4;
 let currentLook = null, setupNow = null;
@@ -169,10 +169,10 @@ function fillPlan(card, m) {
     const forTask = p.task !== undefined ? [`It is for task ${p.task} on the board.`] : [];
     const row = el('div', { class: 'row' });
     if (p.state === 'signed' && p.auto) {
-      // Haus signed it for you (full freedom). The same five parts; it is yours to take back, in one press.
-      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `put up a plan it calls "${p.title}", and Haus signed it for you.`,
-        conclusion: `Haus signed this for you under full freedom (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} now.`,
-        follows: [...v.follows, ...forTask, 'The signature covers the steps as written, nothing else. Haus runs none of them itself: the AI does the work.', 'You can take the signature back: the plan is then declined and the AI is told to stop.'],
+      // Legacy plan signed in an earlier Haus version before v0.3.0: shown honestly and still undoable in one press.
+      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `put up a plan it calls "${p.title}" (signed in an earlier version of Haus).`,
+        conclusion: `Signed in an earlier version of Haus (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} unless you take it back.`,
+        follows: [...v.follows, ...forTask, 'Current Haus never auto-signs plans. You can take this legacy signature back: the plan is then declined and the AI is told to stop.'],
         flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }), bar());
       const note = el('span', { class: 'state', role: 'status' });
       const back = el('button', { type: 'button', class: 'ghost small', text: 'Take it back', on: { click: async () => {
@@ -181,11 +181,11 @@ function fillPlan(card, m) {
       } } });
       const ok = p.auto.seen ? el('span', { class: 'hint', text: `You looked at this, ${when(p.auto.seen)}.` }) : el('button', { type: 'button', class: 'ghost small', text: 'I\'ve seen this' });
       if (!p.auto.seen) ok.addEventListener('click', () => seen(p.id, ok, note));
-      row.append(el('span', { class: 'state signed auto', text: `Signed for you under full freedom, ${when(p.auto.at)}.` }), back, ok, note);
+      row.append(el('span', { class: 'state signed auto', text: `Signed in an earlier version, ${when(p.auto.at)}.` }), back, ok, note);
     } else if (p.state === 'waiting') {
       card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `asks you to sign a plan it calls "${p.title}".`,
         conclusion: `If you sign: ${p.by} may start on its ${steps}. Haus runs none of them itself: the AI does the work with its own tools.`,
-        vault: v.vault, follows: [...v.follows, ...(control >= FULL && !v.vault ? ['Full freedom is on, and Haus still did not sign this by itself, for the reason above.'] : []), ...forTask,
+        vault: v.vault, follows: [...v.follows, ...forTask,
           'Your signature can\'t be taken back afterwards; you can tell the AI to stop in the room. Declining costs nothing.'],
         flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }));
       const note = el('span', { class: 'state', role: 'status' });
@@ -346,7 +346,7 @@ function fillDrafts(card, m) {
       vaulted ? `${vaulted} of them touch${vaulted === 1 ? 'es' : ''} the vault: ${vaultWords([...new Set(all.flatMap(it => it.vault ?? []))])}. ${vaulted === 1 ? 'It waits' : 'They wait'} for your tap at every level.` : 'Haus found nothing of the vault in them.',
       named ? `${named} more name${named === 1 ? 's' : ''} something Haus can't read (a file, a command, a message by its number) or work outside Haus; Haus adds ${named === 1 ? 'it' : 'them'} only on your tap.` : '',
       toYou ? `${toYou} would be yours to do: only you can close ${toYou === 1 ? 'it' : 'them'}.` : '',
-      d.plan ? (d.plan.state === 'accepted' ? 'The plan was put up as a plan of its own: see its card.' : 'A plan you add is put up as any plan: it then waits for your signature on its own card, unless full freedom is on and every line of it reads as work inside Haus.') : '',
+      d.plan ? (d.plan.state === 'accepted' ? 'The plan was put up as a plan of its own: see its card.' : 'A plan you add is put up as any plan: it always waits for your signature on its own card.') : '',
       'A task on the board is a note of work to do. It does not let an AI change anything outside Haus: that takes a plan you sign.'].filter(Boolean);
     const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
     const exact = el('div', {}, list, open && boxes.length > 1 ? el('button', { type: 'button', class: 'ghost pick', text: 'Add the ticked ones', on: { click: () => send(ticked())() } }) : null);
@@ -596,7 +596,7 @@ function calm() {
   appear($('#notes-part'), notes.size > 0);
   const chip = $('#level-chip');
   chip.hidden = !(control > 0 && control < FULL); chip.textContent = `AIs: ${CONTROL[control] ?? control}`;
-  appear($('#freedom'), control >= FULL, 'Full freedom is on: your AIs act without asking, and Haus signs only plans that stay inside Haus. The button Back to ask me first is at the top of the page.');
+  appear($('#freedom'), control >= FULL, 'Full freedom is on: drafted tasks go on the board at once, and every AI plan still waits for your signature. The button Back to ask me first is at the top of the page.');
   const logged = $('#freedom-log');
   logged.hidden = !autoLog.length; logged.textContent = `Signed or added for you: ${autoLog.length}`;
   appear($('#auto-part'), autoLog.length > 0);
@@ -1322,7 +1322,7 @@ function setSetup(p) {
     approval({ who: p.by, key: p.key, asks: 'suggests a setup for your Home.',
       conclusion: `If you use it: your Home takes the look "${p.look?.name ?? 'custom'}", and all your AIs may act at "${CONTROL[p.control] ?? p.control}" (level ${p.control}).`,
       vault: p.control >= FULL ? LEVEL_MEANS[FULL] : '',
-      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Under full freedom Haus signs for you only a plan whose every line reads as work inside Haus; you see each one under Help and data and can take it back.']),
+      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature at every level.']),
         'Both are yours to change again at any time: the look under "Change the look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
       details: el('ul', { class: 'look-fields' }, el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control} (level ${p.control})` }), ...fields.map(([k, v]) => el('li', { text: `${k}: ${v}` }))),
       label: `Details: the ${fields.length} look values and the level, as ${p.by} sent them`, aiWords: [p.why || 'It gave no reason.'] }),
@@ -1476,7 +1476,7 @@ function drawPermissions() {
     actionBtn);
   const rows = [
     row('AI freedom level', `level ${c.control}: ${c.controlWord}`, c.control > 0,
-      `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Auto-sign Haus-only plans: ${c.autoSign ? 'ON' : 'OFF'}.`,
+      `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Plan auto-signing: OFF (every plan waits for your signature).`,
       c.control > 0 ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (back to level 0)', on: { click: () => undoPerm('control') } }) : null,
       c.control >= 3),
     row('AI access (kill switch)', c.paused ? 'PAUSED' : 'OPEN', !c.paused,

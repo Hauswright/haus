@@ -108,13 +108,12 @@ Your AIs can do more on their own, inside lines you set:
   five levels, from "ask me first" to "full freedom". Only you can set
   it. From "act and tell me" up, tasks an AI drafts from your talk go
   on the board at once and you are told; one button takes them off.
-- Full freedom: Haus signs a plan for you only when it can read every
-  line of it as work inside Haus (the room, the board, notes, drafts);
-  every other plan still waits for your tap. It lists every plan it
-  signed (Help and data) and keeps each until you say you have seen
-  it. It takes two presses to turn on. While it is on, a line at the
-  top says so, with one button "Back to ask me first". A plan signed
-  for you can be taken back on its card, also after you came down.
+- Full freedom: drafted tasks go on the board at once (undoable). Every
+  AI plan still waits for your signature at every level — Haus never
+  auto-signs a plan for you. It takes two presses to turn on. While it
+  is on, a line at the top of the page says so and has one button to go
+  back to "ask me first". Any legacy plan signed in an earlier version
+  can still be taken back on its card.
 - Every card that asks for your yes has the same parts: who asks, one
   line on what your yes does, what is likely to follow, the exact
   text behind "Details", and the AI's own words, marked as such. The
@@ -196,9 +195,9 @@ FROM v0.2.00 (still true)
 
 GOOD TO KNOW
 - Only you can sign or decline a plan an AI proposes, and only you can
-  answer a question an AI asks, in the Home window. The one exception
-  is full freedom, which you turn on yourself and can turn off with
-  one press.
+  answer a question an AI asks, in the Home window — at every level,
+  including full freedom. (From "act and tell me" up, drafted tasks go
+  on the board with one-click undo.)
 - "Pause AI access" in the room stops every AI at once until you resume.
 - Your AI is in the room while you are talking with it in its own app.
   It does not sit in the room on its own yet.

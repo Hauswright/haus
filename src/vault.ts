@@ -124,11 +124,11 @@ export function readPlan(title: string, steps: readonly string[], flagged?: unkn
   [title, ...steps].forEach((line, at) => { const why = notHausWork(line, at === 0); if (why.length) held.push({ at, why }); });
   return { ...v, held };
 }
-/** What becomes of a plan with this reading, for an AI at this level: 'vault' and 'tap' wait for the person (the
- *  vault at every level); 'auto' is signed by Haus at once. Nothing is signed for a connection without its own key. */
+/** What becomes of a plan with this reading: 'vault' and 'tap' both wait for the person's signature at every level (0-4).
+ *  v0.3.0 (A1): Haus never auto-signs any plan at any level, including Full Freedom. */
 export type Verdict = 'vault' | 'tap' | 'auto';
-export function verdict(r: { cats: readonly VaultCat[]; held: readonly Held[] }, level: number, verified = true): Verdict {
-  return r.cats.length ? 'vault' : level >= 4 && verified && !r.held.length ? 'auto' : 'tap';
+export function verdict(r: { cats: readonly VaultCat[]; held: readonly Held[] }, _level: number, _verified = true): Verdict {
+  return r.cats.length ? 'vault' : 'tap';
 }
 /** A drafted task: may it go on the board by default? Only when nothing in its words is named that Haus can't read. */
 export const labelHeld = (texts: readonly string[]): string[] => [...new Set(texts.flatMap(t => names(t)))];

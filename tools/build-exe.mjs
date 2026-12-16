@@ -438,7 +438,7 @@ async function selfTest(exe) {
     // the first read is the catch-up and then, as its own part, what this AI can do here (v0.2.10): each inside its own budget
     const [catchup, canPart = ''] = read.content[0].text.split('\n\nWhat you can do here');
     const pro = { free: free.content[0].text, held: held.content[0].text, drafted: drafted.content[0].text, calm: calm.content[0].text, named: named.content[0].text, catchup, can: 'What you can do here' + canPart };
-    if (!/is signed by Haus for the person under full freedom \(level 4\)/.test(pro.free) || !/is waiting for the person's signature[\s\S]*it touches the vault \(money or spending/.test(pro.held)
+    if (!/is waiting for the person's signature/.test(pro.free) || /is signed by Haus/.test(pro.free) || !/is waiting for the person's signature[\s\S]*it touches the vault \(money or spending/.test(pro.held)
       || !/On the board now, accepted by default under "full freedom" \(level 4\): task 2\./.test(pro.drafted) || !/is waiting for the person's signature/.test(pro.calm) || /touches the vault/.test(pro.calm)
       || named.isError !== true || !/has not let their AIs name themselves/.test(pro.named)
       || !/^here: /.test(pro.catchup) || !/This is your first look at this room\./.test(pro.catchup) || !/How freely you may act: ask me first \(level 0\)/.test(pro.catchup) || Buffer.byteLength(pro.catchup) > 2000) throw new Error(`proactive check failed: ${JSON.stringify(pro)}`);
@@ -461,7 +461,7 @@ async function selfTest(exe) {
       || unread.status !== 409 || readCard.ai?.name !== 'Check model' || readCard.ai?.cap !== 1) throw new Error(`v0.2.10 friction, capability or model-card check failed: ${JSON.stringify(v4)}`);
     tool.stdin.end();
     const seen = await (await fetch(B + '/api/room', { headers: hdr })).json();
-    if (seen.auto?.length !== 2 || seen.control !== 0) throw new Error(`what Haus signed for the person is not listed: ${JSON.stringify(seen.auto)}`);
+    if (seen.auto?.length !== 1 || seen.control !== 0) throw new Error(`what Haus added for the person is not listed: ${JSON.stringify(seen.auto)}`);
     if (init.serverInfo?.version !== VERSION.slice(1) || tools.length !== TOOL_COUNT || posted.content[0].text !== 'posted #1'
       || !/#1 Claude \(AI, you\): Hello from the built Haus\./.test(read.content[0].text) || !/Haus\.exe/.test(diag.content[0].text) || !/its own key, known to Haus as Claude/.test(diag.content[0].text)
       || seen.messages[0]?.text !== 'Hello from the built Haus.' || seen.ai?.who !== 'Claude'
@@ -505,7 +505,7 @@ async function selfTest(exe) {
     const quit = await fetch(B + '/api/quit', { method: 'POST', headers: postHdr, body: '{}' });
     const code = await Promise.race([gone, new Promise(r => setTimeout(() => r('still running'), 8000))]);
     if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
-    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(catchup)} bytes and what this AI can do here in ${Buffer.byteLength(pro.can)} bytes, also in the instructions; a friction note kept and given to the person as a work list; ${cards.options.length} model cards with all six answers, no connection from an unread card, the card's limit on the one made after; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start fails closed under the mandatory mask gate; Quit Haus ended the program (exit 0)`);
+    say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(catchup)} bytes and what this AI can do here in ${Buffer.byteLength(pro.can)} bytes, also in the instructions; a friction note kept and given to the person as a work list; ${cards.options.length} model cards with all six answers, no connection from an unread card, the card's limit on the one made after; full freedom kept normal and vault plans waiting for signature, a draft from talk went on the board and was written down; no self-name unless allowed; a keyless start fails closed under the mandatory mask gate; Quit Haus ended the program (exit 0)`);
   } finally {
     await Promise.all(children.map(child => new Promise(resolve => {
       if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }

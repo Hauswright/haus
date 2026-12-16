@@ -629,10 +629,8 @@ export class Room {
     const refused = this.#noRoomForPlan(x.who, x.key, more.unverified === true);
     return { dry: true, verdict: x.v, level: x.level, vault: x.r.cats, flagged: x.r.flagged, found: x.r.found, none: x.r.none, held: x.r.held, steps: x.st.length, ...(refused ? { refused } : {}) };
   }
-  /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts): its net for
-   *  the vault, and line by line whether this is work inside Haus. What the AI says can only hold a plan back.
-   *  Under full freedom (level 4) a plan that touches nothing of the vault AND reads as work inside Haus is signed
-   *  by Haus for the person at once, and that is written down (autoLog) and said in the room. Everything else waits.
+  /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts).
+   *  v0.3.0 (A1): Every AI plan waits for the person's signature at every level (0-4), including Full Freedom.
    *  `more.reading`: the AI's own line on what signing does. `more.task`: the board task the plan is for. */
   propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown } = {}): Plan | string {
     const x = this.#readPlan(by, title, steps, more);
@@ -643,26 +641,13 @@ export class Room {
     const p: Plan = { id: randomBytes(6).toString('hex'), by: x.who, title: t, steps: st, at: Date.now(), state: 'waiting', ...(x.key ? { key: x.key } : {}), ...(this.taintOf(x.who) ? { taint: this.taintOf(x.who)!.why } : {}),
       ...(r.cats.length ? { vault: r.cats } : {}), ...(r.flagged.length ? { flagged: r.flagged } : {}), ...(r.none ? { none: true } : {}), ...(r.found.length ? { found: r.found } : {}),
       ...(r.held.length ? { held: r.held } : {}), ...(x.reading ? { reading: x.reading } : {}), ...(x.task ? { task: x.task.id } : {}) };
-    const free = x.v === 'auto';
     this.#s.plans.push(p);
     // A full list drops its oldest plan that is settled: never one that waits, never one Haus signed unseen (M3).
     if (this.#s.plans.length > STORE.maxPlans) { const old = this.#s.plans.findIndex(Room.#droppable); if (old >= 0) { const [gone] = this.#s.plans.splice(old, 1); for (const k of this.#s.tasks) if (k.plans?.includes(gone.id)) { k.plans = k.plans.filter(i => i !== gone.id); if (!k.plans.length) delete k.plans; } } }
     if (x.task) { x.task.plans = [...(x.task.plans ?? []), p.id].slice(-STORE.maxTaskPlans); this.#emit({ kind: 'task', data: x.task }); }
-    this.post(by, true, free ? `Plan, signed for you under full freedom: ${t}` : `Plan for your signature: ${t}`, { plan: p.id });
+    this.post(by, true, `Plan for your signature: ${t}`, { plan: p.id });
     this.#emit({ kind: 'plan', data: p });
-    if (free) this.#autoSign(p);
-    return p;                                                   // (a plan from an unverified connection is never `free`)
-  }
-  // Haus signs for the person. Only here, only at level 4 as it stands at this moment, never a plan with a vault
-  // mark, never one with a line Haus did not read as work inside Haus.
-  #autoSign(p: Plan) {
-    const level = this.levelFor(p.by), now = Date.now();
-    if (level < CONTROL.fullFreedom || p.vault?.length || p.held?.length || p.state !== 'waiting' || this.taintOf(p.by)) return;
-    p.state = 'signed'; p.decidedAt = now; p.auto = { level, at: now };
-    p.progress = p.steps.map(() => 'todo' as StepState);
-    this.#record({ at: now, level, kind: 'plan', ref: p.id, by: p.by, key: p.key, what: `signed plan ${p.id} (${p.steps.length} step${p.steps.length === 1 ? '' : 's'})` }, { title: p.title, steps: p.steps });
-    this.#emit({ kind: 'plan', data: p });
-    this.#sys('plan', `Haus signed plan ${p.id} by ${p.by} for the person: auto-signed under full freedom (level ${level}), because every step reads as work inside Haus. Its steps can be marked now (haus_plan_step). The person can take it back.`, { for: p.by, about: { by: p.by, text: p.title } });
+    return p;
   }
   // A full record drops its oldest entry the person has seen. One they have not seen is never dropped: whoever
   // calls this has checked there is room (#autoRoom).

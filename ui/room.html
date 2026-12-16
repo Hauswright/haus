@@ -26,7 +26,7 @@
   </header>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
   <p class="sr" id="appeared" role="status" aria-live="polite"></p>
-  <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus; every other plan, and the vault always, still waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.</span>
+  <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature — Haus never signs a plan for you.</span>
     <button type="button" class="solid small" id="freedom-off">Back to ask me first</button> <button type="button" class="ghost small" id="freedom-log" hidden></button></p>
   <main id="room" class="pane">
     <section class="way first-run" id="first-run" aria-label="First-launch permissions setup" hidden></section>
@@ -302,7 +302,7 @@
     </section>
     <section class="way">
       <h2>Plans and signatures</h2>
-      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once, unless you have turned on full freedom (below): then Haus signs for you a plan whose every line reads as work inside Haus. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
+      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once — at every level, including full freedom. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
       <p>When you decline you can say why; your AI is told your decision and your reason in the room, so it need not ask. Once you signed a plan, its AI marks each step as it works and the plan shows how far it got. No step can be marked before you signed.</p>
     </section>
     <section class="way">
@@ -314,11 +314,11 @@
     <section class="way">
       <h2>How freely your AIs act, and the vault</h2>
       <p>On the Connect tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q>. From <q>act and tell me</q> up, tasks an AI drafts from your talk go on the board at once and you are told; you can take them off again on their card.</p>
-      <p>Under full freedom Haus signs a plan for you only when it can read every line of it as work inside Haus: posting in the room, the board and its tasks, notes, drafts, questions for you. It reads word by word against a short list of its own actions and things; a subject or a title stands in <q>double quotes</q>. A plan that names a file, a command, a web address, a message by its number, or holds a letter outside plain English, is never signed for you. Every plan Haus signed is written down, shown under <q>Signed or added for you</q> below, and can be taken back; Haus keeps each one until you say you have seen it.</p>
-      <p>The vault is the exception at every level: a plan or draft that touches security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data waits for your own tap. Haus holds back what an AI flags as such and what its own reading of the words finds. An AI's word can only hold a plan back: when it says <q>nothing of the vault</q> and Haus reads otherwise, the card says so. This reads words, not intent: it can't know what an AI means to do, only what the plan says.</p>
+      <p>Every AI plan waits for your signature at every level, including full freedom — Haus never auto-signs a plan for you. If you upgraded from an older Haus room that holds plans Haus signed in an earlier version, they stay listed under <q>Signed or added for you</q> below and can still be taken back in one press.</p>
+      <p>The vault flags plans or drafts that touch security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data. Haus highlights what an AI flags as such and what its own reading of the words finds. This reads words, not intent: it can't know what an AI means to do, only what the plan says.</p>
       <p>Every card that asks for your yes is built the same way: who asks, one line on what your yes does, what is likely to follow, the exact text behind <q>Details</q>, and the AI's own words, marked as such. The first three are worked out by Haus and never written by an AI.</p>
       <p>You can also limit one AI to a lower level than the rest: on its model card, or on its line under Connected AIs. That is optional for every AI, whoever made it, and Haus never sets it for you.</p>
-      <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. A signature Haus gave for you can be taken back on the plan's card. Coming down from full freedom changes what happens next: plans Haus already signed stay signed until you take them back, on their cards or in the list below.</p>
+      <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. Any legacy signature Haus gave in an earlier version can still be taken back on the plan's card or in the list below.</p>
       <div id="auto-part" hidden><h3 class="sub">Signed or added for you</h3><div id="auto-log"></div></div>
     </section>
     <section class="way">
