@@ -26,7 +26,7 @@ Linux and macOS: build from source (below).
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
 | **Browser** | **Chrome & Chromium tested** for the `open-home.html` session flow. **Edge, Firefox, Safari untested.** | Tested via `npm run check:session` and Lathe recheck-2/3. |
-| **Disk space** | Zip `~65.8 MB`; unzipped `~176 MB` | `Haus.exe` and `haus-mcp.exe` are `~84 MB` each (self-contained Node SEA). |
+| **Disk space** | Installer `~47 MB`; installed `~176 MB` | `Haus.exe` and `haus-mcp.exe` are `~84 MB` each (self-contained Node SEA). |
 | **RAM & CPU** | **Unmeasured** | Not benchmarked on low-spec hardware yet. |
 | **Ports & network** | Listens on `127.0.0.1:4317` only (`HAUS_PORT` overrides). | Zero outbound calls unless you opt in to Claude API (`api.anthropic.com`) or `--remote`. |
 | **WebView2** | **Not required** in this build | This build opens in your browser (`open-home.html`); no WebView2 runtime needed. |
@@ -96,9 +96,9 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 
 ## Updating & Zero-Leftover Uninstall
 
-- **Update (Windows 10/11):** Click **Quit Haus** → unzip the new release over your `Haus` folder → double-click `Haus.exe`. `%APPDATA%\Haus` is untouched.
+- **Update (Windows 10/11):** Close the Haus window (that quits Haus) → run the new `Haus-vX.Y.ZZ-setup.exe`. `%APPDATA%\Haus` is untouched.
 - **Update (Linux/macOS):** Click **Quit Haus** → `git pull && npm ci && npm run build` → start Haus again. `~/.haus` is untouched.
-- **Clean Uninstall (Windows):** Click **Quit Haus** (and **Undo** any Claude Desktop config edit under *Permissions*) → delete your `Haus` folder → delete `%APPDATA%\Haus`. Verify in Task Manager that zero `Haus.exe` / `haus-mcp.exe` processes remain.
+- **Clean Uninstall (Windows):** Close the Haus window (and **Undo** any Claude Desktop config edit under *Permissions* first) → Settings → Installed apps → Haus → Uninstall → delete `%APPDATA%\Haus` (uninstalling keeps your room there on purpose). Verify in Task Manager that zero `Haus.exe` / `haus-mcp.exe` processes remain.
 
 ---
 
