@@ -266,9 +266,20 @@ function verifySums(sumsFile, cache) {
   const home = mkdtempSync(join(tmpdir(), 'haus-gpg-'));
   let status = '';
   try {
-    const args = tool === 'gpgv' ? ['--homedir', home, '--keyring', ring, '--status-fd', '1', sig, sumsFile]
-      : ['--homedir', home, '--no-default-keyring', '--keyring', ring, '--status-fd', '1', '--verify', sig, sumsFile];
-    try { status = run(tool, args); } catch (e) { status = String(e.stdout ?? ''); }
+    // Copy keyring, sig, and sums into temp homedir and pass relative filenames so Windows MSYS2/Gpg4win gpgv
+    // never chokes on drive-letter paths (C:\...) in --keyring / --homedir.
+    const ringLocal = 'node-release-keys.kbx';
+    const sigLocal = 'SHASUMS256.txt.sig';
+    const sumsLocal = 'SHASUMS256.txt';
+    copyFileSync(ring, join(home, ringLocal));
+    copyFileSync(sig, join(home, sigLocal));
+    copyFileSync(sumsFile, join(home, sumsLocal));
+    const args = tool === 'gpgv'
+      ? ['--homedir', '.', '--keyring', `./${ringLocal}`, '--status-fd', '1', sigLocal, sumsLocal]
+      : ['--homedir', '.', '--no-default-keyring', '--keyring', `./${ringLocal}`, '--status-fd', '1', '--verify', sigLocal, sumsLocal];
+    try {
+      status = execFileSync(tool, args, { cwd: home, env: { ...process.env, GNUPGHOME: home }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) { status = String(e.stdout ?? ''); }
   } finally { rmSync(home, { recursive: true, force: true }); }
   // VALIDSIG <signing key> <date> ... <primary key> : only a good signature prints it; the last field is the primary key.
   const valid = /^\[GNUPG:\] VALIDSIG (.+)$/m.exec(status)?.[1].trim().split(/\s+/);
@@ -334,6 +345,7 @@ async function selfTest(exe) {
   if (ver !== `Haus ${VERSION}`) throw new Error(`--version printed "${ver}"`);
   const B = `http://127.0.0.1:${TEST_PORT}`;
   const server = spawn(exe, ['--no-open'], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  const children = [server];
   let out = ''; server.stdout.on('data', d => { out += d; }); server.stderr.on('data', d => { out += d; });
   try {
     for (let i = 0; i < 50 && !out.includes('Your Home is open'); i++) await new Promise(r => setTimeout(r, 100));
@@ -372,6 +384,7 @@ async function selfTest(exe) {
     // the MCP handshake, started the way the Connect tab tells an AI app to start it: with the connection's key and
     // under a client name that is NOT Claude, so the name in the room can only have come from the key
     const tool = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+    children.push(tool);
     const answers = new Map();
     createInterface({ input: tool.stdout }).on('line', l => { const m = JSON.parse(l); answers.get(m.id)?.(m); });
     let id = 0;
@@ -456,6 +469,7 @@ async function selfTest(exe) {
       || !/^saved/.test(wrote.content[0].text) || !/Built and run\./.test(notes.content[0].text) || seen.notes[0]?.ai !== 'Claude') throw new Error(`MCP check failed: ${JSON.stringify({ init, tools, posted, read, added, wrote, notes })}`);
     // Safe-by-default (v0.2.12+): old shared key starts OFF; explicitly enabling it (double-confirm) lets a keyless start post as unverified but never write notes.
     const oldBlocked = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env, HAUS_AI_KEY: '' }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+    children.push(oldBlocked);
     const oldBlockedAns = new Map(); let oldBlockedId = 0;
     createInterface({ input: oldBlocked.stdout }).on('line', l => { const m = JSON.parse(l); oldBlockedAns.get(m.id)?.(m); });
     const askBlocked = (method, params) => new Promise((resolve, reject) => {
@@ -469,6 +483,7 @@ async function selfTest(exe) {
     if (blockedPost.isError !== true) throw new Error(`keyless start must fail closed while legacy key is OFF: ${JSON.stringify(blockedPost)}`);
     await person('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
     const old = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env, HAUS_AI_KEY: '' }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+    children.push(old);
     const oldAnswers = new Map(); let oldId = 0;
     createInterface({ input: old.stdout }).on('line', l => { const m = JSON.parse(l); oldAnswers.get(m.id)?.(m); });
     const askOld = (method, params) => new Promise((resolve, reject) => {
@@ -492,7 +507,14 @@ async function selfTest(exe) {
     if (quit.status !== 200 || code !== 0) throw new Error(`Quit Haus: answered ${quit.status}, the program ${code === 'still running' ? 'kept running' : `ended with ${code}`}`);
     say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(catchup)} bytes and what this AI can do here in ${Buffer.byteLength(pro.can)} bytes, also in the instructions; a friction note kept and given to the person as a work list; ${cards.options.length} model cards with all six answers, no connection from an unread card, the card's limit on the one made after; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start fails closed under the mandatory mask gate; Quit Haus ended the program (exit 0)`);
   } finally {
-    server.kill();
-    try { rmSync(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }); } catch { /* Windows temp dir lock */ }
+    await Promise.all(children.map(child => new Promise(resolve => {
+      if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
+      const done = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } resolve(); }, 3000);
+      child.once('exit', done);
+      try { child.stdin?.end(); } catch { /* ignore */ }
+      try { child.kill(); } catch { /* ignore */ }
+    })));
+    rmSync(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
   }
 }

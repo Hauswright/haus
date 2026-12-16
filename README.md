@@ -10,9 +10,9 @@
 
 | Item | Status | Evidence / Notes |
 | --- | --- | --- |
-| **Windows 10 (`Haus.exe`)** | Tested once on `v0.2.17` (owner, 2026-12-15: clean boot on port 4317). **Not yet tested on Windows 10** since the `open-home.html` session fix (`#39`) or encryption (`#52`). | Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test; does not replace the owner's Windows 10 run. |
+| **Windows 10 (`Haus.exe`)** | Tested once on `v0.2.17` (owner, 2026-12-15: clean boot on port 4317). **Not yet tested on Windows 10** since the `open-home.html` session fix (`#39`) or encryption (`#52`). | Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 Linux-only / POSIX-only tests skipped on Windows: `linux-install`, `vps-install`, and `review10 L5` POSIX mode check); does not replace the owner's Windows 10 run. |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
-| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `420/420` tests + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `428/428` tests + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
 | **Browser** | **Chrome & Chromium tested** for the `open-home.html` session flow. **Edge, Firefox, Safari untested.** | Tested via `npm run check:session` and Lathe recheck-2/3. |

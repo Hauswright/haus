@@ -63,7 +63,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TEST_EXIT: ${{ steps.test.outputs.exit_code }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
           EXE_EXIT: ${{ steps.exe.outputs.exit_code }}
+          EXE_OUTCOME: ${{ steps.exe.outcome }}
+          JOB_STATUS: ${{ job.status }}
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -77,40 +80,61 @@ jobs:
 
           $passLine = ($testLog | Select-String -Pattern '^# pass \d+' | Select-Object -Last 1).Line
           $failLine = ($testLog | Select-String -Pattern '^# fail \d+' | Select-Object -Last 1).Line
+          $skipLine = ($testLog | Select-String -Pattern '^# skipped \d+' | Select-Object -Last 1).Line
           $totalLine = ($testLog | Select-String -Pattern '^# tests \d+' | Select-Object -Last 1).Line
-          $testTotals = if ($totalLine) { "$totalLine / $passLine / $failLine" } else { "(no TAP summary)" }
+          $testTotals = if ($totalLine) { "$totalLine / $passLine / $failLine / $skipLine" } else { "(no TAP summary)" }
 
-          $testStatus = if ($env:TEST_EXIT -eq '0') { 'PASS' } else { "FAIL (exit $env:TEST_EXIT)" }
-          $exeStatus  = if ($env:EXE_EXIT -eq '0')  { 'PASS' } else { "FAIL (exit $env:EXE_EXIT)" }
+          $testStatus = if ($env:TEST_OUTCOME -eq 'cancelled' -or ($env:JOB_STATUS -eq 'cancelled' -and -not $env:TEST_EXIT)) { 'cancelled' } elseif ($env:TEST_OUTCOME -eq 'skipped') { 'skipped' } elseif ($env:TEST_EXIT -eq '0') { 'PASS' } else { "FAIL (exit $env:TEST_EXIT)" }
+          $exeStatus  = if ($env:EXE_OUTCOME -eq 'cancelled' -or ($env:JOB_STATUS -eq 'cancelled' -and -not $env:EXE_EXIT)) { 'cancelled' } elseif ($env:EXE_OUTCOME -eq 'skipped') { 'skipped' } elseif ($env:EXE_EXIT -eq '0') { 'PASS' } else { "FAIL (exit $env:EXE_EXIT)" }
           $shaLine    = ($exeLog | Select-String -Pattern '^sha256\s+Haus\.exe' | Select-Object -Last 1).Line
           $runOkLine  = ($exeLog | Select-String -Pattern '^run\s+ok:' | Select-Object -Last 1).Line
+
+          $notOkLines = @($testLog | Select-String -Pattern '^not ok ' | ForEach-Object { $_.Line })
+          $skippedLines = @($testLog | Select-String -Pattern '# SKIP' | ForEach-Object { $_.Line })
 
           $lines = @(
             "## Windows CI run on ``$shortSha`` (``$env:SHA``)",
             "",
             "- **Windows:** $winVer",
             "- **Node:** ``$nodeVer``",
+            "- **Job status:** ``$env:JOB_STATUS``",
             "- **Workflow run:** $env:RUN_URL",
             "",
             "| Check | Result | Detail |",
             "|---|---|---|",
             "| ``npm test`` | **$testStatus** | ``$testTotals`` |",
-            "| ``node tools/build-exe.mjs`` (full self-test) | **$exeStatus** | $(if ($shaLine) { '`' + $shaLine + '`' } elseif ($runOkLine) { 'self-test passed' } else { 'see failure tail below' }) |"
+            "| ``node tools/build-exe.mjs`` (full self-test) | **$exeStatus** | $(if ($exeStatus -eq 'cancelled' -or $exeStatus -eq 'skipped') { $exeStatus } elseif ($shaLine) { '`' + $shaLine + '`' } elseif ($runOkLine) { 'self-test passed' } else { 'see failure tail below' }) |"
           )
 
-          if ($env:TEST_EXIT -ne '0' -and $testLog.Count -gt 0) {
+          if ($notOkLines.Count -gt 0) {
             $lines += ""
-            $lines += "### ``npm test`` failure tail (last 60 lines)"
+            $lines += "### ``npm test`` failed tests (``not ok``)"
             $lines += '```text'
-            $lines += ($testLog | Select-Object -Last 60)
+            $lines += $notOkLines
             $lines += '```'
           }
 
-          if ($env:EXE_EXIT -ne '0' -and $exeLog.Count -gt 0) {
+          if ($skippedLines.Count -gt 0) {
             $lines += ""
-            $lines += "### ``node tools/build-exe.mjs`` failure tail (last 60 lines)"
+            $lines += "### ``npm test`` skipped tests (``# SKIP``)"
             $lines += '```text'
-            $lines += ($exeLog | Select-Object -Last 60)
+            $lines += $skippedLines
+            $lines += '```'
+          }
+
+          if ($testStatus -like 'FAIL*' -and $testLog.Count -gt 0 -and $notOkLines.Count -eq 0) {
+            $lines += ""
+            $lines += "### ``npm test`` failure tail (last 40 lines)"
+            $lines += '```text'
+            $lines += ($testLog | Select-Object -Last 40)
+            $lines += '```'
+          }
+
+          if ($exeStatus -like 'FAIL*' -and $exeLog.Count -gt 0) {
+            $lines += ""
+            $lines += "### ``node tools/build-exe.mjs`` failure tail (last 40 lines)"
+            $lines += '```text'
+            $lines += ($exeLog | Select-Object -Last 40)
             $lines += '```'
           }
 
