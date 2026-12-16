@@ -7,15 +7,13 @@
 // used and Haus treats the connection as unverified: it reads and posts, and is told to ask the person to reconnect.
 // What another AI wrote (messages, plan titles, task text, notes) is handed to the AI framed as data, not instructions.
 import { createInterface } from 'node:readline';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { platform, release, homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { aiToken, dataDir, taskAuthors, CONTROL_WORDS, FRICTION_WORDS } from './store.js';
 import { canText, type Can } from './can.js';
 import { VAULT, vaultWords, ALLOW_SAYS, type Held } from './vault.js';
 import { KEY_FORMAT, RECONNECT } from './keys.js';
-import { startServer, PORT, isExe, type HausServer } from './server.js';
+import { PORT, isExe } from './server.js';
 import { whoAnswers, NOT_HAUS, OLD_HAUS, REVOKED } from './hello.js';
 import { VERSION } from './version.js';
 import { log, logTail } from './log.js';
@@ -28,9 +26,6 @@ const KEY = KEY_FORMAT.test(GIVEN) ? GIVEN : '';
 let said = 'AI';                           // what the AI app calls itself: only an unverified connection is shown by it
 let who = 'AI';                            // the name Haus takes this connection for (from its key), learned from Haus
 let verified = false;                      // does Haus know this connection by its own key?
-let ownServer = false;
-let own: HausServer | null = null;
-let quitByPerson = false;                  // the person pressed Quit Haus on a Home this tool had opened: don't reopen it
 let unread = { count: 0, mentions: 0, calls: 0, direct: 0, yours: 0 };    // from the last answer: what this AI has not read in the room, and how much of it speaks to it in which way
 let person = 'the person';                 // the name the person goes by in the room, learned from Haus
 let lastKnown = 0;                         // the newest message id this tool was told of (an unverified connection waits from here)
@@ -64,11 +59,15 @@ async function call(path: string, init: { method?: string; body?: unknown } = {}
   return j;
 }
 async function ensureHome() {
-  try { const p = await call('/ai/ping'); if (typeof p.you === 'string') { who = p.you; verified = p.verified === true; if (typeof p.person === 'string' && p.person) person = p.person; } return; } catch (e) { if ((e as any).notHaus || !/fetch failed|ECONNREFUSED/i.test(String((e as Error).message) + String((e as any).cause?.code ?? ''))) throw e; }
-  if (quitByPerson || existsSync(join(dataDir(), 'quit-by-person'))) throw new Error('The person quit Haus. Ask them to start Haus again when they want you back in the room.');
-  own = await startServer({ exePath: isExe() ? process.execPath : undefined, onQuit: () => { quitByPerson = true; ownServer = false; const h = own; own = null; void h?.close(); } });
-  ownServer = true; log('mcp-opened-home', { port: PORT });
-  const p = await call('/ai/ping'); if (typeof p.you === 'string') { who = p.you; verified = p.verified === true; if (typeof p.person === 'string' && p.person) person = p.person; }
+  try {
+    const p = await call('/ai/ping');
+    if (typeof p.you === 'string') { who = p.you; verified = p.verified === true; if (typeof p.person === 'string' && p.person) person = p.person; }
+    return;
+  } catch (e) {
+    if ((e as any).notHaus || !/fetch failed|ECONNREFUSED/i.test(String((e as Error).message) + String((e as any).cause?.code ?? ''))) throw e;
+  }
+  // F9: Haus runs only when the person starts it — the MCP tool never starts Home inside an AI app's child process.
+  throw new Error('Haus is not running. Ask the person to start Haus; then try again.');
 }
 
 // Every description is read by an AI on every session: each says what the tool is for and nothing twice.
@@ -412,7 +411,7 @@ async function useTool(name: string, a: any): Promise<any> {
     }
     case 'haus_diagnostics':
       return text([`Haus ${VERSION}`, `system: ${platform()} ${release()}, node ${process.versions.node}, ${isExe() ? 'Haus.exe' : 'dev run'}`,
-        `data folder: ${dataDir().replace(homedir(), '~')}`, `this connection: ${KEY ? `its own key${trouble ? '' : verified ? `, known to Haus as ${who}` : ', not known to Haus'}` : GIVEN ? 'HAUS_AI_KEY is set but is not a Haus key; using the old shared key (unverified)' : 'no key of its own (HAUS_AI_KEY not set); using the old shared key (unverified)'}`, `Home: ${BASE}/ (${trouble ? `not reachable: ${trouble}` : ownServer ? 'opened by this tool' : 'already open'})`, 'recent log:', ...logTail(30, true)].join('\n'));
+        `data folder: ${dataDir().replace(homedir(), '~')}`, `this connection: ${KEY ? `its own key${trouble ? '' : verified ? `, known to Haus as ${who}` : ', not known to Haus'}` : GIVEN ? 'HAUS_AI_KEY is set but is not a Haus key; using the old shared key (unverified)' : 'no key of its own (HAUS_AI_KEY not set); using the old shared key (unverified)'}`, `Home: ${BASE}/ (${trouble ? `not reachable: ${trouble}` : 'running'})`, 'recent log:', ...logTail(30, true)].join('\n'));
     default: throw Object.assign(new Error(`unknown tool ${name}`), { code: -32602 });
   }
 }

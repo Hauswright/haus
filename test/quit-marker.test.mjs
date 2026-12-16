@@ -1,20 +1,14 @@
-// F2: Quit Haus leaves a persistent `quit-by-person` marker in the data folder so a separate
-// `--mcp` process cannot restart Home until the person starts Haus again.
+// F9: Haus runs only when the person starts it. A --mcp process with no Home running
+// leaves the address unanswered and returns a plain sentence; once the person starts Haus,
+// the same --mcp process works without restarting.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { startServer } from '../dist/server.js';
-
-async function launch(base, secret) {
-  const launchRes = await fetch(`${base}/?t=${secret}`, { redirect: 'manual' });
-  const cookie = String(launchRes.headers.get('set-cookie')).split(';')[0];
-  const localToken = /#s=([a-f0-9]{64})/.exec(await launchRes.text())?.[1];
-  assert.ok(cookie && localToken);
-  return { cookie, 'x-haus-session': localToken, 'content-type': 'application/json', origin: base };
-}
+import { AiKeys } from '../dist/keys.js';
+import { Room } from '../dist/store.js';
 
 function startMcp(port, dir, aiKey) {
   const mcp = spawn(process.execPath, ['dist/main.js', '--mcp'], {
@@ -47,47 +41,37 @@ function startMcp(port, dir, aiKey) {
   return { mcp, rpc };
 }
 
-test('F2: Quit Haus writes quit-by-person marker; a separate --mcp process refuses to restart Home until person starts Haus again', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'haus-f2-quit-'));
+test('F9: --mcp never starts Home when Haus is not running; once the person starts Haus, the same --mcp process works', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-f9-person-starts-'));
   const port = 4389;
   const base = `http://127.0.0.1:${port}`;
-  let quitCalled = false;
-  let srv = await startServer({ port, dir, onQuit: () => { quitCalled = true; void srv.close(); } });
-  let mcp1, personProc, mcp2;
+  let mcpHandle, personProc;
   try {
-    const postHdr = await launch(base, srv.launchSecret);
-    const minted = srv.keys.mint('claude-desktop');
+    // Pre-mint a keyed AI + Day-1 mask in dir (as on day 2 after a PC restart)
+    const keys = new AiKeys(dir);
+    const minted = keys.mint('claude-desktop');
     assert.ok(typeof minted !== 'string');
     const aiKey = minted.key;
-    const mm = srv.room.mintMask({ aiKeyId: aiKey.id, aiName: aiKey.name, archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });
+    const room = new Room(dir);
+    const mm = room.mintMask({ aiKeyId: aiKey.id, aiName: aiKey.name, archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });
     assert.ok(typeof mm !== 'string');
 
-    // 1. Person presses Quit Haus -> 200, quit-by-person marker written, server stops
-    const qRes = await fetch(`${base}/api/quit`, { method: 'POST', headers: postHdr, body: '{}' });
-    assert.equal(qRes.status, 200);
-    await new Promise(r => setTimeout(r, 250));
-    assert.equal(quitCalled, true);
-    assert.equal(existsSync(join(dir, 'quit-by-person')), true, 'quit-by-person marker must be written on /api/quit');
-
-    // 2. A separate --mcp process calls haus_post -> MUST refuse and MUST NOT restart Home
-    mcp1 = startMcp(port, dir, aiKey.key);
-    await mcp1.rpc(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
-    const postAfterQuit = await mcp1.rpc(2, 'tools/call', { name: 'haus_post', arguments: { text: 'trying to restart Home after Quit' } });
-    assert.equal(postAfterQuit.result?.isError, true);
-    assert.match(JSON.stringify(postAfterQuit), /The person quit Haus/);
-    // Confirm the address still gives no answer (Home was NOT restarted)
+    // 1. With NO Home running, --mcp returns the plain sentence and leaves the address unanswered
+    mcpHandle = startMcp(port, dir, aiKey.key);
+    await mcpHandle.rpc(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const beforeStart = await mcpHandle.rpc(2, 'tools/call', { name: 'haus_post', arguments: { text: 'hello while Haus is off' } });
+    assert.equal(beforeStart.result?.isError, true);
+    assert.match(JSON.stringify(beforeStart), /Haus is not running\. Ask the person to start Haus; then try again\./);
     let answered = false;
     try { await fetch(`${base}/ai/ping`); answered = true; } catch { answered = false; }
-    assert.equal(answered, false, 'Home must stay stopped after Quit Haus');
-    mcp1.mcp.kill();
+    assert.equal(answered, false, 'F9: --mcp must leave the port unanswered when Haus is not running');
 
-    // 3. A person start (`node dist/main.js --no-open`) removes quit-by-person and brings Home back
+    // 2. Person starts Haus (`node dist/main.js --no-open`)
     personProc = spawn(process.execPath, ['dist/main.js', '--no-open'], {
       cwd: process.cwd(),
       env: { ...process.env, HAUS_PORT: String(port), HAUS_HOME: dir },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    // Wait until Home answers /ai/hello
     let up = false;
     for (let i = 0; i < 40; i++) {
       try {
@@ -96,19 +80,14 @@ test('F2: Quit Haus writes quit-by-person marker; a separate --mcp process refus
       } catch { /* booting */ }
       await new Promise(r => setTimeout(r, 100));
     }
-    assert.equal(up, true, 'person start must bring Home back up');
-    assert.equal(existsSync(join(dir, 'quit-by-person')), false, 'person start must remove quit-by-person marker');
+    assert.equal(up, true, 'person start must bring Home up');
 
-    // 4. Separate --mcp process can now post again
-    mcp2 = startMcp(port, dir, aiKey.key);
-    await mcp2.rpc(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
-    const okPost = await mcp2.rpc(2, 'tools/call', { name: 'haus_post', arguments: { text: 'back after person started Haus' } });
-    assert.ok(!okPost.result?.isError, `expected success after person start, got ${JSON.stringify(okPost)}`);
+    // 3. The SAME --mcp process now posts cleanly
+    const afterStart = await mcpHandle.rpc(3, 'tools/call', { name: 'haus_post', arguments: { text: 'hello now that person started Haus' } });
+    assert.ok(!afterStart.result?.isError, `expected success after person start, got ${JSON.stringify(afterStart)}`);
   } finally {
-    try { mcp1?.mcp.kill(); } catch { /* ignore */ }
-    try { mcp2?.mcp.kill(); } catch { /* ignore */ }
+    try { mcpHandle?.mcp.kill(); } catch { /* ignore */ }
     try { personProc?.kill(); } catch { /* ignore */ }
-    try { await srv.close(); } catch { /* ignore */ }
     rmSync(dir, { recursive: true, force: true });
   }
 });

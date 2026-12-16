@@ -112,27 +112,26 @@ test('while the person has paused AI access, every tool says so and nothing is w
 
 test('diagnostics carry the version and events, never what was written; bad calls get JSON-RPC errors', async () => {
   const d = (await c.tool('haus_diagnostics')).content[0].text;
-  assert.match(d, new RegExp(`^Haus ${VERSION}`)); assert.match(d, /mcp-init/); assert.match(d, /already open/);
+  assert.match(d, new RegExp(`^Haus ${VERSION}`)); assert.match(d, /mcp-init/); assert.match(d, /\(running\)/);
   assert.ok(!/Hello from the tool|go ahead|Rename the files/.test(d));
   assert.equal((await c.ask('tools/call', { name: 'haus_sign_plan', arguments: {} })).error.code, -32602);
   assert.equal((await c.ask('resources/list')).error.code, -32601);
   assert.equal((await c.raw('{not json')).error.code, -32700);
 });
 
-test('with no Home open, the tool opens it itself and the room is there', async () => {
+test('F9: with no Home open, the tool never starts Home itself and returns a plain sentence', async () => {
   const dir2 = mkdtempSync(join(tmpdir(), 'haus-mcp2-')), port2 = PORT + 10;
   const minted = new AiKeys(dir2).mint('gemini').key;
   new Room(dir2).mintMask({ aiKeyId: minted.id, aiName: 'Gemini', archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });
-  const c2 = client(port2, dir2, minted.key);     // the key + frozen mask files are all the tool's own Home needs
+  const c2 = client(port2, dir2, minted.key);
   try {
     await c2.ask('initialize', { protocolVersion: '2030-01-01', clientInfo: { name: 'gemini-cli' } }).then(r => assert.equal(r.result.protocolVersion, '2025-11-25', 'an unknown version gets the newest we speak'));
-    assert.equal((await c2.tool('haus_post', { text: 'first in' })).content[0].text, 'posted #1');
-    const page = await fetch(`http://127.0.0.1:${port2}/`, { redirect: 'manual' });
-    assert.equal(page.status, 401); assert.equal(page.headers.get('set-cookie'), null);
-    assert.match((await c2.tool('haus_read_room', { brief: false })).content[0].text, /#1 Gemini \(AI, you\): first in/);
-    assert.match((await c2.tool('haus_diagnostics')).content[0].text, /opened by this tool/);
+    const r = await c2.tool('haus_post', { text: 'first in' });
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, /Haus is not running\. Ask the person to start Haus; then try again\./);
+    await assert.rejects(fetch(`http://127.0.0.1:${port2}/`), 'the tool must not start Home on the port');
+    assert.match((await c2.tool('haus_diagnostics')).content[0].text, /not reachable: Haus is not running/);
   } finally { await c2.stop(); }
-  await assert.rejects(fetch(`http://127.0.0.1:${port2}/`), 'the tool closed: its Home went with it');
 });
 
 // ---- v0.2: the AIs' workspace, through the tool ----
