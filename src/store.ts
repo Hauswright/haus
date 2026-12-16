@@ -161,7 +161,7 @@ export interface SetupProposal { id: string; by: string; look: Record<string, un
 export const CONTROL_WORDS = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
 /** The tips the page may show once and retire (v0.2.10). The page names one when its feature was used. */
-export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name'] as const;
+export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name', 'guide'] as const;
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
   | { kind: 'task'; data: Task } | { kind: 'notes'; data: Notes } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }

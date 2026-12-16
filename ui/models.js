@@ -109,6 +109,8 @@ function draw() {
   $('#model-list').replaceChildren(...main.map(card));
   $('#model-list-advanced').replaceChildren(...more.map(card));
   gates();
+  // The setup guide (room.js) reads which cards were read from here: ids only, nothing else.
+  document.dispatchEvent(new CustomEvent('haus:cards', { detail: { read: Object.keys(acks) } }));
 }
 async function load() {
   try { const j = await api('/api/models'); view = j; acks = j.acks ?? {}; if (!open.size && !Object.keys(acks).length) open.add(j.recommend.first); $('#models-said').textContent = ''; draw(); }
