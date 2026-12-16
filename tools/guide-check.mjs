@@ -67,7 +67,9 @@ const s = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } }); watch(page);
 await step('1 of 6 on a new Home: choose your permissions, pointed at in the first-run card', async () => {
   await page.goto(s.url); await page.waitForSelector('#welcome');
-  const g = await until(page, 'Choose your permissions');
+  let g = await until(page, 'Choose your permissions');
+  assert.ok(await page.evaluate(() => document.querySelector('#guide').getBoundingClientRect().top >= 0), 'first look: the guide is on screen, not scrolled past');
+  if (g.go) { await page.click('#guide-go'); await page.waitForTimeout(900); g = await G(page); }
   assert.equal(g.count, 'Setup, step 1 of 6:');
   assert.equal(await page.evaluate(() => document.querySelector('#guide-expect').open), true, '"What to expect" is open on step 1');
   assert.match(await page.textContent('#guide-expect'), /Setup is 6 steps\./);
@@ -127,7 +129,7 @@ await step('4: mint its mask; the pointer follows the forge to "Confirm — free
   g = await until(page, 'Say hello from your AI app');
   assert.equal(g.count, 'Setup, step 5 of 6:');
   assert.equal(g.pointer, '', 'Haus can\'t see the AI app: nothing on the page to point at'); assert.deepEqual(g.ring, []);
-  assert.match(g.say, /^Quit Claude Desktop fully .* "Join my Haus room and say hello\." .* this step is done when your AI checks in here\.$/);
+  assert.match(g.say, /Then quit Claude Desktop fully .* "Join my Haus room and say hello\." .* this step is done when your AI checks in here\.$/);
   await page.screenshot({ path: `${SHOTS}/5-hello.png` });
 });
 await step('5 to 6: the AI\'s hello moves the guide to "Write back"; writing back finishes it', async () => {
@@ -198,6 +200,14 @@ await step('Windows (the recovery key offered): 7 steps, step 2 points at "Creat
   assert.equal(g.count, 'Setup, step 2 of 7:'); assert.deepEqual(g.ring, ['recovery-offer-create']); assert.equal(g.pointer, 'Save your key');
   assert.ok(await near(p));
   await p.screenshot({ path: `${SHOTS}/9-recovery.png` });
+  await p.close(); await t.home.close();
+});
+await step('the owner\'s dedication is under Help and data, word for word', async () => {
+  const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
+  const p = await browser.newPage(); watch(p);
+  await p.goto(t.url); await p.waitForSelector('#welcome'); await p.click('.tab[data-tab=help]');
+  assert.equal(await p.textContent('#help .dedication'), "Thank you to all who pursue a safer and free future together. I just want to help the world, and build something from the inspiration of life around me. In honor of the Supervillain, your favorite rapper's favorite rapper. Love to all DOOMBOTS :)");
+  assert.equal(await p.isVisible('#help .dedication'), true);
   await p.close(); await t.home.close();
 });
 await step('a Home that has already talked with an AI never shows the guide', async () => {

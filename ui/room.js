@@ -545,7 +545,8 @@ function fill(j) {
   $('#data-dir').textContent = j.dataDir ?? '';
   const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
   drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); calm(); loaded = true; guide();
-  if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
+  // First look: with the setup guide on, the top of the page (the guide) is what the person sees first.
+  if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, $('#guide').hidden ? document.documentElement.scrollHeight : 0); }
 }
 
 async function load() {
@@ -975,7 +976,7 @@ function drawTokens() {
   if (t.recent?.length > 1) {
     kids.push(el('ul', {}, ...t.recent.map(c => el('li', { text: `${clock(c.at)} · ${modelLabel(c.model)} · ${c.inputTokens.toLocaleString()} in / ${c.outputTokens.toLocaleString()} out · ${fmtCents(c.chargedCents)}` }))));
   }
-  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. Haus reserves the worst-case cost in whole cents (fail-closed), so actual Haiku spend is often much lower than the reserved cap.' }));
+  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. Haus reserves the worst-case cost in whole cents (fail-closed), so actual Haiku spend is often much lower than the amount reserved.' }));
   panel.replaceChildren(...kids);
 }
 $('#token-chip')?.addEventListener('click', () => {
@@ -2231,8 +2232,8 @@ document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { v
 // knows (the first-run state, the recovery offer, which cards were read, connections, masks, messages); it sends
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
 // on its own. "Show the setup guide" (Help and data) brings it back on this page.
-const GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
-let expectTouched = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
+const GUIDE_TALL = 0.85, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
+let expectTouched = false, expectTooTall = false, expectMeasured = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
 document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
 const shownNow = (n) => !!n && n.offsetParent !== null && !n.closest('[hidden]') && !n.disabled;
 const firstShown = (sels) => { for (const s of sels) for (const n of document.querySelectorAll(s)) if (shownNow(n)) return n; return null; };
@@ -2245,7 +2246,7 @@ const minted = () => (masksNow?.targets ?? []).find(t => t.hasMask && t.kind !==
 const apiOnly = () => apiOn() && keyList().length === 0;
 const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
 const AGAIN = {
-  'claude-desktop': 'Quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
+  'claude-desktop': 'If you used "Do it by hand instead", paste the settings it showed into Claude Desktop\'s config first. Then quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
   'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect your AI tab) once in a terminal. Then start a new Claude Code session.',
   gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect your AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
 };
@@ -2313,7 +2314,12 @@ function guide() {
   }
   // "What to expect" is open while the first step is on, then folds away (unless the person opened or closed it).
   $('#guide-expect-n').textContent = `${steps.length} steps`;
-  if (!expectTouched) { const want = now === 0; if ($('#guide-expect').open !== want) $('#guide-expect').open = want; }
+  if (!expectTouched) {
+    // Open on step 1, unless the open fold makes the guide taller than GUIDE_TALL of the screen (then it starts folded).
+    const ex = $('#guide-expect'), want = now === 0 && !expectTooTall;
+    if (ex.open !== want) ex.open = want;
+    if (want && !expectMeasured) { expectMeasured = true; if ($('#guide').offsetHeight > innerHeight * GUIDE_TALL) { expectTooTall = true; ex.open = false; } }
+  }
   const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
   const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
   $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
@@ -2389,7 +2395,7 @@ function covers(left, top, w, h, target) {
 $('#guide-expect > summary').addEventListener('click', () => { expectTouched = true; });   // a click, Enter or Space on it
 $('#guide-go').addEventListener('click', () => {
   const to = $('#guide-go').dataset.to;
-  if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#say'); if (h && !h.matches('textarea')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
+  if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#first-run:not([hidden]) h2') ?? $('#recovery-offer:not([hidden]) p') ?? $('#say'); if (h && !h.matches('textarea, input, button')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
   const t = guideTarget; if (!t) return;
   t.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   // Next to a confirmation, focus lands on the warning box, never on the confirm button: the warning is read first.

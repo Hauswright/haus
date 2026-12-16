@@ -379,3 +379,4 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .guide-expect ol { margin: .4rem 0 .2rem; padding-left: 1.3rem; color: var(--muted); }
 .guide-expect li { margin: .3rem 0; }
 .guide-expect strong { color: var(--ink); }
+.dedication { margin: 2rem 0 .5rem; text-align: center; color: var(--muted); font-size: .85rem; }
