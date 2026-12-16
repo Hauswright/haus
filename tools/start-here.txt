@@ -44,7 +44,6 @@ FIRST RUN (every program Haus starts is named below)
                                            (or master.key if started with --allow-keyfile-fallback)
      %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created if you save a recovery key)
      %APPDATA%\Haus\locked-store.enc     - optional passphrase-locked personal store (human-only; never seen by AIs)
-     %APPDATA%\Haus\quit-by-person       - marker written on Quit Haus so AI apps cannot restart Home
      %APPDATA%\Haus\*.v02-backup         - temporary plain backup on v0.2 upgrade (auto-deleted next start)
      %APPDATA%\Haus\*.older-plain-*      - backup if an older build ran on a sealed folder
      %APPDATA%\Haus\ai-token             - old shared key (kept off by default)
@@ -60,11 +59,9 @@ FIRST RUN (every program Haus starts is named below)
      in Home (and later run Haus.exe --recover-key with HAUS_RECOVERY_KEY).
    - Do not run an older Haus build (before v0.3.0) on an upgraded folder.
    Haus does NOT install in Program Files and does NOT auto-start with
-   Windows. When you click "Quit Haus", Haus stops and writes a
-   quit-by-person marker so connected AI apps cannot restart Home until you
-   start Haus.exe again. If Haus is not running and was not quit (after a PC
-   restart or crash), a connected AI app's first Haus tool call starts Home
-   in the background.
+   Windows. Haus runs only when you start it. If an AI says Haus is not
+   running, start Haus.exe. Haus's tool will not start or restart Home on its
+   own.
    (Pro / Quiet mode: run `Haus.exe --no-open` to start quietly in the
    background without opening a browser tab — open
    %APPDATA%\Haus\open-home.html whenever you're ready.)
@@ -253,8 +250,7 @@ WHERE YOUR DATA LIVES
   opens Home; room.json is the room, the board and the AI notes;
   haus.log is an event log with no message text; ai-keys.json holds the
   key of each AI connection you made; ai-token is the old shared key
-  (kept off by default); quit-by-person is written when you click Quit
-  Haus so AI apps cannot restart Home until you start it again.
+  (kept off by default).
 - "Help and data" in Home can save a copy of your room and show
   diagnostics to copy when something is wrong.
 
@@ -262,12 +258,16 @@ IDLE LIMIT (on by default)
 - After 15 minutes with no activity from you in Home (or signed-in Remote
   Mode), Haus counts up to 20 AI requests (reads and writes, except
   progress on a plan you already signed) and then returns idle_paused
-  until you do anything in Home or press "Reset idle" on the Connect tab.
-  You can change the minutes or request limit on the Connect tab.
+  until you send or change something in Home (reading and scrolling do not
+  count; talking to your AI in its own app does not count as activity in
+  Home) or press "Reset idle" on the Connect tab. You can change the
+  minutes or request limit on the Connect tab.
 
 HOW TO STOP
 - In Home: Help and data, then "Quit Haus" (or "Quit Haus" in the top
-  bar). AI apps cannot restart Home until you start Haus.exe again.
+  bar). Haus runs only when you start it. If an AI says Haus is not
+  running, start Haus.exe. Haus's tool will not start or restart Home on
+  its own.
 - If the page is closed: start Haus.exe (it opens Home), then quit
   there. Or end "Haus" in Task Manager (Ctrl+Shift+Esc).
 - To start again, double-click Haus.exe.
@@ -279,9 +279,10 @@ IF SOMETHING IS WRONG
 - Nothing happens when you double-click Haus.exe: wait up to a minute on
   first Windows start, then look in %APPDATA%\Haus for last-error.txt
   (Haus opens it for you when it can).
-- Your AI says idle_paused: do anything in Home (send a message, add or
-  update a task, change a setting), or press "Reset idle" on the Connect
-  tab.
+- Your AI says idle_paused: send or change something in Home (send a
+  message, add or update a task, change a setting — reading and scrolling
+  do not count, and talking to your AI in its own app does not count as
+  activity in Home), or press "Reset idle" on the Connect tab.
 - The page says Haus isn't answering: Haus was quit. Run Haus.exe again;
   the page reconnects by itself.
 - Claude says it has no Haus tool: quit Claude Desktop fully and open it

@@ -1226,7 +1226,7 @@ function drawAis(a) {
     box.append(el('p', { class: 'hint idle-policy-bar' },
       el('strong', { text: 'Idle limit (human-only): ' }),
       el('span', { text: 'After ' }), minIn, el('span', { text: ' min with no activity from you (in Home or signed-in Remote Mode), Haus counts every AI read and write (except progress on a plan you signed) up to ' }), callIn,
-      el('span', { text: ' Haus requests, then returns idle_paused until you act again or tap Reset. A long job you asked for in words pauses after the limit unless it is a signed plan (survives restarts). ' }), saveIdle));
+      el('span', { text: ' Haus requests, then returns idle_paused until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or tap Reset. A long job you asked for in words pauses after the limit unless it is a signed plan (survives restarts). ' }), saveIdle));
   }
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;
