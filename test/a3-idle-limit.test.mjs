@@ -124,19 +124,41 @@ test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + read
     assert.equal(afterRestart.status, 429);
     assert.equal((await afterRestart.json()).code, 'idle_paused');
 
-    // 8. Live local human message clears paused state so AI can reply again
-    const humanBack = await fetch(`${base}/api/messages`, {
+    // 8. M9 case 3: non-chat human action (adding a task) counts as presence, lifts idle_paused, and resets calls to 0
+    const humanTask = await fetch(`${base}/api/tasks`, {
       method: 'POST',
       headers: postHdr,
-      body: JSON.stringify({ text: 'I am back' }),
+      body: JSON.stringify({ title: 'Person at keyboard' }),
     });
-    assert.equal(humanBack.status, 200);
-    const afterBack = await fetch(`${base}/ai/messages`, {
-      method: 'POST',
-      headers: aiHdr,
-      body: JSON.stringify({ text: 'Welcome back!' }),
-    });
-    assert.equal(afterBack.status, 200);
+    assert.equal(humanTask.status, 200);
+    const roomAfterReturn = await (await fetch(`${base}/api/room`, { headers: postHdr })).json();
+    assert.equal(roomAfterReturn.idleUsage[aiKey.id].calls, 0, 'M9: returning must reset calls to 0');
+    assert.equal(roomAfterReturn.idleUsage[aiKey.id].paused, false, 'M9: non-chat human action must clear paused');
+
+    // 9. M9 case 2: second absence gets the full maxCalls allowance (2) again before pausing on the 3rd
+    srv.room.touchPerson(Date.now() - 40 * 60_000);
+    assert.equal((await fetch(`${base}/ai/messages`, { method: 'POST', headers: aiHdr, body: JSON.stringify({ text: 'second absence 1' }) })).status, 200);
+    assert.equal((await fetch(`${base}/ai/messages`, { method: 'POST', headers: aiHdr, body: JSON.stringify({ text: 'second absence 2' }) })).status, 200);
+    const secondPause = await fetch(`${base}/ai/messages`, { method: 'POST', headers: aiHdr, body: JSON.stringify({ text: 'second absence 3' }) });
+    assert.equal(secondPause.status, 429);
+    assert.equal((await secondPause.json()).code, 'idle_paused');
+
+    // 10. M9 case 1: brand-new room with ZERO chat messages ever posted still counts & pauses 5 hours after boot
+    const freshDir = mkdtempSync(join(tmpdir(), 'haus-m9-fresh-'));
+    try {
+      const freshSrv = await startServer({ port: 4390, dir: freshDir });
+      try {
+        const fiveHoursLater = Date.now() + 5 * 60 * 60_000;
+        const c1 = freshSrv.room.checkIdleCall('ai_fresh', 'FreshAI', { now: fiveHoursLater });
+        assert.equal(c1.ok, true);
+        assert.equal(c1.counted, true, 'M9: fresh room with zero chat messages must count after timeout');
+        assert.equal(c1.usage.calls, 1);
+      } finally {
+        await freshSrv.close();
+      }
+    } finally {
+      rmSync(freshDir, { recursive: true, force: true });
+    }
   } finally {
     await srv.close();
     rmSync(dir, { recursive: true, force: true });

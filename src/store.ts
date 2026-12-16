@@ -274,6 +274,7 @@ const taskOwner = (s: unknown) => { const n = plain(s, 40).replace(/\s+/g, ' ').
 export class Room {
   #s: State;
   #file: string;
+  readonly #startedAt = Date.now();
   #listeners = new Set<(e: RoomEvent) => void>();
   #later: NodeJS.Timeout | null = null;       // a read mark waiting to be written
   #hereSaved = new Map<string, number>();     // AI name -> when its "last here" was last put up for writing
@@ -1786,9 +1787,12 @@ export class Room {
   lastPersonAt(): number { return this.#s.lastPersonAt ?? 0; }
   touchPerson(now = Date.now()): void {
     this.#s.lastPersonAt = now;
-    // Only a live local human action (not a past timestamp set in tests) clears an active idle_paused state.
+    // M9: a live human action (not a past timestamp set in tests) clears idle_paused AND resets idle request
+    // counts back to 0 so the next absence gets the full allowance instead of immediately pausing.
     if (now >= Date.now() - 60_000 && this.#s.idleUsage) {
       for (const u of Object.values(this.#s.idleUsage)) {
+        u.calls = 0;
+        u.minutes = 0;
         if (u.paused) { u.paused = false; delete u.pausedReason; }
       }
     }
@@ -1821,9 +1825,10 @@ export class Room {
     log('idle-reset', { aiKeyId: aiKeyId ?? 'all' });
     return this.idleUsage();
   }
-  /** M8: Haus decides when an AI call is idle from lastPersonAt (never relies on the AI marking itself).
-   *  An AI's own unprompted mark may only add to the count, never bypass it. Once paused, every non-exempt
-   *  call (read or write, marked or unmarked) returns idle_paused until the person returns locally or resets. */
+  /** M8 + M9: Haus decides when an AI request is idle from lastPersonAt (falling back to process start #startedAt
+   *  so a fresh or upgraded room never fails open). An AI's own unprompted mark may only add to the count, never
+   *  bypass it. Once paused, every non-exempt request (read or write, marked or unmarked) returns idle_paused until
+   *  the person acts again or taps Reset. */
   checkIdleCall(aiKeyId: string, aiName: string, opts: { forcedUnprompted?: boolean; now?: number } = {}):
     | { ok: true; counted: boolean; usage: IdleUsage; policy: IdlePolicy }
     | { ok: false; code: 'idle_paused'; error: string; usage: IdleUsage; policy: IdlePolicy } {
@@ -1831,10 +1836,9 @@ export class Room {
     const policy = this.idlePolicy();
     if (!this.#s.idleUsage) this.#s.idleUsage = {};
     const prev = this.#s.idleUsage[aiKeyId] ?? { calls: 0, minutes: 0, lastUnpromptedAt: 0 };
-    const idleMinutes = this.#s.lastPersonAt && now > this.#s.lastPersonAt
-      ? Math.floor((now - this.#s.lastPersonAt) / 60_000)
-      : 0;
-    const isPersonAway = this.#s.lastPersonAt !== undefined && this.#s.lastPersonAt > 0 && idleMinutes >= policy.timeoutMinutes;
+    const clockBase = this.#s.lastPersonAt && this.#s.lastPersonAt > 0 ? this.#s.lastPersonAt : this.#startedAt;
+    const idleMinutes = now > clockBase ? Math.floor((now - clockBase) / 60_000) : 0;
+    const isPersonAway = idleMinutes >= policy.timeoutMinutes;
     const shouldCount = isPersonAway || opts.forcedUnprompted === true;
 
     if (!prev.paused && !shouldCount) {
@@ -1845,15 +1849,15 @@ export class Room {
     if (u.paused || u.calls >= policy.maxCalls) {
       u.paused = true;
       u.pausedReason = isPersonAway
-        ? `no person active locally for ${idleMinutes} min (limit ${policy.timeoutMinutes} min) and used ${u.calls}/${policy.maxCalls} idle Haus calls`
-        : `used ${u.calls}/${policy.maxCalls} idle Haus calls`;
+        ? `no activity from the person for ${idleMinutes} min (limit ${policy.timeoutMinutes} min) and used ${u.calls}/${policy.maxCalls} idle Haus requests`
+        : `used ${u.calls}/${policy.maxCalls} idle Haus requests`;
       this.#s.idleUsage[aiKeyId] = u;
       this.#save();
       log('idle-paused', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
       return {
         ok: false,
         code: 'idle_paused',
-        error: `idle_paused: ${aiName} reached its idle limit (${u.calls}/${policy.maxCalls} Haus calls; ${u.minutes}/${policy.timeoutMinutes} min with no person active locally). Stop calling and polling Haus until the person is back or resets your idle limit. Progress updates on a plan the person already signed still run.`,
+        error: `idle_paused: ${aiName} reached its idle limit (${u.calls}/${policy.maxCalls} Haus requests; ${u.minutes}/${policy.timeoutMinutes} min with no activity from the person). Stop calling and polling Haus until the person acts again or resets your idle limit. Progress updates on a plan the person already signed still run.`,
         usage: { ...u },
         policy,
       };

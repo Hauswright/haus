@@ -594,7 +594,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         while (hits.length && now - hits[0] > 60_000) hits.shift();
         if (hits.length >= cap) { json(res, 429, { error: `slow down: Home takes ${cap} ${isWrite ? 'writes' : 'reads'} a minute from each AI` }, NO_STORE); return; }
         hits.push(now); bucketMap.set(slot, hits);
-        if (rpcMethod === 'tools/call' && toolName !== 'haus_step_plan') {
+        if (rpcMethod === 'tools/call') {
           const idleCheck = room.checkIdleCall(key.id, key.name);
           if (!idleCheck.ok) { json(res, 429, { error: idleCheck.error, code: idleCheck.code, usage: idleCheck.usage, policy: idleCheck.policy }, NO_STORE); return; }
         }
@@ -1006,6 +1006,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (remote && req.method !== 'GET' && !same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }); return; }
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
+      // M9: every authenticated person state-changing request (POST/DELETE under /api/*, local or signed-in Remote Mode)
+      // counts as presence (never GETs or SSE; never reachable by /ai/* or /mcp).
+      if (req.method === 'POST' || req.method === 'DELETE') room.touchPerson();
       // Whose task, as you say it: yours, nobody's, or a connected AI's by its name as Haus has it (v0.2.10: "claude"
       // used to make a second owner next to "Claude", whose tasks that AI never saw as its own).
       const ownerFor = (o: unknown): { owner?: string } | string => {
@@ -1328,7 +1331,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(), log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
-        if (!remote) room.touchPerson();
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.
         const j = b as { text?: unknown; to?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;

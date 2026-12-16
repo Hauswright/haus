@@ -1211,12 +1211,12 @@ function drawAis(a) {
       el('span', { class: 'tag', title: `Key-derived tamper cue (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
       iu.paused ? el('span', { class: 'tag risk-high', text: 'idle_paused' }) : null,
       formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
-      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''}. Unprompted idle: ${iu.calls}/${idlePolicyNow.maxCalls} Haus calls, ${iu.minutes}/${idlePolicyNow.timeoutMinutes} min. ` }),
+      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''}. Idle: ${iu.calls}/${idlePolicyNow.maxCalls} Haus requests, ${iu.minutes}/${idlePolicyNow.timeoutMinutes} min. ` }),
       limit, el('span', { text: ' ' }), rename, idleReset, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
   if (list.length) {
     const minIn = el('input', { type: 'number', min: '1', max: '1440', value: String(idlePolicyNow.timeoutMinutes), style: 'width:4.5em', 'aria-label': 'Idle timeout minutes' });
-    const callIn = el('input', { type: 'number', min: '1', max: '1000', value: String(idlePolicyNow.maxCalls), style: 'width:4.5em', 'aria-label': 'Max unprompted Haus calls' });
+    const callIn = el('input', { type: 'number', min: '1', max: '1000', value: String(idlePolicyNow.maxCalls), style: 'width:4.5em', 'aria-label': 'Max idle Haus requests' });
     const saveIdle = el('button', { type: 'button', class: 'ghost small', text: 'Save idle limit', on: { click: async () => {
       try {
         const r = await api('/api/idle-policy', { timeoutMinutes: Number(minIn.value), maxCalls: Number(callIn.value) });
@@ -1225,8 +1225,8 @@ function drawAis(a) {
     } } });
     box.append(el('p', { class: 'hint idle-policy-bar' },
       el('strong', { text: 'Idle limit (human-only): ' }),
-      el('span', { text: 'After ' }), minIn, el('span', { text: ' min with no local activity from you, Haus counts every AI read and write (except progress on a plan you signed) up to ' }), callIn,
-      el('span', { text: ' Haus calls, then returns idle_paused until you return locally or tap Reset. A long job you asked for in words pauses after the limit unless it is a signed plan (survives restarts). ' }), saveIdle));
+      el('span', { text: 'After ' }), minIn, el('span', { text: ' min with no activity from you (in Home or signed-in Remote Mode), Haus counts every AI read and write (except progress on a plan you signed) up to ' }), callIn,
+      el('span', { text: ' Haus requests, then returns idle_paused until you act again or tap Reset. A long job you asked for in words pauses after the limit unless it is a signed plan (survives restarts). ' }), saveIdle));
   }
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;
