@@ -487,7 +487,8 @@ function foldLong(m, nodes) {
 // A long message in a few wide lines may fit anyway: then no fold and no button that does nothing.
 function unfoldIfShort(art) {
   const box = art.querySelector('.fold.folded');
-  if (box && box.clientHeight > 0 && box.scrollHeight <= box.clientHeight + 2) {   // a hidden pane measures 0: keep the fold box.classList.remove('folded'); art.querySelector('.fold-btn')?.remove(); }
+  // A hidden pane measures 0: keep the fold then.
+  if (box && box.clientHeight > 0 && box.scrollHeight <= box.clientHeight + 2) { box.classList.remove('folded'); art.querySelector('.fold-btn')?.remove(); }
 }
 
 function setPlan(p) {
