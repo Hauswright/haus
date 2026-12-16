@@ -47,6 +47,7 @@ code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
 .msg p { margin: .15rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg .fold.folded { max-height: 12.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .msg .fold-btn { margin-top: .25rem; }
+@media (forced-colors: active) { .msg .fold.folded { -webkit-mask-image: none; mask-image: none; } }
 .msg time { display: block; color: var(--muted); font-size: .72rem; margin-top: .2rem; }
 .plan { border-color: var(--accent); }
 .plan ol { margin: .4rem 0; padding-left: 1.3rem; }

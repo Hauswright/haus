@@ -466,6 +466,7 @@ function addMessage(m, mine = false) {
     quoteOf(m), ...foldLong(m, rich(m.text)), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
+  unfoldIfShort(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
 }
 
@@ -479,9 +480,14 @@ function foldLong(m, nodes) {
   if (!m.ai || (text.length <= FOLD_CHARS && text.split('\n').length <= FOLD_LINES)) return nodes;
   const id = `fold-${++foldSeq}`;
   const box = el('div', { class: 'fold folded', id }, ...nodes);
-  const btn = el('button', { type: 'button', class: 'ghost small fold-btn', text: 'Show more', 'aria-expanded': 'false', 'aria-controls': id,
-    on: { click: () => { const open = box.classList.toggle('folded') === false; btn.textContent = open ? 'Show less' : 'Show more'; btn.setAttribute('aria-expanded', String(open)); } } });
+  const btn = el('button', { type: 'button', class: 'ghost small fold-btn', text: 'Show more', 'aria-expanded': 'false', 'aria-controls': id, 'aria-label': `Show all of the message from ${m.who || 'your AI'}`,
+    on: { click: () => { const open = box.classList.toggle('folded') === false; btn.textContent = open ? 'Show less' : 'Show more'; btn.setAttribute('aria-label', `${open ? 'Fold' : 'Show all of'} the message from ${m.who || 'your AI'}`); btn.setAttribute('aria-expanded', String(open)); } } });
   return [box, btn];
+}
+// A long message in a few wide lines may fit anyway: then no fold and no button that does nothing.
+function unfoldIfShort(art) {
+  const box = art.querySelector('.fold.folded');
+  if (box && box.clientHeight > 0 && box.scrollHeight <= box.clientHeight + 2) {   // a hidden pane measures 0: keep the fold box.classList.remove('folded'); art.querySelector('.fold-btn')?.remove(); }
 }
 
 function setPlan(p) {
