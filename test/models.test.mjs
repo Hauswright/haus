@@ -255,15 +255,18 @@ test('the limit on a model\'s freedom level: there for every model alike, set fo
   const llama = shown.desktop.mcpServers.haus.env.HAUS_AI_KEY, as = (key, path, body) => req(path, { body, headers: { authorization: `Bearer ${key}` } });
   assert.equal((await as(llama, '/ai/room')).json.control, 0);
   assert.equal((await as(llama, '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json.state, 'waiting', 'limited to "ask me first": its plan waits');
-  // a frontier model with no limit, in the same room: signed for at once. And with the same limit: it waits, the same way.
+  // Under A1, plans always wait for the person's tap even at level 4; the model cap still governs the AI's effective control level.
   const claude = home.keys.mint('claude-desktop').key.key;
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json.state, 'signed');
+  assert.equal((await as(claude, '/ai/room')).json.control, 4);
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json.state, 'waiting');
   await me('/api/models/claude', { read: true, limit: 0 });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, 0, 'a limit set on the card reaches the connection already made from it');
+  assert.equal((await as(claude, '/ai/room')).json.control, 0);
   assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board', steps: ['group the open tasks'] })).json.state, 'waiting');
   // lifting it on the card lifts it on the connection
   await me('/api/models/claude', { read: true, limit: null });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, undefined);
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board again', steps: ['group the tasks again'] })).json.state, 'signed');
+  assert.equal((await as(claude, '/ai/room')).json.control, 4);
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board again', steps: ['group the tasks again'] })).json.state, 'waiting');
   await me('/api/control', { level: 0 });
 });
