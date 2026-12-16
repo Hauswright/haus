@@ -26,15 +26,19 @@ export const REVOKED = 'Haus doesn\'t know this connection\'s key: the person re
 /** 'haus': the proof holds. 'old': something that knows no hello (Haus v0.1 answers 401 here). 'revoked': it says it
  *  has no key by that id (only asked with `keyId`). 'locked': Home has a password and is locked (#68). 'other': a wrong or missing proof. Throws what fetch throws when
  *  nothing is listening. No secret is sent. `secret` is the whole key when `keyId` is given, else the shared one. */
-export async function whoAnswers(base: string, port: number, secret: string, keyId = '', timeoutMs = 4000): Promise<'haus' | 'old' | 'revoked' | 'locked' | 'other'> {
+export async function whoAnswers(base: string, port: number, secret: string, keyId = '', timeoutMs = 4000, opts: { lockedIsLocked?: boolean } = {}): Promise<'haus' | 'old' | 'revoked' | 'locked' | 'other'> {
   const nonce = randomBytes(16).toString('hex');
   const r = await fetch(`${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : ''}`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
-  const j = await r.json().catch(() => null) as { proof?: unknown; error?: unknown } | null;
+  const j = await r.json().catch(() => null) as { proof?: unknown; error?: unknown; locked?: unknown } | null;
   if (r.status === 401 && j?.error === 'not connected') return 'old';
   if (keyId && r.status === 404 && j?.error === NO_KEY) return 'revoked';
   // A locked Home (#68) can't prove a connection key (its keys are sealed): nothing is sent, the AI is told it is locked.
   if (r.status === 423 && (j as { code?: unknown } | null)?.code === HOME_LOCKED_CODE) return 'locked';
   const token = secret;
   const want = Buffer.from(helloProof(token, port, nonce)), got = Buffer.from(typeof j?.proof === 'string' ? j.proof : '');
-  return r.status === 200 && got.length === want.length && timingSafeEqual(got, want) ? 'haus' : 'other';
+  const proved = r.status === 200 && got.length === want.length && timingSafeEqual(got, want);
+  // The old shared key (#68): a locked Home still proves itself with it (second start, app window); the tool asks
+  // with `locked` so it sends nothing and tells the AI Haus is locked.
+  if (proved && j?.locked === true && opts.lockedIsLocked) return 'locked';
+  return proved ? 'haus' : 'other';
 }

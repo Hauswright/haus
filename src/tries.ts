@@ -26,5 +26,7 @@ export class PasswordTries {
     this.#wrong++;
     if (this.#wrong > FREE_TRIES) this.#until = this.#now() + Math.min(MAX_WAIT_MS, 1000 * 2 ** (this.#wrong - FREE_TRIES));
   }
+  /** Ends a try that was neither right nor wrong (a new password too short): the count stays as it was. */
+  cancel(): void { this.#busy = false; }
   wrongTries(): number { return this.#wrong; }
 }

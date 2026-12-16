@@ -243,3 +243,29 @@ test('#68 Remote Mode with a password: through the tunnel everything is locked; 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('#68 review fixes: patina secret opens with a password (M1); a too-short new password keeps the wait (L1); old shared key told "locked" (M2)', async () => {
+  const { Room } = await import('../dist/store.js');
+  const dir = fresh('fix');
+  const port = 4691, base = `http://127.0.0.1:${port}`;
+  try {
+    const k = openInstallKey(dir, keyfileWrapper);
+    createRecoveryKeyFile(dir, k.imk);
+    const ki = setHomePassword(dir, k.imk, PW, keyfileWrapper);
+    assert.ok(!existsSync(join(dir, 'patina-secret')));
+    const room = new Room(dir, ki);
+    assert.equal(typeof room.patinaSecret(), 'string', 'no HOME_LOCKED from the patina secret');
+    room.flush();
+    k.imk.fill(0);
+    let t = 0; const tr = new PasswordTries(() => t);
+    for (let i = 0; i < 8; i++) { tr.begin(); tr.done(false); }
+    const w = tr.wait(); assert.ok(w > 0);
+    t += w; assert.equal(tr.begin(), null); tr.cancel();
+    assert.equal(tr.wrongTries(), 8, 'cancel keeps the count');
+    const gate = await openHomeGate({ port, dir });
+    try {
+      assert.equal(await whoAnswers(base, port, aiToken(dir), '', 4000, { lockedIsLocked: true }), 'locked');
+      assert.equal(await whoAnswers(base, port, aiToken(dir)), 'haus');
+    } finally { await gate.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

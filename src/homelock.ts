@@ -183,8 +183,8 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
           : resetHomePasswordWithRecovery(dir, typeof b.recoveryKey === 'string' ? b.recoveryKey : '', typeof b.password === 'string' ? b.password : '');
       } catch (e) {
         const code = e instanceof SealedStoreError ? e.code : 'ERROR';
-        // A new password that is too short is not a wrong try; everything else is.
-        tries.done(code === 'BAD_PASSWORD');
+        // A new password that is too short is not a wrong try (and clears nothing); everything else is.
+        if (code === 'BAD_PASSWORD') tries.cancel(); else tries.done(false);
         log('unlock-failed', { how: path === '/api/unlock' ? 'password' : 'recovery', code, tries: tries.wrongTries() });
         const status = code === 'WRONG_PASSWORD' || code === 'WRONG_RECOVERY_KEY' || code === 'BAD_RECOVERY_KEY' ? 401 : code === 'BAD_PASSWORD' ? 400 : 500;
         json(res, status, { error: e instanceof SealedStoreError ? e.message : 'Haus could not unlock. Its log, haus.log, says more.', code, wait: Math.ceil(tries.wait() / 1000) });

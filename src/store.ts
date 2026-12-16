@@ -1617,7 +1617,7 @@ export class Room {
   }
   /** Server-only per-Home 256-bit HMAC secret for ExperienceChain authenticity (cached in memory; 0600 file; never exported). */
   patinaSecret(): string {
-    if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir);
+    if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir, this.#keyInfo);
     return this.#patinaSecretCache;
   }
   /** Appends one server-verified milestone to an active AI mask's keyed ExperienceChain, atomically folding old epochs into an O(1) checkpoint. */

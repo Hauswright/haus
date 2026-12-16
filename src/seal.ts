@@ -800,9 +800,15 @@ export function turnOffHomePassword(dir: string, imk: Buffer, wrapper: KeyWrappe
   if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'install master key must be 32 bytes');
   const keyPath = join(dir, wrapper.keyFileName);
   atomicWriteBufferSync(keyPath, wrapper.wrap(imk), 0o600);
-  const verify = wrapper.unwrap(readFileSync(keyPath));
-  try { if (!verify.equals(imk)) throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} failed round-trip verification.`); } finally { verify.fill(0); }
-  removePasswordFiles(dir, wrapper);
+  try {
+    const verify = wrapper.unwrap(readFileSync(keyPath));
+    try { if (!verify.equals(imk)) throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} failed round-trip verification.`); } finally { verify.fill(0); }
+    removePasswordFiles(dir, wrapper);
+  } catch (e) {
+    // Turning off failed halfway: take the password-less key file back out so the password stays fully on.
+    if (hasHomePassword(dir)) { try { unlinkSync(keyPath); } catch { /* removed at the next unlock */ } }
+    throw e instanceof SealedStoreError ? e : new SealedStoreError('OFF_FAILED', 'Haus could not turn the password off (a key file is in use). The password is still on. Close other programs using the Haus folder and try again.');
+  }
   return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };
 }
 

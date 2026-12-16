@@ -285,7 +285,7 @@
       </div>
       <div id="home-password" class="way-sub">
         <h2>Home password</h2>
-        <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running as you while Home is unlocked.</p>
+        <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password (or your recovery key) too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running as you while Home is unlocked.</p>
         <p class="hint" id="pw-need-recovery" hidden>First create a recovery key (above). It is the only way back if you forget the password.</p>
         <form id="pw-set" class="lock-form" autocomplete="off" hidden>
           <label for="pw-set-new">New password (at least 12 characters; a few words in a row works well)</label>
@@ -301,6 +301,7 @@
               <option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="0">Never</option>
             </select>
             <span class="hint">with nothing sent or changed by you in Home.</span></p>
+          <p class="hint" id="pw-remote-note">In Remote Mode, AIs already signed in through the tunnel wait while Home is locked and carry on after you unlock; to sign them out, revoke them on the Connect tab.</p>
           <details>
             <summary>Change or turn off the password</summary>
             <form id="pw-change" class="lock-form" autocomplete="off">
