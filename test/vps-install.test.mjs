@@ -34,7 +34,7 @@ test('install-vps.sh --print-only outputs hardened systemd sandbox + Caddyfile (
   assert.ok(src.includes('chmod 0700 "$APP_DIR/.git"'));
 });
 
-test('install-vps.sh rejects malformed or injected domain names', () => {
+test('install-vps.sh rejects malformed or injected domain names', { skip: process.platform === 'win32' ? 'Ubuntu bash installer tested on Linux' : false }, () => {
   for (const bad of [
     '',
     'https://haus.example.com',

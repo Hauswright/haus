@@ -493,6 +493,6 @@ async function selfTest(exe) {
     say(`run      ok: --version, service on :${TEST_PORT}, ${Object.keys(ASSETS).length} embedded pages byte-for-byte, MCP with its own key (named by the key, not by the app) initialize + tools/list (${tools.length}) + post, read, task, notes; no plan step before the signature, the signature and an answer to a question heard by a wait (once), search, status; the first read a catch-up of ${Buffer.byteLength(catchup)} bytes and what this AI can do here in ${Buffer.byteLength(pro.can)} bytes, also in the instructions; a friction note kept and given to the person as a work list; ${cards.options.length} model cards with all six answers, no connection from an unread card, the card's limit on the one made after; full freedom signed a normal plan and held a vault plan back, a draft from talk went on the board, both written down; no self-name unless allowed; a keyless start fails closed under the mandatory mask gate; Quit Haus ended the program (exit 0)`);
   } finally {
     server.kill();
-    rmSync(home, { recursive: true, force: true });
+    try { rmSync(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }); } catch { /* Windows temp dir lock */ }
   }
 }
