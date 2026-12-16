@@ -547,7 +547,7 @@ ${collisionBanner}
         const lines = ms.map(m => {
           if (m.ai && m.who !== me) return `#${m.id} ${fenceData(`${m.who} (an AI)`, m.text, m.taint)}`;
           if (m.taint) return `#${m.id} ${fenceData(m.ai ? m.who : room.person(), m.text, m.taint)}`;
-          return `#${m.id} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}`;
+          return `#${m.id}${m.via === 'remote' ? ' [sent over the network]' : ''} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}`;
         }).join('\n') || '(no messages)';
         return txt(`${head}\n${lines}`);
       }

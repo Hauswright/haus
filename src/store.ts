@@ -39,7 +39,8 @@ export interface Message { id: number; who: Who; ai: boolean; text: string; at: 
   /** the key id of the verified AI that posted this message (binds mask strictly to key, never name) */ key?: string;
   /** the key ids behind `to` and `for` (round 11, H1): a later connection under the same name is not that AI */ toKey?: string; forKey?: string;
   /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
-  /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string }
+  /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string;
+  /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote' }
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
@@ -152,7 +153,7 @@ export interface Taint { ai: string; key?: string; why: string; at: number }
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown }
+export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote' }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -563,7 +564,7 @@ export class Room {
     if (ai && more.outside === true) this.taint(by, 'you marked a post of yours as drawing on outside content');
     const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
-      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}) };
+      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}) };
     this.#push(m);
     return m;
   }

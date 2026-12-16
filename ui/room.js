@@ -34,8 +34,8 @@ const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 3
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
 const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 const LEVEL_MEANS = [
-  'Your AIs ask before they act. Every plan waits for your signature.',
-  'Your AIs may bring ideas unasked. Every plan still waits for your signature.',
+  'In Haus, your AIs ask before they act. Every plan waits for your signature.',
+  'In Haus, your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
   'Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature — Haus never signs a plan for you.',
