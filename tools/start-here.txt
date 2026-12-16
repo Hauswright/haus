@@ -4,6 +4,18 @@ Haus {VERSION}  -  start here
 Haus is a room on your own computer where you and your own AI talk and work.
 It runs only on this PC. It has no account and sends nothing anywhere.
 
+REQUIREMENTS & WHAT HAS BEEN TESTED
+- Systems: Windows 10 (64-bit) tested on v0.2.17 (not yet re-run on Windows 10
+  since the open-home.html session fix); Windows 11 & macOS are untested;
+  Linux (Ubuntu 24.04, Node v22.23.5) is tested from source.
+- Disk & runtime: ~176 MB unzipped (Haus.exe + haus-mcp.exe are ~84 MB each).
+  No Node.js install and no WebView2 required. RAM/CPU unmeasured.
+- Browser: Chrome/Chromium tested for the open-home.html launch flow. Edge,
+  Firefox, and Safari are untested.
+- Network & accounts: listens on 127.0.0.1:4317 only. No Haus account; each
+  AI app uses its own account or API key. Live Claude Desktop / Claude Code /
+  Antigravity app connections on Windows are untested (MCP harness tested).
+
 FIRST RUN (nothing hidden, nothing auto-starts)
 1. Unzip into its own folder (e.g. C:\Users\<you>\Haus — avoid running
    straight out of Downloads\). Optional: verify integrity in PowerShell:

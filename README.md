@@ -2,7 +2,27 @@
 
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
 
-> **Verification & Audit Notice (`verified: 2026-12-15`):** Haus `v0.2.19` passes `412/412` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-15`):** Haus `v0.2.19` passes `420/420` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+
+---
+
+## Requirements and What Has Been Tested
+
+| Item | Status | Evidence / Notes |
+| --- | --- | --- |
+| **Windows 10 (`Haus.exe`)** | Tested once on `v0.2.17` (owner, 2026-12-15: clean boot on port 4317). **Not yet tested on Windows 10** since the `open-home.html` session fix (`#39`) or encryption (`#52`). | Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test; does not replace the owner's Windows 10 run. |
+| **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `420/420` tests + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
+| **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
+| **Browser** | **Chrome & Chromium tested** for the `open-home.html` session flow. **Edge, Firefox, Safari untested.** | Tested via `npm run check:session` and Lathe recheck-2/3. |
+| **Disk space** | Zip `~65.8 MB`; unzipped `~176 MB` | `Haus.exe` and `haus-mcp.exe` are `~84 MB` each (self-contained Node SEA). |
+| **RAM & CPU** | **Unmeasured** | Not benchmarked on low-spec hardware yet. |
+| **Ports & network** | Listens on `127.0.0.1:4317` only (`HAUS_PORT` overrides). | Zero outbound calls unless you opt in to Claude API (`api.anthropic.com`) or `--remote`. |
+| **WebView2** | **Not required** in this build | This build opens in your browser (`open-home.html`); no WebView2 runtime needed. |
+| **Accounts** | **None for Haus** | Each AI app uses its own account/plan; optional Claude API lane needs your own Anthropic API key. |
+| **AI apps connected live** | **Claude API (`Celadon`) tested live on Linux** (Vesper). **Claude Desktop, Claude Code, and Antigravity live connections on Windows: untested** (MCP stdio protocol tested via automated harness only). | Owner's Windows 10 run will test live app connections before public launch. |
+| **Remote Mode on a VPS** | **`tools/install-vps.sh --install` has never run on a live VPS** | Only `--print-only` and unit/HTTP tests have run (see `docs/THREAT_MODEL.md` §4). |
 
 ---
 
