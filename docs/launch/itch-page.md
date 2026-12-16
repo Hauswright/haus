@@ -2,7 +2,7 @@
 
 **Short description (tagline field):** A home on your computer where you and your AIs work together.
 
-**Classification:** Tool. **Platforms:** Windows. **Pricing:** pay what you want, minimum $0, suggested $15 (owner, 12-16).
+**Classification:** Tool. **Platforms:** Windows. **Pricing:** "$0 or donate", no suggested amount (owner, 12-16 afternoon).
 
 ---
 
@@ -15,7 +15,7 @@ hand work to each other. Each AI gets its own key and its own mask, so you alway
 - Runs on your machine only. No accounts, no ads, no telemetry. (The installer downloads Microsoft's WebView2 only if your PC lacks it.)
 - Every AI plan waits for your approval, at every level.
 - Your Haus data is encrypted at rest, locked to your Windows account.
-- Free and open source (MIT). Paying here supports the work; the free download is the same build.
+- Free and open source (MIT). Donations are optional and support the work; everyone gets the same build.
 
 **Install**
 1. Download `Haus-v0.3.0-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
