@@ -69,7 +69,14 @@ test('A2/A4 end-to-end: POST /ai/plans computes effects + mismatches + planHash;
     assert.ok(plan.summary.length <= 120 && !plan.summary.includes('\n'), 'summary must be single-line <=120 chars');
     assert.match(plan.planHash, /^[a-f0-9]{32}$/);
 
-    // Signing with a mismatched/stale planHash is refused (409)
+    // Signing without planHash or with a mismatched/stale planHash is refused (409, L13)
+    const missingSign = await fetch(`${base}/api/plans/${plan.id}`, {
+      method: 'POST',
+      headers: postHdr,
+      body: JSON.stringify({ sign: true }),
+    });
+    assert.equal(missingSign.status, 409);
+
     const staleSign = await fetch(`${base}/api/plans/${plan.id}`, {
       method: 'POST',
       headers: postHdr,

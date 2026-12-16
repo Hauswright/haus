@@ -81,7 +81,7 @@ test('a plan is decided once', () => {
   const r = new Room(dir);
   const a = r.propose('Claude', 'A', ['s']), b = r.propose('Claude', 'B', ['s']);
   assert.equal(r.decide('000000000000', true), 'no such plan');
-  assert.equal(r.decide(a.id, true).state, 'signed');
+  assert.equal(r.decide(a.id, true, undefined, { planHash: a.planHash }).state, 'signed');
   assert.equal(r.decide(a.id, false), 'already signed'); assert.equal(r.decide(a.id, true), 'already signed');
   assert.equal(r.plan(a.id).state, 'signed');
   assert.equal(r.decide(b.id, false).state, 'declined');
@@ -97,7 +97,7 @@ test('listeners hear messages, plans and the pause; the pause is kept across a r
   const r = new Room(dir);
   const heard = [];
   const off = r.on(e => heard.push(e.kind));
-  r.post('you', false, 'hi'); const p = r.propose('Claude', 'P', ['s']); r.decide(p.id, true);
+  r.post('you', false, 'hi'); const p = r.propose('Claude', 'P', ['s']); r.decide(p.id, true, undefined, { planHash: p.planHash });
   assert.equal(r.paused(), false);
   r.setPaused(true); r.setPaused(true);
   // v0.2.10: the person's decision is also a line in the room (written by Haus), so the AIs hear of it

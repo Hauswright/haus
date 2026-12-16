@@ -125,7 +125,7 @@ test('taint: a post drawing on outside content taints its author, then any AI ha
 
     // the person signs one of Gemini's tainted plans: clear again
     const waiting = home.room.plans().find(x => x.by === 'Gemini' && x.state === 'waiting' && x.taint);
-    home.room.decide(waiting.id, true);
+    home.room.decide(waiting.id, true, undefined, { planHash: waiting.planHash });
     assert.equal(home.room.taintOf('Gemini'), undefined);
     // the person clears Claude by hand (and only the person: the route needs the cookie)
     assert.equal((await ai('Claude', '/api/taint', { ai: 'Claude', clear: true })).status, 401);
@@ -151,7 +151,7 @@ test('taint (Gemini\'s rules): a plan keeps the warning it was put up with after
   room.post('A', true, 'from a page', { outside: true });
   const p = room.propose('A', 'Board tidy', ['add a task "x"']);
   assert.match(p.taint, /outside/);
-  room.decide(p.id, true);
+  room.decide(p.id, true, undefined, { planHash: p.planHash });
   assert.equal(room.taintOf('A'), undefined, 'signing one of its plans clears it');
   assert.match(room.plan(p.id).taint, /outside/, 'the plan keeps its warning');
   const clean = room.propose('A', 'Board tidy', ['add a task "y"']);
@@ -185,7 +185,7 @@ test('round 12 M1: tasks and notes written by a tainted AI taint whoever is hand
   assert.match(t.taint, /tainted/);
   room.handedRecord('B', t, `task ${t.id}`);
   assert.ok(room.taintOf('B'), 'B was handed a tainted task');
-  room.decide(before.id, true);
+  room.decide(before.id, true, undefined, { planHash: before.planHash });
   assert.ok(room.taintOf('A'), 'signing a plan put up before the taint does not clear it');
 });
 

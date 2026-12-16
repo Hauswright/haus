@@ -802,8 +802,8 @@ export class Room {
       return p;
     }
     if (p.state !== 'waiting') return `already ${p.state}`;
-    if (sign && opts?.planHash && p.planHash && opts.planHash !== p.planHash) {
-      return 'plan changed since render — review the updated card before signing';
+    if (sign && p.planHash && opts?.planHash !== p.planHash) {
+      return 'plan changed since render — review the updated card before signing (planHash required)';
     }
     p.state = sign ? 'signed' : 'declined'; p.decidedAt = Date.now();
     if (why) p.reason = why;

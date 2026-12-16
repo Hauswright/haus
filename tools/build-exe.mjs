@@ -408,7 +408,9 @@ async function selfTest(exe) {
     const planned = await use('haus_propose_plan', { title: 'Check the build', steps: ['run it', 'read it'] });
     const pid = /plan ([a-f0-9]{12})/.exec(planned.content[0].text)?.[1];
     const early = await use('haus_plan_step', { id: pid, step: 1, state: 'done' });
-    await person(`/api/plans/${pid}`, { sign: true });
+    const roomBeforeSign = await (await fetch(B + '/api/room', { headers: { cookie: postHdr.cookie, 'x-haus-session': postHdr['x-haus-session'] } })).json();
+    const pHash = roomBeforeSign.plans?.find(x => x.id === pid)?.planHash;
+    await person(`/api/plans/${pid}`, { sign: true, planHash: pHash });
     const heard = await use('haus_wait_for_message', { seconds: 5 });
     const stepped = await use('haus_plan_step', { id: pid, step: 1, state: 'done' });
     const asked = await use('haus_ask', { question: 'Ship it?', options: ['Yes', 'No'], recommended: 1 });

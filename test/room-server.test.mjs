@@ -147,7 +147,7 @@ test('an AI can propose a plan but has no way to sign it; the person signs once'
   assert.equal(home.room.plan(p.id).state, 'waiting');
   assert.equal((await ai('GET', `/ai/plans/${p.id}`)).json.state, 'waiting');
   assert.equal((await me('POST', `/api/plans/${p.id}`, { sign: 'yes' })).status, 400, 'sign must be true or false');
-  const signed = await me('POST', `/api/plans/${p.id}`, { sign: true });
+  const signed = await me('POST', `/api/plans/${p.id}`, { sign: true, planHash: p.planHash });
   assert.equal(signed.status, 200); assert.equal(signed.json.state, 'signed');
   const twice = await me('POST', `/api/plans/${p.id}`, { sign: false });
   assert.equal(twice.status, 409); assert.equal(twice.json.error, 'already signed');

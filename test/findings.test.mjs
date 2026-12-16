@@ -116,7 +116,7 @@ test('2: the person\'s decisions reach the AIs as lines Haus writes: plans (with
   assert.equal(home.room.plan(plan.id).reason.length, STORE.maxReason);
   // signing says so too, and a setup decision, and what the person does on the board
   const p2 = (await ai('Gemini', '/ai/plans', { title: 'Second', steps: ['a'] })).json;
-  await me(`/api/plans/${p2.id}`, { sign: true });
+  await me(`/api/plans/${p2.id}`, { sign: true, planHash: p2.planHash });
   const setup = (await ai('Gemini', '/ai/setup', { look: { name: 'Calm' }, control: 1, why: 'x' })).json;
   await me('/api/setup', { approve: false, id: setup.id, reason: 'I like it as it is' });
   const t = (await me('/api/tasks', { title: 'Buy paper', owner: 'gemini' })).json;
@@ -336,7 +336,7 @@ test('11: one feed of what others changed: messages, the person\'s decisions, th
   home.room.post('you', false, 'feed: a word from the person');
   await ai('Gemini', '/ai/messages', { text: 'feed: Gemini speaks' });
   const plan = (await ai('Gemini', '/ai/plans', { title: 'Feed plan', steps: ['one', 'two'] })).json;
-  await me(`/api/plans/${plan.id}`, { sign: true });
+  await me(`/api/plans/${plan.id}`, { sign: true, planHash: plan.planHash });
   await ai('Gemini', `/ai/plans/${plan.id}/steps`, { step: 1, state: 'done' });
   const t = (await ai('Gemini', '/ai/tasks', { title: 'Feed task', status: 'doing' })).json;
   await ai('Gemini', `/ai/tasks/${t.id}`, { status: 'done', notes: 'finished' });
@@ -382,7 +382,7 @@ test('12: plan steps are marked by the plan\'s own AI, and only after the person
   // marking a step signs nothing, whatever is sent along
   await step('Claude', { step: 1, state: 'done', sign: true, signed: true, planState: 'signed' });
   assert.equal(home.room.plan(plan.id).state, 'waiting');
-  await me(`/api/plans/${plan.id}`, { sign: true });
+  await me(`/api/plans/${plan.id}`, { sign: true, planHash: plan.planHash });
   assert.deepEqual(home.room.plan(plan.id).progress, ['todo', 'todo', 'todo']);
   assert.deepEqual((await step('Claude', { step: 1, state: 'done' })).json.progress, ['done', 'todo', 'todo']);
   const blocked = (await step('Claude', { step: 2, state: 'blocked', note: 'needs the old tests ' + 'x'.repeat(300) })).json;

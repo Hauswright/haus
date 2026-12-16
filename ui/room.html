@@ -268,7 +268,7 @@
     </section>
     <section class="way" id="locked-store-section">
       <h2>Locked store (optional, human-only)</h2>
-      <p>Keep personal notes in <code>locked-store.enc</code> under your own passphrase (12+ characters). <strong>Human-only:</strong> no AI route, MCP tool, Claude API prompt, or diagnostics ever sees anything here, locked or unlocked. Decryption happens inside the Haus process (in Remote Mode, that is the server) and locks automatically on Quit Haus or after 15 minutes idle.</p>
+      <p>Keep personal notes in <code>locked-store.enc</code> under your own passphrase (12+ characters — 12 characters is a floor, not a strength check). <strong>Human-only:</strong> no AI route, MCP tool, Claude API prompt, or diagnostics ever sees anything here, locked or unlocked. Decryption happens inside the Haus process (in Remote Mode, that is the server, and every signed-in session sees the store while unlocked) and locks automatically on Quit Haus or after 15 minutes idle. <strong>If you forget your passphrase, these notes are gone for good</strong> — Haus has no reset button; to start over, delete <code>locked-store.enc</code> from your Haus folder by hand.</p>
       <p id="locked-status" class="hint" role="status">Checking…</p>
       <form class="add" id="locked-auth-form">
         <label class="sr" for="locked-phrase">Passphrase (12+ characters)</label>

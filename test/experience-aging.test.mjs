@@ -188,7 +188,7 @@ test('live server: structured AI handoffs + human verification drive real Experi
     assert.equal(verHo.status, 200);
     assert.ok(verHo.json.handoff.verifiedAt > 0);
     const plan = (await req('POST', '/ai/plans', { headers: agHeaders, body: { title: 'Run final check', steps: ['Run tests'] } })).json;
-    assert.equal((await me('POST', `/api/plans/${plan.id}`, { sign: true })).status, 200);
+    assert.equal((await me('POST', `/api/plans/${plan.id}`, { sign: true, planHash: plan.planHash })).status, 200);
     const task = (await req('POST', '/ai/tasks', { headers: agHeaders, body: { title: 'Polish Masks UI', owner: 'Antigravity' } })).json;
     assert.equal((await me('POST', `/api/tasks/${task.id}`, { status: 'done' })).status, 200);
 

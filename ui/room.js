@@ -202,13 +202,14 @@ function fillPlan(card, m) {
         return el('span', { class: `tag ${code === 'in_haus' ? 'state-on' : 'risk-high'}`, text: `${meta.icon} ${meta.label}` });
       };
 
-      // Layer 0 (collapsed): Haus says [badges] + quoted AI 1-liner + mismatch/unknown callouts
+      // Layer 0 (collapsed): Haus reads this plan as [badges] + quoted AI 1-liner + standing boundary + mismatch/unknown callouts
       const layer0 = el('div', { class: 'layered-approval' },
-        el('p', { class: 'haus-effect-line' }, el('strong', { text: 'Haus says: ' }), ...fxList.map(badge)),
+        el('p', { class: 'haus-effect-line' }, el('strong', { text: 'Haus reads this plan as: ' }), ...fxList.map(badge)),
+        el('p', { class: 'hint', text: "Haus reads the plan's words. It cannot see what an AI app does with its own tools." }),
         el('blockquote', { class: 'ai-quote' },
           el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
           el('span', { text: aiOneLiner })),
-        hasMismatch ? el('p', { class: 'said bad', role: 'alert', text: `Heads up: the AI's summary doesn't mention that this ${p.mismatches.map(c => (EFFECT_META[c]?.label ?? c).toLowerCase()).join(', ')}. Go by the Haus line.` }) : null,
+        hasMismatch ? el('p', { class: 'said bad', role: 'alert', text: `Heads up: the AI's summary doesn't mention that this ${p.mismatches.map(c => (EFFECT_META[c]?.label ?? c).toLowerCase()).join(', ')}. Go by how Haus reads the plan.` }) : null,
         hasUnknown ? el('p', { class: 'hint', text: "Haus can't tell what some steps do. Check the steps before signing." }) : null,
       );
 

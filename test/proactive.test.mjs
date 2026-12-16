@@ -117,7 +117,7 @@ test('E (A1): even under full freedom, every plan waits for the person\'s signat
   assert.equal(p.auto, undefined);
   assert.equal((await ai('Claude', `/ai/plans/${p.id}/steps`, { step: 1, state: 'done' })).status, 409, 'no step moves before human sign');
   // the person signs it explicitly, and only then steps can move
-  assert.equal((await me(`/api/plans/${p.id}`, { sign: true })).json.state, 'signed');
+  assert.equal((await me(`/api/plans/${p.id}`, { sign: true, planHash: p.planHash })).json.state, 'signed');
   assert.equal((await ai('Claude', `/ai/plans/${p.id}/steps`, { step: 1, state: 'done' })).status, 200);
   // the vault: by the AI's own flag, and by Haus's reading of the words, one per kind
   const flagged = (await ai('Claude', '/ai/plans', { title: 'Tidy the notes', steps: ['Sort them'], vault: ['outside'] })).json;
@@ -136,7 +136,7 @@ test('E (A1): even under full freedom, every plan waits for the person\'s signat
   assert.equal(unRes.status, 403);
   assert.equal(unRes.json.code, 'mask_required');
   // a vault plan is still theirs to sign, by their own tap
-  assert.equal((await me(`/api/plans/${flagged.id}`, { sign: true })).json.state, 'signed'); assert.equal(home.room.plan(flagged.id).auto, undefined);
+  assert.equal((await me(`/api/plans/${flagged.id}`, { sign: true, planHash: flagged.planHash })).json.state, 'signed'); assert.equal(home.room.plan(flagged.id).auto, undefined);
 });
 
 test('E: no AI can raise the level; a setup suggestion that names level 4 changes nothing until the person approves; level 4 still requires human plan sign', async () => {
@@ -282,7 +282,7 @@ test('B: the first read of a session is a catch-up with what changed, what waits
   await claude.stop(); tools.length = 0;
   await sleep(30);
   // ... while Claude is away: the person decides, hands a task over, writes; Gemini writes too
-  await me(`/api/plans/${plan}`, { sign: true }); await me(`/api/asks/${q}`, { option: 1 });
+  await me(`/api/plans/${plan}`, { sign: true, planHash: home.room.plan(plan).planHash }); await me(`/api/asks/${q}`, { option: 1 });
   await me('/api/tasks', { title: 'Check the save file', owner: 'Claude' });
   await me('/api/messages', { text: 'Claude, when you are back: the save file first.' });
   await ai('Gemini', '/ai/messages', { text: 'I took the loader.' });
@@ -325,7 +325,7 @@ test('B, measured: the catch-up stays under 2 KB in a busy room, and says what i
   const room = home.room;
   for (let i = 0; i < 150; i++) { room.post('you', false, `${i} ${long} Claude, see this.`); room.post(i % 2 ? 'Gemini' : 'Sol', true, `${i} ${long}`); }
   for (let i = 0; i < 40; i++) room.addTask('you', false, `A task with a fairly long title that says a lot about what is wanted, number ${i}`, { owner: 'Claude' });
-  for (let i = 0; i < 12; i++) { const p = room.propose('Claude', `A plan with a long title, number ${i}, about something that needs doing soon`, ['one', 'two', 'three']); if (i < 8) room.decide(p.id, true, 'a reason '.repeat(30)); }
+  for (let i = 0; i < 12; i++) { const p = room.propose('Claude', `A plan with a long title, number ${i}, about something that needs doing soon`, ['one', 'two', 'three']); if (i < 8) room.decide(p.id, true, 'a reason '.repeat(30), { planHash: p.planHash }); }
   for (let i = 0; i < 3; i++) room.ask('Claude', `Question ${i}?`, ['Yes', 'No']);
   room.writeNotes('Claude', 'Notes. '.repeat(2000));
   for (const name of ['Sol', 'Ada', 'Bo', 'Cy', 'Di', 'Eve']) await ai(name, '/ai/status', { text: 'working on something with a long description of what it is', minutes: 5 });
@@ -405,7 +405,7 @@ test('F: an AI names itself only when the person allows it, once; the name is ke
   await claude.use('haus_notes_write', { text: 'my notes' });
   await claude.use('haus_task_add', { title: 'Mine', owner: 'me', status: 'doing' });
   const plan = (await ai('Claude', '/ai/plans', { title: 'A plan', steps: ['one'] })).json.id;
-  await me(`/api/plans/${plan}`, { sign: true });
+  await me(`/api/plans/${plan}`, { sign: true, planHash: home.room.plan(plan).planHash });
   // not allowed yet
   const no = await claude.use('haus_choose_name', { name: 'Sol' });
   assert.equal(no.isError, true); assert.equal(no.text, `Haus: ${NO_SELF_NAME}`);

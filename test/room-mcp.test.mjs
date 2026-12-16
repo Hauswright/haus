@@ -84,7 +84,7 @@ test('a plan: proposed by the tool, signed only by the person, then seen as sign
   const id = /plan ([a-f0-9]{12})/.exec(said)[1];
   assert.match((await c.tool('haus_read_room', { brief: false })).content[0].text, new RegExp(`plan ${id} by Claude \\(you\\): Rename the files \\(waiting\\)`));
   assert.match((await c.tool('haus_check_plan', { id })).content[0].text, new RegExp(`^plan ${id}: waiting for the person's signature \\(proposed by you just now; 2 steps\\)\\n`));
-  home.room.decide(id, true);                          // the person, in the browser
+  home.room.decide(id, true, undefined, { planHash: home.room.plan(id).planHash }); // the person, in the browser
   // v0.2.10: the decision reaches the AI by itself, as a line Haus wrote; a wait with no `since` hands it over once
   assert.match((await c.tool('haus_wait_for_message', { seconds: 1 })).content[0].text, new RegExp(`^\\[just now\\] \\[new, about yours\\] #\\d+ Haus: The person signed plan ${id} by Claude\\. Its steps can be marked now \\(haus_plan_step\\)\\.\\n    yours: Rename the files\\n\\nlast id: \\d+$`));
   assert.match((await c.tool('haus_wait_for_message', { seconds: 1 })).content[0].text, /^\(they stayed quiet\)/, 'and not a second time');

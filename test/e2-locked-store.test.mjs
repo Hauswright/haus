@@ -24,6 +24,8 @@ test('E2 Locked store: 12-char floor, clamped scrypt, backoff, idle auto-lock, t
     // 1. Short phrase (<12 chars) is refused
     const shortRes = await fetch(`${base}/api/locked/setup`, { method: 'POST', headers: postHdr, body: JSON.stringify({ phrase: 'too-short' }) });
     assert.equal(shortRes.status, 400);
+    const repRes = await fetch(`${base}/api/locked/setup`, { method: 'POST', headers: postHdr, body: JSON.stringify({ phrase: 'aaaaaaaaaaaa' }) });
+    assert.equal(repRes.status, 400);
     assert.equal(existsSync(join(dir, LOCKED_FILE)), false);
 
     // 2. Setup with 12+ char phrase creates HAUSENC1 locked-store.enc with clamped scrypt N=2^17

@@ -112,7 +112,10 @@ export class LockedStore {
   setup(phrase: unknown): LockedStatus {
     if (this.exists()) throw new SealedStoreError('ALREADY_EXISTS', 'Locked store already exists. Unlock it instead.');
     if (typeof phrase !== 'string' || phrase.length < MIN_LOCKED_PHRASE || phrase.length > MAX_LOCKED_PHRASE) {
-      throw new SealedStoreError('BAD_PHRASE', `Passphrase must be between ${MIN_LOCKED_PHRASE} and ${MAX_LOCKED_PHRASE} characters.`);
+      throw new SealedStoreError('BAD_PHRASE', `Passphrase must be between ${MIN_LOCKED_PHRASE} and ${MAX_LOCKED_PHRASE} characters (12 characters is a floor, not a strength check).`);
+    }
+    if (new Set(Array.from(phrase)).size < 2) {
+      throw new SealedStoreError('BAD_PHRASE', 'Passphrase cannot be one repeated character. 12 characters is a floor, not a strength check.');
     }
     const kdf: ScryptHeaderParams = {
       alg: 'scrypt',
@@ -140,14 +143,15 @@ export class LockedStore {
   }
 
   /** Unlocks locked-store.enc in memory using clamped scrypt parameters from its header. Progressive backoff on wrong phrase. */
-  unlock(phrase: unknown, now = Date.now()): LockedStatus {
+  unlock(phrase: unknown, now?: number): LockedStatus {
+    const startNow = now ?? Date.now();
     if (!this.exists()) throw new SealedStoreError('NOT_FOUND', 'Locked store has not been set up yet.');
-    if (now < this.#nextAllowedAt) {
-      const waitSec = Math.max(1, Math.ceil((this.#nextAllowedAt - now) / 1000));
+    if (startNow < this.#nextAllowedAt) {
+      const waitSec = Math.max(1, Math.ceil((this.#nextAllowedAt - startNow) / 1000));
       throw new SealedStoreError('BACKOFF', `Too many wrong passphrases. Wait ${waitSec}s before trying again.`);
     }
     if (typeof phrase !== 'string' || phrase.length < 1 || phrase.length > MAX_LOCKED_PHRASE) {
-      this.#recordFail(now);
+      this.#recordFail(now ?? Date.now());
       throw new SealedStoreError('WRONG_PHRASE', 'Passphrase did not unlock locked-store.enc. Nothing was changed on disk.');
     }
     const raw = readFileSync(this.#file);
@@ -181,7 +185,8 @@ export class LockedStore {
     } catch (e) {
       key.fill(0);
       if (e instanceof SealedStoreError && (e.code === 'AUTH_FAILED' || e.code === 'WRONG_KEY')) {
-        this.#recordFail(now);
+        // L14: measure backoff from AFTER scrypt completes so slow CPUs never expire the 1s window before returning.
+        this.#recordFail(now ?? Date.now());
         log('locked-unlock-failed');
         throw new SealedStoreError('WRONG_PHRASE', 'Passphrase did not unlock locked-store.enc. Nothing was changed on disk.');
       }
@@ -189,10 +194,10 @@ export class LockedStore {
     }
   }
 
-  #recordFail(now: number): void {
+  #recordFail(doneAt: number): void {
     this.#failCount = Math.min(this.#failCount + 1, 10);
     const delayMs = Math.min(30_000, 1000 * (2 ** (this.#failCount - 1)));
-    this.#nextAllowedAt = now + delayMs;
+    this.#nextAllowedAt = doneAt + delayMs;
   }
 
   entries(): LockedEntry[] {
