@@ -13,7 +13,7 @@
 
 **Please do not open public GitHub Issues or Pull Requests for security vulnerabilities.**
 
-Use **GitHub Private Vulnerability Reporting** on this repository (`Security` tab → **Report a vulnerability**). Include:
+Use **GitHub Private Vulnerability Reporting** on this repository (`Security` tab → **Report a vulnerability**), or email **security@hauswright.com** if you have no GitHub account. Include:
 1. Affected file(s), route(s), or commit SHA.
 2. Minimal reproduction steps or proof-of-concept.
 3. Impact assessment (what boundary is crossed).
