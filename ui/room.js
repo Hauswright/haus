@@ -238,7 +238,7 @@ function fillPlan(card, m) {
       // Layer 3 (exact plan bytes + SHA-256 planHash bound to signature)
       const exactRaw = JSON.stringify({ title: p.title, steps: p.steps, effects: fxList, planHash: p.planHash ?? '' }, null, 2);
       layer0.append(el('details', { class: 'layer-3' },
-        el('summary', { text: 'Layer 3: Exact plan (This is the exact text you are signing.)' }),
+        el('summary', { text: 'Layer 3: Exact plan (what you sign)' }),
         el('p', { class: 'hint', text: 'This is the exact text you are signing.' }),
         el('pre', { text: exactRaw })));
 
@@ -445,7 +445,7 @@ const forYou = (t) => t.replace(/^The person /, 'You ').replace(/\bthe person's 
   .replace(/ for them\b/g, ' for you').replace(/\btheir (own )?(tap|signature)\b/g, 'your $1$2').replace(/\bHaus signs nothing for them\b/, 'Haus signs nothing for you');
 function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
-  shown.add(m.id); byId.set(m.id, m);
+  shown.add(m.id); byId.set(m.id, m); noteMessage(m);
   $('#welcome')?.remove();
   if (m.ai && m.who === 'Claude (API)') $('#claude-stream')?.remove();
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
@@ -544,8 +544,9 @@ function fill(j) {
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); calm(); loaded = true;
-  if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); calm(); loaded = true; guide();
+  // First look: with the setup guide on, the top of the page (the guide) is what the person sees first.
+  if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, $('#guide').hidden ? document.documentElement.scrollHeight : 0); }
 }
 
 async function load() {
@@ -600,7 +601,7 @@ async function listen() {
   on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
   on('permissions', () => { refreshPermissions(); });
-  on('masks', (m) => { masksNow = m; drawMasks(); drawHere(); });
+  on('masks', (m) => { masksNow = m; drawMasks(); drawHere(); guide(); });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', (a) => { drawAis(a); refreshPermissions(); refreshMasks(); });
   on('claudeApi', (c) => { drawClaudeApi(c); refreshMasks(); });
@@ -662,7 +663,7 @@ function calm() {
   const logged = $('#freedom-log');
   logged.hidden = !autoLog.length; logged.textContent = `Signed or added for you: ${autoLog.length}`;
   appear($('#auto-part'), autoLog.length > 0);
-  tip();
+  tip(); guide();
 }
 // ---- tips: one at a time, each there until its feature was used once (or "Got it"), then never again ----
 const TIP = {
@@ -840,6 +841,7 @@ function show(name, push = true) {
   if (name === 'permissions') refreshPermissions();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
+  guide();
 }
 for (const b of document.querySelectorAll('.tab[data-tab]')) b.addEventListener('click', () => show(b.dataset.tab));
 window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
@@ -861,7 +863,7 @@ for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('cl
 // ---- Claude Desktop: external file write outside Haus's data folder requires double confirmation ----
 async function runAddDesktop() {
   const b = $('#add-desktop'), said = $('#desktop-said'), box = $('#desktop-confirm');
-  b.disabled = true; box.hidden = true; box.replaceChildren(); said.className = 'said'; said.textContent = 'Adding...';
+  b.disabled = true; box.hidden = true; box.replaceChildren(); said.className = 'said'; said.textContent = 'Adding…';
   try {
     const j = await api('/api/connect/claude-desktop', { model: b.closest('[data-needs]')?.dataset.needs, confirm: true, doubleConfirm: true, source: 'connect' });
     if (j.permissions) { permsNow = j.permissions; drawPermissions(); }
@@ -962,7 +964,7 @@ function drawTokens() {
     ? ` · est. actual API cost ${t.todayEstCostCents < 1 ? `<$0.01 (${t.todayEstCostCents.toFixed(2)}¢)` : fmtCents(t.todayEstCostCents)}`
     : '';
   const kids = [
-    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
+    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens and hourly trajectory' }), adjust),
     el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
     el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}. Resets each day (UTC) and whenever Haus restarts.` }),
     el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
@@ -974,7 +976,7 @@ function drawTokens() {
   if (t.recent?.length > 1) {
     kids.push(el('ul', {}, ...t.recent.map(c => el('li', { text: `${clock(c.at)} · ${modelLabel(c.model)} · ${c.inputTokens.toLocaleString()} in / ${c.outputTokens.toLocaleString()} out · ${fmtCents(c.chargedCents)}` }))));
   }
-  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. KeyBroker reserves worst-case cost in whole cents (fail-closed), so Haiku actual spend is often much lower than cap reserved.' }));
+  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. Haus reserves the worst-case cost in whole cents (fail-closed), so actual Haiku spend is often much lower than the amount reserved.' }));
   panel.replaceChildren(...kids);
 }
 $('#token-chip')?.addEventListener('click', () => {
@@ -1070,7 +1072,7 @@ $('#claude-api-key-form')?.addEventListener('submit', async (e) => {
     const st = await api('/api/claude/config', { apiKey });
     input.value = '';
     drawClaudeApi(st);
-    said.textContent = 'Key active for this session only (never saved to disk). Just message the Room as usual and Claude (API) will stream replies live.';
+    said.textContent = 'Key active for this session only (never saved to disk). Just message the room as usual and Claude (API) will stream replies live.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }
@@ -1215,8 +1217,8 @@ function drawAis(a) {
       limit, el('span', { text: ' ' }), rename, idleReset, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
   if (list.length) {
-    const minIn = el('input', { type: 'number', min: '1', max: '1440', value: String(idlePolicyNow.timeoutMinutes), style: 'width:4.5em', 'aria-label': 'Idle timeout minutes' });
-    const callIn = el('input', { type: 'number', min: '1', max: '1000', value: String(idlePolicyNow.maxCalls), style: 'width:4.5em', 'aria-label': 'Max idle Haus requests' });
+    const minIn = el('input', { type: 'number', min: '1', max: '1440', value: String(idlePolicyNow.timeoutMinutes), class: 'num-short', 'aria-label': 'Idle timeout minutes' });
+    const callIn = el('input', { type: 'number', min: '1', max: '1000', value: String(idlePolicyNow.maxCalls), class: 'num-short', 'aria-label': 'Max idle Haus requests' });
     const saveIdle = el('button', { type: 'button', class: 'ghost small', text: 'Save idle limit', on: { click: async () => {
       try {
         const r = await api('/api/idle-policy', { timeoutMinutes: Number(minIn.value), maxCalls: Number(callIn.value) });
@@ -1518,10 +1520,10 @@ function drawFirstRun(force = false) {
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Files outside Haus\'s data folder: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Haus only reads and writes its own folder unless you explicitly approve an external config write.' }))),
     el('div', { class: 'perm-row' },
-      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside / network access & old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
+      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside or network access, and the old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' },
-        el('span', { class: 'perm-name', text: 'Exact files & how to stop: ' }),
+        el('span', { class: 'perm-name', text: 'Exact files and how to stop: ' }),
         el('span', { class: 'hint', text: `Saves only in ${$('#data-dir')?.textContent || 'your Haus data folder'} (the full list of files is under Help and data). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
@@ -1594,7 +1596,7 @@ function drawPermissions() {
     el('span', { class: 'tag', text: e.action }),
     e.risk === 'high' ? el('span', { class: 'tag risk-high', text: 'high risk' }) : null,
     e.confirmed !== 'none' ? el('span', { class: 'tag', text: `${e.confirmed} confirm` }) : null,
-    el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} -> ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
+    el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} → ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
 }
 $('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
 
@@ -1658,7 +1660,7 @@ function drawMasks() {
         type: 'button',
         class: 'ghost small',
         text: 'Copy async invite',
-        title: 'Copy a 1-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
+        title: 'Copy a one-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
         on: {
           click: async () => {
             const msg = buildAsyncOnboardingInvite(t.name, sig);
@@ -1756,7 +1758,7 @@ function openMintForge(target) {
   if (!forge || !body || !masksNow?.catalog) return;
   mintTargetId = target.aiKeyId;
   const sig = target.signatureName ?? deriveSignatureName(target.aiKeyId);
-  title.textContent = `Mint & freeze mask for ${target.name} (${sig.badge})`;
+  title.textContent = `Mint and freeze a mask for ${target.name} (${sig.badge})`;
   const cat = masksNow.catalog;
   const occupiedNow = () => new Set(masksNow?.occupiedArchetypes ?? []);
   const makeSel = (id, label, items, initial, fmt = prettyWord) => {
@@ -1811,7 +1813,7 @@ function openMintForge(target) {
   const symVal = el('span', { class: 'mask-range-val', text: `${symIn.value}-fold` });
   const symWrap = el('label', {}, el('span', { text: 'Harmonic aura symmetry (3–12)' }), el('div', { class: 'mask-range-row' }, symIn, symVal));
 
-  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (<=80 chars)' });
+  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (up to 80 characters)' });
 
   const stage = el('div', { class: 'mask-preview-stage' });
   const traceEl = el('span', { class: 'mask-trace', 'aria-live': 'polite', text: 'Preparing preview…' });
@@ -1819,7 +1821,7 @@ function openMintForge(target) {
   const colEl = el('p', { class: 'said bad', 'aria-live': 'polite' });
   const statusEl = el('p', { class: 'said', role: 'status' });
   const confirmBox = el('div', { class: 'confirm-box', id: 'mint-confirm-box', hidden: true });
-  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint & freeze for ${target.name}` });
+  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint and freeze for ${target.name}` });
   const cancelBtn = el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
 
   const currentExpr = () => {
@@ -1996,7 +1998,7 @@ function openMintForge(target) {
           el('summary', { text: 'Fine-tune details (optional)' }),
           el('div', { class: 'mask-controls' },
             arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap, patPreview.wrap, sigPreview.wrap, hueWrap, symWrap,
-            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, <=80 chars)' }), captionIn))),
+            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, up to 80 characters)' }), captionIn))),
         colEl,
         confirmBox,
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
@@ -2224,3 +2226,197 @@ $('#locked-add-form')?.addEventListener('submit', async (ev) => {
 });
 
 document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { void refreshLockedStore(); });
+
+// ---- the setup guide (owner, 2026-12-16): one next step at a time, pointed at, until the first AI is here ----
+// Calm-page rule (v0.2.10 "A"): one thing asks for attention at a time. The guide reads only what the page already
+// knows (the first-run state, the recovery offer, which cards were read, connections, masks, messages); it sends
+// nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
+// on its own. "Show the setup guide" (Help and data) brings it back on this page.
+const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
+let expectTouched = false, expectTooTall = false, expectMeasured = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
+document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
+const shownNow = (n) => !!n && n.offsetParent !== null && !n.closest('[hidden]') && !n.disabled;
+const firstShown = (sels) => { for (const s of sels) for (const n of document.querySelectorAll(s)) if (shownNow(n)) return n; return null; };
+const tabNow = () => TABS.find(t => !$(`#${t}`).hidden) ?? 'room';
+const keyList = () => aisNow?.list ?? [];
+const apiOn = () => !!(claudeApi?.configured && claudeApi?.enabled);
+const connected = () => keyList().length > 0 || apiOn();
+const aiSeenAt = () => Math.min(aiFirstAt || Infinity, lastAi?.at || Infinity);
+const minted = () => (masksNow?.targets ?? []).find(t => t.hasMask && t.kind !== 'claude-api') ?? keyList()[0];
+const apiOnly = () => apiOn() && keyList().length === 0;
+const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
+const AGAIN = {
+  'claude-desktop': 'If you used "Do it by hand instead", paste the settings it showed into Claude Desktop\'s config first. Then quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
+  'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect your AI tab) once in a terminal. Then start a new Claude Code session.',
+  gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect your AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
+};
+// Each step: is it part of this setup, is it done, which tab it lives on, what to point at there, and what to say.
+const GUIDE = [
+  { id: 'permissions', label: 'Choose your permissions', tab: 'room',
+    on: () => true, done: () => !permsNow || permsNow.firstRun?.state !== 'pending',
+    target: () => firstShown(['#first-run .row']),
+    say: () => 'Turn on only what you want, or keep everything off: press "Skip — keep everything OFF" or "Done with setup".', point: 'Choose here', place: ['left', 'above', 'below'] },
+  { id: 'recovery', label: 'Save a recovery key', tab: 'room',
+    on: () => protectionNow?.mode === 'dpapi', done: () => $('#recovery-offer').hidden,
+    target: () => firstShown(['#recovery-offer-done', '#recovery-offer-create']),
+    say: () => 'Create a recovery key and keep it somewhere safe, or tick the box and skip it for now.', point: 'Save your key', place: ['right', 'left', 'below'] },
+  { id: 'card', label: 'Read an AI\'s card', tab: 'connect',
+    on: () => true, done: () => connected() || (cardsRead?.length ?? 0) > 0,
+    target: () => firstShown(['details.model[open] button[data-ack]', '#model-list details.model > summary']),
+    say: () => 'Each AI has a card: where your words go, how easily it can be tricked, its licence and more. Read the one for the AI you use, then press "I\'ve read this".', point: 'Read, then press', place: ['right', 'left', 'above'] },
+  { id: 'connect', label: 'Connect it', tab: 'connect', scroll: true,
+    on: () => true, done: connected,
+    target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
+    say: () => 'Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code or Gemini: press its Show button and run what it shows once in a terminal (Gemini\'s steps also say which settings file can take it instead). Claude API: paste your key under "Claude API (direct in the room)" and press "Use key for this session". What a Show button shows holds this AI\'s own key: put it nowhere else.', point: 'Connect here', place: ['right', 'left', 'below'] },
+  { id: 'mask', label: 'Mint its mask', tab: 'masks', scroll: true,
+    on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask),
+    target: () => firstShown(['#mint-confirm-yes', '#mint-submit', '#masks-roster .mask-actions button.solid']),
+    say: () => 'Every AI needs its own minted mask before it can speak in Haus. Press "Mint together", choose its look, then mint and freeze it.', point: 'Mint here', place: ['right', 'left', 'below'] },
+  { id: 'hello', label: 'Say hello from your AI app', tab: null,
+    on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
+    target: () => null,
+    say: () => `${AGAIN[minted()?.kind] ?? 'If you haven\'t yet, add the settings its Show button gave you (Connect your AI tab) to that app\'s MCP settings. Then start that app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
+  { id: 'api-hello', label: 'Write to Claude (API)', tab: 'room', scroll: true,
+    on: apiOnly, done: () => aiFirstAt > 0,
+    target: () => firstShown(['#say']),
+    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap (you can change it on the Connect your AI tab).', point: 'Write here', place: ['above'] },
+  { id: 'reply', label: 'Write back', tab: 'room', scroll: true,
+    on: () => !apiOnly(), done: talked,
+    target: () => firstShown(['#say']),
+    say: () => 'Your AI is here. Write back in the message box: it reads the room when it checks Haus.', point: 'Write back', place: ['above'] },
+];
+function noteMessage(m) {
+  if (!m || m.sys || !m.at) return;
+  if (m.ai) { if (!aiFirstAt || m.at < aiFirstAt) aiFirstAt = m.at; } else if (m.at > personLastAt) personLastAt = m.at;
+}
+function guideSteps() { return GUIDE.filter(s => s.on()); }
+function guide() {
+  if (!loaded) return;
+  const box = $('#guide'), steps = guideSteps();
+  // A Home that has already talked with an AI has nothing to set up: the guide never appears there by itself.
+  if (!guideChecked) { guideChecked = true; if ((talked() || (aiFirstAt > 0 && personLastAt > 0) || steps.every(s => s.done())) && !tips.includes('guide')) void retire('guide'); }
+  const now = steps.findIndex(s => !s.done());
+  if (now < 0 && !guideFinished && !box.hidden && !tips.includes('guide')) { guideFinished = true; void retire('guide'); }
+  const off = (tips.includes('guide') && !guideForced && !guideFinished) || (now < 0 && !guideFinished && !guideForced);
+  if (off) { box.hidden = true; pointAt(null); clearInterval(guideTimer); guideTimer = 0; guideKey = ''; return; }
+  if (!guideTimer) guideTimer = setInterval(guide, GUIDE_TICK_MS);
+  box.hidden = false;
+  const dots = steps.map((s, i) => i < now || now < 0 ? 'done' : i === now ? 'now' : '').join(',');
+  if ($('#guide-dots').dataset.was !== dots) { $('#guide-dots').dataset.was = dots; $('#guide-dots').replaceChildren(...dots.split(',').map(c => el('li', { class: c }))); }
+  if (now < 0) {
+    $('#guide-count').textContent = 'Setup done.';
+    $('#guide-label').textContent = 'You and your AI can talk here now.';
+    $('#guide-say').textContent = 'The guide will not come back by itself. "Show the setup guide" under Help and data shows it again.';
+    $('#guide-go').hidden = true; $('#guide-hide').textContent = 'Close';
+    pointAt(null);
+    if (guideKey !== 'done') { guideKey = 'done'; announce('Setup done. You and your AI can talk here now.'); }
+    return;
+  }
+  // "What to expect" is open while the first step is on, then folds away (unless the person opened or closed it).
+  $('#guide-expect-n').textContent = `${steps.length} steps`;
+  if (!expectTouched) {
+    // Open on step 1, unless the open fold makes the guide taller than GUIDE_TALL of the screen (then it starts folded).
+    const ex = $('#guide-expect'), want = now === 0 && !expectTooTall;
+    if (ex.open !== want) ex.open = want;
+  }
+  const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
+  const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
+  $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
+  $('#guide-label').textContent = s.label;
+  $('#guide-say').textContent = elsewhere ? `Open the "${$(`.tab[data-tab="${s.tab}"]`)?.textContent.replace(/\s*\(start here\)\s*/, '').replace(/•/, '').trim()}" tab above. ${s.say()}` : s.say();
+  $('#guide-hide').textContent = 'Hide the guide';
+  // Measured once, with this step's texts in place: if the open fold would push the guide's own buttons below the
+  // first screen (page top), it starts folded instead.
+  if (!expectTouched && !expectMeasured && $('#guide-expect').open) {
+    expectMeasured = true;
+    if ($('#guide .guide-row').getBoundingClientRect().bottom + scrollY > innerHeight * GUIDE_TALL) { expectTooTall = true; $('#guide-expect').open = false; }
+  }
+  const key = `${s.id}:${elsewhere ? 'tab' : tab}`;
+  if (key !== guideKey) {
+    const fresh = !guideKey.startsWith(`${s.id}:`);
+    guideKey = key;
+    if (fresh) announce(`Setup, step ${now + 1} of ${steps.length}: ${s.label}.`);
+    // Following the guide brings the next thing into view; reading a card is left to the reader (no jump past it).
+    if (s.scroll && !elsewhere && target && !inView(target)) target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  pointAt(target, elsewhere ? 'Open this tab' : s.point, elsewhere ? ['above', 'below'] : s.place);
+  const go = $('#guide-go');
+  if (elsewhere) { go.hidden = false; go.textContent = 'Take me there'; go.dataset.to = s.tab; }
+  else if (target && !inView(target)) { go.hidden = false; go.textContent = target.getBoundingClientRect().top > 0 ? 'Show me ↓' : 'Show me ↑'; go.dataset.to = ''; }
+  else { go.hidden = true; go.dataset.to = ''; }
+}
+function inView(n) { const r = n.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }
+// The pointer: a label with an arrow, placed by the thing to press, and a ring around that thing. Nothing else moves.
+function pointAt(target, words = '', places = ['above', 'below']) {
+  const p = $('#guide-pointer');
+  if (guideTarget && guideTarget !== target) guideTarget.classList.remove('guide-target');
+  guideTarget = target;
+  if (!target || !shownNow(target)) { p.hidden = true; return; }
+  target.classList.add('guide-target');
+  $('#guide-pointer-text').textContent = words;
+  p.hidden = false;
+  // A target in a bar that stays put on screen (the message box) gets a label that stays put with it.
+  let fixed = false;
+  for (let n = target; n && n !== document.body; n = n.parentElement) { const pos = getComputedStyle(n).position; if (pos === 'sticky' || pos === 'fixed') { fixed = true; break; } }
+  p.classList.toggle('fixed', fixed);
+  const r = target.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, g = GUIDE_GAP_PX, e = GUIDE_EDGE_PX;
+  // Where the label goes: the first side in the step's list where it fits on screen and covers no text and no other
+  // control (a Back or Cancel next to a confirm button stays in plain view). No such side: the ring alone shows it.
+  const midY = r.top + r.height / 2 - h / 2, midX = Math.max(e, Math.min(innerWidth - w - e, r.left + r.width / 2 - w / 2));
+  const at = {
+    left: { left: r.left - g - w, top: midY, fits: r.left - g - w >= e },
+    right: { left: r.right + g, top: midY, fits: r.right + g + w <= innerWidth - e },
+    above: { left: midX, top: r.top - h - g, fits: r.top - h - g >= e },
+    below: { left: midX, top: r.bottom + g, fits: r.bottom + g + h <= innerHeight - e },
+  };
+  const inViewNow = r.bottom > 0 && r.top < innerHeight;
+  // Off screen: no label (it could land on something while the page scrolls); the next look places it.
+  const side = inViewNow ? places.find(k => at[k].fits && !covers(at[k].left, at[k].top, w, h, target)) : null;
+  if (!side) { p.hidden = true; return; }
+  for (const k of Object.keys(at)) p.classList.toggle(k, k === side);
+  const dx = fixed ? 0 : scrollX, dy = fixed ? 0 : scrollY;
+  p.style.left = `${Math.round(at[side].left + dx)}px`; p.style.top = `${Math.round(at[side].top + dy)}px`;
+  p.style.setProperty('--arrow-x', `${Math.round(Math.max(14, Math.min(w - 14, r.left + r.width / 2 - at[side].left)))}px`);
+}
+// Would a label at this box (viewport pixels) cover any words or any control other than the target? Sampled on a grid.
+const ACTIVE = 'button, a[href], input, select, textarea, summary, label';
+function covers(left, top, w, h, target) {
+  const box = { l: left - 2, t: top - 2, r: left + w + 2, b: top + h + 2 };
+  const hit = (q) => q.left < box.r && q.right > box.l && q.top < box.b && q.bottom > box.t;
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 2; j++) {
+    const n = document.elementFromPoint(box.l + (box.r - box.l) * i / 4, box.t + (box.b - box.t) * j / 2);
+    if (!n || n === target || target.contains(n) || n.closest('#guide-pointer')) continue;
+    const act = n.closest(ACTIVE);
+    if (act && act !== target && !act.contains(target)) return true;
+    if (n.matches('img, svg, canvas, pre, code') || n.closest('svg')) return true;
+    for (const t of n.childNodes) {
+      if (t.nodeType !== 3 || !t.textContent.trim()) continue;
+      const rg = document.createRange(); rg.selectNodeContents(t);
+      for (const q of rg.getClientRects()) if (hit(q)) return true;
+    }
+  }
+  return false;
+}
+$('#guide-expect > summary').addEventListener('click', () => { expectTouched = true; });   // a click, Enter or Space on it
+$('#guide-go').addEventListener('click', () => {
+  const to = $('#guide-go').dataset.to;
+  if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#first-run:not([hidden]) h2') ?? $('#recovery-offer:not([hidden]) p') ?? $('#say'); if (h && !h.matches('textarea, input, button')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
+  const t = guideTarget; if (!t) return;
+  t.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  // Next to a confirmation, focus lands on the warning box, never on the confirm button: the warning is read first.
+  const box = t.closest('.confirm-box');
+  const f = box ?? (t.matches('button, a, input, select, textarea, summary') ? t : t.querySelector('button') ?? t);
+  if (box) box.setAttribute('tabindex', '-1');
+  f.focus?.({ preventScroll: true });
+});
+$('#guide-hide').addEventListener('click', () => {
+  guideForced = false;
+  if (!tips.includes('guide')) void retire('guide');
+  guideFinished = false; guide();
+  $('.tab[aria-pressed="true"]')?.focus({ preventScroll: true });
+  announce('The setup guide is hidden. "Show the setup guide" under Help and data brings it back.');
+});
+$('#guide-again').addEventListener('click', () => { guideForced = true; guideFinished = false; guideKey = ''; show('room'); guide(); window.scrollTo(0, 0); });
+addEventListener('resize', () => { if (guideTarget) guide(); });
+let guideFrame = 0;
+addEventListener('scroll', () => { if (!guideTarget || guideFrame) return; guideFrame = requestAnimationFrame(() => { guideFrame = 0; guide(); }); }, { passive: true });
