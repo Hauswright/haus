@@ -31,13 +31,24 @@ FIRST RUN (nothing hidden, nothing auto-starts)
    open your Home." — that's by design: a program that can reach the
    address but cannot read your files can't open your room.)
 5. EXACT FILES HAUS WRITES (everything stays in one folder on your PC):
-     %APPDATA%\Haus\open-home.html  - private one-PC launch file to open Home
-     %APPDATA%\Haus\room.json       - room chat, tasks, plans & masks
-     %APPDATA%\Haus\ai-keys.json    - individual keys for connected AIs
-     %APPDATA%\Haus\patina-secret   - local seal for patina verification
-     %APPDATA%\Haus\ai-token        - local loopback identity seal
-     %APPDATA%\Haus\haus.log        - plain activity log (never secrets)
-     %APPDATA%\Haus\last-error.txt  - only written if startup fails
+     %APPDATA%\Haus\open-home.html       - private one-PC launch file to open Home
+     %APPDATA%\Haus\room.json            - room chat, tasks, plans & masks (sealed)
+     %APPDATA%\Haus\ai-keys.json         - individual keys for connected AIs (sealed)
+     %APPDATA%\Haus\patina-secret        - local seal for patina verification (sealed)
+     %APPDATA%\Haus\master.key.dpapi     - install key protected by your Windows account
+                                           (or master.key if started with --allow-keyfile-fallback)
+     %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created if you save a recovery key)
+     %APPDATA%\Haus\*.v02-backup         - temporary plain backup on v0.2 upgrade (auto-deleted next start)
+     %APPDATA%\Haus\*.older-plain-*      - backup if an older build ran on a sealed folder
+     %APPDATA%\Haus\ai-token             - local loopback identity seal
+     %APPDATA%\Haus\haus.log             - plain activity log (never secrets)
+     %APPDATA%\Haus\last-error.txt       - only written if startup fails
+   IMPORTANT ON WINDOWS BACKUPS & OLDER BUILDS:
+   - Because master.key.dpapi is tied to your Windows account, a copied folder
+     will NOT open on another PC, another Windows account, or after a Windows
+     reinstall or administrator password reset unless you save a recovery key
+     in Home (and later run Haus.exe --recover-key with HAUS_RECOVERY_KEY).
+   - Do not run an older Haus build (before v0.3.0) on an upgraded folder.
    Haus does NOT install in Program Files, does NOT auto-start with
    Windows, and stops completely when you click "Quit Haus" in the top bar.
    (Pro / Quiet mode: run `Haus.exe --no-open` to start quietly in the

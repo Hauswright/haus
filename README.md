@@ -67,8 +67,12 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
 | `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |
-| `patina-secret` | Local 256-bit HMAC key (`0600`) for Living Patina verification |
+| `patina-secret` | Local 256-bit HMAC key (`0600`, sealed with `HAUSENC1`) for Living Patina verification |
 | `ai-token` | Old shared key (`0600`; disabled by default since v0.2.12) |
+| `master.key.dpapi` *(Windows)* / `master.key` *(Linux/macOS or `--allow-keyfile-fallback`)* | Per-install master key that seals `room.json`, `ai-keys.json`, and `patina-secret`. On Windows, protected by your Windows account (DPAPI): a copied folder does **not** open on another PC, another Windows account, or after an administrator password reset without a recovery key. On Linux/macOS, sits beside the data (a copied folder can be opened). |
+| `master.key.recovery` *(optional)* | Recovery copy of the install key wrapped with a 128-bit recovery key shown once in Home; use `Haus.exe --recover-key` (via `HAUS_RECOVERY_KEY` env or stdin) to reopen a copied folder on another PC/account |
+| `*.v02-backup` *(temporary on upgrade)* | Plain backup created once when upgrading a v0.2 folder; deleted automatically on the next clean start |
+| `*.older-plain-*` *(recovery only)* | Backup created if an older pre-v0.3 Haus build ran on a sealed folder and created a blank plain file beside it; do not run older Haus builds on an upgraded folder |
 | `remote-admin-secret` | Auto-generated 256-bit admin passphrase (`0600`, created only when `--remote` is used without `HAUS_REMOTE_SECRET`) |
 | `*.tmp` (short-lived) | Temporary files written and atomically renamed during safe saves |
 | `haus.log` | Plain-text activity log (never contains secrets) |

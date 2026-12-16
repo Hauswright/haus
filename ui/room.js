@@ -482,7 +482,7 @@ function fill(j) {
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); calm(); loaded = true;
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); calm(); loaded = true;
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
 }
 
@@ -1963,3 +1963,84 @@ function drawHandoffs() {
         verifyBtn));
   }));
 }
+
+// ---- Data protection status (#52 item 7) & DPAPI recovery key offer (#52 item 2) ----
+// Honest wording only: never show a padlock or the bare word "encrypted" in key-file mode.
+function drawProtection(p, notices) {
+  const statusEl = $('#protection-status');
+  if (statusEl && p?.statusLine) {
+    statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key saved)' : ''}.`;
+  }
+  const helpBtn = $('#help-recovery-create');
+  if (helpBtn && p) {
+    helpBtn.textContent = p.hasRecoveryKey ? 'Replace recovery key' : 'Create recovery key';
+  }
+  const noticesEl = $('#seal-notices');
+  if (noticesEl) {
+    const list = Array.isArray(notices) ? notices.filter(Boolean) : [];
+    noticesEl.hidden = list.length === 0;
+    if (list.length) {
+      noticesEl.replaceChildren(...list.map(n => el('p', { text: n })));
+    }
+  }
+  const offer = $('#recovery-offer');
+  if (offer && p) {
+    const showOffer = p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed;
+    offer.hidden = !showOffer;
+  }
+}
+
+$('#recovery-skip-check')?.addEventListener('change', (e) => {
+  const btn = $('#recovery-offer-skip');
+  if (btn) btn.disabled = !e.target.checked;
+});
+
+$('#recovery-offer-create')?.addEventListener('click', async () => {
+  const said = $('#recovery-offer-said'); if (said) said.textContent = '';
+  try {
+    const r = await api('/api/recovery-key/create', {});
+    const k = $('#recovery-offer-key'); if (k) k.textContent = r.recoveryKey;
+    const res = $('#recovery-offer-result'); if (res) res.hidden = false;
+    const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
+    const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
+    if (r.protection) {
+      const statusEl = $('#protection-status');
+      if (statusEl) statusEl.textContent = `Data protection: ${r.protection.statusLine} (recovery key saved).`;
+    }
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#recovery-offer-copy')?.addEventListener('click', async () => {
+  const k = $('#recovery-offer-key')?.textContent || '';
+  if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
+});
+
+$('#recovery-offer-done')?.addEventListener('click', () => {
+  const k = $('#recovery-offer-key'); if (k) k.textContent = '';
+  const offer = $('#recovery-offer'); if (offer) offer.hidden = true;
+});
+
+$('#recovery-offer-skip')?.addEventListener('click', async () => {
+  const said = $('#recovery-offer-said'); if (said) said.textContent = '';
+  const chk = $('#recovery-skip-check');
+  if (!chk?.checked) return;
+  try {
+    const r = await api('/api/recovery-key/skip', { understood: true });
+    drawProtection(r.protection, []);
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#help-recovery-create')?.addEventListener('click', async () => {
+  const said = $('#help-recovery-said'); if (said) said.textContent = '';
+  try {
+    const r = await api('/api/recovery-key/create', {});
+    const k = $('#help-recovery-key'); if (k) k.textContent = r.recoveryKey;
+    const out = $('#help-recovery-out'); if (out) out.hidden = false;
+    drawProtection(r.protection, []);
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#help-recovery-copy')?.addEventListener('click', async () => {
+  const k = $('#help-recovery-key')?.textContent || '';
+  if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
+});

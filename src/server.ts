@@ -1014,7 +1014,19 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(),
+          protection: room.protection(), sealNotices: room.sealNotices(),
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
+      }
+      // Human-only install recovery key (#52 item 2): never reachable by AI routes, never logged or stored plain.
+      if (req.method === 'POST' && path === '/api/recovery-key/create') {
+        const recoveryKey = room.createRecoveryKey();
+        json(res, 200, { ok: true, recoveryKey, protection: room.protection() }); return;
+      }
+      if (req.method === 'POST' && path === '/api/recovery-key/skip') {
+        const j = (b && typeof b === 'object' ? b : null) as { understood?: unknown } | null;
+        if (j?.understood !== true) { json(res, 400, { error: 'Confirm that you understand skipping the recovery key means a copied folder or reinstalled Windows cannot be opened.' }); return; }
+        room.dismissRecoveryOffer();
+        json(res, 200, { ok: true, protection: room.protection() }); return;
       }
       // Structured AI handoff cards (browser-only verify feeds the AI's keyed ExperienceChain; zero AI self-farming).
       if (req.method === 'GET' && path === '/api/handoffs') { json(res, 200, { handoffs: room.handoffs() }); return; }

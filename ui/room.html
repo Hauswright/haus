@@ -46,6 +46,20 @@
     </form>
     <p class="said bad" id="me-note" role="alert"></p>
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
+    <div class="banner" id="seal-notices" role="status" hidden></div>
+    <section class="banner" id="recovery-offer" role="region" aria-label="Recovery key offer" hidden>
+      <p><strong>Save a recovery key for your Haus folder.</strong> Your data is protected by your Windows account. Copying this folder to another PC, another Windows account, reinstalling Windows, or an administrator resetting your Windows password will make it unopenable without a recovery key.</p>
+      <p><button type="button" class="solid small" id="recovery-offer-create">Create recovery key</button></p>
+      <div id="recovery-offer-result" hidden>
+        <p class="hint">Write this down or save it in a password manager. Haus will not show it again:</p>
+        <p><code id="recovery-offer-key"></code> <button type="button" class="ghost small" id="recovery-offer-copy">Copy</button> <button type="button" class="ghost small" id="recovery-offer-done">I saved it</button></p>
+      </div>
+      <div id="recovery-offer-skip-wrap">
+        <label class="hint"><input type="checkbox" id="recovery-skip-check"> I understand that without a recovery key, a copied folder, reinstalled Windows, or an administrator password reset cannot open this Haus folder.</label>
+        <button type="button" class="ghost small" id="recovery-offer-skip" disabled>Skip for now</button>
+      </div>
+      <p class="said bad" id="recovery-offer-said" role="alert"></p>
+    </section>
     <section class="thread" id="thread" aria-live="polite" aria-label="Messages"></section>
     <p class="tip" id="tip" role="note" hidden><span id="tip-text"></span> <button type="button" class="ghost small" id="tip-ok">Got it</button></p>
     <p class="replying" id="replying" hidden><span id="replying-to"></span> <button type="button" class="ghost small" id="reply-cancel">Cancel reply</button></p>
@@ -239,7 +253,13 @@
     <section class="way">
       <h2>Your data stays here</h2>
       <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files, does not auto-start with Windows, and sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
-      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> &amp; <code>ai-token</code> (local security seals), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
+      <p id="protection-status" class="hint" role="status"></p>
+      <div id="help-recovery">
+        <p><button type="button" class="ghost" id="help-recovery-create">Create recovery key</button> <span class="hint" id="help-recovery-note">Lets you reopen your Haus folder on another PC or Windows account.</span></p>
+        <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <span class="hint">Shown once; Haus never stores it in plain text.</span></p>
+        <p class="said bad" id="help-recovery-said" role="alert"></p>
+      </div>
+      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> &amp; <code>ai-token</code> (local security seals), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
       <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
     </section>
     <section class="way" id="friction-part">

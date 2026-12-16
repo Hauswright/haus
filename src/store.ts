@@ -3,7 +3,7 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, canMigratePlain, markPurposeInitialized, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, canMigratePlain, markPurposeInitialized, hasRecoveryKey, createRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -130,7 +130,9 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   /** v0.2.12: first-launch setup state, structured permission grant log, and external config backups for one-tap undo */
   firstRun?: FirstRunState; permissionsLog?: PermissionEvent[]; externalWrites?: ExternalConfigWrite[];
   /** v0.2.15: stable Home owner key fingerprint (non-secret), owner-minted frozen AI masks, and structured AI handoffs */
-  ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[] }
+  ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[];
+  /** v0.3.0 (#52 item 2): person acknowledged the plain warning before skipping the DPAPI recovery key offer */
+  recoveryDismissed?: boolean }
 // Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
 // where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
 // a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
@@ -327,7 +329,30 @@ export class Room {
   #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   #maxExpSeq = new Map<string, bigint>();
   /** Honest protection posture currently in effect for this data folder (#52 item 7). */
-  protection(): { mode: string; statusLine: string } { return { mode: this.#keyInfo.mode, statusLine: this.#keyInfo.statusLine }; }
+  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean } {
+    return {
+      mode: this.#keyInfo.mode,
+      statusLine: this.#keyInfo.statusLine,
+      hasRecoveryKey: hasRecoveryKey(this.#dir),
+      recoveryDismissed: this.#s.recoveryDismissed === true,
+    };
+  }
+  /** Generates master.key.recovery once (never logged or stored plain) and returns the 128-bit recovery key. */
+  createRecoveryKey(): string {
+    const key = createRecoveryKeyFile(this.#dir, this.#keyInfo.imk);
+    if (this.#s.recoveryDismissed) {
+      delete this.#s.recoveryDismissed;
+      this.#save();
+    }
+    log('seal-recovery-created', { mode: this.#keyInfo.mode });
+    return key;
+  }
+  /** Records that the person read the plain warning and chose to skip creating a recovery key for now. */
+  dismissRecoveryOffer(): void {
+    this.#s.recoveryDismissed = true;
+    this.#save();
+    log('seal-recovery-dismissed', { mode: this.#keyInfo.mode });
+  }
   /** Non-secret notices from startup sealing (restored .unreadable-* files, migration errors, remaining plain .v02-backup copies). */
   sealNotices(): readonly string[] {
     const out = [...this.#sealNotices];
@@ -451,6 +476,7 @@ export class Room {
           if (Array.isArray(j.tips)) this.#s.tips = j.tips.filter((t: unknown) => (TIPS as readonly unknown[]).includes(t)); else delete this.#s.tips;
           this.#s.nextChange = Math.max(Number(j.nextChange) || 1, this.#s.changes.reduce((n, c) => Math.max(n, c.seq), 0) + 1);
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
+          if (j.recoveryDismissed === true) this.#s.recoveryDismissed = true; else delete this.#s.recoveryDismissed;
         } else if (wasSealed) {
           throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not a valid Haus room. Nothing was changed on disk; restore a backup of your Haus folder.');
         } else this.#backup();

@@ -5,6 +5,7 @@
 // swapped across purposes (e.g., dropping ai-keys.json in place of room.json fails authentication immediately).
 // Key hierarchy: one random 256-bit Install Master Key (IMK) per install; each file purpose derives its own
 // 256-bit subkey via HKDF-SHA256(IMK, "haus-e1-v1", "haus:" + purpose).
+import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -14,6 +15,7 @@ export const MAX_HEADER_BYTES = 4096;
 export const NONCE_BYTES = 12;
 export const TAG_BYTES = 16;
 export const KEY_BYTES = 32;
+export const RECOVERY_KEY_FILE = 'master.key.recovery';
 
 export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store'] as const;
 export type SealPurpose = (typeof SEAL_PURPOSES)[number];
@@ -61,6 +63,73 @@ export class SealedStoreError extends Error {
   }
 }
 
+/**
+ * Constant PowerShell scripts for Windows DPAPI (#52 item 1):
+ * - Zero key material is ever interpolated into script text or CLI arguments (safe under Event 4104 script block logging).
+ * - Key bytes travel exclusively over stdin ([Console]::In) and stdout ([Console]::Out) via .NET ProtectedData (CurrentUser).
+ * - No PowerShell cmdlet ever receives key bytes as a parameter.
+ */
+export const DPAPI_WRAP_SCRIPT = [
+  'Add-Type -AssemblyName System.Security',
+  '$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())',
+  '$o = [System.Security.Cryptography.ProtectedData]::Protect($b, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
+  '[Array]::Clear($b, 0, $b.Length)',
+  '[Console]::Out.Write([Convert]::ToBase64String($o))',
+].join('; ');
+
+export const DPAPI_UNWRAP_SCRIPT = [
+  'Add-Type -AssemblyName System.Security',
+  '$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())',
+  '$o = [System.Security.Cryptography.ProtectedData]::Unprotect($b, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
+  '[Console]::Out.Write([Convert]::ToBase64String($o))',
+  '[Array]::Clear($o, 0, $o.Length)',
+].join('; ');
+
+function runDpapiScript(script: string, inputBuf: Buffer, op: 'wrap' | 'unwrap', psExe = process.env.HAUS_POWERSHELL_EXE || 'powershell.exe'): Buffer {
+  try {
+    const out = execFileSync(
+      psExe,
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      {
+        input: inputBuf.toString('base64'),
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15_000,
+        maxBuffer: 1024 * 1024,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    ).trim();
+    if (!out) throw new Error('empty output from DPAPI');
+    return Buffer.from(out, 'base64');
+  } catch (e: any) {
+    const detail = String(e?.code ?? e?.message ?? 'unknown').slice(0, 160);
+    const guidance = op === 'unwrap'
+      ? 'Could not unlock master.key.dpapi with your Windows account (this happens on another PC, another Windows account, or after an administrator password reset). Nothing was changed on disk. If you saved a recovery key, run Haus with --recover-key (set HAUS_RECOVERY_KEY) to restore access.'
+      : 'Could not protect master.key.dpapi with Windows DPAPI (PowerShell may be blocked on this PC). Nothing was changed on disk. Haus does not silently fall back to an unprotected key file; if you understand the trade-off and want a plain key file beside the data, start Haus with --allow-keyfile-fallback.';
+    throw new SealedStoreError('DPAPI_FAILED', `${guidance} (${detail})`);
+  }
+}
+
+/** Windows DPAPI key wrapper (CurrentUser scope, constant PowerShell script, stdin/stdout only, fail-closed). */
+export const dpapiWrapper: KeyWrapper = {
+  mode: 'dpapi',
+  keyFileName: 'master.key.dpapi',
+  statusLine: 'Protected by your Windows account',
+  wrap(imk: Buffer): Buffer {
+    if (imk.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'install master key must be 32 bytes');
+    return runDpapiScript(DPAPI_WRAP_SCRIPT, imk, 'wrap');
+  },
+  unwrap(wrapped: Buffer): Buffer {
+    if (wrapped.length < 32) throw new SealedStoreError('BAD_KEY', 'master.key.dpapi is corrupted. Nothing was changed on disk; restore master.key.dpapi or use your recovery key.');
+    const imk = runDpapiScript(DPAPI_UNWRAP_SCRIPT, wrapped, 'unwrap');
+    if (imk.length !== KEY_BYTES) {
+      imk.fill(0);
+      throw new SealedStoreError('BAD_KEY', 'master.key.dpapi unwrapped to invalid length. Nothing was changed on disk.');
+    }
+    return imk;
+  },
+};
+
 /** Plain key-file wrapper (Linux/macOS default in v0.3.0; honest wording: copying the folder copies the key). */
 export const keyfileWrapper: KeyWrapper = {
   mode: 'keyfile',
@@ -71,10 +140,18 @@ export const keyfileWrapper: KeyWrapper = {
     return Buffer.from(imk);
   },
   unwrap(wrapped: Buffer): Buffer {
-    if (wrapped.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'master.key is corrupted (expected 32 bytes). Nothing was changed; restore master.key or a backup of your Haus folder.');
+    if (wrapped.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'master.key is corrupted (expected 32 bytes). Nothing was changed on disk; restore master.key or a backup of your Haus folder.');
     return Buffer.from(wrapped);
   },
 };
+
+/** Selects the active KeyWrapper for this platform. Never falls back silently from DPAPI on Windows. */
+export function defaultKeyWrapper(): KeyWrapper {
+  if (process.platform === 'win32' && process.env.HAUS_ALLOW_KEYFILE_FALLBACK !== '1') {
+    return dpapiWrapper;
+  }
+  return keyfileWrapper;
+}
 
 export function isSealedBuffer(buf: Buffer): boolean {
   return buf.length >= SEAL_MAGIC.length && buf.subarray(0, SEAL_MAGIC.length).equals(SEAL_MAGIC);
@@ -230,12 +307,49 @@ export function wrapImkWithRecovery(imk: Buffer, recoveryKey: string): Buffer {
 export function unwrapImkWithRecovery(blob: Buffer, recoveryKey: string): Buffer {
   const wk = deriveRecoveryWrappingKey(recoveryKey);
   try {
-    const { plaintext } = unsealBytes(blob, wk, 'imk-recovery', { fileLabel: 'master.key.recovery' });
+    const { plaintext } = unsealBytes(blob, wk, 'imk-recovery', { fileLabel: RECOVERY_KEY_FILE });
     if (plaintext.length !== KEY_BYTES) throw new SealedStoreError('BAD_KEY', 'recovered IMK has invalid length');
     return plaintext;
   } finally {
     wk.fill(0);
   }
+}
+
+export function hasRecoveryKey(dir: string): boolean {
+  return existsSync(join(dir, RECOVERY_KEY_FILE));
+}
+
+/** Generates a 128-bit recovery key, writes master.key.recovery atomically, verifies round-trip, and returns the key ONCE (never logged or stored plain). */
+export function createRecoveryKeyFile(dir: string, imk: Buffer): string {
+  const recoveryKey = generateRecoveryKey();
+  const blob = wrapImkWithRecovery(imk, recoveryKey);
+  const check = unwrapImkWithRecovery(blob, recoveryKey);
+  try {
+    if (!check.equals(imk)) throw new SealedStoreError('BAD_KEY', 'recovery key round-trip mismatch');
+  } finally {
+    check.fill(0);
+  }
+  atomicWriteBufferSync(join(dir, RECOVERY_KEY_FILE), blob, 0o600);
+  return recoveryKey;
+}
+
+/** Unwraps master.key.recovery using the user's recovery key and re-wraps the IMK for the current machine/account. */
+export function recoverInstallKey(dir: string, recoveryKey: string, wrapper: KeyWrapper = defaultKeyWrapper()): OpenedInstallKey {
+  const recPath = join(dir, RECOVERY_KEY_FILE);
+  if (!existsSync(recPath)) {
+    throw new SealedStoreError('MISSING_RECOVERY', `No ${RECOVERY_KEY_FILE} file found in ${dir}. Nothing was changed on disk.`);
+  }
+  const imk = unwrapImkWithRecovery(readFileSync(recPath), recoveryKey);
+  const wrapped = wrapper.wrap(imk);
+  const keyPath = join(dir, wrapper.keyFileName);
+  atomicWriteBufferSync(keyPath, wrapped, 0o600);
+  const verify = wrapper.unwrap(readFileSync(keyPath));
+  try {
+    if (!verify.equals(imk)) throw new SealedStoreError('BAD_KEY', `${wrapper.keyFileName} failed round-trip verification after recovery.`);
+  } finally {
+    verify.fill(0);
+  }
+  return { imk, kid: deriveKeyId(imk), mode: wrapper.mode, statusLine: wrapper.statusLine, created: false };
 }
 
 function purposeForFile(name: string): SealPurpose | null {
@@ -355,7 +469,7 @@ function hasAnySealedFile(dir: string, files: readonly string[]): string | null 
  * re-read only where hard links are unsupported. An empty 0-byte key file in a folder with nothing sealed is replaced.
  * Fails closed if sealed data files already exist in `dir` while the wrapped key file is missing or empty.
  */
-export function openInstallKey(dir: string, wrapper: KeyWrapper = keyfileWrapper, sealedCheckFiles: readonly string[] = ['room.json', 'ai-keys.json', 'patina-secret']): OpenedInstallKey {
+export function openInstallKey(dir: string, wrapper: KeyWrapper = defaultKeyWrapper(), sealedCheckFiles: readonly string[] = ['room.json', 'ai-keys.json', 'patina-secret']): OpenedInstallKey {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const keyPath = join(dir, wrapper.keyFileName);
   const readExisting = (): OpenedInstallKey | null => {

@@ -15,6 +15,7 @@ import { VERSION } from './version.js';
 import { log } from './log.js';
 import { dataDir, aiToken, atomicWriteSync } from './store.js';
 import { winSystemExe, parseWhoamiSid, windowsOpenWays } from './connect.js';
+import { recoverInstallKey } from './seal.js';
 
 function hardenWindowsDataDir(dir: string) {
   if (process.platform !== 'win32') return;
@@ -81,6 +82,18 @@ async function main() {
   const argv = process.argv.slice(2);   // the same in Haus.exe: Node repeats the exe path where the script path would be
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
   hardenWindowsDataDir(dataDir());
+  if (argv.includes('--allow-keyfile-fallback')) {
+    process.env.HAUS_ALLOW_KEYFILE_FALLBACK = '1';
+    log('seal-keyfile-fallback', { explicit: true });
+  }
+  if (argv.includes('--recover-key')) {
+    const rawKey = (process.env.HAUS_RECOVERY_KEY || (process.stdin.isTTY ? '' : readFileSync(0, 'utf8'))).trim();
+    if (!rawKey) { fail('Pass your recovery key via HAUS_RECOVERY_KEY (environment variable) or stdin — never as a CLI argument.'); return; }
+    const opened = recoverInstallKey(dataDir(), rawKey);
+    opened.imk.fill(0);
+    console.log(`Haus install key recovered (${opened.statusLine}). You can now start Haus normally.`);
+    return;
+  }
   if (argv.includes('--mcp')) { runMcp(); return; }
   const argVal = (flag: string) => { const i = argv.indexOf(flag); const v = i >= 0 && i + 1 < argv.length ? argv[i + 1] : ''; return v.startsWith('--') ? '' : v; };
   const isRemote = argv.includes('--remote');
