@@ -1,8 +1,8 @@
-# Unwired Source Modules (Issue #50 — `v0.2.19`)
+# Unwired Source Modules (Issue #50 — `v0.3.0`)
 
 Every file in `src/` that is **not** imported from `src/main.ts` (the `Haus.exe` entry point) is tracked here and enforced in both directions by `test/unwired-reachability.test.mjs` in `npm test`.
 
-If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.2.19`**. No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
+If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.0`**. No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
 
 ---
 

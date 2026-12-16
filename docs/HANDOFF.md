@@ -1,6 +1,6 @@
 # Haus Cross-AI Handoff (`hauswright/haus`)
 
-`verified: 2026-12-15` · `integrate/security-gate` (`v0.2.19`, PR #47) · Runtime dependencies: `0` · Full suite: **`412/412` PASS** (`0` fail)
+`verified: 2026-12-16` · `integrate/security-gate` (`v0.3.0`, PR #47) · Runtime dependencies: `0` · Full suite: **`439` tests (`438` pass on Linux + `1` Windows-only DPAPI test)** (`0` fail)
 
 > **Branch hygiene:** `master` stays frozen at `4d3c31e` (`v0.2.17`) until the security gate PR #47 + encryption (#52) clear review and the owner's Windows 10 run passes.
 
@@ -11,7 +11,7 @@
 - **PRs #1–#5 (`v0.2.12–v0.2.15`, MERGED):** Safe-by-default first run (Level 0, `permissionsLog`, one-tap undo), Linux setup & handoff docs, opt-in `--remote` OAuth 2.1 + PKCE + Instant Kill Switch, zero-dep `src/masks.ts` (Hamming `>= 5` seals, Living Patina, 10B-yr epoch folding, `deriveSignatureName`), and direct Anthropic API room participant (`Celadon`).
 - **PRs #6–#10 (`v0.2.15–v0.2.16`, MERGED):** `docs/HANDOFF.md`, first physical Windows 10 boot polish (pinned `%SystemRoot%\explorer.exe` browser auto-open, visible top-bar Quit Haus, Pro `--no-open`), public inspection prep (`LICENSE` MIT, `README.md`, `SECURITY.md`, `SUPPORT.md`, `docs/THREAT_MODEL.md`), and `docs/HAUS_HANDS_SPEC.md` (spec-only, zero OS-action code).
 - **PRs #11–#17 (`v0.2.17`, MERGED):** Zero-dependency Ed25519 provenance verifier (`src/provenance.ts`, `npm run verify:provenance`), 4/4 founding crew Day-1 masks in `docs/CREW_KEYS.json` (`SHA-256: 40f4f67a0d0bb3f676d5a046cff61498f92b73a4e87bfee259ae7b8ff1baf87c`), and the zero-dep static launch site in `docs/index.html`.
-- **Draft PR #47 (`integrate/security-gate`, `v0.2.19`):** Mandatory mask gate on all 3 lanes (#22/#28), local launch secret + port-scoped `X-Haus-Session` + SSE tickets (#39/#29+#43), routing tier floor + per-AI learned-word isolation + route ownership (#40/#30 + #46 #6), remote lockout + 4 owner-reserved DCR slots (#41/#33), literal-truth claims (#42/#31+#32+#34), `#50` unwired inventory + bidirectional reachability gate (`docs/unwired.md`), and `#49` checks (`npm run check:session`, `tools/history-scan.sh`, `test/docs-vs-code.test.mjs`).
+- **Draft PR #47 (`integrate/security-gate`, `v0.3.0`):** Mandatory mask gate on all 3 lanes (#22/#28), local launch secret + port-scoped `X-Haus-Session` + SSE tickets (#39/#29+#43), routing tier floor + per-AI learned-word isolation + route ownership (#40/#30 + #46 #6), remote lockout + 4 owner-reserved DCR slots (#41/#33), literal-truth claims (#42/#31+#32+#34), `#50` unwired inventory + bidirectional reachability gate (`docs/unwired.md`), `#49` checks, `#52` at-rest encryption (E1 + E2), `#58` human-only plan approvals + per-AI idle limits, and `#59` AI-app boundary & network message marks.
 
 ---
 

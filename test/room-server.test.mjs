@@ -99,7 +99,7 @@ test('browser routes need the cookie, and every write also needs this address as
 
 test('the room, as the browser gets it: version, messages, how to connect', async () => {
   const r = (await me('GET', '/api/room')).json;
-  assert.equal(r.version, VERSION); assert.match(r.version, /^v\d+\.\d+\.\d\d$/);
+  assert.equal(r.version, VERSION); assert.match(r.version, /^v\d+\.\d+\.\d+$/);
   assert.deepEqual(r.messages.map(m => m.text), ['hello room', 'via localhost']);
   assert.equal(r.paused, false); assert.equal(r.dataDir, dir);
   assert.equal(r.connect, undefined, 'how to connect holds a key: the page gets it only when the person asks (Show)');

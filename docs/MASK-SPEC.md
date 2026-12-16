@@ -1,8 +1,8 @@
 # Haus Mask Architecture Spec — `v0.2.15` (Free-Floating Signed Avatars)
 
-> **Status:** `v0.2.19` · **verified:** `2026-12-15`  
+> **Status:** `v0.3.0` · **verified:** `2026-12-15`  
 > **Builds on:** `src/masks.ts` & `docs/MASKS.md` (PR #4, `masks-v0.2.14`)  
-> **Shipping status (`v0.2.19`):** `Haus.exe` currently calls `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not yet wired into the server or UI**.  
+> **Shipping status (`v0.3.0`):** `Haus.exe` currently calls `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not yet wired into the server or UI**.  
 > **Rule Origin Tags:** `[HIS]` = Hauswright's principle · `[CLAUDE]` = Claude's design choice · `[ANTIGRAVITY]` = Antigravity's design proposal
 
 ## 1. Core Principles
@@ -33,7 +33,7 @@
 
 ## 4. Data & Security Line
 
-- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation, planned) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes (signed audit log `src/audit.ts` is planned / library-only in `v0.2.19`; `haus.log` records plain events today — see `docs/unwired.md`). Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
+- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation, planned) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes (signed audit log `src/audit.ts` is planned / library-only in `v0.3.0`; `haus.log` records plain events today — see `docs/unwired.md`). Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
 - **Security boundary:** Software never trusts visual similarity, spin direction, audio chimes, or client-supplied DNA. Today `Haus.exe` recomputes `recipeHash` server-side via `verifyFrozenMask()` on the mask gate; runtime `dnaHash` comparison and owner-signed continuity chains are planned (no owner signing key exists yet — see `docs/PROVENANCE.md`).
 
 ## 5. Named Attack Tests (`test/masks-v0215.test.mjs`)

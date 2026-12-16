@@ -2,7 +2,7 @@
 
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
 
-> **Verification & Audit Notice (`verified: 2026-12-15`):** Haus `v0.2.19` passes `439` automated unit, security-claim, and attack-regression tests (`438` on Linux + `1` Windows-only DPAPI test) and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-16`):** Haus `v0.3.0` passes `439` automated unit, security-claim, and attack-regression tests (`438` on Linux + `1` Windows-only DPAPI test) and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 ---
 

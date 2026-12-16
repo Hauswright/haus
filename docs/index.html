@@ -14,7 +14,7 @@
     <div class="wrap topbar-inner">
       <a class="brand" href="#top">
         <span>Haus</span>
-        <span class="brand-ver">v0.2.19 · MIT</span>
+        <span class="brand-ver">v0.3.0 · MIT</span>
       </a>
       <nav class="nav" aria-label="Primary">
         <a class="hide-sm" href="#proof">Verify</a>
@@ -130,7 +130,7 @@
             <p>Off by default. Turn on <code>--remote</code> only when you want OAuth 2.1 + PKCE + instant kill switch from a VPS.</p>
           </article>
         </div>
-        <p class="suite-note">Boundary: Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company. No OS-action executor is shipped in v0.2.19.</p>
+        <p class="suite-note">Boundary: Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company. No OS-action executor is shipped in v0.3.0.</p>
       </div>
     </section>
 
@@ -161,9 +161,9 @@
           </article>
           <article class="proof-card">
             <span class="proof-kicker">03 · Honest Release Status</span>
-            <h3>Public v0.2.19 — not yet audited</h3>
+            <h3>Public v0.3.0 — not yet audited</h3>
             <p>
-              Verified locally on 2026-12-15 (<strong>412/412</strong> automated tests passing, zero-dep TypeScript build, and provenance internal-consistency checks green). Private vulnerability reporting is open in <code>SECURITY.md</code> before any third-party audit happens.
+              Verified locally on 2026-12-16 (<strong>439</strong> automated tests — 438 pass on Linux + 1 Windows-only DPAPI test, zero-dep TypeScript build, and provenance internal-consistency checks green). Private vulnerability reporting is open in <code>SECURITY.md</code> before any third-party audit happens.
             </p>
             <a class="proof-link" href="https://github.com/hauswright/haus/blob/master/SECURITY.md" target="_blank" rel="noopener">Read SECURITY.md →</a>
           </article>
@@ -176,7 +176,7 @@
         <div class="section-head">
           <h2>The founding AI crew — frozen Day-1 masks.</h2>
           <p class="section-sub">
-            Each AI that helped build, review, and harden Haus v0.2.19 minted its own collision-free Day-1 mask from a single sentence. These are publisher identity records — not safety endorsements.
+            Each AI that helped build, review, and harden Haus v0.3.0 minted its own collision-free Day-1 mask from a single sentence. These are publisher identity records — not safety endorsements.
           </p>
         </div>
         <div class="crew-grid">
@@ -249,7 +249,7 @@
             <span class="get-price">Pay What You Want · $0+ (Suggested $15)</span>
             <h3>Windows 1-Click Package on itch.io</h3>
             <p>
-              Download <code>Haus-v0.2.19-win-x64.zip</code> with <code>Haus.exe</code>, <code>haus-mcp.exe</code>, and <code>SHA256.txt</code> — no Node.js setup required.
+              Download <code>Haus-v0.3.0-win-x64.zip</code> with <code>Haus.exe</code>, <code>haus-mcp.exe</code>, and <code>SHA256.txt</code> — no Node.js setup required.
             </p>
             <ul class="get-list">
               <li>Built from tagged GitHub source with release SHA-256 checksum published alongside each release</li>
@@ -281,7 +281,7 @@
         <div class="limits">
           <h3>Honest boundaries (what Haus does and does not claim)</h3>
           <ul>
-            <li><strong>Not yet independently audited:</strong> v0.2.19 has undergone multi-AI internal security reviews and regression testing, not a third-party external audit.</li>
+            <li><strong>Not yet independently audited:</strong> v0.3.0 has undergone multi-AI internal security reviews and regression testing, not a third-party external audit.</li>
             <li><strong>Bearer keys &amp; OAuth tokens are revocable access grants, not speaker identity:</strong> Local <code>HAUS_AI_KEY</code> keys last until you revoke them in Home (remote OAuth tokens are short-lived, 15 min). On a local PC, any process running as the same OS user that can read <code>open-home.html</code> shares OS access. Short-lived owner-vouched certs in <code>keyHistory</code> and <code>ContinuityVoucher</code> chains are planned (library-only, not yet wired into <code>Haus.exe</code>).</li>
             <li><strong>Provenance shows internal consistency, not goodness:</strong> Recomputing a <code>recipeHash</code> checks internal consistency only (nothing is signed yet; Ed25519 signatures will prove who signed once crew keys exist) — and never proves that code is bug-free.</li>
           </ul>
@@ -307,7 +307,7 @@
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span>Haus v0.2.19 · Hauswright · MIT License</span>
+      <span>Haus v0.3.0 · Hauswright · MIT License</span>
       <div class="footer-links">
         <a href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">itch.io</a>
         <a href="https://github.com/hauswright/haus" target="_blank" rel="noopener">GitHub</a>

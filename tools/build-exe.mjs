@@ -424,8 +424,8 @@ async function selfTest(exe) {
     if (early.isError !== true || !/not signed yet/.test(v3.early) || !v3.heard.includes(`Haus: The person signed plan ${pid} by Claude.`) || !/step 1 of 2 is done\. 1 of 2 done\./.test(v3.stepped)
       || !v3.answer.includes(`Haus: The person answered question ${qid} from Claude: option 1.`) || !/Answer: Yes/.test(v3.answer) || !/^\(they stayed quiet\)/.test(v3.quiet)
       || !/Hello from the built Haus\./.test(v3.found) || !/^status set, 1m left: checking the build/.test(v3.status)) throw new Error(`v0.2.10 check failed: ${JSON.stringify(v3)}`);
-    // v0.2.12+ safe-by-default: raising to level 4 requires double confirmation; under full freedom a normal plan is
-    // signed for the person and a vault plan is not; a draft from talk goes on the board; back at ask me first the next
+    // v0.3.0 safe-by-default (A1): raising to level 4 requires double confirmation; every plan waits for human
+    // signature even under full freedom; a draft from talk goes on the board; back at ask me first the next
     // plan waits; no self-name unless the person allows it; the first read of the session was the catch-up
     const unconfirmed4 = await person('/api/control', { level: 4 });
     if (unconfirmed4.status !== 400) throw new Error(`level 4 without double-confirm should return 400, got ${unconfirmed4.status}`);

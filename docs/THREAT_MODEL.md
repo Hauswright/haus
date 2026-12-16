@@ -1,6 +1,6 @@
 # Haus Threat Model
 
-`verified: 2026-12-15` · Applies to `v0.2.19` (`hauswright/haus`)
+`verified: 2026-12-16` · Applies to `v0.3.0` (`hauswright/haus`)
 
 This document gives security researchers and auditors a cold, concise map of Haus's trust boundaries, cryptographic guarantees, and explicit limits.
 
