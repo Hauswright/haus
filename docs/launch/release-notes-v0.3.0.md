@@ -37,4 +37,4 @@ Full list: `CHANGELOG.md`.
 
 Security problems: report privately (Security tab, "Report a vulnerability"), never in a public issue.
 Ideas and questions: Discussions. Where Haus may go: `ROADMAP.md`.
-**For organizations:** for integration, training or using Haus in your team, write to {{CONTACT_EMAIL}}.
+**For organizations:** for integration, training or using Haus in your team, write to hello@hauswright.com.

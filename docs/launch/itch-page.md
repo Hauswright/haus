@@ -31,4 +31,4 @@ connect keep their own powers on your computer: leave their own "ask before acti
 
 Source, security policy and roadmap: https://github.com/hauswright/haus
 
-**For organizations:** for integration, training or using Haus in your team, write to {{CONTACT_EMAIL}}.
+**For organizations:** for integration, training or using Haus in your team, write to hello@hauswright.com.

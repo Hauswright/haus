@@ -28,4 +28,4 @@ as people use Haus and tell us what matters. Safety work always goes first.
 - No telemetry, no ads, no hidden network calls.
 - A person approves before an AI's plan takes effect.
 
-**For organizations:** for integration, training or using Haus in your team, write to {{CONTACT_EMAIL}}.
+**For organizations:** for integration, training or using Haus in your team, write to hello@hauswright.com.
