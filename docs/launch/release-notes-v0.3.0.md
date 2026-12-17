@@ -38,7 +38,7 @@ Full list: `CHANGELOG.md`.
 - The AI apps you connect keep their own powers on your computer; Haus cannot see or stop those. Leave their own
   "ask before acting" prompts on.
 - Reviewed by several AIs, 440 automated tests. No independent human security audit yet.
-- Tested: Linux; Windows 10 [confirm after the owner's run]. Untested: Windows 11, macOS, browsers other than Chrome.
+- Tested: Linux; Windows 10. Untested: Windows 11, macOS, browsers other than Chrome.
 
 Merges, releases and replies here come from the founder's personal GitHub account for now, so Haus could be shared directly; a dedicated Hauswright account will take over later.
 
