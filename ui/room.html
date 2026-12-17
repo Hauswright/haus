@@ -22,7 +22,7 @@
       <button type="button" class="tab" data-tab="security" aria-pressed="false" id="security-tab">Security</button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false" title="Help and data">Help</button>
       <a class="tab link" href="/setup">Change the look</a>
-      <button type="button" class="tab" id="top-quit" hidden title="Stop Haus.exe completely on this computer">Quit Haus</button>
+      <button type="button" class="tab" id="top-quit" hidden title="Stop Haus completely on this computer">Quit Haus</button>
     </nav>
   </header>
   <section class="guide" id="guide" aria-label="Setup guide" hidden>
@@ -355,7 +355,7 @@
     <section class="way">
       <h2>Your data stays here</h2>
       <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not auto-start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company.</p>
-      <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus.exe. Haus's tool will not start or restart Home on its own.</p>
+      <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus. Haus's tool will not start or restart Home on its own.</p>
       <p class="hint"><strong>Idle limit (always on; it gives your AIs a rest while you're away):</strong> after 15 minutes with no activity from you in Home (or signed-in Remote Mode), Haus counts up to 20 AI requests (except progress on a plan you signed) and then returns <code>idle_paused</code> until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or press <strong>Reset idle</strong> on the Connect tab (where you can also change the limit).</p>
       <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (local patina verification seal), <code>ai-token</code> (old shared key, kept off by default), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional passphrase-locked personal notes), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
       <p class="hint">Upgrading from v0.2: on your first run in an existing v0.2 folder, Haus seals your plain-text data files once, shows a one-run notice while temporary <code>*.v02-backup</code> copies remain, and deletes those backups automatically on your next clean start.</p>
@@ -427,7 +427,7 @@
     </section>
     <section class="way">
       <h2>Stopping Haus</h2>
-      <p>Haus has no window of its own. It keeps running, even when this page is closed, until you quit it.</p>
+      <p class="in-tab">Haus keeps running, even when this page is closed, until you quit it.</p><p class="in-window" hidden>Closing the Haus window stops Haus completely. "Quit Haus" does the same.</p>
       <p><button type="button" class="ghost" id="quit">Quit Haus</button> <span id="quit-said" class="said" role="status"></span></p>
       <p class="hint">To open Home again, start Haus again. If this page can't reach Haus, you can also end "Haus" in Task Manager.</p>
     </section>
