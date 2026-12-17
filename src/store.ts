@@ -349,7 +349,7 @@ export class Room {
       statusLine: this.#keyInfo.statusLine,
       hasRecoveryKey: hasRecoveryKey(this.#dir),
       recoveryDismissed: this.#s.recoveryDismissed === true,
-      password: hasHomePassword(this.#dir),
+      password: this.homePasswordOn() || hasHomePassword(this.#dir),
       autoLockMin: this.autoLockMinutes(),
       recoveryReplacedAt: typeof this.#s.recoveryReplacedAt === 'number' ? this.#s.recoveryReplacedAt : null,
     };
@@ -357,6 +357,8 @@ export class Room {
   /** The recovery key was replaced: Home says so until the person dismisses it (outside review finding 2). */
   noteRecoveryReplaced(): void { this.#s.recoveryReplacedAt = Date.now(); this.#save(); }
   dismissRecoveryReplaced(): void { delete this.#s.recoveryReplacedAt; this.#save(); }
+  /** Whether this run holds the install key through a Home password (opened or set with it), whatever the files say. */
+  homePasswordOn(): boolean { return this.#keyInfo.password === true; }
   /** The install key now in use, after the Home password was set, changed or turned off (#68): same key, new wording. */
   setKeyInfo(k: OpenedInstallKey): void { if (k.kid !== this.#keyInfo.kid) throw new Error('a different install key'); this.#keyInfo = k; }
   /** Home password (#68): minutes with no activity from the person before Home locks itself; 0 = never. */

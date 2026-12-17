@@ -21,6 +21,8 @@ import { startServer } from '../dist/server.js';
 import { addToClaudeDesktop } from '../dist/connect.js';
 import { CLAUDE_API_NAME } from '../dist/claude-api.js';
 import { aiToken } from '../dist/store.js';
+import { openHomeGate } from '../dist/homelock.js';
+import { openInstallKey, createRecoveryKeyFile, setHomePassword } from '../dist/seal.js';
 import { mintTestMask } from './_mask-helper.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -181,6 +183,25 @@ test('round-1 review: model limits, idle limit and auto-lock ask too; a model ca
     r = await asked('/api/home-password/auto-lock', { minutes: 0 }, 'auto-lock off'); assert.equal(r.status, 200);
     assert.equal(srv.room.autoLockMinutes(), 0);
   } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('round-4 review: renaming the password file away does not stop Lock now', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-or-lock-'));
+  const port = 4610, base = `http://127.0.0.1:${port}`, PW = 'correct horse battery staple';
+  { const k = openInstallKey(dir); createRecoveryKeyFile(dir, k.imk); setHomePassword(dir, k.imk, PW); k.imk.fill(0); }
+  const gate = await openHomeGate({ port, dir });
+  try {
+    const lockPage = await open(base, gate.launchSecret());
+    const un = await person(base, lockPage)('/api/unlock', { password: PW });
+    assert.equal(un.status, 200); assert.ok(!gate.locked());
+    const me = person(base, await open(base, gate.launchSecret()));
+    const { renameSync } = await import('node:fs');
+    renameSync(join(dir, 'master.key.password'), join(dir, 'master.key.password.aside'));
+    assert.equal((await me('/api/lock', {})).status, 200);
+    for (let i = 0; i < 50 && !gate.locked(); i++) await new Promise(r => setTimeout(r, 20));
+    assert.ok(gate.locked(), 'Home locked although the file was gone');
+    renameSync(join(dir, 'master.key.password.aside'), join(dir, 'master.key.password'));
+  } finally { await gate.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('finding 9: a pause that lands while an AI is still sending its request wins', async () => {

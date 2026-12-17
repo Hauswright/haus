@@ -105,7 +105,8 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
 
   const lock = async (reason: string): Promise<boolean> => {
     const h = home;
-    if (!h || !hasHomePassword(dir)) return false;
+    // The open Home's own knowledge counts, not only the file: renaming master.key.password can't stop a lock (round 4).
+    if (!h || !(h.room.homePasswordOn() || hasHomePassword(dir))) return false;
     home = null;                                                     // from here on every request meets the lock page
     // A browser that had Home open may open the lock page with what it already holds (its cookie and session token),
     // so a tab left open shows the lock page instead of "start Haus again". In Remote Mode only this computer can.
@@ -230,7 +231,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
 
   const tick = setInterval(() => {
     const h = home;
-    if (!h || !hasHomePassword(dir)) return;
+    if (!h || !(h.room.homePasswordOn() || hasHomePassword(dir))) return;
     const m = h.room.autoLockMinutes();
     if (m > 0 && now() - Math.max(h.room.lastPersonAt(), unlockedAt) > m * 60_000) void lock('idle');
   }, o.tickMs ?? AUTO_LOCK_TICK_MS);
