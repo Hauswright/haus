@@ -1,9 +1,9 @@
 {
   "name": "haus-home",
-  "version": "0.2.17",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "description": "Haus: a Home on your own computer where you and your own AIs talk. No dependencies at run time.",
   "scripts": {
     "build": "npx tsc -p .",
@@ -11,6 +11,8 @@
     "start": "npx tsc -p . && node dist/main.js",
     "home": "npx tsc -p . && node dist/serve.js",
     "browser-check": "npx tsc -p . && node tools/browser-check.mjs",
+    "guide-check": "npx tsc -p . && node tools/guide-check.mjs",
+    "check:session": "npx tsc -p . && node tools/check-local-session-browser.mjs",
     "build:exe": "node tools/build-exe.mjs",
     "verify:provenance": "node tools/verify-provenance.mjs",
     "feedback": "node tools/feedback-digest.mjs"

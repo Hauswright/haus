@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, copyFil
 import { join, dirname, win32 } from 'node:path';
 import { homedir } from 'node:os';
 
-export type WinSystemBinary = 'icacls.exe' | 'whoami.exe' | 'rundll32.exe' | 'notepad.exe' | 'explorer.exe';
+export type WinSystemBinary = 'icacls.exe' | 'whoami.exe' | 'rundll32.exe' | 'notepad.exe' | 'explorer.exe' | 'WindowsPowerShell\\v1.0\\powershell.exe';
 
 /** Resolves a Windows system binary strictly inside local SystemRoot (never CWD/Downloads or a UNC share). */
 export function winSystemExe(exe: WinSystemBinary, env: NodeJS.ProcessEnv = process.env): string {
@@ -28,6 +28,9 @@ export function windowsOpenWays(target: string, env: NodeJS.ProcessEnv = process
   }
   if (/^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+\.txt$/i.test(target)) {
     return [[winSystemExe('notepad.exe', env), [target]], [winSystemExe('explorer.exe', env), [target]]];
+  }
+  if (/^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+\\open-home\.html$/i.test(target)) {
+    return [[winSystemExe('explorer.exe', env), [target]], [winSystemExe('rundll32.exe', env), ['url.dll,FileProtocolHandler', target]]];
   }
   return [];
 }

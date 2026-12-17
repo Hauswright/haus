@@ -1,6 +1,7 @@
-// The key broker (T4, T11, review fixes 5 and 13). Its own process in a real install; the room server talks to it
+// The key broker (T4, T11, review fixes 5 and 13). Note (#34): in v0.2.17 the broker runs in-process inside Haus
+// (separate-process isolation is planned for a later version); the room server talks to it through this boundary
 // and never sees a key. It adds the key to the outbound call itself, works out the worst-case cost itself (never
-// trusting a caller's estimate), reserves it before the call, and refuses a call that could pass a cap.
+// trusting a caller's estimate), reserves it before the call, and refuses a call that could pass a daily cap (in memory; resets each UTC day and on restart).
 import { intIn } from './ids.js';
 
 export type Provider = 'claude' | 'gemini';

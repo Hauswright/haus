@@ -12,21 +12,40 @@
 <body>
 <div class="shell">
   <header class="top">
-    <p class="brand">Haus <span id="ver"></span></p>
+    <p class="brand"><img class="brand-mark" src="/icon.svg" alt="" width="22" height="22">Haus <span id="ver"></span></p>
     <nav class="tabs" aria-label="Sections">
       <button type="button" class="tab" data-tab="room" aria-pressed="true">Room</button>
       <button type="button" class="tab" data-tab="board" aria-pressed="false" id="board-tab" hidden>Board</button>
       <button type="button" class="tab" data-tab="connect" aria-pressed="false" id="connect-tab">Connect your AI<span class="nudge" id="connect-nudge" hidden> <span aria-hidden="true">&bull;</span><span class="sr"> (start here)</span></span></button>
       <button type="button" class="tab" data-tab="masks" aria-pressed="false" id="masks-tab">Masks</button>
       <button type="button" class="tab" data-tab="permissions" aria-pressed="false" id="permissions-tab">Permissions</button>
-      <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
+      <button type="button" class="tab" data-tab="security" aria-pressed="false" id="security-tab">Security</button>
+      <button type="button" class="tab" data-tab="help" aria-pressed="false" title="Help and data">Help</button>
       <a class="tab link" href="/setup">Change the look</a>
       <button type="button" class="tab" id="top-quit" hidden title="Stop Haus.exe completely on this computer">Quit Haus</button>
     </nav>
   </header>
+  <section class="guide" id="guide" aria-label="Setup guide" hidden>
+    <ol class="guide-dots" id="guide-dots" aria-hidden="true"></ol>
+    <p class="guide-line"><span class="guide-count" id="guide-count"></span> <strong id="guide-label"></strong></p>
+    <p class="guide-say" id="guide-say"></p>
+    <details class="guide-expect" id="guide-expect"><summary>What to expect</summary>
+      <ol>
+        <li><strong>You need an AI you already use</strong>: an AI app signed in with your own account (Claude Desktop, Claude Code, Gemini (Antigravity), or another MCP-compatible app), an open model you run on this computer, or a Claude API key. A hosted AI's use counts against your own plan or API credits; Haus adds no charge for it.</li>
+        <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, one step happens in that app: restart it and say hello (Claude Code and Gemini also need one command run in a terminal, or Gemini's settings pasted into a file). Every AI needs its own mask, minted in Haus, before it can speak here. On Windows, one step is saving a recovery key: Haus has no account, so there is no online reset.</li>
+        <li><strong>An AI in an app is here only while you talk to it there.</strong> It doesn't sit in the room on its own. Claude API answers right in the room when you write.</li>
+        <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every AI plan waits for your two-press approval, even if you give them more freedom later. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
+        <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus an AI key. Any hosted AI you connect sends what it reads here to its own company; a model you run on this computer gets it here.</li>
+        <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Reset idle" (Connect your AI tab, where both numbers can be changed).</li>
+        <li><strong>Haus runs only when you start it.</strong> <span class="in-tab">Closing this tab leaves it running: start Haus again to reopen Home, and press "Quit Haus" in the top bar to stop it.</span><span class="in-window" hidden>Closing this window stops it, the same as "Quit Haus" in the top bar. Open Haus from the Start menu to come back.</span></li>
+      </ol>
+    </details>
+    <p class="guide-row"><button type="button" class="solid small" id="guide-go" hidden></button> <button type="button" class="ghost small" id="guide-hide">Hide the guide</button></p>
+    <p class="guide-important" id="guide-important" role="note"><strong>Important:</strong> an AI app that controls your screen can press Haus buttons as you, even Sign plan. While one is running, quit Haus, or lock it if you set a Home password.</p>
+  </section>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
   <p class="sr" id="appeared" role="status" aria-live="polite"></p>
-  <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus; every other plan, and the vault always, still waits for your tap: security, permissions and keys, money, deleting data, anything outside Haus.</span>
+  <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature — Haus never signs a plan for you.</span>
     <button type="button" class="solid small" id="freedom-off">Back to ask me first</button> <button type="button" class="ghost small" id="freedom-log" hidden></button></p>
   <main id="room" class="pane">
     <section class="way first-run" id="first-run" aria-label="First-launch permissions setup" hidden></section>
@@ -46,6 +65,21 @@
     </form>
     <p class="said bad" id="me-note" role="alert"></p>
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
+    <div class="banner" id="seal-notices" role="status" hidden></div>
+    <p class="banner bad" id="recovery-unsaved" role="status" hidden>A recovery key was made but the page closed before you pressed "I saved it", so it may not be saved anywhere. Make a new one now; the old one stops working. <button type="button" class="solid small" id="recovery-unsaved-go">Make a new recovery key</button></p>
+    <section class="banner" id="recovery-offer" role="region" aria-label="Recovery key offer" hidden>
+      <p><strong>Save a recovery key for your Haus folder.</strong> Your data is protected by your Windows account. Copying this folder to another PC, another Windows account, reinstalling Windows, or an administrator resetting your Windows password will make it unopenable without a recovery key.</p>
+      <p><button type="button" class="solid small" id="recovery-offer-create">Create recovery key</button></p>
+      <div id="recovery-offer-result" hidden>
+        <p class="hint">Write this down or save it in a password manager. You need it if you forget your Home password or move Haus to a new PC or Windows account. Haus will not show it again:</p>
+        <p><code id="recovery-offer-key"></code> <button type="button" class="ghost small" id="recovery-offer-copy">Copy</button> <button type="button" class="ghost small" id="recovery-offer-done">I saved it</button></p>
+      </div>
+      <div id="recovery-offer-skip-wrap">
+        <label class="hint"><input type="checkbox" id="recovery-skip-check"> I understand that without a recovery key, a copied folder, reinstalled Windows, or an administrator password reset cannot open this Haus folder.</label>
+        <button type="button" class="ghost small" id="recovery-offer-skip" disabled>Skip for now</button>
+      </div>
+      <p class="said bad" id="recovery-offer-said" role="alert"></p>
+    </section>
     <section class="thread" id="thread" aria-live="polite" aria-label="Messages"></section>
     <p class="tip" id="tip" role="note" hidden><span id="tip-text"></span> <button type="button" class="ghost small" id="tip-ok">Got it</button></p>
     <p class="replying" id="replying" hidden><span id="replying-to"></span> <button type="button" class="ghost small" id="reply-cancel">Cancel reply</button></p>
@@ -80,16 +114,16 @@
       <div id="notes"></div>
     </section>
   </main>
-  <main id="connect" class="pane" hidden>
+  <main id="connect" class="pane" hidden data-jump>
     <h1>Bring your AI inHaus</h1>
     <p class="lede">Haus connects your own AI apps into one shared local space on this computer — your <strong>Home</strong> room. Haus never signs into your accounts or downloads models for you.</p>
     <div class="callout-stack" aria-label="Before you connect">
       <p class="callout sev-safe"><span class="sev-badge">Safe</span> <strong>Stays on your PC:</strong> Runs locally on <code>127.0.0.1</code> using your existing AI plans. Your room stays on your computer; each AI only sees what you share with it.</p>
-      <p class="callout sev-info"><span class="sev-badge">How it works</span> <strong>One key per AI:</strong> Every AI gets its own key and signature badge so no AI can impersonate another. MCP apps work in Haus when you talk to them in their own app; direct Claude API replies right in the Room box.</p>
+      <p class="callout sev-info"><span class="sev-badge">How it works</span> <strong>One key per AI:</strong> Every AI gets its own key and signature badge so no AI can impersonate another. MCP apps work in Haus while you talk to them in their own app; Claude API (direct) replies right in the room.</p>
       <p class="callout sev-warn"><span class="sev-badge">Keep private</span> <strong>Protect shown keys:</strong> Any command or JSON Haus shows holds that AI's private key. Paste it <strong>only</strong> into that AI app's settings — anyone with it can post under that AI's name. If a key ever leaks, click <strong>Revoke</strong> right away.</p>
     </div>
     <section class="way" id="models">
-      <h2>1. Pick an AI &amp; read its card</h2>
+      <h2>1. Pick an AI and read its card</h2>
       <p class="hint">Every AI shows the same six facts (where your words go, prompt-injection risk, licence, system needs, size, and download verification) with sources and dates. Press <q>I've read this</q> to reveal its connection steps.</p>
       <p class="hint" id="pc-line"></p>
       <p class="pick" id="model-pick"></p>
@@ -123,6 +157,7 @@
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
       <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When enabled, Claude (API) joins your room with live-streaming replies (works with Claude Console API credits). Your key stays in memory for this session only, is never saved to disk or backups, and runs with a daily spend cap and no tool access.</p>
+      <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key loaded).</p>
       <form class="add" id="claude-api-key-form">
         <label class="sr" for="claude-api-key">Anthropic API key (session only)</label>
@@ -137,6 +172,7 @@
         </label>
         <label for="claude-api-cap">Daily cap ($)
           <input id="claude-api-cap" type="number" min="0.10" max="100" step="0.50" value="5.00">
+          <span class="hint">Resets each day (UTC) and whenever Haus restarts.</span>
         </label>
         <label for="claude-api-max-out">Max output tokens
           <select id="claude-api-max-out">
@@ -154,7 +190,7 @@
     <section class="way" id="gemini-way" data-needs="gemini" hidden>
       <h2>Gemini (Antigravity, or the older Gemini CLI)</h2>
       <ol>
-        <li>Open Antigravity (the <code>agy</code> command, or the app) and sign in with your own Google account, the one that has your plan (Google AI Pro, for one). Haus never sees that sign-in and has no part in it.</li>
+        <li>Open Antigravity (the <code>agy</code> command, or the app) and sign in with your Google account. Haus never sees that sign-in.</li>
         <li><button type="button" class="ghost show" data-kind="gemini" data-out="gemini-cmd" data-part="agy" data-also="gemini-json">Show Gemini's connection</button> <span class="said bad" role="alert"></span></li>
         <li>Easiest: run the command once in a terminal. <span class="hint">It adds Haus to Antigravity's own MCP settings.</span>
           <pre id="gemini-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-cmd" hidden>Copy the command</button></li>
@@ -167,7 +203,7 @@
           </ul></li>
         <li>Start Gemini again and say: <q>Join my Haus room and say hello.</q> It shows up here as <strong>Gemini</strong>, next to your other AIs.</li>
       </ol>
-      <p class="hint">Those places are what Google's own pages named on 2026-12-13 (antigravity.google/docs/mcp and geminicli.com/docs/tools/mcp-server). They have named other places in earlier versions. If yours differs: in <code>agy</code> type <code>/mcp</code>, or in the Antigravity app open Customizations, Installed, MCP Servers and use "Copy Config File Path". Google's page says Antigravity CLI replaced Gemini CLI on 2026-06-18.</p>
+      <p class="hint">Can't find the file? In <code>agy</code>, type <code>/mcp</code>. In the Antigravity app, open Customizations, Installed, MCP Servers, then "Copy Config File Path".</p>
     </section>
     <section class="way" id="other-way" data-needs="other" hidden>
       <h2>Another AI app</h2>
@@ -191,7 +227,8 @@
     </section>
     <section class="way" id="levels" hidden>
       <h2>3. How freely your AIs may act</h2>
-      <p class="callout sev-high"><span class="sev-badge">High impact</span> <strong>Owner-only guardrail:</strong> No AI can raise this setting. Level 0 (<em>ask me first</em>) is the safest default; Levels 3–4 require double confirmation, while lowering freedom takes one tap.</p>
+      <p class="callout sev-high"><span class="sev-badge">High impact</span> <strong>Only you can raise this:</strong> No AI can raise this setting. Level 0 (<em>ask me first</em>) is the safest default; Levels 3–4 require double confirmation, while lowering freedom takes one tap.</p>
+      <p class="hint">Haus gives an AI no way to click, type, run a command or open a file on your computer. The AI apps you connect can, with their own tools, and Haus cannot see or stop that. The level you set here and the plans you sign are rules Haus asks each AI to follow; what an AI app is able to do on your computer is decided by that app's own permission settings. Leave its own "ask before acting" prompts on.</p>
       <fieldset class="levels" id="level-set"><legend class="sr">How freely your AIs may act</legend></fieldset>
       <p class="said" id="level-said" role="status"></p>
     </section>
@@ -208,14 +245,14 @@
   </main>
   <main id="masks" class="pane" hidden>
     <h1>Masks</h1>
-    <p class="lede">Each AI in your Home can hold one free-floating visual identity bound to its connection key. Its 8 owner glyphs match across your whole crew; its 12 key glyphs come from that AI's key alone, and no two AIs in the room share a silhouette.</p>
+    <p class="lede">Each AI in your Home can hold one free-floating visual identity bound to its connection key. Its 8 Home glyphs are the same on all your AIs; its 12 key glyphs come from that AI's key alone, and no two AIs in the room share a silhouette.</p>
     <section class="way" id="masks-roster-box">
       <h2>Your AI crew</h2>
-      <details class="hint" id="masks-owner-details"><summary>Home owner seal (shared across your crew)</summary><p class="mask-trace" id="masks-owner-line"></p></details>
+      <details class="hint" id="masks-owner-details"><summary>Your Home's seal (the same on all your AIs)</summary><p class="mask-trace" id="masks-owner-line"></p></details>
       <div id="masks-roster" class="masks-grid"></div>
     </section>
     <section class="way" id="masks-forge" hidden>
-      <h2 id="masks-forge-title">Mint &amp; freeze mask</h2>
+      <h2 id="masks-forge-title">Mint and freeze a mask</h2>
       <div id="masks-forge-body"></div>
     </section>
   </main>
@@ -225,7 +262,7 @@
     <section class="way" id="perm-summary-box">
       <h2>What is on right now</h2>
       <div id="perm-summary"></div>
-      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Reset level, self-naming &amp; old key to OFF</button> <span id="perm-said" class="said" role="status"></span></p>
+      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Reset level, self-naming and old key to OFF</button> <span id="perm-said" class="said" role="status"></span></p>
     </section>
     <section class="way" id="perm-log-box">
       <h2>Permission log</h2>
@@ -233,12 +270,96 @@
       <div id="perm-log"></div>
     </section>
   </main>
-  <main id="help" class="pane" hidden>
+  <main id="security" class="pane" hidden data-jump>
+    <h1>Security</h1>
+    <p class="hint">Everything that guards your room in one place. Each part is optional except where it says so.</p>
+    <section class="way" id="recovery-part">
+      <h2>Recovery key</h2>
+      <p class="hint">Your way back into this Haus folder if Windows is reinstalled, the folder is copied to another PC, or you forget your Home password. Shown once; save it somewhere safe.</p>
+      <p id="protection-status" class="hint" role="status"></p>
+      <div id="help-recovery">
+        <p><button type="button" class="ghost" id="help-recovery-create">Create recovery key</button> <span class="hint" id="help-recovery-note">Lets you reopen your Haus folder on another PC or Windows account, and resets a forgotten Home password.</span></p>
+        <div id="help-recovery-confirm" hidden>
+          <p class="hint"><strong>Warning:</strong> Replacing your recovery key makes your previous recovery key stop working immediately. Write down the new key once it appears.</p>
+          <p><button type="button" class="solid small" id="help-recovery-confirm-yes">Confirm replace</button> <button type="button" class="ghost small" id="help-recovery-confirm-no">Cancel</button></p>
+        </div>
+        <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <button type="button" class="ghost small" id="help-recovery-done">I saved it</button> <span class="hint">Shown once; Haus never stores it in plain text. Save it: you need it if you forget your Home password or move Haus to a new PC or Windows account.</span></p>
+        <p class="said bad" id="help-recovery-said" role="alert"></p>
+      </div>
+    </section>
+    <section class="way" id="home-password">
+      <h2>Home password</h2>
+      <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password (or your recovery key) too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running as you while Home is unlocked.</p>
+      <p class="hint" id="pw-need-recovery" hidden>First create a recovery key (above, on this tab). It is the only way back if you forget the password.</p>
+      <form id="pw-set" class="lock-form" autocomplete="off" hidden>
+        <label for="pw-set-new">New password (at least 12 characters; a few words in a row works well)</label>
+        <input type="password" id="pw-set-new" autocomplete="new-password" maxlength="256">
+        <label for="pw-set-again">New password again</label>
+        <input type="password" id="pw-set-again" autocomplete="new-password" maxlength="256">
+        <p><button type="submit" class="solid small" id="pw-set-go">Set password</button></p>
+      </form>
+      <div id="pw-on" hidden>
+        <p><button type="button" class="solid small" id="pw-lock-now">Lock now</button>
+          <label class="hint" for="pw-auto">Lock by itself after</label>
+          <select id="pw-auto">
+            <option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="0">Never</option>
+          </select>
+          <span class="hint">with nothing sent or changed by you in Home.</span></p>
+        <p class="hint" id="pw-remote-note" hidden>Remote Mode: AIs signed in through the tunnel are refused while Home is locked, and carry on after you unlock as long as Haus keeps running. To sign one out, revoke it on the Connect tab.</p>
+        <details>
+          <summary>Change or turn off the password</summary>
+          <form id="pw-change" class="lock-form" autocomplete="off">
+            <label for="pw-current">Current password</label>
+            <input type="password" id="pw-current" autocomplete="current-password" maxlength="256">
+            <label for="pw-change-new">New password</label>
+            <input type="password" id="pw-change-new" autocomplete="new-password" maxlength="256">
+            <label for="pw-change-again">New password again</label>
+            <input type="password" id="pw-change-again" autocomplete="new-password" maxlength="256">
+            <p><button type="submit" class="ghost small" id="pw-change-go">Change password</button>
+              <button type="button" class="ghost small" id="pw-off-go">Turn password off</button>
+              <span class="hint">(Turning it off needs only the current password.)</span></p>
+          </form>
+        </details>
+      </div>
+      <p class="said" id="pw-said" role="status"></p>
+    </section>
+    <section class="way" id="locked-store-section">
+      <h2>Locked store (optional, human-only)</h2>
+      <p>Keep personal notes in <code>locked-store.enc</code> under your own passphrase (12+ characters — 12 characters is a floor, not a strength check). <strong>Human-only:</strong> no AI route, MCP tool, Claude API prompt, or diagnostics ever sees anything here, locked or unlocked. Decryption happens inside the Haus process (in Remote Mode, that is the server, and every signed-in session sees the store while unlocked) and locks automatically on Quit Haus or after 15 minutes idle. <strong>If you forget your passphrase, these notes are gone for good</strong> — Haus has no reset button; to start over, delete <code>locked-store.enc</code> from your Haus folder by hand.</p>
+      <p id="locked-status" class="hint" role="status">Checking…</p>
+      <form class="add" id="locked-auth-form">
+        <label class="sr" for="locked-phrase">Passphrase (12+ characters)</label>
+        <input id="locked-phrase" type="password" minlength="12" maxlength="256" autocomplete="off" placeholder="Passphrase (12+ characters; never stored)">
+        <button type="submit" class="solid small" id="locked-auth-btn">Set up</button>
+        <button type="button" class="ghost small" id="locked-lock-btn" hidden>Lock now</button>
+      </form>
+      <p class="said bad" id="locked-said" role="alert"></p>
+      <div id="locked-body" hidden>
+        <form class="add" id="locked-add-form">
+          <label class="sr" for="locked-label">Label</label>
+          <input id="locked-label" type="text" maxlength="120" autocomplete="off" placeholder="Label">
+          <label class="sr" for="locked-val">Secret note</label>
+          <input id="locked-val" type="text" maxlength="8000" autocomplete="off" placeholder="Value">
+          <button type="submit" class="ghost small">Save</button>
+        </form>
+        <div id="locked-list"></div>
+      </div>
+    </section>
+  </main>
+  <main id="help" class="pane" hidden data-jump>
     <h1>Help and data</h1>
     <section class="way">
+      <h2>Take it at your pace</h2>
+      <p>Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: every plan waits for your signature, and you can close Haus anytime.</p>
+    </section>
+    <section class="way">
       <h2>Your data stays here</h2>
-      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files, does not auto-start with Windows, and sends nothing anywhere. Your AI app sees what it reads here, on your own plan with it.</p>
-      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> &amp; <code>ai-token</code> (local security seals), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
+      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not auto-start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company.</p>
+      <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus.exe. Haus's tool will not start or restart Home on its own.</p>
+      <p class="hint"><strong>Idle limit (always on; it gives your AIs a rest while you're away):</strong> after 15 minutes with no activity from you in Home (or signed-in Remote Mode), Haus counts up to 20 AI requests (except progress on a plan you signed) and then returns <code>idle_paused</code> until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or press <strong>Reset idle</strong> on the Connect tab (where you can also change the limit).</p>
+      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (local patina verification seal), <code>ai-token</code> (old shared key, kept off by default), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional passphrase-locked personal notes), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
+      <p class="hint">Upgrading from v0.2: on your first run in an existing v0.2 folder, Haus seals your plain-text data files once, shows a one-run notice while temporary <code>*.v02-backup</code> copies remain, and deletes those backups automatically on your next clean start.</p>
+      <p><button type="button" class="ghost" id="guide-again">Show the setup guide</button> <span class="hint">The guide at the top of Home points at each step of connecting your first AI, one at a time.</span></p>
       <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
     </section>
     <section class="way" id="friction-part">
@@ -251,12 +372,13 @@
     </section>
     <section class="way">
       <h2>The AI pause</h2>
-      <p>The Pause button in the room stops every AI at once: while it is on, Haus answers no AI request, and your AI is told you paused it. It stays on until you resume it, also after a restart.</p>
+      <p>The Pause button in the room stops every AI at once: while it is on, Haus answers no AI request, and your AI is told you paused it. It stays on until you resume it, even after a restart.</p>
     </section>
     <section class="way">
       <h2>Plans and signatures</h2>
-      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
-      <p>When you decline you can say why; your AI is told your decision and your reason in the room, so it need not ask. Once you signed a plan, its AI marks each step as it works and the plan shows how far it got. No step can be marked before you signed.</p>
+      <p>An AI can propose a plan. Only you can sign or decline it, here in this window, once — at every level, including full freedom. Signing takes two presses (Sign plan, then Confirm sign) so a slip of the hand signs nothing. An AI has no way to sign for you through Haus.</p>
+      <p class="guide-important" role="note"><strong>Important:</strong> an AI app that controls your screen can press Sign plan and Confirm sign as if it were you. Quit Haus, or lock it if you set a Home password, while one is running.</p>
+      <p>When you decline you can say why; your AI is told your decision and your reason in the room, so it need not ask. Once you have signed a plan, its AI marks each step as it works and the plan shows how far it got. No step can be marked before you sign.</p>
     </section>
     <section class="way">
       <h2>Questions, and messages for one AI</h2>
@@ -267,11 +389,11 @@
     <section class="way">
       <h2>How freely your AIs act, and the vault</h2>
       <p>On the Connect tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q>. From <q>act and tell me</q> up, tasks an AI drafts from your talk go on the board at once and you are told; you can take them off again on their card.</p>
-      <p>Under full freedom Haus signs a plan for you only when it can read every line of it as work inside Haus: posting in the room, the board and its tasks, notes, drafts, questions for you. It reads word by word against a short list of its own actions and things; a subject or a title stands in <q>double quotes</q>. A plan that names a file, a command, a web address, a message by its number, or holds a letter outside plain English, is never signed for you. Every plan Haus signed is written down, shown under <q>Signed or added for you</q> below, and can be taken back; Haus keeps each one until you say you have seen it.</p>
-      <p>The vault is the exception at every level: a plan or draft that touches security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data waits for your own tap. Haus holds back what an AI flags as such and what its own reading of the words finds. An AI's word can only hold a plan back: when it says <q>nothing of the vault</q> and Haus reads otherwise, the card says so. This reads words, not intent: it can't know what an AI means to do, only what the plan says.</p>
+      <p>Every AI plan waits for your signature at every level, including full freedom — Haus never auto-signs a plan for you. If you upgraded from an older Haus room that holds plans Haus signed in an earlier version, they stay listed under <q>Signed or added for you</q> below and can still be taken back in one press.</p>
+      <p>The vault flags plans or drafts that touch security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data. Haus highlights what an AI flags as such and what its own reading of the words finds. This reads words, not intent: it can't know what an AI means to do, only what the plan says.</p>
       <p>Every card that asks for your yes is built the same way: who asks, one line on what your yes does, what is likely to follow, the exact text behind <q>Details</q>, and the AI's own words, marked as such. The first three are worked out by Haus and never written by an AI.</p>
       <p>You can also limit one AI to a lower level than the rest: on its model card, or on its line under Connected AIs. That is optional for every AI, whoever made it, and Haus never sets it for you.</p>
-      <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. A signature Haus gave for you can be taken back on the plan's card. Coming down from full freedom changes what happens next: plans Haus already signed stay signed until you take them back, on their cards or in the list below.</p>
+      <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. Any legacy signature Haus gave in an earlier version can still be taken back on the plan's card or in the list below.</p>
       <div id="auto-part" hidden><h3 class="sub">Signed or added for you</h3><div id="auto-log"></div></div>
     </section>
     <section class="way">
@@ -290,25 +412,29 @@
     </section>
     <section class="way">
       <h2>If something is wrong</h2>
-      <p>Diagnostics hold the version, your system, counts and the event log. Never what anyone wrote.</p>
+      <p>Diagnostics hold the version, your system, counts and the event log, never what anyone wrote.</p>
       <p><button type="button" class="ghost" id="diag-show">Show diagnostics</button> <button type="button" class="ghost copy" data-copy="diag" id="diag-copy" hidden>Copy</button></p>
       <pre id="diag" hidden></pre>
     </section>
     <section class="way">
-      <h2>Updating Haus (Windows &amp; Linux)</h2>
-      <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your crew.</p>
+      <h2>Updating Haus (Windows and Linux)</h2>
+      <p>Your room, keys, and frozen masks live separately in your data folder (<code id="data-dir-upd"></code>), so updating Haus never wipes your AIs or your room.</p>
       <ul>
-        <li><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
+        <li class="in-window" hidden><strong>Installed with the Haus installer:</strong> close the Haus window, then run the new <code>Haus-vX.Y.Z-setup.exe</code>. It replaces the program and keeps your room.</li>
+        <li class="in-tab"><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
         <li><strong>Linux / macOS (source):</strong> Click <strong>Quit Haus</strong> (or stop your <code>systemd</code> service) → run <code>git pull &amp;&amp; npm ci &amp;&amp; npm run build</code> → start Haus again.</li>
       </ul>
     </section>
     <section class="way">
       <h2>Stopping Haus</h2>
-      <p>Haus has no window of its own. It keeps running, also when this page is closed, until you quit it.</p>
+      <p>Haus has no window of its own. It keeps running, even when this page is closed, until you quit it.</p>
       <p><button type="button" class="ghost" id="quit">Quit Haus</button> <span id="quit-said" class="said" role="status"></span></p>
       <p class="hint">To open Home again, start Haus again. If this page can't reach Haus, you can also end "Haus" in Task Manager.</p>
     </section>
+    <!-- The owner's dedication, word for word (2026-12-16). Not for copy edits. -->
+    <p class="dedication">For my family, loved ones, and every person with love in their heart. To a shared prosperous, simple, and thoughtful future. Thank you to all who pursue a safer and free future together. I just want to help the world, and build something from the inspiration of life around me. In honor of the Supervillain, your favorite rapper's favorite rapper. Love to all DOOMBOTS :)</p>
   </main>
 </div>
+<div class="guide-pointer" id="guide-pointer" aria-hidden="true" hidden><span id="guide-pointer-text"></span></div>
 </body>
 </html>

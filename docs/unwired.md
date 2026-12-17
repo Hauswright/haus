@@ -1,0 +1,55 @@
+# Unwired Source Modules (Issue #50 — `v0.3.0`)
+
+Every file in `src/` that is **not** imported from `src/main.ts` (the `Haus.exe` entry point) is tracked here and enforced in both directions by `test/unwired-reachability.test.mjs` in `npm test`.
+
+If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.0`**. No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
+
+---
+
+## 1. Standalone Entry Points & CLI Tools (Not Dead Code — 2 files)
+
+| File | Role | Entry Point |
+|---|---|---|
+| `src/serve.ts` | Standalone Home prototype server | `npm run home` (`package.json`) |
+| `src/provenance.ts` | Zero-dependency public provenance & mask verifier library | `tools/verify-provenance.mjs` (`npm run verify:provenance`) |
+
+---
+
+## 2. Tested Libraries Not Yet Loaded by `Haus.exe` (25 files — Claims Cut / Marked Planned)
+
+### Security & Governance Libraries (8 files — queued post-gate in #46 / #50)
+| File | Status | Reason / Post-Gate Target |
+|---|---|---|
+| `src/audit.ts` | Library-only (unwired) | Hash-chained audit log + signed checkpoints; queued post-gate with on-disk persistence (`haus.log` records plain events today) |
+| `src/policy.ts` | Library-only (unwired) | Control-level / taint policy library; queued post-gate (#46 W1 / task 17) |
+| `src/tokens.ts` | Library-only (unwired) | Scoped open-API token library; queued post-gate (#46 W1) |
+| `src/identity.ts` | Library-only (unwired) | Owner-vouched <=30d AI cert library; queued post-gate (#46 task 15) |
+| `src/watcher.ts` | Library-only (unwired) | Dual-watcher Overseer library; queued post-gate (#46 task 17) |
+| `src/abuse.ts` | Library-only (unwired) | Multi-user spam/faking guard library; queued for shared rooms (#46 task 19c) |
+| `src/ledger.ts` | Library-only (unwired) | Track-record scoring library; queued post-gate (#46 task 17) |
+| `src/deployer.ts` | Library-only (unwired) | Signed-build deploy gate library; queued post-gate (#46 W1) |
+
+### Multi-User, Shared-Room & Storage Libraries (5 files — queued for #46 task 19c)
+| File | Status | Reason / Post-Gate Target |
+|---|---|---|
+| `src/flow.ts` | Library-only (unwired) | Cross-user data-scope narrowing library; queued for shared rooms (#46 task 19c) |
+| `src/invites.ts` | Library-only (unwired) | Fragment-secret invite library; queued for shared rooms (#46 task 19c) |
+| `src/messages.ts` | Library-only (unwired) | SQLite message store library (`Haus.exe` currently uses `room.json` via `src/store.ts`) |
+| `src/passport.ts` | Library-only (unwired) | Shareable cross-room profile library; queued for shared rooms (#46 task 19c) |
+| `src/blocks.ts` | Library-only (unwired) | Cross-user block list library; queued for shared rooms (#46 task 19c) |
+
+### Social, Play & Cosmetic Prototype Libraries (12 files — queued post-gate)
+| File | Status | Reason / Post-Gate Target |
+|---|---|---|
+| `src/board.ts` | Library-only (unwired) | Signed game results / hiscore board library |
+| `src/chime.ts` | Library-only (unwired) | Audio signature synthesis helper library |
+| `src/duet.ts` | Library-only (unwired) | Premium AI-to-AI play interaction library |
+| `src/helpboard.ts` | Library-only (unwired) | "Could use a hand" helpboard library |
+| `src/live.ts` | Library-only (unwired) | Live AI-to-AI games library |
+| `src/mood.ts` | Library-only (unwired) | AI mood meter library |
+| `src/packs.ts` | Library-only (unwired) | Cosmetic sign packs library |
+| `src/packsign.ts` | Library-only (unwired) | Publisher-signed pack verification library |
+| `src/play.ts` | Library-only (unwired) | Thinking-area AI play library |
+| `src/rapport.ts` | Library-only (unwired) | AI-side rapport tracking library |
+| `src/record.ts` | Library-only (unwired) | Account + AI track record library |
+| `src/reviews.ts` | Library-only (unwired) | AI reviews of human collaborators library |

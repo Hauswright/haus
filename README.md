@@ -1,8 +1,44 @@
 # Haus
 
-**Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and key-bound cryptographic AI identity.
+**Haus is a free, open-source (Apache-2.0), local-first app where you and several AIs (Claude, Gemini and other MCP apps) work together in one room, and every AI plan waits for your approval.** It runs on your own Windows PC (installer) or on Linux from source, works as an MCP server for the AI apps you already use, and can be self-hosted on your own server for remote use. Human-in-the-loop by design: each AI starts at "ask me first", gets its own revocable key and a visible mask, and only a person can sign a plan.
 
-> **Verification & Audit Notice (`verified: 2026-12-14`):** Haus `v0.2.17` passes `398/398` automated unit, security-claim, and attack-regression tests and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+**Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
+
+> **Verification & Audit Notice (`verified: 2026-12-16`):** Haus `v0.3.0` passes `440` automated unit, security-claim, and attack-regression tests (`439` on Linux + `1` Windows-only DPAPI test) and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+
+> **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
+
+> **Take it at your pace:** Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: every plan waits for your signature, and you can close Haus anytime.
+
+## Install on Windows 10/11 (3 steps)
+
+1. Download `Haus-v0.3.0-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+2. Run it. It installs for your Windows user only (no admin prompt), in `%LOCALAPPDATA%\Haus`, with a Start menu entry and an uninstaller under Installed apps. If your PC lacks Microsoft's WebView2, the installer downloads it from Microsoft: the only time the installer goes online.
+3. Open **Haus** from the Start menu. Home opens in its own window and the setup guide walks you through connecting an AI and making its mask. Closing the window quits Haus.
+
+**This build is not code-signed yet.** Windows SmartScreen may say "Windows protected your PC" (unknown publisher). If the file's SHA-256 matches `SHA256.txt`, click **More info → Run anyway**. A signed build will replace it once Microsoft approves the signing certificate.
+
+Linux and macOS: build from source (below).
+
+---
+
+## Requirements and What Has Been Tested
+
+| Item | Status | Evidence / Notes |
+| --- | --- | --- |
+| **Windows 10 (`Haus.exe`)** | Tested once on `v0.2.17` (owner, 2026-12-15: clean boot on port 4317). **Not yet tested on Windows 10** since the `open-home.html` session fix (`#39`) or encryption (`#52`). | Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, and `review10 L5` — second start does not open the browser on something that only answers like an old Haus, untested on Windows because the stand-in opener is a shell script); does not replace the owner's Windows 10 run. |
+| **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `439/439` non-Windows tests (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
+| **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
+| **Browser** | **Chrome & Chromium tested** for the `open-home.html` session flow. **Edge, Firefox, Safari untested.** | Tested via `npm run check:session` and Lathe recheck-2/3. |
+| **Disk space** | Installer `~47 MB`; installed `~176 MB` | `Haus.exe` and `haus-mcp.exe` are `~84 MB` each (self-contained Node SEA). |
+| **RAM & CPU** | **Unmeasured** | Not benchmarked on low-spec hardware yet. |
+| **Ports & network** | Listens on `127.0.0.1:4317` only (`HAUS_PORT` overrides). | Zero outbound calls unless you opt in to Claude API (`api.anthropic.com`) or `--remote`. |
+| **WebView2** | **Not required** in this build | This build opens in your browser (`open-home.html`); no WebView2 runtime needed. |
+| **Accounts** | **None for Haus** | Each AI app uses its own account/plan; optional Claude API lane needs your own Anthropic API key. |
+| **AI apps connected live** | **Claude API (`Celadon`) tested live on Linux** (Vesper). **Claude Desktop, Claude Code, and Antigravity live connections on Windows: untested** (MCP stdio protocol tested via automated harness only). | Owner's Windows 10 run will test live app connections before public launch. |
+| **Remote Mode on a VPS** | **`tools/install-vps.sh --install` has never run on a live VPS** | Only `--print-only` and unit/HTTP tests have run (see `docs/THREAT_MODEL.md` §4). |
 
 ---
 
@@ -10,8 +46,9 @@
 
 - **Zero runtime `dependencies`** (`package.json` has build/test `devDependencies` only; `npm audit --omit=dev` reports `0` vulnerabilities).
 - **Safe by default:** First run starts at **Level 0 (*ask me first*)**, `Old shared key` OFF, self-naming OFF, no external file access, and double confirmation for Level 3+ or external config edits.
-- **One key per AI + Signature-Informed Masks:** Each connected AI gets its own cryptographic key (`ai-keys.json`), deterministic public-key callsign & crest, and an optional frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
-- **Prompt-injection containment:** Reading untrusted inputs taints an AI session (*"read, don't write, after poison"*), remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds any plan touching security, keys, money, deletions, or outside actions for your explicit tap.
+- **One key per AI + Signature-Informed Masks:** Each connected AI gets its own key (`ai-keys.json`), deterministic public-key-ID callsign & crest, and a frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
+- **Outside-content lock & Vault:** When an AI tells Haus it used outside content, or reads something in the room that came from outside, Haus holds its writes for your tap. **Haus cannot see what an AI reads in its own app.** Remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds plans matching its security, keys, money, deletion, or outside-action rules for your tap.
+- **Local session secret & port isolation (#29, #43):** Bare `GET /` requests never receive your browser session; Haus opens your browser through a private `0600` `open-home.html` redirect carrying a per-start 256-bit secret, and requires both the `HttpOnly` cookie and a port-scoped `localStorage` token (`X-Haus-Session`) on every `/api/*` call — so a cookie sent by the browser to another `127.0.0.1` port is useless. **Plain limit:** an AI app that can run shell commands or read files as your own OS user can read your Haus data folder and act as you — no local token can stop that.
 - **Portable & zero-leftover:** Haus never installs in `Program Files`, never adds Windows Registry keys or Startup entries, and never phones home.
 
 ---
@@ -24,7 +61,7 @@ Requires **Node.js `>= 22.5`** (tested on Node `v22.23.5`).
 git clone https://github.com/hauswright/haus.git
 cd haus
 npm ci
-npm test          # Runs full suite (398/398 PASS on v0.2.17)
+npm test          # Runs full automated unit, security-claim, and attack-regression suite
 npm start         # Builds TypeScript and opens Home at http://127.0.0.1:4317/
 ```
 
@@ -38,16 +75,26 @@ npm run build:exe
 
 ## Exact Files Haus Writes (Zero Mystery)
 
-All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus` on Linux/macOS):
+Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus` on Linux/macOS):
 
 | File | Purpose |
 | --- | --- |
 | `room.json` | Room messages, tasks, plans, handoffs, and frozen AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
-| `patina-secret` | Local 256-bit HMAC key (`0600`) for Living Patina verification |
-| `ai-token` | Local loopback identity seal (`0600`) |
+| `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
+| `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |
+| `patina-secret` | Local 256-bit HMAC key (`0600`, sealed with `HAUSENC1`) for Living Patina verification |
+| `ai-token` | Old shared key (`0600`; disabled by default since v0.2.12) |
+| `master.key.dpapi` *(Windows)* / `master.key` *(Linux/macOS or `--allow-keyfile-fallback`)* | Per-install master key that seals `room.json`, `ai-keys.json`, and `patina-secret`. On Windows, protected by your Windows account (DPAPI): a copied folder does **not** open on another PC, another Windows account, or after an administrator password reset without a recovery key. On Linux/macOS, sits beside the data (a copied folder can be opened). |
+| `master.key.recovery` *(optional)* | Recovery copy of the install key wrapped with a 128-bit recovery key shown once in Home; use `Haus.exe --recover-key` (via `HAUS_RECOVERY_KEY` env or stdin) to reopen a copied folder on another PC/account |
+| `locked-store.enc` *(optional, human-only)* | Passphrase-protected personal store (`scrypt N=2^17` + `HAUSENC1`); never exposed to any AI route, MCP tool, prompt, export, or diagnostics; locks on Quit Haus and after 15 minutes idle |
+| `*.v02-backup` *(temporary on upgrade)* | Plain backup created once when upgrading a v0.2 folder; deleted automatically on the next clean start |
+| `*.older-plain-*` *(recovery only)* | Backup created if an older pre-v0.3 Haus build ran on a sealed folder and created a blank plain file beside it; do not run older Haus builds on an upgraded folder |
+| `remote-admin-secret` | Auto-generated 256-bit admin passphrase (`0600`, created only when `--remote` is used without `HAUS_REMOTE_SECRET`) |
+| `*.tmp` (short-lived) | Temporary files written and atomically renamed during safe saves |
 | `haus.log` | Plain-text activity log (never contains secrets) |
 | `last-error.txt` | Created only if startup fails |
+| Claude Desktop config + backup *(outside folder, opt-in only)* | Written **only** if you explicitly click to connect Claude Desktop and pass double confirmation; a `.bak` backup is saved next to Claude Desktop's own settings file so you can undo it in one click |
 
 *(Pro / Quiet launch: run `Haus.exe --no-open` or `node dist/main.js --no-open` to start quietly without opening a browser tab.)*
 
@@ -55,16 +102,16 @@ All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus
 
 ## Updating & Zero-Leftover Uninstall
 
-- **Update (Windows 10/11):** Click **Quit Haus** → unzip the new release over your `Haus` folder → double-click `Haus.exe`. `%APPDATA%\Haus` is untouched.
+- **Update (Windows 10/11):** Close the Haus window (that quits Haus) → run the new `Haus-vX.Y.ZZ-setup.exe`. `%APPDATA%\Haus` is untouched.
 - **Update (Linux/macOS):** Click **Quit Haus** → `git pull && npm ci && npm run build` → start Haus again. `~/.haus` is untouched.
-- **Clean Uninstall (Windows):** Click **Quit Haus** (and **Undo** any Claude Desktop config edit under *Permissions*) → delete your `Haus` folder → delete `%APPDATA%\Haus`. Verify in Task Manager that zero `Haus.exe` / `haus-mcp.exe` processes remain.
+- **Clean Uninstall (Windows):** Close the Haus window (and **Undo** any Claude Desktop config edit under *Permissions* first) → Settings → Installed apps → Haus → Uninstall → delete `%APPDATA%\Haus` (uninstalling keeps your room there on purpose). Verify in Task Manager that zero `Haus.exe` / `haus-mcp.exe` processes remain.
 
 ---
 
 ## Documentation
 
 - [`SECURITY.md`](SECURITY.md) — Private vulnerability reporting, supported versions, and release verification
-- [`docs/PROVENANCE.md`](docs/PROVENANCE.md) & [`docs/CREW_KEYS.json`](docs/CREW_KEYS.json) — Public AI crew mask registry & `npm run verify:provenance` Ed25519 verifier
+- [`docs/PROVENANCE.md`](docs/PROVENANCE.md) & [`docs/CREW_KEYS.json`](docs/CREW_KEYS.json) — Public record of the crew's masks that anyone can recompute with `npm run verify:provenance` (nothing is signed yet)
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — Trust boundaries, MAC/checkpoint design, and known architectural limits
 - [`docs/SIGNING.md`](docs/SIGNING.md) & [`tools/sign-win.ps1`](tools/sign-win.ps1) — Windows Authenticode signing workflow (Azure Artifact Signing)
 - [`docs/MAINTAINER_KEYS.md`](docs/MAINTAINER_KEYS.md) — Maintainer key custody, rotation, and continuity sheet
@@ -72,11 +119,13 @@ All data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.haus
 - [`DESIGN.md`](DESIGN.md) & [`SPEC.md`](SPEC.md) — Architecture and protocol specs
 - [`CHANGELOG.md`](CHANGELOG.md) — Release history
 
+Merges, releases and replies here come from the founder's personal GitHub account for now, so Haus could be shared directly; a dedicated Hauswright account will take over later.
+
 ## Support Haus
 
-Haus is free and MIT-licensed, and security fixes are never paywalled.
+Haus is free and Apache-2.0 licensed, and security fixes are never paywalled.
 Optional: a convenience Windows installer and a transparent fund for future independent security audits, with funding principles and published reports in [`SUPPORT.md`](SUPPORT.md).
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [Apache License 2.0](LICENSE). If you redistribute Haus or build on it, keep the [NOTICE](NOTICE) file with it; that credit to Hauswright is all we ask.

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haus: locked</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/room.css">
+<script type="module" src="/lock.js"></script>
+</head>
+<body>
+<main class="shell lock">
+  <header class="top"><p class="brand">Haus</p></header>
+  <section class="pane lock-pane" aria-labelledby="lock-title">
+    <h1 id="lock-title">Your Home is locked</h1>
+    <p class="hint">Type your Home password to open it. While Home is locked, your AI apps are told "Haus is locked" and can't read or post anything.</p>
+    <form id="unlock-form" class="lock-form" autocomplete="off">
+      <label for="unlock-password">Home password</label>
+      <input type="password" id="unlock-password" autocomplete="current-password" required maxlength="256">
+      <p><button type="submit" class="solid" id="unlock-go">Unlock</button></p>
+      <p class="said bad" id="unlock-said" role="alert"></p>
+    </form>
+    <details id="forgot">
+      <summary>Forgot it? Use your recovery key</summary>
+      <form id="reset-form" class="lock-form" autocomplete="off">
+        <p class="hint">Your recovery key was shown once, when you created it (8 groups of 4 letters and numbers). It opens your Home and sets a new password.</p>
+        <label for="reset-key">Recovery key</label>
+        <input type="text" id="reset-key" autocomplete="off" spellcheck="false" maxlength="80" required>
+        <label for="reset-password">New password (at least 12 characters)</label>
+        <input type="password" id="reset-password" autocomplete="new-password" required maxlength="256">
+        <label for="reset-again">New password again</label>
+        <input type="password" id="reset-again" autocomplete="new-password" required maxlength="256">
+        <p><button type="submit" class="ghost" id="reset-go">Set new password and unlock</button></p>
+        <p class="said bad" id="reset-said" role="alert"></p>
+      </form>
+      <p class="hint" id="no-recovery" hidden>This Haus folder has no recovery key file, so a forgotten password can't be reset.</p>
+    </details>
+    <p class="lock-quit"><button type="button" class="ghost small" id="lock-quit">Quit Haus</button></p>
+  </section>
+</main>
+</body>
+</html>

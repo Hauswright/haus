@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-findings-'));
 process.env.HAUS_HOME = dir;
@@ -33,7 +34,7 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const ai = (who, path, body, method) => req(path, { body, method, headers: { authorization: `Bearer ${keys[who]}` } });
 const old = (path, body) => req(path, { body, headers: { authorization: `Bearer ${readFileSync(join(dir, 'ai-token'), 'utf8').trim()}`, 'x-haus-ai': 'Old' } });
 // Everything read, for every AI: a quiet room.
@@ -41,8 +42,8 @@ const settle = async () => { for (const who of Object.keys(keys)) { await ai(who
 // Haus started again on the same folder, and the tools with it: the minute's caps on AI writes and reads start at zero.
 async function fresh() {
   await claude?.stop(); await gemini?.stop(); await home?.close();
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c); home.keys.setLegacy(true);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
-  cookie = (await req('/')).cookie;
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c); home.keys.setLegacy(true);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   claude = tool(keys.Claude); gemini = tool(keys.Gemini);
   await claude.start(); await gemini.start();
   await settle();
@@ -64,7 +65,7 @@ function tool(key) {
 let claude, gemini;
 
 before(async () => {
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key, 'Claude Code': home.keys.mint('claude-code').key.key };
   await fresh();
 });
@@ -95,8 +96,8 @@ test('1: a wait with no `since` starts at the AI\'s own read mark and never hand
   home.room.post('you', false, 'third');
   assert.match((await claude.use('haus_wait_for_message', { seconds: 1 })).text, /^\[just now\] \[new\] #\d+ the person: third\n\nlast id: \d+$/);
   assert.match((await claude.use('haus_wait_for_message', { seconds: 1 })).text, /^\(they stayed quiet\)/);
-  // an unverified connection has no mark: a wait of its hands over only what comes from now on
-  assert.deepEqual((await old('/ai/wait?timeout=1000')).json.messages, []);
+  // mandatory mask gate (#28): an unverified legacy shared-token connection has no minted mask and gets 403
+  assert.equal((await old('/ai/wait?timeout=1000')).status, 403);
 });
 
 // ---- finding 2 ----
@@ -115,7 +116,7 @@ test('2: the person\'s decisions reach the AIs as lines Haus writes: plans (with
   assert.equal(home.room.plan(plan.id).reason.length, STORE.maxReason);
   // signing says so too, and a setup decision, and what the person does on the board
   const p2 = (await ai('Gemini', '/ai/plans', { title: 'Second', steps: ['a'] })).json;
-  await me(`/api/plans/${p2.id}`, { sign: true });
+  await me(`/api/plans/${p2.id}`, { sign: true, planHash: p2.planHash });
   const setup = (await ai('Gemini', '/ai/setup', { look: { name: 'Calm' }, control: 1, why: 'x' })).json;
   await me('/api/setup', { approve: false, id: setup.id, reason: 'I like it as it is' });
   const t = (await me('/api/tasks', { title: 'Buy paper', owner: 'gemini' })).json;
@@ -335,7 +336,7 @@ test('11: one feed of what others changed: messages, the person\'s decisions, th
   home.room.post('you', false, 'feed: a word from the person');
   await ai('Gemini', '/ai/messages', { text: 'feed: Gemini speaks' });
   const plan = (await ai('Gemini', '/ai/plans', { title: 'Feed plan', steps: ['one', 'two'] })).json;
-  await me(`/api/plans/${plan.id}`, { sign: true });
+  await me(`/api/plans/${plan.id}`, { sign: true, planHash: plan.planHash });
   await ai('Gemini', `/ai/plans/${plan.id}/steps`, { step: 1, state: 'done' });
   const t = (await ai('Gemini', '/ai/tasks', { title: 'Feed task', status: 'doing' })).json;
   await ai('Gemini', `/ai/tasks/${t.id}`, { status: 'done', notes: 'finished' });
@@ -381,7 +382,7 @@ test('12: plan steps are marked by the plan\'s own AI, and only after the person
   // marking a step signs nothing, whatever is sent along
   await step('Claude', { step: 1, state: 'done', sign: true, signed: true, planState: 'signed' });
   assert.equal(home.room.plan(plan.id).state, 'waiting');
-  await me(`/api/plans/${plan.id}`, { sign: true });
+  await me(`/api/plans/${plan.id}`, { sign: true, planHash: plan.planHash });
   assert.deepEqual(home.room.plan(plan.id).progress, ['todo', 'todo', 'todo']);
   assert.deepEqual((await step('Claude', { step: 1, state: 'done' })).json.progress, ['done', 'todo', 'todo']);
   const blocked = (await step('Claude', { step: 2, state: 'blocked', note: 'needs the old tests ' + 'x'.repeat(300) })).json;
@@ -429,7 +430,7 @@ test('13: an AI asks the person a question with options; only the person answers
   }
   for (const headers of [{ authorization: `Bearer ${keys.Claude}`, origin: B }, { authorization: `Bearer ${keys.Claude}`, origin: B, cookie: `haus=${keys.Claude}` }, { origin: B }])
     assert.equal((await req(`/api/asks/${q.id}`, { body, headers })).status, 401);
-  assert.equal((await req(`/api/asks/${q.id}`, { body, headers: { cookie, origin: 'http://evil.example' } })).status, 403);
+  assert.equal((await req(`/api/asks/${q.id}`, { body, headers: { cookie, 'x-haus-session': home.localToken, origin: 'http://evil.example' } })).status, 403);
   assert.ok(tried >= 56); assert.deepEqual([home.room.askById(q.id).state, home.room.askById(q.id).answer], ['waiting', undefined]);
   // the person taps; the AI that asked is woken with the answer
   const waiting = ai('Claude', '/ai/wait?timeout=8000&from=mentions');

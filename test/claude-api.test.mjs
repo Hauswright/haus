@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { startServer } from '../dist/server.js';
+import { autoMintKeys, mintAllTestMasks } from './_mask-helper.mjs';
 import {
   buildRoomPrompt,
   CLAUDE_API_MODELS,
@@ -23,8 +24,8 @@ import {
 
 const SECRET_KEY = 'sk-ant-api03-TEST-SECRET-DO-NOT-LEAK-987654321';
 
-async function openCookie(base) {
-  const r = await fetch(base + '/');
+async function openCookie(base, secret) {
+  const r = await fetch(`${base}/?t=${secret}`, { redirect: 'manual' });
   const setCookie = r.headers.get('set-cookie') || '';
   const m = /haus=([^;]+)/.exec(setCookie);
   assert.ok(m, 'browser session cookie issued');
@@ -35,14 +36,18 @@ let nextPort = 4471;
 async function setupServer(opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-claude-api-'));
   const port = nextPort++;
-  const srv = await startServer({ port, dir, ...opts });
+  const srv = autoMintKeys(await startServer({ port, dir, ...opts }));
   const base = `http://127.0.0.1:${port}`;
-  const cookie = await openCookie(base);
-  const person = (path, body) => fetch(base + path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { cookie, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const cookie = await openCookie(base, srv.launchSecret);
+  const person = async (path, body) => {
+    const r = await fetch(base + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { cookie, 'x-haus-session': srv.localToken, origin: base, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (path === '/api/claude/config' || path === '/api/connect/show') mintAllTestMasks(srv);
+    return r;
+  };
   return {
     dir, srv, base, cookie, person,
     async cleanup() {
@@ -269,12 +274,12 @@ test('security regression: unauthenticated, cross-origin, wrong-host, and AI-bea
     // Wrong Origin (CSRF) -> 403
     assert.equal((await fetch(ctx.base + '/api/claude/config', {
       method: 'POST',
-      headers: { cookie: ctx.cookie, origin: 'https://evil.example', 'content-type': 'application/json' },
+      headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken, origin: 'https://evil.example', 'content-type': 'application/json' },
       body: JSON.stringify({ clearKey: true }),
     })).status, 403);
     assert.equal((await fetch(ctx.base + '/api/claude/ask', {
       method: 'POST',
-      headers: { cookie: ctx.cookie, origin: 'https://evil.example', 'content-type': 'application/json' },
+      headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken, origin: 'https://evil.example', 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: 'hijack' }),
     })).status, 403);
 
@@ -576,8 +581,8 @@ test('SSE stream delivery completes cleanly for active browser tabs even if anot
   const ac2 = new AbortController();
   try {
     // Open two SSE listeners; drop the first abruptly before Claude replies
-    const s1 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie }, signal: ac1.signal });
-    const s2 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie }, signal: ac2.signal });
+    const s1 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken }, signal: ac1.signal });
+    const s2 = await fetch(ctx.base + '/api/events', { headers: { cookie: ctx.cookie, 'x-haus-session': ctx.srv.localToken }, signal: ac2.signal });
     assert.equal(s1.status, 200);
     assert.equal(s2.status, 200);
     ac1.abort();

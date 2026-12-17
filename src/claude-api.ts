@@ -5,7 +5,7 @@
 //   - API key lives ONLY in memory and is never accepted in argv (prevents ps/cmdline leaks) and never written
 //     to disk, room.json, ai-keys.json, exports, diagnostics, or logs.
 //   - Every outbound call goes through KeyBroker (src/broker.ts): write-only key, x-api-key header only, worst-case
-//     cost reserved before the call, daily spend cap enforced, concurrency capped at 1, and all replies/errors redacted.
+//     cost reserved before the call, daily spend cap enforced in memory (resets each day (UTC) and whenever Haus restarts), concurrency capped at 1, and all replies/errors redacted.
 //   - Hardcoded HTTPS endpoint (api.anthropic.com/v1/messages) with redirect: 'error' and strict response size/time
 //     caps, so a key can never be redirected or exfiltrated to another host.
 //   - Model IDs and base prices verified against Anthropic's Models Overview (platform.claude.com/docs/en/models/overview,
@@ -42,7 +42,7 @@ export interface ClaudeModelSpec {
 
 export const CLAUDE_API_MODELS: readonly ClaudeModelSpec[] = [
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', summary: 'Everyday balance ($2 / $10 per MTok)', price: { inPerMTokCents: 200, outPerMTokCents: 1000 } },
-  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', summary: 'Fastest & lowest cost ($0.10 / $0.50 per MTok)', price: { inPerMTokCents: 10, outPerMTokCents: 50 } },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', summary: 'Fastest & lowest cost ($0.10 / $0.50 per MTok for prompts up to 100K tokens; Haus sends less)', price: { inPerMTokCents: 10, outPerMTokCents: 50 } },
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', summary: 'Strong coding & knowledge work ($4 / $20 per MTok)', price: { inPerMTokCents: 400, outPerMTokCents: 2000 } },
   { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', summary: 'Deepest reasoning ($8 / $40 per MTok)', price: { inPerMTokCents: 800, outPerMTokCents: 4000 } },
 ] as const;

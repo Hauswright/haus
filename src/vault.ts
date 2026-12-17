@@ -124,11 +124,109 @@ export function readPlan(title: string, steps: readonly string[], flagged?: unkn
   [title, ...steps].forEach((line, at) => { const why = notHausWork(line, at === 0); if (why.length) held.push({ at, why }); });
   return { ...v, held };
 }
-/** What becomes of a plan with this reading, for an AI at this level: 'vault' and 'tap' wait for the person (the
- *  vault at every level); 'auto' is signed by Haus at once. Nothing is signed for a connection without its own key. */
+/** What becomes of a plan with this reading: 'vault' and 'tap' both wait for the person's signature at every level (0-4).
+ *  v0.3.0 (A1): Haus never auto-signs any plan at any level, including Full Freedom. */
 export type Verdict = 'vault' | 'tap' | 'auto';
-export function verdict(r: { cats: readonly VaultCat[]; held: readonly Held[] }, level: number, verified = true): Verdict {
-  return r.cats.length ? 'vault' : level >= 4 && verified && !r.held.length ? 'auto' : 'tap';
+export function verdict(r: { cats: readonly VaultCat[]; held: readonly Held[] }, _level: number, _verified = true): Verdict {
+  return r.cats.length ? 'vault' : 'tap';
 }
 /** A drafted task: may it go on the board by default? Only when nothing in its words is named that Haus can't read. */
 export const labelHeld = (texts: readonly string[]): string[] => [...new Set(texts.flatMap(t => names(t)))];
+
+// ---- A2/A4 deterministic effect classifier & mismatch detector (#58, Celadon's A4 spec) ----
+import { createHash } from 'node:crypto';
+
+export const EFFECT_CLASSES = ['keys', 'money', 'delete', 'outside', 'files', 'in_haus', 'unknown'] as const;
+export type EffectClass = (typeof EFFECT_CLASSES)[number];
+
+export const EFFECT_META: Record<EffectClass, { icon: string; label: string }> = {
+  keys: { icon: '🔑', label: 'Touches keys or sign-in' },
+  money: { icon: '💳', label: 'Can spend or move money' },
+  delete: { icon: '🗑', label: 'Deletes things' },
+  outside: { icon: '🌐', label: 'Sends or fetches outside Haus' },
+  files: { icon: '📄', label: 'Changes files or runs commands' },
+  in_haus: { icon: '🏠', label: 'Stays inside Haus (room/board only)' },
+  unknown: { icon: '❓', label: "Haus can't tell what this does" },
+};
+
+const EFFECT_ORDER = new Map<EffectClass, number>(EFFECT_CLASSES.map((c, i) => [c, i]));
+const sortEffects = (set: Iterable<EffectClass>): EffectClass[] =>
+  [...new Set(set)].sort((a, b) => (EFFECT_ORDER.get(a) ?? 99) - (EFFECT_ORDER.get(b) ?? 99));
+
+/** Classifies a single plan line deterministically from Haus code (never AI prose). Unclassifiable lines return ['unknown'], never ['in_haus']. */
+export function classifyStepEffect(line: string, isTitle = false): EffectClass[] {
+  const found = new Set<EffectClass>();
+  const vc = vaultCheck([line]);
+  if (typeof vc !== 'string') {
+    for (const c of vc.found) {
+      if (c === 'permissions' || c === 'security') found.add('keys');
+      else if (c === 'money') found.add('money');
+      else if (c === 'delete') found.add('delete');
+      else if (c === 'outside') found.add('outside');
+    }
+  }
+  const n = names(line);
+  for (const why of n) {
+    if (/web address/i.test(why)) found.add('outside');
+    else if (/file, a path|command/i.test(why)) found.add('files');
+  }
+  if (found.size > 0) return sortEffects(found);
+  if (notHausWork(line, isTitle).length === 0) return ['in_haus'];
+  return isTitle ? [] : ['unknown'];
+}
+
+export interface PlanEffectsAnalysis {
+  effects: EffectClass[];
+  stepEffects: EffectClass[][];
+  declaredEffects: EffectClass[];
+  mismatches: EffectClass[];
+  mismatchedSteps: number[];
+  hasUnknown: boolean;
+  planHash: string;
+}
+
+export function computePlanHash(title: string, steps: readonly string[], effects: readonly EffectClass[]): string {
+  return createHash('sha256').update(JSON.stringify({ title, steps, effects }), 'utf8').digest('hex').slice(0, 32);
+}
+
+/**
+ * Deterministic A4 effect & mismatch analysis:
+ * - Card effects = union of all step/title effects (highest risk first); 'in_haus' only when nothing else applies.
+ * - Missing/empty declared_effects counts as ['in_haus'] only.
+ * - Mismatch = any computed class (other than 'in_haus') missing from declaredEffects. Over-declaring is not a mismatch.
+ */
+export function classifyPlanEffects(title: string, steps: readonly string[], declaredRaw?: unknown): PlanEffectsAnalysis {
+  const titleEffects = classifyStepEffect(title, true);
+  const stepEffects = steps.map(s => classifyStepEffect(s, false));
+  const combined = new Set<EffectClass>([...titleEffects, ...stepEffects.flat()]);
+  if (combined.size > 1) combined.delete('in_haus');
+  if (combined.size === 0) combined.add('in_haus');
+  const effects = sortEffects(combined);
+
+  const declaredSet = new Set<EffectClass>();
+  if (Array.isArray(declaredRaw)) {
+    for (const item of declaredRaw) {
+      if (typeof item === 'string' && (EFFECT_CLASSES as readonly string[]).includes(item)) {
+        declaredSet.add(item as EffectClass);
+      }
+    }
+  }
+  if (declaredSet.size === 0) declaredSet.add('in_haus');
+  const declaredEffects = sortEffects(declaredSet);
+
+  const mismatches = effects.filter(e => e !== 'in_haus' && !declaredSet.has(e));
+  const mismatchedSteps: number[] = [];
+  stepEffects.forEach((se, idx) => {
+    if (se.some(e => e !== 'in_haus' && !declaredSet.has(e))) mismatchedSteps.push(idx + 1);
+  });
+
+  return {
+    effects,
+    stepEffects,
+    declaredEffects,
+    mismatches,
+    mismatchedSteps,
+    hasUnknown: effects.includes('unknown'),
+    planHash: computePlanHash(title, steps, effects),
+  };
+}

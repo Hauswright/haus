@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| `v0.2.17` (`master`) | Yes |
-| `< 0.2.17` | No |
+| `v0.3.0` | Yes |
+| `< 0.3.0` | No |
 
 ---
 
@@ -13,7 +13,7 @@
 
 **Please do not open public GitHub Issues or Pull Requests for security vulnerabilities.**
 
-Use **GitHub Private Vulnerability Reporting** on this repository (`Security` tab → **Report a vulnerability**). Include:
+Use **GitHub Private Vulnerability Reporting** on this repository (`Security` tab → **Report a vulnerability**), or email **security@hauswright.com** if you have no GitHub account. Include:
 1. Affected file(s), route(s), or commit SHA.
 2. Minimal reproduction steps or proof-of-concept.
 3. Impact assessment (what boundary is crossed).
@@ -32,18 +32,23 @@ Good-faith security research conducted against your own local instance of Haus (
 
 Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 
-- **Local single-user desktop boundary (default `127.0.0.1:4317` without `--remote`):** By design, opening `http://127.0.0.1:4317/` locally mints the browser session cookie without a passphrase. Any unrestricted process running under the **same OS user account** already shares that user's OS privileges (including `%APPDATA%\Haus` / `~/.haus`). For passphrase gating on localhost or multi-user hosts, run `--remote`.
+- **Local single-user desktop boundary (default `127.0.0.1:4317` without `--remote`):** Bare `GET /` returns `401` and sets no cookie. Home opens via the per-start `0600` `open-home.html` launch file (`?t=<launchSecret>`) and requires a port-scoped `X-Haus-Session` header on `/api/*`. Any unrestricted process running under the **same OS user account** that can read `open-home.html` still shares that user's OS privileges (including `%APPDATA%\Haus` / `~/.haus`). For passphrase gating on localhost or multi-user hosts, run `--remote`.
 - **Untrusted local OS / EOL OS kernels:** Haus cannot patch underlying OS vulnerabilities (such as unpatched Windows 10 kernels without Microsoft ESU). Never expose a Windows 10 desktop directly to the public internet; host Remote Mode on a patched Linux VPS behind TLS (see `docs/VPS.md`).
+- **Data at rest (E1):** `room.json`, `ai-keys.json`, and `patina-secret` are sealed with `HAUSENC1` (AES-256-GCM with per-purpose HKDF keys). On Windows, Haus starts Windows PowerShell (`System32\WindowsPowerShell\v1.0\powershell.exe`), hidden, once at startup to wrap/unlock `master.key.dpapi` via Windows DPAPI (`CurrentUser` scope; key bytes travel over stdin/stdout only, never in script text; no silent fallback to a plain key file). On Linux/macOS (or with explicit `--allow-keyfile-fallback`), `master.key` sits beside the data (a copied folder can be opened). Damaged sealed files fail closed and are never overwritten or renamed. **Known limits:** E1 keeps the files secret at rest; it does not detect a file replaced by someone who can write the data folder (valid plain files found on disk are adopted, sealed, logged as `seal-plain-adopted`, and surfaced in a standing notice in Home; replacing a sealed file with an older sealed copy from the same key is also not detected).
+- **Home password (optional, #68):** with a password set, the install key opens only with the password (plus the Windows account on Windows: HKDF over scrypt(password) and a DPAPI-wrapped device key). Haus starts locked; while locked Home is closed, the install key is zero-filled and every AI route (except the local hello check), `/mcp` and every page through Remote Mode answers 423. JavaScript cannot guarantee no other copy of a secret stays in process memory. It does not protect against malware running as the person while Home is unlocked, or a keylogger; a forgotten password is reset only with the recovery key.
+- **Locked store (E2, optional, human-only):** `locked-store.enc` is encrypted with a user passphrase (12-character minimum — 12 characters is a floor, not a strength check; single repeated character refused; no stored hash) via clamped `scrypt` (`N=2^17`, `r=8`, `p=1`, `maxmem` fixed in code) + `HAUSENC1`. No `/ai/*` route, `/mcp` tool, Claude API prompt, SSE event, `/api/export`, or `/api/diagnostics` carries anything from it, locked or unlocked. Decryption happens inside the Haus process (in Remote Mode, that is the server — unlocked is one state for the whole Haus process, so every signed-in Remote Mode session sees the store while it is unlocked) and locks automatically on Quit Haus and after 15 minutes idle. **Forgotten passphrase:** if you forget your passphrase, those notes are gone for good; Haus has no reset button (to start over, delete `locked-store.enc` from your Haus data folder by hand). **Known limit:** the 12-character floor and in-memory unlock backoff slow guessing through Haus only; against a stolen `locked-store.enc` file, the `scrypt` cost is the defense.
+- **Connected AI apps keep their own powers (#59):** Haus gives an AI no way to click, type, run a command or open a file on your computer. The AI apps you connect can, with their own tools, and Haus cannot see or stop that. The level you set in Haus and the plans you sign are rules Haus asks each AI to follow; what an AI app is able to do on your computer is decided by that app's own permission settings. Leave its own "ask before acting" prompts on.
+- **Screen-control AIs (important):** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password. Plan signing is limited to the person at the Home window; Haus cannot tell a person's click from a click made by software acting as that person.
 - **Visual/audio identity cues:** Masks, key-derived callsigns, crests, spin direction, and chimes are **human-glance tamper cues only**. Server authorization relies strictly on cryptographic keys and tokens, never display strings or visuals.
 
 ---
 
 ## Verifying Releases
 
-Every Windows release ships with `SHA256.txt` for `Haus-v0.2.17-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
+Every Windows release ships with `SHA256.txt` for `Haus-v0.3.0-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
 
 ```powershell
-Get-FileHash .\Haus-v0.2.17-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Haus-v0.3.0-win-x64.zip -Algorithm SHA256
 Get-FileHash .\Haus.exe -Algorithm SHA256
 # For signed releases (see docs/SIGNING.md):
 Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate

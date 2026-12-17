@@ -8,11 +8,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-mcp-'));
 process.env.HAUS_HOME = dir;
 const { startServer } = await import('../dist/server.js');
 const { AiKeys } = await import('../dist/keys.js');
+const { Room } = await import('../dist/store.js');
 const { VERSION } = await import('../dist/version.js');
 const MAIN = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const PORT = 4402;
@@ -42,7 +44,7 @@ function client(port, home, key, command = process.execPath, args = [MAIN, '--mc
 
 let home, c, claudeKey, geminiKey;
 before(async () => {
-  home = await startServer({ port: PORT, dir });
+  home = autoMintKeys(await startServer({ port: PORT, dir }));
   claudeKey = home.keys.mint('claude-desktop').key.key; geminiKey = home.keys.mint('gemini').key.key;
   c = client(PORT, dir, claudeKey);
 });
@@ -82,7 +84,7 @@ test('a plan: proposed by the tool, signed only by the person, then seen as sign
   const id = /plan ([a-f0-9]{12})/.exec(said)[1];
   assert.match((await c.tool('haus_read_room', { brief: false })).content[0].text, new RegExp(`plan ${id} by Claude \\(you\\): Rename the files \\(waiting\\)`));
   assert.match((await c.tool('haus_check_plan', { id })).content[0].text, new RegExp(`^plan ${id}: waiting for the person's signature \\(proposed by you just now; 2 steps\\)\\n`));
-  home.room.decide(id, true);                          // the person, in the browser
+  home.room.decide(id, true, undefined, { planHash: home.room.plan(id).planHash }); // the person, in the browser
   // v0.2.10: the decision reaches the AI by itself, as a line Haus wrote; a wait with no `since` hands it over once
   assert.match((await c.tool('haus_wait_for_message', { seconds: 1 })).content[0].text, new RegExp(`^\\[just now\\] \\[new, about yours\\] #\\d+ Haus: The person signed plan ${id} by Claude\\. Its steps can be marked now \\(haus_plan_step\\)\\.\\n    yours: Rename the files\\n\\nlast id: \\d+$`));
   assert.match((await c.tool('haus_wait_for_message', { seconds: 1 })).content[0].text, /^\(they stayed quiet\)/, 'and not a second time');
@@ -110,25 +112,26 @@ test('while the person has paused AI access, every tool says so and nothing is w
 
 test('diagnostics carry the version and events, never what was written; bad calls get JSON-RPC errors', async () => {
   const d = (await c.tool('haus_diagnostics')).content[0].text;
-  assert.match(d, new RegExp(`^Haus ${VERSION}`)); assert.match(d, /mcp-init/); assert.match(d, /already open/);
+  assert.match(d, new RegExp(`^Haus ${VERSION}`)); assert.match(d, /mcp-init/); assert.match(d, /\(running\)/);
   assert.ok(!/Hello from the tool|go ahead|Rename the files/.test(d));
   assert.equal((await c.ask('tools/call', { name: 'haus_sign_plan', arguments: {} })).error.code, -32602);
   assert.equal((await c.ask('resources/list')).error.code, -32601);
   assert.equal((await c.raw('{not json')).error.code, -32700);
 });
 
-test('with no Home open, the tool opens it itself and the room is there', async () => {
+test('F9: with no Home open, the tool never starts Home itself and returns a plain sentence', async () => {
   const dir2 = mkdtempSync(join(tmpdir(), 'haus-mcp2-')), port2 = PORT + 10;
-  const c2 = client(port2, dir2, new AiKeys(dir2).mint('gemini').key.key);     // the key file is all the tool's own Home needs
+  const minted = new AiKeys(dir2).mint('gemini').key;
+  new Room(dir2).mintMask({ aiKeyId: minted.id, aiName: 'Gemini', archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });
+  const c2 = client(port2, dir2, minted.key);
   try {
     await c2.ask('initialize', { protocolVersion: '2030-01-01', clientInfo: { name: 'gemini-cli' } }).then(r => assert.equal(r.result.protocolVersion, '2025-11-25', 'an unknown version gets the newest we speak'));
-    assert.equal((await c2.tool('haus_post', { text: 'first in' })).content[0].text, 'posted #1');
-    const page = await fetch(`http://127.0.0.1:${port2}/`);
-    assert.equal(page.status, 200); assert.match(await page.text(), /<title>Haus: Home<\/title>/);
-    assert.match((await c2.tool('haus_read_room', { brief: false })).content[0].text, /#1 Gemini \(AI, you\): first in/);
-    assert.match((await c2.tool('haus_diagnostics')).content[0].text, /opened by this tool/);
+    const r = await c2.tool('haus_post', { text: 'first in' });
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, /Haus is not running\. Ask the person to start Haus; then try again\./);
+    await assert.rejects(fetch(`http://127.0.0.1:${port2}/`), 'the tool must not start Home on the port');
+    assert.match((await c2.tool('haus_diagnostics')).content[0].text, /not reachable: Haus is not running/);
   } finally { await c2.stop(); }
-  await assert.rejects(fetch(`http://127.0.0.1:${port2}/`), 'the tool closed: its Home went with it');
 });
 
 // ---- v0.2: the AIs' workspace, through the tool ----

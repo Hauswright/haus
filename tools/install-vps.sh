@@ -17,6 +17,11 @@ ENV_FILE="$ENV_DIR/haus.env"
 HAUS_PORT="${HAUS_PORT:-4317}"
 HAUS_USER="${HAUS_USER:-haus}"
 REPO_URL="${HAUS_REPO_URL:-https://github.com/hauswright/haus.git}"
+REPO_REF="${HAUS_REF:-v0.3.0}"
+if [[ ! "$REPO_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+  echo "Refusing HAUS_REF '$REPO_REF': use a release tag such as v0.3.0" >&2
+  exit 2
+fi
 
 usage() {
   cat <<'EOF'
@@ -32,6 +37,7 @@ Example:
 
 Environment overrides (optional):
   HAUS_REPO_URL   Git URL to clone (default: https://github.com/hauswright/haus.git)
+  HAUS_REF        Release tag or branch to install (default: v0.3.0)
   HAUS_APP_DIR    Root-owned read-only install directory (default: /opt/haus)
   HAUS_DATA_DIR   0700 service data directory (default: /var/lib/haus)
   HAUS_PORT       Local loopback port behind Caddy (default: 4317)
@@ -181,13 +187,13 @@ install_vps() {
     chown -R root:root "$APP_DIR"
   fi
   if [[ -d "$APP_DIR/.git" ]]; then
-    git -C "$APP_DIR" fetch --all --prune
-    git -C "$APP_DIR" checkout master
-    git -C "$APP_DIR" pull --ff-only origin master
+    git -C "$APP_DIR" fetch --all --tags --prune
+    git -C "$APP_DIR" checkout --detach "$REPO_REF"
   elif [[ -f "$APP_DIR/package.json" ]]; then
     echo "Using existing Haus directory at $APP_DIR"
   else
     git clone "$REPO_URL" "$APP_DIR"
+    git -C "$APP_DIR" checkout --detach "$REPO_REF"
   fi
   (cd "$APP_DIR" && npm ci --ignore-scripts && npm run build)
   chown -R root:root "$APP_DIR"

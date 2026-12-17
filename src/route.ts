@@ -68,23 +68,34 @@ export type Advice =
   | { by: 'light-model'; kind: Kind | 'unsorted'; tier: Tier; effort: Effort; why: string }
   | { by: 'learned'; kind: Kind; tier: Tier; effort: Effort; why: string; words: string[] };
 
-/** Layer 1 and 2. `kind` named by the AI wins over the words; with neither, a light model sorts it. A light model's
- *  sort counts only with its confidence; below CONFIDENT the tier goes one up. */
-export function advise(table: Table, j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown }, learned: readonly Learned[] = []): Advice | string {
+/** Layer 1 and 2. Word rules ALWAYS run when text is given: `kind` or `sorted` can raise the tier, never lower it
+ *  below the words (Issue #30 / HIGH-1). With no rule match, a light model sorts it; below CONFIDENT goes one tier up. */
+export function advise(table: Table, j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown }, learned: readonly Learned[] = [], ai = ''): Advice | string {
   if (j.kind !== undefined && !KINDS.includes(j.kind as Kind)) return `kind is one of: ${KINDS.join(', ')}`;
+  const text = typeof j.text === 'string' ? j.text.slice(0, 2000) : '';
+  const ks = text ? kindsOf(text, table) : [];
+  const wordKind = ks[0];
+  const wordRule = wordKind ? table[wordKind] : undefined;
+  const wordAdvice = (): Advice => ({
+    by: 'rule', kind: wordKind!, ...wordRule!,
+    why: `the words read as ${KIND_WORDS[wordKind!]}${ks.length > 1 ? ` (also ${ks.slice(1).join(', ')}; the highest tier wins)` : ''}: ${TIER_WORDS[wordRule!.tier]}, ${wordRule!.effort} effort`,
+  });
   if (j.sorted !== undefined) {
     if (!KINDS.includes(j.sorted as Kind)) return `sorted is one of: ${KINDS.join(', ')}`;
     const c = Number(j.confidence);
     if (!(c >= 0 && c <= 1)) return 'with sorted, say how sure the light model was: confidence from 0 to 1';
     const k = j.sorted as Kind, r = table[k], sure = c >= CONFIDENT;
     const tier = sure ? r.tier : up(r.tier);
+    if (wordRule && rank(tier) <= rank(wordRule.tier)) return wordAdvice();
     return { by: 'light-model', kind: k, tier, effort: r.effort, why: sure ? `your light model sorted it as ${KIND_WORDS[k]} (sure: ${c}); the table says ${TIER_WORDS[r.tier]}` : `your light model sorted it as ${KIND_WORDS[k]} but was unsure (${c} < ${CONFIDENT}), so one tier up: ${TIER_WORDS[tier]}` };
   }
-  if (j.kind !== undefined) { const k = j.kind as Kind, r = table[k]; return { by: 'rule', kind: k, ...r, why: `${KIND_WORDS[k]}: the table says ${TIER_WORDS[r.tier]}, ${r.effort} effort` }; }
-  const text = typeof j.text === 'string' ? j.text.slice(0, 2000) : '';
-  const ks = text ? kindsOf(text, table) : [];
-  if (ks.length) { const k = ks[0], r = table[k]; return { by: 'rule', kind: k, ...r, why: `the words read as ${KIND_WORDS[k]}${ks.length > 1 ? ` (also ${ks.slice(1).join(', ')}; the highest tier wins)` : ''}: ${TIER_WORDS[r.tier]}, ${r.effort} effort` }; }
-  const l = text ? fromLearned(learned, text) : undefined;
+  if (j.kind !== undefined) {
+    const k = j.kind as Kind, r = table[k];
+    if (wordRule && rank(r.tier) < rank(wordRule.tier)) return wordAdvice();
+    return { by: 'rule', kind: k, ...r, why: `${KIND_WORDS[k]}: the table says ${TIER_WORDS[r.tier]}, ${r.effort} effort` };
+  }
+  if (wordRule) return wordAdvice();
+  const l = text ? fromLearned(learned, text, ai) : undefined;
   if (l) { const r = table[l.kind]; return { by: 'learned', kind: l.kind, ...r, words: l.words, why: `learned in this Home: work with the words ${l.words.slice(0, 4).join(', ')} has been ${KIND_WORDS[l.kind]} and never had to move up: ${TIER_WORDS[r.tier]}, ${r.effort} effort` }; }
   return { by: 'sort', why: `no rule fits. Sort it with your lightest model into one of: ${KINDS.join(', ')}, with how sure it is (0 to 1), and ask again with sorted and confidence. Below ${CONFIDENT}, the work goes one tier up.` };
 }
@@ -116,34 +127,30 @@ export function cleanTable(j: unknown, base: Table = DEFAULT_TABLE): Table | str
 }
 
 // ---- learning from the record (owner, 2026-12-13: "this info becomes learned data ... for more accurate findings") ----
-// What Haus learns, all from what happened in this Home and kept in its file:
-//   - words: when an AI's light model sorts unclear work and was sure, the plain words of that work are counted for
-//     that kind. A word counted LEARN_AFTER times for one kind, and never on work that later had to move up, becomes
-//     a learned rule: next time it sorts the work without asking a model. A move up on such work marks its words as
-//     bad, and a bad word is never used again.
-//   - outcomes: per kind and tier, how often work finished fine and how often it had to move up. The person sees
-//     these with the table; they also drive the weekly suggestion.
-// Nothing here changes the person's table: suggestions go to them.
+// Learned words are isolated per AI key (#30 HIGH-2) so one AI can never poison another AI's routing table.
 export const LEARN_AFTER = 3;
-export interface Learned { word: string; kind: Kind; n: number; bad: number }
+export interface Learned { word: string; kind: Kind; n: number; bad: number; ai?: string }
 export interface Outcome { kind: Kind | 'unsorted'; tier: Tier; ok: number; moved: number }
 const STOP = new Set('this that with from have will your what when where which about into they them then than there their would could should please just also some more make made need want like over only very each such much many most other after before while because these those being been were does done doing work task thing things'.split(' '));
 export const wordsOf = (text: string): string[] => [...new Set((text.toLowerCase().match(/[a-z][a-z0-9-]{3,24}/g) ?? []).filter(w => !STOP.has(w)))].slice(0, 30);
 
-/** Count a sure sort's words for its kind. */
-export function learn(list: readonly Learned[], text: string, kind: Kind): Learned[] {
+/** Count a completed sort's words for its kind, scoped strictly to one AI key (#30 HIGH-2). */
+export function learn(list: readonly Learned[], text: string, kind: Kind, ai = ''): Learned[] {
   const out = list.map(l => ({ ...l }));
-  for (const w of wordsOf(text)) { const l = out.find(x => x.word === w && x.kind === kind); if (l) l.n++; else out.push({ word: w, kind, n: 1, bad: 0 }); }
+  for (const w of wordsOf(text)) {
+    const l = out.find(x => x.word === w && x.kind === kind && (x.ai ?? '') === ai);
+    if (l) l.n++; else out.push({ word: w, kind, n: 1, bad: 0, ...(ai ? { ai } : {}) });
+  }
   return out.sort((a, b) => b.n - a.n).slice(0, 2000);
 }
 /** The work behind these words had to move up: its words are not to be trusted for that kind again. */
-export function unlearn(list: readonly Learned[], words: readonly string[], kind: Kind): Learned[] {
-  return list.map(l => words.includes(l.word) && l.kind === kind ? { ...l, bad: l.bad + 1 } : l);
+export function unlearn(list: readonly Learned[], words: readonly string[], kind: Kind, ai = ''): Learned[] {
+  return list.map(l => words.includes(l.word) && l.kind === kind && (l.ai ?? '') === ai ? { ...l, bad: l.bad + 1 } : l);
 }
-/** A learned rule for this text: the kind its trusted words point to, when they agree. */
-export function fromLearned(list: readonly Learned[], text: string): { kind: Kind; words: string[] } | undefined {
+/** A learned rule for this text: the kind this AI's own trusted words point to, when they agree. */
+export function fromLearned(list: readonly Learned[], text: string, ai = ''): { kind: Kind; words: string[] } | undefined {
   const ws = wordsOf(text), votes = new Map<Kind, string[]>();
-  for (const l of list) if (l.n >= LEARN_AFTER && l.bad === 0 && ws.includes(l.word)) votes.set(l.kind, [...(votes.get(l.kind) ?? []), l.word]);
+  for (const l of list) if ((l.ai ?? '') === ai && l.n >= LEARN_AFTER && l.bad === 0 && ws.includes(l.word)) votes.set(l.kind, [...(votes.get(l.kind) ?? []), l.word]);
   if (votes.size !== 1) return undefined;                  // none, or the words disagree: a model sorts it
   const [[kind, words]] = [...votes];
   return { kind, words };

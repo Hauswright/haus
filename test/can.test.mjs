@@ -16,6 +16,7 @@ import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const first = mkdtempSync(join(tmpdir(), 'haus-can-'));
 process.env.HAUS_HOME = first;
@@ -40,7 +41,7 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const ai = (who, path, body, method) => req(path, { body, method, headers: { authorization: `Bearer ${keys[who]}` } });
 function tool(key, client = 'some-app') {
   const child = spawn(process.execPath, [MAIN, '--mcp'], { env: { ...process.env, HAUS_HOME: dir, HAUS_PORT: String(PORT), HAUS_AI_KEY: key }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -60,8 +61,8 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-can-'));
-  home = await startServer({ port: PORT, dir }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
-  cookie = (await req('/')).cookie;
+  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
 after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?.close(); });
@@ -104,23 +105,22 @@ test('the first read of a session ends with what the AI can do here: its name an
 test('it matches the state at every level, and Haus then does what the text says', async () => {
   const says = [/ask before you act\. Every plan and every drafted task waits for the person\./, /bring ideas unasked\. Every plan and every drafted task still waits for the person\./,
     /tasks you draft from talk go on the board at once, and they are told\. Plans wait for their signature\./, /as level 2, and your own work is yours to arrange\. Plans wait for their signature\./,
-    /act without asking\. Drafted tasks go on the board\. Haus signs a plan for the person at once only if each step is plain work inside Haus \(post, board, notes, drafts; subjects in "quotes"\); dry_run shows its reading\. All else waits\./];
+    /act without asking on room\/board drafts \(drafted tasks go on the board, undoable\)\. Every plan still waits for the person's signature\./];
   for (let n = 0; n <= 4; n++) {
     await open(); await level(n);
     const claude = await tool(keys.Claude);
     const can = canPart((await claude.use('haus_read_room')).text);
     assert.ok(can.includes(`Level ${n} of 4, "${CONTROL_WORDS[n]}" (theirs to set): `), `level ${n}: ${can.split('\n')[2]}`);
     assert.match(can, says[n]);
-    assert.equal(can.includes('Needs their own tap: a plan Haus can\'t read as work inside Haus,'), n === 4); assert.equal(can.includes('Needs their own tap: signing a plan,'), n < 4);
+    assert.equal(can.includes('Needs their own tap: signing a plan,'), true);
     assert.equal(home.room.control(), n, 'the level in the text is the level in the room');
     // what it says about drafted tasks is what happens to one
     const line = (await me('/api/messages', { text: 'We should write the changelog.' })).json;
     const d = (await ai('Claude', '/ai/drafts', { from: line.id, to: line.id, tasks: [{ title: 'Write the changelog', source: [line.id] }] })).json;
     assert.equal(d.items[0].state, n >= 2 ? 'accepted' : 'draft', `level ${n}: a drafted task ${n >= 2 ? 'goes on the board at once' : 'waits'}`);
-    // what it says about plans is what happens to one; and the vault holds at every level
+    // A1: every plan waits for human signature at every level (0-4), including level 4 full freedom
     const plan = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json;
-    assert.equal(plan.state, n === 4 ? 'signed' : 'waiting', `level ${n}: a plan of work inside Haus ${n === 4 ? 'is signed for the person' : 'waits for the signature'}`);
-    // "All else waits": a plan Haus can't read as work inside Haus waits at level 4 too, with no vault word in it
+    assert.equal(plan.state, 'waiting', `level ${n}: every plan waits for the person's signature`);
     const other = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['Reformat the changelog'] })).json;
     assert.deepEqual([other.state, other.vault, other.held.map(h => h.at)], ['waiting', undefined, [1]], `level ${n}: what is not work inside Haus waits`);
     const vault = (await ai('Claude', '/ai/plans', { title: 'Renew the hosting', steps: ['pay the invoice'] })).json;
@@ -170,25 +170,12 @@ test('it names every tool the program offers; an unverified connection is told o
   for (const name of TOOL_NAMES) assert.ok(new RegExp(`[ (]${name.slice(5)}[,.;) ]`).test(text), `${name} is named`);
   assert.ok(!canText({ ...base }).includes('choose_name'));
   assert.match(text, /^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\nTools \(haus_ \+ word\)\. Read: read_room, wait_for_message, changes, search, route\. Speak: post\. /m);
-  // unverified: the tool run with no key (after the person explicitly allows the old shared key)
+  // mandatory mask gate (#28): unverified legacy connection has no minted mask and is refused all room tools
   await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const old = await tool('', 'claude-ai');
-  const can = canPart((await old.use('haus_read_room')).text);
-  assert.match(can, /\nYou are Claude \(unverified\): the name your app gave, marked by Haus, because this connection has no key of its own\.\n/);
-  assert.match(can, /\nTools you can use \(haus_ \+ word\): ([a-z_, ]+)\. The board, notes, questions, drafts, status and plan steps open once the person reconnects you \(Haus, "Connect your AI"\)\.\n/);
-  assert.deepEqual(/Tools you can use \(haus_ \+ word\): ([a-z_, ]+)\./.exec(can)[1].split(', '), [...CAN_UNVERIFIED]);
-  const line = (await me('/api/messages', { text: 'hello' })).json;
-  const plan = (await ai('Gemini', '/ai/plans', { title: 'A plan', steps: ['one'] })).json;
-  const args = { haus_post: { text: 'hi' }, haus_propose_plan: { title: 'T', steps: ['s'] }, haus_check_plan: { id: plan.id }, haus_search: { q: 'hello' }, haus_wait_for_message: { seconds: 1 },
-    haus_propose_setup: { look: { name: 'Mine' }, control: 0, why: 'x' }, haus_friction: { what: 'x' }, haus_ask: { question: 'Q?', options: ['a', 'b'] }, haus_plan_step: { id: plan.id, step: 1, state: 'done' },
-    haus_draft_from_talk: { from: line.id, to: line.id, tasks: [{ title: 't', source: [line.id] }] }, haus_task_add: { title: 't' }, haus_task_update: { id: 1, notes: 'n' }, haus_notes_write: { text: 'n' },
-    haus_status: { text: 's' }, haus_choose_name: { name: 'Sol' } };
-  for (const name of TOOL_NAMES) {
-    const r = await old.use(name, args[name] ?? {});
-    const listed = CAN_UNVERIFIED.includes(name.slice(5));
-    assert.equal(r.isError === true, !listed, `${name}: ${listed ? 'answers' : 'is refused'} (${r.text.slice(0, 80)})`);
-    if (!listed) assert.ok(r.text.includes('unverified') || r.text.includes('reconnect') || name === 'haus_choose_name', `${name} says why: ${r.text.slice(0, 120)}`);
-  }
+  const oldRead = await old.use('haus_read_room');
+  assert.equal(oldRead.isError, true);
+  assert.match(oldRead.text, /mask/i);
   assert.ok(!canText({ ...base }).includes('unverified'), 'a connection with its own key is never called unverified');
 });
 
@@ -223,10 +210,10 @@ test('a limit on one AI: optional, only the person sets it, and that AI then act
   const can = canPart((await claude.use('haus_read_room')).text);
   assert.match(can, /\nLevel 1 of 4, "suggest" \(theirs to set\): bring ideas unasked\. Every plan and every drafted task still waits for the person\. They set level 4 for all and limit you to 1\.\n/);
   assert.match(can, /Needs their own tap: signing a plan,/);
-  // it holds: Claude's plan waits and its draft waits; Gemini, with no limit, is signed for at once
+  // A1: both Claude's (limited to 1) and Gemini's (level 4) plans wait for the person's signature; only Claude's draft waits
   const mine = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json;
   const theirs = (await ai('Gemini', '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json;
-  assert.deepEqual([mine.state, mine.control, theirs.state, theirs.control], ['waiting', 1, 'signed', 4]);
+  assert.deepEqual([mine.state, mine.control, theirs.state, theirs.control], ['waiting', 1, 'waiting', 4]);
   const line = (await me('/api/messages', { text: 'We should write the changelog.' })).json;
   const d = (await ai('Claude', '/ai/drafts', { from: line.id, to: line.id, tasks: [{ title: 'Write the changelog', source: [line.id] }], plan: { title: 'Changelog plan', steps: ['write it'], source: [line.id] } })).json;
   assert.deepEqual([d.items[0].state, d.plan.state, d.control], ['draft', 'draft', 1]);
@@ -251,7 +238,7 @@ test('a limit on one AI: optional, only the person sets it, and that AI then act
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, undefined);
   // it is kept with the connection across a restart
   await me(`/api/keys/${idOf('Gemini')}`, { limit: 2 });
-  await home.close(); home = await startServer({ port: PORT, dir }); cookie = (await req('/')).cookie;
+  await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   assert.equal(home.keys.list().find(k => k.name === 'Gemini').cap, 2);
   const src = readFileSync(join(ROOT, 'src', 'server.ts'), 'utf8'), aiPart = src.slice(src.indexOf('// ---- your AI (the Haus tool) ----'), src.indexOf('// ---- you, in the browser ----'));
   assert.ok(!aiPart.includes('keys.setCap(') && src.includes('keys.setCap('), 'read from the code: the AI part never sets a limit');
@@ -267,10 +254,10 @@ test('the MCP instructions say it live when Home is already open, and in general
   // what the instructions said is not said again by the first read; a change after them is
   // (the first read of a session always carries it: the app may not show instructions to the model)
   assert.equal(canPart((await claude.use('haus_read_room')).text), canText({ ...base, level: 2, room: 2 }));
-  // an unverified connection: the live text names it as such, and the reconnect note still ends the instructions
+  // mandatory mask gate (#28): unverified legacy connection still gets the reconnect note in instructions
   await me('/api/legacy', { allow: true, confirm: true, doubleConfirm: true });
   const old = await tool('', 'claude-ai');
-  assert.match(old.instructions, /You are Claude \(unverified\): the name your app gave/); assert.ok(old.instructions.endsWith(RECONNECT));
+  assert.ok(old.instructions.endsWith(RECONNECT));
   // no Home open: the general words, quickly, and no Home is started by saying hello
   for (const t of tools.splice(0)) await t.stop();
   await home.close(); home = undefined;

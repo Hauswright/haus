@@ -89,7 +89,7 @@ test('used approvals survive a restart and a second deployer process', () => {
   const r3 = mkD().check(running, next, ap, now); // after a restart
   assert.equal(r3.reason, 'approval already used');
   // A truly separate process, sharing only the nonce folder, also refuses it.
-  const dist = fileURLToPath(new URL('../dist/deployer.js', import.meta.url));
+  const dist = new URL('../dist/deployer.js', import.meta.url).href;
   const script = join(dir, 'other.mjs');
   writeFileSync(script, `import { FileNonceStore } from ${JSON.stringify(dist)}; console.log(new FileNonceStore(${JSON.stringify(dir)}).claim(${JSON.stringify(ap.nonce)}));`);
   assert.equal(execFileSync(process.execPath, [script]).toString().trim(), 'false');

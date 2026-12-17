@@ -3,10 +3,12 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
+import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, createRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { vaultCheck, readPlan, verdict, labelHeld, type VaultCat, type Held, type Verdict } from './vault.js';
+import { vaultCheck, readPlan, verdict, labelHeld, classifyPlanEffects, type VaultCat, type Held, type Verdict, type EffectClass } from './vault.js';
 import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, parseSafeBigInt, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
@@ -37,7 +39,8 @@ export interface Message { id: number; who: Who; ai: boolean; text: string; at: 
   /** the key id of the verified AI that posted this message (binds mask strictly to key, never name) */ key?: string;
   /** the key ids behind `to` and `for` (round 11, H1): a later connection under the same name is not that AI */ toKey?: string; forKey?: string;
   /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
-  /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string }
+  /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string;
+  /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote' }
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
@@ -52,6 +55,9 @@ export interface Plan { /** the author's taint when it put the plan up, kept for
   /** what Haus's own net found */ found?: VaultCat[];
   /** the lines Haus did not read as work inside Haus, and why (vault.ts): such a plan is never signed by Haus */ held?: Held[];
   /** the AI's own one-line reading of what signing does: its words, shown to the person as such */ reading?: string;
+  /** A2/A4: AI's 1-line summary (plain text <=120 chars, single line, fenced), Haus computed effects, mismatch list, and canonical plan hash */
+  summary?: string; effects?: EffectClass[]; stepEffects?: EffectClass[][]; declaredEffects?: EffectClass[];
+  mismatches?: EffectClass[]; mismatchedSteps?: number[]; planHash?: string;
   /** the board task this plan is for, if its AI named one */ task?: number }
 // What an AI drew out of a stretch of talk (v0.2.10): tasks, and a plan if the talk asked for one, each with the
 // messages it comes from. One card for the person: accept all, pick, or dismiss. Under "act and tell me" and above,
@@ -124,11 +130,20 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
   friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[];
   /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
-  /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; words?: string[] }>;
+  /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; ai?: string; words?: string[] }>;
   /** v0.2.12: first-launch setup state, structured permission grant log, and external config backups for one-tap undo */
   firstRun?: FirstRunState; permissionsLog?: PermissionEvent[]; externalWrites?: ExternalConfigWrite[];
   /** v0.2.15: stable Home owner key fingerprint (non-secret), owner-minted frozen AI masks, and structured AI handoffs */
-  ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[] }
+  ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[];
+  /** v0.3.0 (#52 item 2): person acknowledged the plain warning before skipping the DPAPI recovery key offer */
+  recoveryDismissed?: boolean;
+  /** Home password (#68): lock Home after this many minutes with no activity from the person (0 = never). */
+  autoLockMin?: number;
+  /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts) */
+  idlePolicy?: IdlePolicy; idleUsage?: Record<string, IdleUsage>; lastPersonAt?: number }
+export interface IdlePolicy { timeoutMinutes: number; maxCalls: number }
+export interface IdleUsage { calls: number; minutes: number; lastUnpromptedAt: number; paused?: boolean; pausedReason?: string }
+export const IDLE_DEFAULT: IdlePolicy = { timeoutMinutes: 15, maxCalls: 20 };
 // Taint through the room (round 11; Gemini's review). Haus can't see what an AI reads outside it, so taint starts
 // where Haus can see it: a post its author marks as drawing on outside content (a web page, a file from elsewhere,
 // a paste), the person's own post marked as a paste from outside, and any post by an AI that is tainted. An AI that
@@ -140,7 +155,7 @@ export interface Taint { ai: string; key?: string; why: string; at: number }
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown }
+export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote' }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -148,7 +163,7 @@ export interface SetupProposal { id: string; by: string; look: Record<string, un
 export const CONTROL_WORDS = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
 /** The tips the page may show once and retire (v0.2.10). The page names one when its feature was used. */
-export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name'] as const;
+export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name', 'guide'] as const;
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
   | { kind: 'task'; data: Task } | { kind: 'notes'; data: Notes } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }
@@ -261,6 +276,7 @@ const taskOwner = (s: unknown) => { const n = plain(s, 40).replace(/\s+/g, ' ').
 export class Room {
   #s: State;
   #file: string;
+  readonly #startedAt = Date.now();
   #listeners = new Set<(e: RoomEvent) => void>();
   #later: NodeJS.Timeout | null = null;       // a read mark waiting to be written
   #hereSaved = new Map<string, number>();     // AI name -> when its "last here" was last put up for writing
@@ -319,18 +335,79 @@ export class Room {
   /** How freely this one AI may act right now: the level the person set for all, or its own lower limit. */
   levelFor(ai: string): number { const cap = this.#caps(name(ai)); return Number.isInteger(cap) ? Math.max(0, Math.min(this.control(), cap as number)) : this.control(); }
   #dir: string;
+  #keyInfo: OpenedInstallKey;
+  #sealNotices: string[] = [];
   #patinaSecretCache: string | null = null;
   #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   #maxExpSeq = new Map<string, bigint>();
-  constructor(dir = dataDir()) {
+  /** Honest protection posture currently in effect for this data folder (#52 item 7). */
+  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number } {
+    return {
+      mode: this.#keyInfo.mode,
+      statusLine: this.#keyInfo.statusLine,
+      hasRecoveryKey: hasRecoveryKey(this.#dir),
+      recoveryDismissed: this.#s.recoveryDismissed === true,
+      password: hasHomePassword(this.#dir),
+      autoLockMin: this.autoLockMinutes(),
+    };
+  }
+  /** The install key now in use, after the Home password was set, changed or turned off (#68): same key, new wording. */
+  setKeyInfo(k: OpenedInstallKey): void { if (k.kid !== this.#keyInfo.kid) throw new Error('a different install key'); this.#keyInfo = k; }
+  /** Home password (#68): minutes with no activity from the person before Home locks itself; 0 = never. */
+  autoLockMinutes(): number { const m = this.#s.autoLockMin; return typeof m === 'number' && (AUTO_LOCK_CHOICES as readonly number[]).includes(m) ? m : AUTO_LOCK_DEFAULT; }
+  setAutoLockMinutes(m: unknown): string | null {
+    if (typeof m !== 'number' || !(AUTO_LOCK_CHOICES as readonly number[]).includes(m)) return `Auto-lock is one of ${AUTO_LOCK_CHOICES.join(', ')} minutes (0 = never).`;
+    this.#s.autoLockMin = m; this.#save(); log('home-autolock', { minutes: m }); return null;
+  }
+  /** Generates master.key.recovery once (never logged or stored plain) and returns the 128-bit recovery key. */
+  createRecoveryKey(): string {
+    const key = createRecoveryKeyFile(this.#dir, this.#keyInfo.imk);
+    if (this.#s.recoveryDismissed) {
+      delete this.#s.recoveryDismissed;
+      this.#save();
+    }
+    log('seal-recovery-created', { mode: this.#keyInfo.mode });
+    return key;
+  }
+  /** Records that the person read the plain warning and chose to skip creating a recovery key for now. */
+  dismissRecoveryOffer(): void {
+    this.#s.recoveryDismissed = true;
+    this.#save();
+    log('seal-recovery-dismissed', { mode: this.#keyInfo.mode });
+  }
+  /** Non-secret notices from startup sealing (restored .unreadable-* files, migration errors, remaining plain .v02-backup copies). */
+  sealNotices(): readonly string[] {
+    const out = [...this.#sealNotices];
+    const backups = ['room.json.v02-backup', 'ai-keys.json.v02-backup', 'patina-secret.v02-backup'].filter(f => existsSync(join(this.#dir, f)));
+    if (backups.length) {
+      out.push(`Plain v0.2 backup copy still on disk (${backups.join(', ')}); Haus will delete it automatically on the next clean start.`);
+    }
+    return out;
+  }
+  constructor(dir = dataDir(), keyInfo?: OpenedInstallKey) {
     this.#dir = dir;
     this.#file = join(dir, 'room.json');
+    this.#keyInfo = keyInfo ?? openInstallKey(dir);
+    const restored = recoverUnreadableSealedFiles(dir, ['room.json', 'ai-keys.json', 'patina-secret'], this.#keyInfo.imk);
+    if (restored.length) {
+      log('seal-restored-unreadable', { restored });
+      this.#sealNotices.push(`Restored sealed file(s) moved aside by an older Haus build: ${restored.join(', ')}.`);
+    }
     this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [], asks: [], changes: [], nextChange: 1, drafts: [], auto: [], friction: [], nextFriction: 1, models: {}, handoffs: [] };
+    let pendingMigrateText: string | null = null;
     if (existsSync(this.#file)) {
-      // A file Haus can't read (damaged, or not a room) is set aside under a new name, never overwritten.
+      // A plain file Haus can't read (damaged, or not a room) is set aside under a new name, never overwritten.
+      // A sealed HAUSENC1 file that fails decryption OR decrypts to non-room data throws SealedStoreError (never renamed or overwritten).
+      let wasSealed = false;
       try {
-        const j = JSON.parse(readFileSync(this.#file, 'utf8'));
+        const loaded = readSealedText(this.#file, this.#keyInfo.imk, 'room', { autoMigrate: false });
+        wasSealed = !!loaded?.sealed;
+        if (loaded?.cleanedBackup) {
+          log('seal-backup-removed', { file: loaded.cleanedBackup });
+        }
+        const j = loaded ? JSON.parse(loaded.text) : null;
         if (j && j.v === 1 && Array.isArray(j.messages) && Array.isArray(j.plans)) {
+          if (loaded?.needsMigration) pendingMigrateText = loaded.text;
           const top = j.messages.reduce((n: number, m: Message) => Math.max(n, Number(m?.id) || 0), 0);
           // A room from v0.1 has no board, notes or read marks yet: they start empty.
           const tasks: Task[] = Array.isArray(j.tasks) ? j.tasks.filter((t: Task) => t && Number.isInteger(t.id) && typeof t.title === 'string') : [];
@@ -421,14 +498,38 @@ export class Room {
           if (Array.isArray(j.tips)) this.#s.tips = j.tips.filter((t: unknown) => (TIPS as readonly unknown[]).includes(t)); else delete this.#s.tips;
           this.#s.nextChange = Math.max(Number(j.nextChange) || 1, this.#s.changes.reduce((n, c) => Math.max(n, c.seq), 0) + 1);
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
+          if (j.recoveryDismissed === true) this.#s.recoveryDismissed = true; else delete this.#s.recoveryDismissed;
+        } else if (wasSealed) {
+          throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not a valid Haus room. Nothing was changed on disk; restore a backup of your Haus folder.');
         } else this.#backup();
-      } catch { this.#backup(); }
+      } catch (e) {
+        if (e instanceof SealedStoreError) throw e;
+        if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not valid JSON. Nothing was changed on disk; restore a backup of your Haus folder.');
+        this.#backup();
+      }
+      // M2/M5: migrate validated plain room.json AFTER state is safely loaded, outside the parse try/catch.
+      // Never silent: logs seal-plain-adopted and surfaces a standing Home notice.
+      if (pendingMigrateText !== null) {
+        try {
+          migratePlainFile(this.#file, pendingMigrateText, this.#keyInfo.imk, 'room');
+          log('seal-plain-adopted', { file: 'room.json' });
+          this.#sealNotices.push('room.json was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.');
+        } catch (e: any) {
+          const code = String(e?.code ?? e?.message ?? 'unknown');
+          log('seal-migrate-failed', { file: 'room.json', code });
+          this.#sealNotices.push(`Could not seal room.json yet (${code}); still running from the plain file (the next save or next start will seal it).`);
+        }
+      }
+    }
+    // N2 & M6: migrate an existing v0.2 plain patina-secret at startup using the already-opened keyInfo.
+    if (existsSync(join(dir, 'patina-secret'))) {
+      this.#patinaSecretCache = patinaSecretFor(dir, this.#keyInfo, (notice) => this.#sealNotices.push(notice));
     }
   }
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
   #save() {
     if (this.#later) { clearTimeout(this.#later); this.#later = null; }
-    atomicWriteSync(this.#file, JSON.stringify(this.#s), 0o600);
+    writeSealedText(this.#file, JSON.stringify(this.#s), this.#keyInfo.imk, 'room');
   }
   /** Writes what is still waiting (read marks). Called when the service closes and when the program ends. */
   flush() { if (this.#later) this.#save(); }
@@ -476,7 +577,7 @@ export class Room {
     if (ai && more.outside === true) this.taint(by, 'you marked a post of yours as drawing on outside content');
     const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
-      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}) };
+      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}) };
     this.#push(m);
     return m;
   }
@@ -550,40 +651,30 @@ export class Room {
     const refused = this.#noRoomForPlan(x.who, x.key, more.unverified === true);
     return { dry: true, verdict: x.v, level: x.level, vault: x.r.cats, flagged: x.r.flagged, found: x.r.found, none: x.r.none, held: x.r.held, steps: x.st.length, ...(refused ? { refused } : {}) };
   }
-  /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts): its net for
-   *  the vault, and line by line whether this is work inside Haus. What the AI says can only hold a plan back.
-   *  Under full freedom (level 4) a plan that touches nothing of the vault AND reads as work inside Haus is signed
-   *  by Haus for the person at once, and that is written down (autoLog) and said in the room. Everything else waits.
+  /** `more.vault`: what of the vault the AI says the plan touches. Haus reads the words too (vault.ts).
+   *  v0.3.0 (A1): Every AI plan waits for the person's signature at every level (0-4), including Full Freedom.
    *  `more.reading`: the AI's own line on what signing does. `more.task`: the board task the plan is for. */
-  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown } = {}): Plan | string {
+  propose(by: string, title: unknown, steps: unknown, more: { vault?: unknown; unverified?: boolean; reading?: unknown; task?: unknown; summary?: unknown; declaredEffects?: unknown } = {}): Plan | string {
     const x = this.#readPlan(by, title, steps, more);
     if (typeof x === 'string') return x;
     const full = this.#noRoomForPlan(x.who, x.key, more.unverified === true);
     if (full) return full;
     const { t, st, r } = x;
+    const fx = classifyPlanEffects(t, st, more.declaredEffects);
+    const summary = more.summary !== undefined ? plain(more.summary, 120).replace(/\s+/g, ' ').trim() : '';
     const p: Plan = { id: randomBytes(6).toString('hex'), by: x.who, title: t, steps: st, at: Date.now(), state: 'waiting', ...(x.key ? { key: x.key } : {}), ...(this.taintOf(x.who) ? { taint: this.taintOf(x.who)!.why } : {}),
       ...(r.cats.length ? { vault: r.cats } : {}), ...(r.flagged.length ? { flagged: r.flagged } : {}), ...(r.none ? { none: true } : {}), ...(r.found.length ? { found: r.found } : {}),
-      ...(r.held.length ? { held: r.held } : {}), ...(x.reading ? { reading: x.reading } : {}), ...(x.task ? { task: x.task.id } : {}) };
-    const free = x.v === 'auto';
+      ...(r.held.length ? { held: r.held } : {}), ...(x.reading ? { reading: x.reading } : {}), ...(summary ? { summary } : {}),
+      effects: fx.effects, stepEffects: fx.stepEffects, declaredEffects: fx.declaredEffects,
+      ...(fx.mismatches.length ? { mismatches: fx.mismatches, mismatchedSteps: fx.mismatchedSteps } : {}),
+      planHash: fx.planHash, ...(x.task ? { task: x.task.id } : {}) };
     this.#s.plans.push(p);
     // A full list drops its oldest plan that is settled: never one that waits, never one Haus signed unseen (M3).
     if (this.#s.plans.length > STORE.maxPlans) { const old = this.#s.plans.findIndex(Room.#droppable); if (old >= 0) { const [gone] = this.#s.plans.splice(old, 1); for (const k of this.#s.tasks) if (k.plans?.includes(gone.id)) { k.plans = k.plans.filter(i => i !== gone.id); if (!k.plans.length) delete k.plans; } } }
     if (x.task) { x.task.plans = [...(x.task.plans ?? []), p.id].slice(-STORE.maxTaskPlans); this.#emit({ kind: 'task', data: x.task }); }
-    this.post(by, true, free ? `Plan, signed for you under full freedom: ${t}` : `Plan for your signature: ${t}`, { plan: p.id });
+    this.post(by, true, `Plan for your signature: ${t}`, { plan: p.id });
     this.#emit({ kind: 'plan', data: p });
-    if (free) this.#autoSign(p);
-    return p;                                                   // (a plan from an unverified connection is never `free`)
-  }
-  // Haus signs for the person. Only here, only at level 4 as it stands at this moment, never a plan with a vault
-  // mark, never one with a line Haus did not read as work inside Haus.
-  #autoSign(p: Plan) {
-    const level = this.levelFor(p.by), now = Date.now();
-    if (level < CONTROL.fullFreedom || p.vault?.length || p.held?.length || p.state !== 'waiting' || this.taintOf(p.by)) return;
-    p.state = 'signed'; p.decidedAt = now; p.auto = { level, at: now };
-    p.progress = p.steps.map(() => 'todo' as StepState);
-    this.#record({ at: now, level, kind: 'plan', ref: p.id, by: p.by, key: p.key, what: `signed plan ${p.id} (${p.steps.length} step${p.steps.length === 1 ? '' : 's'})` }, { title: p.title, steps: p.steps });
-    this.#emit({ kind: 'plan', data: p });
-    this.#sys('plan', `Haus signed plan ${p.id} by ${p.by} for the person: auto-signed under full freedom (level ${level}), because every step reads as work inside Haus. Its steps can be marked now (haus_plan_step). The person can take it back.`, { for: p.by, about: { by: p.by, text: p.title } });
+    return p;
   }
   // A full record drops its oldest entry the person has seen. One they have not seen is never dropped: whoever
   // calls this has checked there is room (#autoRoom).
@@ -654,29 +745,31 @@ export class Room {
     return t;
   }
   /** Advice for one piece of work. A task that already moved up keeps its tier: never down while it is open. */
-  route(j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown; task?: unknown }, keep = true): (Advice & { held?: Tier }) | string {
+  route(j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown; task?: unknown }, keep = true, ai = ''): (Advice & { held?: Tier }) | string {
     const table = this.#s.routing ?? DEFAULT_TABLE, text = typeof j.text === 'string' ? j.text : '';
-    const a = advise(table, j, this.#s.learned ?? []);
+    const a = advise(table, j, this.#s.learned ?? [], ai);
     if (typeof a === 'string') return a;
-    // learning: a sure sort by the AI's light model teaches its words; the route of a task is kept for its outcome
-    // a connection Haus can't tell apart, or a tainted AI, teaches nothing and keeps no route
+    // Issue #30 (HIGH-2): self-certified sorted+confidence NEVER teaches the room's learned table directly.
+    // Words are only learned in routeDone() into that AI's own key-scoped bucket when a task finishes without escalating.
     const sure = keep && a.by === 'light-model' && Number(j.confidence) >= CONFIDENT;
-    if (sure && text) this.#s.learned = learn(this.#s.learned ?? [], text, a.kind as Kind);
     if (keep && j.task !== undefined && a.tier && Number.isInteger(Number(j.task))) {
+      const existing = this.#s.routed?.[String(j.task)];
+      if (existing?.ai && existing.ai !== ai) return 'only the AI that routed this task can update its route';
       const words = a.by === 'learned' ? a.words : sure && text ? wordsOf(text) : undefined;
-      this.#s.routed = { ...(this.#s.routed ?? {}), [String(j.task)]: { by: a.by, kind: a.kind, tier: a.tier, ...(words ? { words } : {}) } };
+      this.#s.routed = { ...(this.#s.routed ?? {}), [String(j.task)]: { by: a.by, kind: a.kind, tier: a.tier, ...(ai ? { ai } : {}), ...(words ? { words } : {}) } };
       const keys = Object.keys(this.#s.routed); if (keys.length > 500) delete this.#s.routed[keys[0]];
+      this.#save();
     }
-    if (sure || j.task !== undefined) this.#save();
     const now = j.task !== undefined ? this.#s.tiers?.[String(j.task)] : undefined;
     if (now && a.tier && higher(now, a.tier) !== a.tier) return { ...a, tier: now, held: now, why: `${a.why}; but task ${String(j.task)} already moved up to ${now} on evidence, and work never moves down while it is open` };
     return a;
   }
   /** Evidence moves a task up one tier: tests failed, a reviewer's High, or the AI is stuck. */
-  escalate(by: string, j: { task?: unknown; kind?: unknown; evidence?: unknown }): Move | string {
+  escalate(by: string, j: { task?: unknown; kind?: unknown; evidence?: unknown }, ai = ''): Move | string {
     const task = j.task === undefined ? undefined : Number(j.task);
     if (task !== undefined && !this.#s.tasks.some(t => t.id === task)) return 'no such task';
     const routedAs = task !== undefined ? this.#s.routed?.[String(task)] : undefined;
+    if (routedAs?.ai && routedAs.ai !== ai) return 'only the AI that routed this task can escalate its route';
     const kind = j.kind === undefined ? routedAs?.kind ?? 'unsorted' : j.kind as Kind;
     if (kind !== 'unsorted' && !KINDS.includes(kind)) return `kind is one of: ${KINDS.join(', ')}`;
     const table = this.#s.routing ?? DEFAULT_TABLE;
@@ -689,26 +782,30 @@ export class Room {
     this.#s.outcomes = tally(this.#s.outcomes ?? [], kind, from, false);
     // work routed by learned or sorted words had to move up: those words are not trusted for that kind again
     const r = task !== undefined ? this.#s.routed?.[String(task)] : undefined;
-    if (r?.words?.length && r.kind !== 'unsorted') this.#s.learned = unlearn(this.#s.learned ?? [], r.words, r.kind);
+    if (r?.words?.length && r.kind !== 'unsorted') this.#s.learned = unlearn(this.#s.learned ?? [], r.words, r.kind, r.ai ?? '');
     if (task !== undefined) this.#s.tiers = { ...(this.#s.tiers ?? {}), [String(task)]: tier };
     this.#save(); this.#emit({ kind: 'routing', data: { table, suggest: suggestions(table, this.#s.moves) } });
     return m;
   }
   /** The work on a task finished well at the tier it ran at: counted, and the task's tier and route are let go. */
-  routeDone(by: string, j: { task?: unknown }): Outcome | string {
+  routeDone(by: string, j: { task?: unknown }, ai = ''): Outcome | string {
     const task = String(Number(j.task));
-    const r = this.#s.routed?.[task], tier = this.#s.tiers?.[task] ?? r?.tier;
+    const r = this.#s.routed?.[task], escalatedTier = this.#s.tiers?.[task], tier = escalatedTier ?? r?.tier;
     if (!r || !tier) return 'Haus has no route for that task: ask haus_route with task first';
+    if (r.ai && r.ai !== ai) return 'only the AI that routed this task can mark its route done';
     this.#s.outcomes = tally(this.#s.outcomes ?? [], r.kind, tier, true);
+    if (!escalatedTier && r.by === 'light-model' && r.words?.length && r.kind !== 'unsorted') {
+      this.#s.learned = learn(this.#s.learned ?? [], r.words.join(' '), r.kind, r.ai ?? '');
+    }
     delete this.#s.routed![task]; if (this.#s.tiers) delete this.#s.tiers[task];
     this.#save();
     return this.#s.outcomes.find(o => o.kind === r.kind && o.tier === tier)!;
   }
-  decide(id: string, sign: boolean, reason?: unknown): Plan | string {
+  decide(id: string, sign: boolean, reason?: unknown, opts?: { planHash?: string }): Plan | string {
     const p = this.#s.plans.find(x => x.id === id);
     if (!p) return 'no such plan';
     const why = plain(reason, STORE.maxReason);
-    // A signature Haus gave for the person (full freedom) is theirs to take back: the plan is declined from then on.
+    // A signature Haus gave for the person (legacy v0.2) is theirs to take back: the plan is declined from then on.
     if (p.state === 'signed' && p.auto && !sign) {
       p.state = 'declined'; p.decidedAt = Date.now();
       if (!p.auto.seen) p.auto.seen = p.decidedAt;
@@ -719,6 +816,9 @@ export class Room {
       return p;
     }
     if (p.state !== 'waiting') return `already ${p.state}`;
+    if (sign && p.planHash && opts?.planHash !== p.planHash) {
+      return 'plan changed since render — review the updated card before signing (planHash required)';
+    }
     p.state = sign ? 'signed' : 'declined'; p.decidedAt = Date.now();
     if (why) p.reason = why;
     if (sign) {
@@ -845,7 +945,7 @@ export class Room {
     // signed. The line says so and names them, so the person can take back the ones they do not want (round 11, Low a).
     const kept = this.autoSigned(), stay = !kept.length ? ' Haus signed no plan that still stands.'
       : ` Plans Haus already signed stay signed (${kept.length}: ${kept.slice(-8).map(p => `plan ${p.id}`).join(', ')}${kept.length > 8 ? ', and earlier ones' : ''}); the person can take each back on its card or under Help and data.`;
-    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Haus signs a plan for them at once only when it touches nothing of the vault and every step reads as work inside Haus (the room, the board, notes, drafts); everything else waits for their tap, and the vault (security, permissions and keys, money, deleting data, anything outside Haus\'s own data) always does.' : was >= CONTROL.fullFreedom ? ` Haus signs nothing for them any more: every plan waits for their own signature.${stay}` : ''}`);
+    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Drafted tasks that touch nothing of the vault and name no file, command or message go on the board at once. The person can take them off. Every plan still waits for their own signature, and anything touching the vault (security, permissions and keys, money, deleting data, anything outside Haus\'s own data) always waits for their tap.' : was >= CONTROL.fullFreedom ? ` Every plan waits for their own signature, as at every level.${stay}` : ''}`);
     return now;
   }
   /** May a connected AI choose its own name (once)? The person's switch. */
@@ -1517,7 +1617,7 @@ export class Room {
   }
   /** Server-only per-Home 256-bit HMAC secret for ExperienceChain authenticity (cached in memory; 0600 file; never exported). */
   patinaSecret(): string {
-    if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir);
+    if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir, this.#keyInfo);
     return this.#patinaSecretCache;
   }
   /** Appends one server-verified milestone to an active AI mask's keyed ExperienceChain, atomically folding old epochs into an O(1) checkpoint. */
@@ -1686,23 +1786,143 @@ export class Room {
     }
     return { ...h, files: [...h.files], openQuestions: [...h.openQuestions] };
   }
+  /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts). */
+  idlePolicy(): IdlePolicy {
+    return {
+      timeoutMinutes: this.#s.idlePolicy?.timeoutMinutes ?? IDLE_DEFAULT.timeoutMinutes,
+      maxCalls: this.#s.idlePolicy?.maxCalls ?? IDLE_DEFAULT.maxCalls,
+    };
+  }
+  idleUsage(): Record<string, IdleUsage> {
+    return JSON.parse(JSON.stringify(this.#s.idleUsage ?? {}));
+  }
+  lastPersonAt(): number { return this.#s.lastPersonAt ?? 0; }
+  touchPerson(now = Date.now()): void {
+    this.#s.lastPersonAt = now;
+    // M9: a live human action (not a past timestamp set in tests) clears idle_paused AND resets idle request
+    // counts back to 0 so the next absence gets the full allowance instead of immediately pausing.
+    if (now >= Date.now() - 60_000 && this.#s.idleUsage) {
+      for (const u of Object.values(this.#s.idleUsage)) {
+        u.calls = 0;
+        u.minutes = 0;
+        if (u.paused) { u.paused = false; delete u.pausedReason; }
+      }
+    }
+    this.#save();
+  }
+  setIdlePolicy(patch: { timeoutMinutes?: unknown; maxCalls?: unknown }): IdlePolicy | string {
+    const cur = this.idlePolicy();
+    let timeoutMinutes = cur.timeoutMinutes;
+    let maxCalls = cur.maxCalls;
+    if (patch.timeoutMinutes !== undefined) {
+      const n = Number(patch.timeoutMinutes);
+      if (!Number.isInteger(n) || n < 1 || n > 1440) return 'timeoutMinutes must be a whole number from 1 to 1440';
+      timeoutMinutes = n;
+    }
+    if (patch.maxCalls !== undefined) {
+      const n = Number(patch.maxCalls);
+      if (!Number.isInteger(n) || n < 1 || n > 1000) return 'maxCalls must be a whole number from 1 to 1000';
+      maxCalls = n;
+    }
+    this.#s.idlePolicy = { timeoutMinutes, maxCalls };
+    this.#save();
+    log('idle-policy', { timeoutMinutes, maxCalls });
+    return { timeoutMinutes, maxCalls };
+  }
+  resetIdle(aiKeyId?: string): Record<string, IdleUsage> {
+    if (!this.#s.idleUsage) this.#s.idleUsage = {};
+    if (aiKeyId) delete this.#s.idleUsage[aiKeyId];
+    else this.#s.idleUsage = {};
+    this.#save();
+    log('idle-reset', { aiKeyId: aiKeyId ?? 'all' });
+    return this.idleUsage();
+  }
+  /** M8 + M9: Haus decides when an AI request is idle from lastPersonAt (falling back to process start #startedAt
+   *  so a fresh or upgraded room never fails open). An AI's own unprompted mark may only add to the count, never
+   *  bypass it. Once paused, every non-exempt request (read or write, marked or unmarked) returns idle_paused until
+   *  the person acts again or taps Reset. */
+  checkIdleCall(aiKeyId: string, aiName: string, opts: { forcedUnprompted?: boolean; now?: number } = {}):
+    | { ok: true; counted: boolean; usage: IdleUsage; policy: IdlePolicy }
+    | { ok: false; code: 'idle_paused'; error: string; usage: IdleUsage; policy: IdlePolicy } {
+    const now = opts.now ?? Date.now();
+    const policy = this.idlePolicy();
+    if (!this.#s.idleUsage) this.#s.idleUsage = {};
+    const prev = this.#s.idleUsage[aiKeyId] ?? { calls: 0, minutes: 0, lastUnpromptedAt: 0 };
+    const clockBase = this.#s.lastPersonAt && this.#s.lastPersonAt > 0 ? this.#s.lastPersonAt : this.#startedAt;
+    const idleMinutes = now > clockBase ? Math.floor((now - clockBase) / 60_000) : 0;
+    const isPersonAway = idleMinutes >= policy.timeoutMinutes;
+    const shouldCount = isPersonAway || opts.forcedUnprompted === true;
+
+    if (!prev.paused && !shouldCount) {
+      return { ok: true, counted: false, usage: { ...prev }, policy };
+    }
+
+    const u: IdleUsage = { ...prev, minutes: Math.max(prev.minutes, idleMinutes) };
+    if (u.paused || u.calls >= policy.maxCalls) {
+      u.paused = true;
+      u.pausedReason = isPersonAway
+        ? `no activity from the person for ${idleMinutes} min (limit ${policy.timeoutMinutes} min) and used ${u.calls}/${policy.maxCalls} idle Haus requests`
+        : `used ${u.calls}/${policy.maxCalls} idle Haus requests`;
+      this.#s.idleUsage[aiKeyId] = u;
+      this.#save();
+      log('idle-paused', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
+      return {
+        ok: false,
+        code: 'idle_paused',
+        error: `idle_paused: ${aiName} reached its idle limit (${u.calls}/${policy.maxCalls} Haus requests; ${u.minutes}/${policy.timeoutMinutes} min with no activity from the person). Stop calling and polling Haus until the person acts again or resets your idle limit. Progress updates on a plan the person already signed still run.`,
+        usage: { ...u },
+        policy,
+      };
+    }
+    u.calls += 1;
+    u.lastUnpromptedAt = now;
+    this.#s.idleUsage[aiKeyId] = u;
+    this.#save();
+    log('idle-call', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
+    return { ok: true, counted: true, usage: { ...u }, policy };
+  }
+  recordUnpromptedCall(aiKeyId: string, aiName: string, now = Date.now()) {
+    return this.checkIdleCall(aiKeyId, aiName, { forcedUnprompted: true, now });
+  }
   /** Everything in the room, for the person's own copy (never includes patina-secret). */
   export(): { person: string; control: number; firstRun: FirstRunState; permissionsLog: PermissionEvent[]; masks: Record<string, StoredMask>; handoffs: HandoffCard[]; messages: Message[]; plans: Plan[]; tasks: Task[]; notes: Notes[]; asks: Ask[]; drafts: DraftSet[]; auto: AutoRecord[]; friction: Friction[]; models: Record<string, ModelAck> } {
     return JSON.parse(JSON.stringify({ person: this.person(), control: this.control(), firstRun: this.firstRun(), permissionsLog: this.permissionsLog(STORE.maxPermLog), masks: this.masks(), handoffs: this.handoffs(STORE.maxHandoffs), messages: this.#s.messages, plans: this.#s.plans, tasks: this.#s.tasks, notes: this.#s.notes, asks: this.#s.asks, drafts: this.#s.drafts, auto: this.#s.auto, friction: this.#s.friction, models: this.#s.models })); }
 }
 
-/** Server-only 256-bit HMAC secret for ExperienceChain authenticity (0600 file; never exported or sent over API). */
-export function patinaSecretFor(dir = dataDir()): string {
+/** Server-only 256-bit HMAC secret for ExperienceChain authenticity (E1 sealed; never exported or sent over API). */
+export function patinaSecretFor(dir = dataDir(), keyInfo?: OpenedInstallKey, onNotice?: (notice: string) => void): string {
   mkdirSync(dir, { recursive: true });
   const f = join(dir, 'patina-secret');
-  if (existsSync(f)) { const t = readFileSync(f, 'utf8').trim(); if (/^[a-f0-9]{64}$/.test(t)) return t; }
+  const { imk } = keyInfo ?? openInstallKey(dir);
+  const existing = readSealedText(f, imk, 'patina-secret', { autoMigrate: false });
+  if (existing) {
+    if (existing.cleanedBackup) log('seal-backup-removed', { file: existing.cleanedBackup });
+    const t = existing.text.trim();
+    if (/^[a-f0-9]{64}$/.test(t)) {
+      if (existing.needsMigration) {
+        try {
+          migratePlainFile(f, t, imk, 'patina-secret');
+          log('seal-plain-adopted', { file: 'patina-secret' });
+          onNotice?.('patina-secret was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.');
+        } catch (e: any) { log('seal-migrate-failed', { file: 'patina-secret', code: String(e?.code ?? 'unknown') }); }
+      }
+      return t;
+    }
+    if (existing.sealed) {
+      throw new SealedStoreError('BAD_CONTENT', 'patina-secret decrypted, but its contents are not a valid 64-hex secret. Nothing was changed on disk; restore a backup of your Haus folder.');
+    }
+  }
   const t = randomBytes(32).toString('hex');
-  writeFileSync(f, t, { mode: 0o600 });
+  writeSealedText(f, t, imk, 'patina-secret');
   try { chmodSync(f, 0o600); } catch { /* Windows: profile folder is owner-only */ }
   return t;
 }
 
 /** The secret an AI connection uses to reach this computer's Home. Kept in the user's own folder. */
+/** Home password auto-lock (#68): the choices in Help and data, in minutes (0 = never), and the default. */
+export const AUTO_LOCK_CHOICES = [0, 5, 15, 30, 60] as const;
+export const AUTO_LOCK_DEFAULT = 30;
+
 export function aiToken(dir = dataDir()): string {
   const f = join(dir, 'ai-token');
   if (existsSync(f)) { const t = readFileSync(f, 'utf8').trim(); if (/^[a-f0-9]{64}$/.test(t)) return t; }

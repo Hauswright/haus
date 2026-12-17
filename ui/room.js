@@ -1,3 +1,6 @@
+
+// Inside the Haus window (shell/), a few lines differ: closing the window stops Haus, and updates come by installer.
+if (window.__hausWindow) for (const n of document.querySelectorAll('.in-tab, .in-window')) n.hidden = n.classList.contains('in-tab');
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
 import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression, composeMaskFromWords, deriveSignatureName, buildAsyncOnboardingInvite } from '/masks.js';
@@ -34,20 +37,39 @@ const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 3
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
 const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 const LEVEL_MEANS = [
-  'Your AIs ask before they act. Every plan waits for your signature.',
-  'Your AIs may bring ideas unasked. Every plan still waits for your signature.',
+  'In Haus, your AIs ask before they act. Every plan waits for your signature.',
+  'In Haus, your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
-  'Your AIs act without asking. Haus signs a plan for you only when every line of it reads as work inside Haus (the room, the board, notes, drafts); every other plan still waits for your tap, and so does the vault, always: security, permissions and keys, money, deleting data, anything outside Haus.',
+  'Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature — Haus never signs a plan for you.',
 ];
 const FULL = 4;
 let currentLook = null, setupNow = null;
 let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false, csrf = '';
 
+const LOCAL_TOKEN_KEY = 'haus_local_token';
+function readLocalToken() {
+  try {
+    const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
+    if (m) {
+      localStorage.setItem(LOCAL_TOKEN_KEY, m[1]);
+      history.replaceState(null, '', location.pathname + location.search);
+      return m[1];
+    }
+    return localStorage.getItem(LOCAL_TOKEN_KEY) || '';
+  } catch { return ''; }
+}
+const localToken = readLocalToken();
+function localHeaders(extra = {}) {
+  return { ...(localToken ? { 'x-haus-session': localToken } : {}), ...extra };
+}
+
 async function api(path, body) {
-  const headers = { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) };
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers, body: JSON.stringify(body) });
+  const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
+  const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
+  // Home password (#68): Home locked (Lock now, auto-lock): this tab goes to the lock page.
+  if (r.status === 423 && j.code === 'home-locked') { window.hausLeaving = true; location.replace('/'); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
 }
@@ -62,15 +84,18 @@ function when(at) {
 // ---- the thread ----
 function welcome() {
   if (shown.size || $('#welcome')) return;
+  // First impression (owner, 2026-12-16: "so people's first impression isn't low tech"): the mark, one line on what
+  // Haus is, then three tiles. Same facts as before, fewer words on show.
+  const tile = (n, title, ...body) => el('li', { class: 'w-tile' }, el('span', { class: 'w-n', 'aria-hidden': 'true', text: n }), el('div', {}, el('h2', { text: title }), ...body));
   thread.append(el('div', { class: 'empty', id: 'welcome' },
+    el('img', { class: 'w-mark', src: '/icon.svg', alt: '', width: '72', height: '72' }),
     el('h1', { text: 'Welcome to your Home.' }),
-    el('p', { text: 'This room is where you and your own AIs talk and work. It lives on this computer only.' }),
-    el('ol', {},
-      el('li', {}, el('span', { text: 'First, bring your AI in: ' }), el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } })),
-      el('li', {}, el('span', { text: 'Then, in your AI\'s own app, say: ' }), el('q', { text: 'Set up my Haus Home for me.' }),
-        el('span', { text: ' It suggests a look and how freely it may act, from what it knows about you. You see it here first. Or ' }),
-        el('a', { href: '/setup', text: 'pick it yourself' }), el('span', { text: '.' })),
-      el('li', { text: 'Write here whenever you like. Your AI reads the room when it checks Haus, and asks you to sign a plan before it changes anything.' })),
+    el('p', { class: 'w-lede', text: 'One room on this computer where you and your own AIs talk, plan and work. Every AI plan waits for your signature.' }),
+    el('ol', { class: 'w-tiles' },
+      tile('1', 'Bring your AI in', el('p', {}, el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } }))),
+      tile('2', 'Let it set up your Home', el('p', {}, el('span', { text: 'In your AI\'s own app, say ' }), el('q', { text: 'Set up my Haus Home for me.' }),
+        el('span', { text: ' You see its suggestion here first. Or ' }), el('a', { href: '/setup', text: 'pick it yourself' }), el('span', { text: '.' }))),
+      tile('3', 'Talk, then approve', el('p', { text: 'Write here whenever you like. Your AI reads the room when it checks Haus, and asks you to sign a plan before it changes anything.' }))),
   ));
 }
 
@@ -152,10 +177,10 @@ function fillPlan(card, m) {
     const forTask = p.task !== undefined ? [`It is for task ${p.task} on the board.`] : [];
     const row = el('div', { class: 'row' });
     if (p.state === 'signed' && p.auto) {
-      // Haus signed it for you (full freedom). The same five parts; it is yours to take back, in one press.
-      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `put up a plan it calls "${p.title}", and Haus signed it for you.`,
-        conclusion: `Haus signed this for you under full freedom (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} now.`,
-        follows: [...v.follows, ...forTask, 'The signature covers the steps as written, nothing else. Haus runs none of them itself: the AI does the work.', 'You can take the signature back: the plan is then declined and the AI is told to stop.'],
+      // Legacy plan signed in an earlier Haus version before v0.3.0: shown honestly and still undoable in one press.
+      card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `put up a plan it calls "${p.title}" (signed in an earlier version of Haus).`,
+        conclusion: `Signed in an earlier version of Haus (level ${p.auto.level}), ${when(p.auto.at)}: ${p.by} may work on its ${steps} unless you take it back.`,
+        follows: [...v.follows, ...forTask, 'Current Haus never auto-signs plans. You can take this legacy signature back: the plan is then declined and the AI is told to stop.'],
         flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }), bar());
       const note = el('span', { class: 'state', role: 'status' });
       const back = el('button', { type: 'button', class: 'ghost small', text: 'Take it back', on: { click: async () => {
@@ -164,29 +189,89 @@ function fillPlan(card, m) {
       } } });
       const ok = p.auto.seen ? el('span', { class: 'hint', text: `You looked at this, ${when(p.auto.seen)}.` }) : el('button', { type: 'button', class: 'ghost small', text: 'I\'ve seen this' });
       if (!p.auto.seen) ok.addEventListener('click', () => seen(p.id, ok, note));
-      row.append(el('span', { class: 'state signed auto', text: `Signed for you under full freedom, ${when(p.auto.at)}.` }), back, ok, note);
+      row.append(el('span', { class: 'state signed auto', text: `Signed in an earlier version, ${when(p.auto.at)}.` }), back, ok, note);
     } else if (p.state === 'waiting') {
+      const EFFECT_META = {
+        keys: { icon: '🔑', label: 'Touches keys or sign-in' },
+        money: { icon: '💳', label: 'Can spend or move money' },
+        delete: { icon: '🗑', label: 'Deletes things' },
+        outside: { icon: '🌐', label: 'Sends or fetches outside Haus' },
+        files: { icon: '📄', label: 'Changes files or runs commands' },
+        in_haus: { icon: '🏠', label: 'Stays inside Haus (room/board only)' },
+        unknown: { icon: '❓', label: "Haus can't tell what this does" },
+      };
+      const fxList = Array.isArray(p.effects) && p.effects.length ? p.effects : ['unknown'];
+      const topEffect = EFFECT_META[fxList[0]] ?? EFFECT_META.unknown;
+      const hasMismatch = Array.isArray(p.mismatches) && p.mismatches.length > 0;
+      const hasUnknown = fxList.includes('unknown');
+      const aiOneLiner = String(p.summary || p.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const badge = (code) => {
+        const meta = EFFECT_META[code] ?? EFFECT_META.unknown;
+        return el('span', { class: `tag ${code === 'in_haus' ? 'state-on' : 'risk-high'}`, text: `${meta.icon} ${meta.label}` });
+      };
+
+      // Layer 0 (collapsed): Haus reads this plan as [badges] + quoted AI 1-liner + standing boundary + mismatch/unknown callouts
+      const layer0 = el('div', { class: 'layered-approval' },
+        el('p', { class: 'haus-effect-line' }, el('strong', { text: 'Haus reads this plan as: ' }), ...fxList.map(badge)),
+        el('p', { class: 'hint', text: "Haus reads the plan's words. It cannot see what an AI app does with its own tools." }),
+        el('blockquote', { class: 'ai-quote' },
+          el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
+          el('span', { text: aiOneLiner })),
+        hasMismatch ? el('p', { class: 'said bad', role: 'alert', text: `Heads up: the AI's summary doesn't mention that this ${p.mismatches.map(c => (EFFECT_META[c]?.label ?? c).toLowerCase()).join(', ')}. Go by how Haus reads the plan.` }) : null,
+        hasUnknown ? el('p', { class: 'hint', text: "Haus can't tell what some steps do. Check the steps before signing." }) : null,
+      );
+
+      // Layer 1 (what and why)
+      if (p.reading) {
+        layer0.append(el('details', { class: 'layer-1' },
+          el('summary', { text: 'Layer 1: What and why' }),
+          el('blockquote', { class: 'ai-quote' },
+            el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
+            el('span', { text: String(p.reading) }))));
+      }
+
+      // Layer 2 (steps & per-step effects; opens automatically on mismatch per A4)
+      const misSteps = new Set(Array.isArray(p.mismatchedSteps) ? p.mismatchedSteps : []);
+      const layer2 = el('details', { class: 'layer-2', ...(hasMismatch ? { open: '' } : {}) },
+        el('summary', { text: `Layer 2: Steps and effects (${steps})` }),
+        el('ol', {}, ...p.steps.map((s, idx) => {
+          const se = Array.isArray(p.stepEffects?.[idx]) ? p.stepEffects[idx] : ['unknown'];
+          return el('li', {},
+            el('span', { text: `"${s}" ` }),
+            ...se.map(badge),
+            misSteps.has(idx + 1) ? el('span', { class: 'tag risk-high', text: 'Not mentioned in summary' }) : null);
+        })));
+      layer0.append(layer2);
+
+      // Layer 3 (exact plan bytes + SHA-256 planHash bound to signature)
+      const exactRaw = JSON.stringify({ title: p.title, steps: p.steps, effects: fxList, planHash: p.planHash ?? '' }, null, 2);
+      layer0.append(el('details', { class: 'layer-3' },
+        el('summary', { text: 'Layer 3: Exact plan (what you sign)' }),
+        el('p', { class: 'hint', text: 'This is the exact text you are signing.' }),
+        el('pre', { text: exactRaw })));
+
       card.append(approval({ who: p.by, key: p.key, taint: p.taint, asks: `asks you to sign a plan it calls "${p.title}".`,
         conclusion: `If you sign: ${p.by} may start on its ${steps}. Haus runs none of them itself: the AI does the work with its own tools.`,
-        vault: v.vault, follows: [...v.follows, ...(control >= FULL && !v.vault ? ['Full freedom is on, and Haus still did not sign this by itself, for the reason above.'] : []), ...forTask,
+        vault: v.vault, follows: [...v.follows, ...forTask,
           'Your signature can\'t be taken back afterwards; you can tell the AI to stop in the room. Declining costs nothing.'],
-        flags: v.flags, mismatch: v.mismatch, details: exact(), label: `Details: the plan as ${p.by} wrote it (${steps})`, aiWords: v.said }));
+        flags: v.flags, mismatch: v.mismatch, details: null, aiWords: v.said }), layer0);
       const note = el('span', { class: 'state', role: 'status' });
       // Declining stays one press; a reason is yours to give or not. Your AI is told either way.
       const why = el('input', { type: 'text', class: 'why', maxlength: String(REASON_MAX), autocomplete: 'off', placeholder: 'Why (optional, if you decline)', 'aria-label': 'Why you decline (optional)' });
       const decide = (sign) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
-        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign } : { sign, reason: why.value })); retire('sign'); }
+        try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign, ...(p.planHash ? { planHash: p.planHash } : {}) } : { sign, reason: why.value })); retire('sign'); }
         catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
-      // Sign plan, then Confirm sign: the first press only arms the button, and it goes back by itself.
+      // Sign plan, then Confirm sign (restating top effect per A4): the first press only arms the button, and it goes back by itself.
       let armedAt = 0, back = 0;
       const sign = el('button', { type: 'button', class: 'solid', text: 'Sign plan' });
+      const confirmLabel = `Confirm sign: ${topEffect.label.toLowerCase()}`;
       const disarm = () => { armedAt = 0; clearTimeout(back); sign.textContent = 'Sign plan'; sign.classList.remove('confirm'); note.textContent = ''; };
       sign.addEventListener('click', () => {
         if (!armedAt) {
-          armedAt = Date.now(); sign.textContent = 'Confirm sign'; sign.classList.add('confirm');
-          note.textContent = `Press Confirm sign within ${CONFIRM_MS / 1000} seconds to sign.`;
+          armedAt = Date.now(); sign.textContent = confirmLabel; sign.classList.add('confirm');
+          note.textContent = `Press "${confirmLabel}" within ${CONFIRM_MS / 1000} seconds to sign.`;
           back = setTimeout(disarm, CONFIRM_MS); return;
         }
         if (Date.now() - armedAt < ARM_MS) return;
@@ -329,7 +414,7 @@ function fillDrafts(card, m) {
       vaulted ? `${vaulted} of them touch${vaulted === 1 ? 'es' : ''} the vault: ${vaultWords([...new Set(all.flatMap(it => it.vault ?? []))])}. ${vaulted === 1 ? 'It waits' : 'They wait'} for your tap at every level.` : 'Haus found nothing of the vault in them.',
       named ? `${named} more name${named === 1 ? 's' : ''} something Haus can't read (a file, a command, a message by its number) or work outside Haus; Haus adds ${named === 1 ? 'it' : 'them'} only on your tap.` : '',
       toYou ? `${toYou} would be yours to do: only you can close ${toYou === 1 ? 'it' : 'them'}.` : '',
-      d.plan ? (d.plan.state === 'accepted' ? 'The plan was put up as a plan of its own: see its card.' : 'A plan you add is put up as any plan: it then waits for your signature on its own card, unless full freedom is on and every line of it reads as work inside Haus.') : '',
+      d.plan ? (d.plan.state === 'accepted' ? 'The plan was put up as a plan of its own: see its card.' : 'A plan you add is put up as any plan: it always waits for your signature on its own card.') : '',
       'A task on the board is a note of work to do. It does not let an AI change anything outside Haus: that takes a plan you sign.'].filter(Boolean);
     const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
     const exact = el('div', {}, list, open && boxes.length > 1 ? el('button', { type: 'button', class: 'ghost pick', text: 'Add the ticked ones', on: { click: () => send(ticked())() } }) : null);
@@ -368,7 +453,7 @@ const forYou = (t) => t.replace(/^The person /, 'You ').replace(/\bthe person's 
   .replace(/ for them\b/g, ' for you').replace(/\btheir (own )?(tap|signature)\b/g, 'your $1$2').replace(/\bHaus signs nothing for them\b/, 'Haus signs nothing for you');
 function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
-  shown.add(m.id); byId.set(m.id, m);
+  shown.add(m.id); byId.set(m.id, m); noteMessage(m);
   $('#welcome')?.remove();
   if (m.ai && m.who === 'Claude (API)') $('#claude-stream')?.remove();
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
@@ -382,11 +467,33 @@ function addMessage(m, mine = false) {
   if (m.plan) { art._m = m; cards.set(m.plan, art); fillPlan(art, m); }
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
   else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
-  else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
-    quoteOf(m), ...rich(m.text), refChips(m),
+  else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.via === 'remote' ? el('span', { class: 'tag', title: 'Sent through Remote Mode over the network', text: 'sent over the network' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
+    quoteOf(m), ...foldLong(m, rich(m.text)), refChips(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
   thread.append(art);
+  unfoldIfShort(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
+}
+
+// Calm Home (owner, 2026-12-16: "home should be peaceful"): a long AI message shows its first lines and a
+// "Show more" button. Display only: the whole text stays in the page (screen readers read all of it), nothing is
+// cut or changed, and the button toggles it back with aria-expanded. The person's own messages never fold.
+const FOLD_CHARS = 700, FOLD_LINES = 10;
+let foldSeq = 0;
+function foldLong(m, nodes) {
+  const text = String(m.text || '');
+  if (!m.ai || (text.length <= FOLD_CHARS && text.split('\n').length <= FOLD_LINES)) return nodes;
+  const id = `fold-${++foldSeq}`;
+  const box = el('div', { class: 'fold folded', id }, ...nodes);
+  const btn = el('button', { type: 'button', class: 'ghost small fold-btn', text: 'Show more', 'aria-expanded': 'false', 'aria-controls': id, 'aria-label': `Show all of the message from ${m.who || 'your AI'}`,
+    on: { click: () => { const open = box.classList.toggle('folded') === false; btn.textContent = open ? 'Show less' : 'Show more'; btn.setAttribute('aria-label', `${open ? 'Fold' : 'Show all of'} the message from ${m.who || 'your AI'}`); btn.setAttribute('aria-expanded', String(open)); } } });
+  return [box, btn];
+}
+// A long message in a few wide lines may fit anyway: then no fold and no button that does nothing.
+function unfoldIfShort(art) {
+  const box = art.querySelector('.fold.folded');
+  // A hidden pane measures 0: keep the fold then.
+  if (box && box.clientHeight > 0 && box.scrollHeight <= box.clientHeight + 2) { box.classList.remove('folded'); art.querySelector('.fold-btn')?.remove(); }
 }
 
 function setPlan(p) {
@@ -447,6 +554,8 @@ function fill(j) {
   control = j.control ?? 0; selfName = j.selfName === true; taints = j.taints ?? []; tips = j.tips ?? []; autoLog = j.auto ?? []; friction = j.friction ?? []; frictionMax = j.frictionMax ?? frictionMax;
   permsNow = j.permissions ?? permsNow;
   masksNow = j.masks ?? masksNow;
+  if (j.idlePolicy) idlePolicyNow = j.idlePolicy;
+  if (j.idleUsage) idleUsageNow = j.idleUsage;
   personName = j.person || 'the person';
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
@@ -465,8 +574,9 @@ function fill(j) {
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); calm(); loaded = true;
-  if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, document.documentElement.scrollHeight); }
+  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); { const n = $('#pw-remote-note'); if (n) n.hidden = !j.remote; } calm(); loaded = true; guide();
+  // First look: with the setup guide on, the top of the page (the guide) is what the person sees first.
+  if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, $('#guide').hidden ? document.documentElement.scrollHeight : 0); }
 }
 
 async function load() {
@@ -486,9 +596,16 @@ async function load() {
   }
 }
 
-function listen() {
+async function listen() {
   stream?.close();
-  const es = stream = new EventSource('/api/events');
+  let sseUrl = '/api/events';
+  if (localToken) {
+    try {
+      const tk = await api('/api/events/ticket', {});
+      if (tk?.ticket) sseUrl = `/api/events?ticket=${encodeURIComponent(tk.ticket)}`;
+    } catch { /* fall through; reconnect loop will retry */ }
+  }
+  const es = stream = new EventSource(sseUrl);
   const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
@@ -510,11 +627,11 @@ function listen() {
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
-  on('routing', () => { fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
+  on('routing', () => { fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
   on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
   on('permissions', () => { refreshPermissions(); });
-  on('masks', (m) => { masksNow = m; drawMasks(); drawHere(); });
+  on('masks', (m) => { masksNow = m; drawMasks(); drawHere(); guide(); });
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', (a) => { drawAis(a); refreshPermissions(); refreshMasks(); });
   on('claudeApi', (c) => { drawClaudeApi(c); refreshMasks(); });
@@ -572,11 +689,11 @@ function calm() {
   appear($('#notes-part'), notes.size > 0);
   const chip = $('#level-chip');
   chip.hidden = !(control > 0 && control < FULL); chip.textContent = `AIs: ${CONTROL[control] ?? control}`;
-  appear($('#freedom'), control >= FULL, 'Full freedom is on: your AIs act without asking, and Haus signs only plans that stay inside Haus. The button Back to ask me first is at the top of the page.');
+  appear($('#freedom'), control >= FULL, 'Full freedom is on: drafted tasks go on the board at once, and every AI plan still waits for your signature. The button Back to ask me first is at the top of the page.');
   const logged = $('#freedom-log');
   logged.hidden = !autoLog.length; logged.textContent = `Signed or added for you: ${autoLog.length}`;
   appear($('#auto-part'), autoLog.length > 0);
-  tip();
+  tip(); guide();
 }
 // ---- tips: one at a time, each there until its feature was used once (or "Got it"), then never again ----
 const TIP = {
@@ -744,7 +861,7 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
-const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'help'];
+const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'security', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
@@ -752,10 +869,25 @@ function show(name, push = true) {
   if (name === 'board' && loaded) retire('board');
   if (name === 'masks') { if (masksNow) drawMasks(); else refreshMasks(); }
   if (name === 'permissions') refreshPermissions();
+  if (name === 'security' && typeof refreshLockedStore === 'function') void refreshLockedStore();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
+  guide();
 }
 for (const b of document.querySelectorAll('.tab[data-tab]')) b.addEventListener('click', () => show(b.dataset.tab));
+// Long tabs get a row of jump links to their parts (owner, 2026-12-17: "easy to navigate"). Built from the headings
+// already there; presentation only.
+for (const pane of document.querySelectorAll('main[data-jump]')) {
+  const heads = [...pane.querySelectorAll(':scope > section.way > h2')];
+  if (heads.length < 3) continue;
+  const nav = el('nav', { class: 'jump', 'aria-label': `Parts of ${pane.querySelector('h1')?.textContent || 'this tab'}` });
+  for (const h of heads) {
+    const sec = h.closest('section');
+    nav.append(el('button', { type: 'button', class: 'jump-link', text: h.textContent.replace(/^\d+\.\s*/, '').replace(/\s*\(.*\)\s*$/, ''),
+      on: { click: () => { sec.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); h.addEventListener('blur', () => h.removeAttribute('tabindex'), { once: true }); } } }));
+  }
+  pane.querySelector('h1')?.after(nav);
+}
 window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
 
 // ---- copying ----
@@ -775,7 +907,7 @@ for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('cl
 // ---- Claude Desktop: external file write outside Haus's data folder requires double confirmation ----
 async function runAddDesktop() {
   const b = $('#add-desktop'), said = $('#desktop-said'), box = $('#desktop-confirm');
-  b.disabled = true; box.hidden = true; box.replaceChildren(); said.className = 'said'; said.textContent = 'Adding...';
+  b.disabled = true; box.hidden = true; box.replaceChildren(); said.className = 'said'; said.textContent = 'Adding…';
   try {
     const j = await api('/api/connect/claude-desktop', { model: b.closest('[data-needs]')?.dataset.needs, confirm: true, doubleConfirm: true, source: 'connect' });
     if (j.permissions) { permsNow = j.permissions; drawPermissions(); }
@@ -866,7 +998,7 @@ function drawTokens() {
   const adjust = el('button', { type: 'button', class: 'ghost small', text: 'Adjust model or cap' });
   adjust.addEventListener('click', () => { show('connect'); $('#claude-api-way')?.scrollIntoView({ block: 'nearest' }); });
   const trajWords = over
-    ? 'Daily cap reached — raise the cap or wait until tomorrow.'
+    ? 'Daily cap reached — raise the cap, wait until the next UTC day, or restart Haus.'
     : t.lastHourCalls === 0
       ? 'Idle in the last hour.'
       : t.hoursToCapAtPace !== null
@@ -876,9 +1008,9 @@ function drawTokens() {
     ? ` · est. actual API cost ${t.todayEstCostCents < 1 ? `<$0.01 (${t.todayEstCostCents.toFixed(2)}¢)` : fmtCents(t.todayEstCostCents)}`
     : '';
   const kids = [
-    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens & hourly trajectory' }), adjust),
+    el('div', { class: 'row' }, el('strong', { text: 'Claude API tokens and hourly trajectory' }), adjust),
     el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
-    el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}.` }),
+    el('p', { text: `Daily cap reserved: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left · ${t.capPct}%)${estBit}. Resets each day (UTC) and whenever Haus restarts.` }),
     el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tok (${t.lastHourInput.toLocaleString()} in · ${t.lastHourOutput.toLocaleString()} out · ${fmtCents(t.lastHourCents)}/hr across ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'call' : 'calls'}). ${trajWords}` }),
     el('p', { text: `Today: ${t.todayTotal.toLocaleString()} tok (${t.todayInput.toLocaleString()} in · ${t.todayOutput.toLocaleString()} out) across ${t.callsToday} ${t.callsToday === 1 ? 'call' : 'calls'}.` }),
   ];
@@ -888,7 +1020,7 @@ function drawTokens() {
   if (t.recent?.length > 1) {
     kids.push(el('ul', {}, ...t.recent.map(c => el('li', { text: `${clock(c.at)} · ${modelLabel(c.model)} · ${c.inputTokens.toLocaleString()} in / ${c.outputTokens.toLocaleString()} out · ${fmtCents(c.chargedCents)}` }))));
   }
-  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. KeyBroker reserves worst-case cost in whole cents (fail-closed), so Haiku actual spend is often much lower than cap reserved.' }));
+  kids.push(el('p', { class: 'hint', text: 'Tracks direct Claude API calls made by Haus. Haus reserves the worst-case cost in whole cents (fail-closed), so actual Haiku spend is often much lower than the amount reserved.' }));
   panel.replaceChildren(...kids);
 }
 $('#token-chip')?.addEventListener('click', () => {
@@ -984,7 +1116,7 @@ $('#claude-api-key-form')?.addEventListener('submit', async (e) => {
     const st = await api('/api/claude/config', { apiKey });
     input.value = '';
     drawClaudeApi(st);
-    said.textContent = 'Key active for this session only (never saved to disk). Just message the Room as usual and Claude (API) will stream replies live.';
+    said.textContent = 'Key active for this session only (never saved to disk). Just message the room as usual and Claude (API) will stream replies live.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
   }
@@ -1038,6 +1170,7 @@ const KIND = { 'claude-desktop': 'Claude Desktop', 'claude-code': 'Claude Code',
 // Revoke, then Confirm revoke: the same two presses as signing. Which line is armed is kept here, not on the
 // button, because the list is drawn again whenever an AI checks in.
 let aisNow = null, revoking = { id: '', at: 0, back: 0 }, renaming = { id: '', value: '' };
+let idlePolicyNow = { timeoutMinutes: 15, maxCalls: 20 }, idleUsageNow = {};
 $('#self-name').addEventListener('change', async () => {
   const box = $('#self-name'), cbox = $('#self-name-confirm');
   if (!box.checked) {
@@ -1114,12 +1247,33 @@ function drawAis(a) {
     const rename = el('button', { type: 'button', class: 'ghost small', text: 'Rename', 'aria-label': `Rename ${k.name}`, on: { click: () => { renaming = { id: k.id, value: k.name }; drawAis(aisNow); $('#rename-name')?.focus(); } } });
     // Every name it had, for good: who changed it and when.
     const names = (k.was ?? []).map(w => `${w.name} until ${when(w.at)} (${w.by === 'ai' ? 'it chose a new name itself' : 'you renamed it'})`).join('; ');
+    const iu = idleUsageNow[k.id] ?? { calls: 0, minutes: 0, paused: false };
+    const idleReset = (iu.calls > 0 || iu.paused) ? el('button', { type: 'button', class: 'ghost small', text: 'Reset idle', on: { click: async () => {
+      try { const r = await api('/api/idle-policy', { resetAiKeyId: k.id }); idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; drawAis(aisNow); }
+      catch (e) { $('#ais-said').textContent = e.message; }
+    } } }) : null;
     return el('p', { class: 'conn', 'data-id': k.id },
       face(k.id), el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
       el('span', { class: 'tag', title: `Key-derived tamper cue (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
+      iu.paused ? el('span', { class: 'tag risk-high', text: 'idle_paused' }) : null,
       formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
-      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''} ` }), limit, el('span', { text: ' ' }), rename, b);
+      el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''}. Idle: ${iu.calls}/${idlePolicyNow.maxCalls} Haus requests, ${iu.minutes}/${idlePolicyNow.timeoutMinutes} min. ` }),
+      limit, el('span', { text: ' ' }), rename, idleReset, b);
   }) : [el('p', { class: 'hint', text: 'No AI is connected with its own key yet.' })]));
+  if (list.length) {
+    const minIn = el('input', { type: 'number', min: '1', max: '1440', value: String(idlePolicyNow.timeoutMinutes), class: 'num-short', 'aria-label': 'Idle timeout minutes' });
+    const callIn = el('input', { type: 'number', min: '1', max: '1000', value: String(idlePolicyNow.maxCalls), class: 'num-short', 'aria-label': 'Max idle Haus requests' });
+    const saveIdle = el('button', { type: 'button', class: 'ghost small', text: 'Save idle limit', on: { click: async () => {
+      try {
+        const r = await api('/api/idle-policy', { timeoutMinutes: Number(minIn.value), maxCalls: Number(callIn.value) });
+        idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; $('#ais-said').textContent = 'Idle limit saved.'; drawAis(aisNow);
+      } catch (e) { $('#ais-said').textContent = e.message; }
+    } } });
+    box.append(el('p', { class: 'hint idle-policy-bar' },
+      el('strong', { text: 'Idle limit (human-only): ' }),
+      el('span', { text: 'After ' }), minIn, el('span', { text: ' min with no activity from you (in Home or signed-in Remote Mode), Haus counts every AI read and write (except progress on a plan you signed) up to ' }), callIn,
+      el('span', { text: ' Haus requests, then returns idle_paused until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or tap Reset. A long job you asked for in words pauses after the limit unless it is a signed plan (survives restarts). ' }), saveIdle));
+  }
   if (typing) $('#rename-name')?.focus();
   $('#self-name').checked = selfName;
   const old = a.legacy ?? { allowed: false, last: null };
@@ -1298,7 +1452,7 @@ function setSetup(p) {
     approval({ who: p.by, key: p.key, asks: 'suggests a setup for your Home.',
       conclusion: `If you use it: your Home takes the look "${p.look?.name ?? 'custom'}", and all your AIs may act at "${CONTROL[p.control] ?? p.control}" (level ${p.control}).`,
       vault: p.control >= FULL ? LEVEL_MEANS[FULL] : '',
-      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Under full freedom Haus signs for you only a plan whose every line reads as work inside Haus; you see each one under Help and data and can take it back.']),
+      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature at every level.']),
         'Both are yours to change again at any time: the look under "Change the look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
       details: el('ul', { class: 'look-fields' }, el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control} (level ${p.control})` }), ...fields.map(([k, v]) => el('li', { text: `${k}: ${v}` }))),
       label: `Details: the ${fields.length} look values and the level, as ${p.by} sent them`, aiWords: [p.why || 'It gave no reason.'] }),
@@ -1340,7 +1494,23 @@ $('#routing-save').addEventListener('click', () => {
   const table = {}; for (const tr of document.querySelectorAll('#routing-table tbody tr')) { const [t, e] = tr.querySelectorAll('select'); table[tr.dataset.kind] = { tier: t.value, effort: e.value }; }
   void saveRouting(table);
 });
-fetch('/api/routing').then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json']]) {
+  const link = $(id);
+  if (link) link.addEventListener('click', async (ev) => {
+    if (!localToken) return;
+    ev.preventDefault();
+    try {
+      const r = await fetch(link.getAttribute('href'), { headers: localHeaders() });
+      if (!r.ok) return;
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fallback; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { /* ignore */ }
+  });
+}
 
 // ---- v0.2.12: safe-by-default first-launch setup & unified Permissions view ----
 let permsRefreshTimer = 0;
@@ -1394,11 +1564,11 @@ function drawFirstRun(force = false) {
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Files outside Haus\'s data folder: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Haus only reads and writes its own folder unless you explicitly approve an external config write.' }))),
     el('div', { class: 'perm-row' },
-      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside / network access & old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
+      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside or network access, and the old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' },
-        el('span', { class: 'perm-name', text: 'Exact files & how to stop: ' }),
-        el('span', { class: 'hint', text: `Saves only to ${$('#data-dir')?.textContent || 'your Haus data folder'} (room.json, ai-keys.json, patina-secret, ai-token, haus.log). Never auto-starts with Windows. Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.` }))),
+        el('span', { class: 'perm-name', text: 'Exact files and how to stop: ' }),
+        el('span', { class: 'hint', text: `Saves only in ${$('#data-dir')?.textContent || 'your Haus data folder'} (the full list of files is under Help). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
       el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),
@@ -1436,7 +1606,7 @@ function drawPermissions() {
     actionBtn);
   const rows = [
     row('AI freedom level', `level ${c.control}: ${c.controlWord}`, c.control > 0,
-      `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Auto-sign Haus-only plans: ${c.autoSign ? 'ON' : 'OFF'}.`,
+      `Auto-accept drafted tasks: ${c.autoDrafts ? 'ON' : 'OFF'}. Plan auto-signing: OFF (every plan waits for your signature).`,
       c.control > 0 ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (back to level 0)', on: { click: () => undoPerm('control') } }) : null,
       c.control >= 3),
     row('AI access (kill switch)', c.paused ? 'PAUSED' : 'OPEN', !c.paused,
@@ -1470,7 +1640,7 @@ function drawPermissions() {
     el('span', { class: 'tag', text: e.action }),
     e.risk === 'high' ? el('span', { class: 'tag risk-high', text: 'high risk' }) : null,
     e.confirmed !== 'none' ? el('span', { class: 'tag', text: `${e.confirmed} confirm` }) : null,
-    el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} -> ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
+    el('span', { class: 'hint', text: ` ${when(e.at)} · ${e.from} → ${e.to}${e.detail ? ` (${e.detail})` : ''} · via ${e.source}` }))));
 }
 $('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
 
@@ -1498,7 +1668,7 @@ function miniMaskByKey(aiKeyId, aiName) {
   if (!aiKeyId) return null;
   const m = masksNow?.byKey?.[aiKeyId];
   if (!m?.miniSvg) return null;
-  const img = maskImg(m.miniSvg, `${aiName || 'AI'} key mask (${m.archetype}, ${m.label})`, 20, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
+  const img = maskImg(m.miniSvg, `${aiName || 'AI'} key mask (${m.archetype}, ${m.label})`, 24, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
   if (!img) return null;
   return el('span', { class: 'mini-mask', title: `${aiName || 'AI'} · ${m.label} (${m.archetype} · ${m.traceStamp})` }, img);
 }
@@ -1517,7 +1687,7 @@ function drawMasks() {
   if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading masks…' })); return; }
   const targets = masksNow.targets ?? [];
   const hasUnminted = targets.some(t => !t.hasMask);
-  ownerLine.textContent = `${masksNow.ownerKeyId} · generates the 8 shared owner glyphs on every AI in your crew.${hasUnminted ? ' Onboard together (Mint mask now) or apart (Copy async invite and paste into your AI\'s chat).' : ''}`;
+  ownerLine.textContent = `${masksNow.ownerKeyId} · makes the 8 Home glyphs shared by all your AIs.${hasUnminted ? ' Onboard together (Mint mask now) or apart (Copy async invite and paste into your AI\'s chat).' : ''}`;
   if (!targets.length) {
     roster.replaceChildren(el('div', { class: 'mask-card' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
@@ -1534,7 +1704,7 @@ function drawMasks() {
         type: 'button',
         class: 'ghost small',
         text: 'Copy async invite',
-        title: 'Copy a 1-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
+        title: 'Copy a one-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
         on: {
           click: async () => {
             const msg = buildAsyncOnboardingInvite(t.name, sig);
@@ -1554,7 +1724,7 @@ function drawMasks() {
           el('div', { class: 'mask-meta' },
             el('span', { class: 'mask-name', text: t.name }),
             el('div', { class: 'mask-tags' },
-              el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? 'connected' : 'off' }),
+              el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? (t.kind === 'claude-api' ? 'key added' : 'connected') : 'off', title: t.kind === 'claude-api' && t.connected ? 'Haus checks the key with Anthropic on your first message to Claude.' : undefined }),
               el('span', { class: 'tag', title: `Key-derived callsign (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
               el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind })),
             el('span', { class: 'hint', text: `No frozen mask yet · key-born suggestion: ${sig.suggestedName} · ${writeHint}.` }))),
@@ -1632,7 +1802,7 @@ function openMintForge(target) {
   if (!forge || !body || !masksNow?.catalog) return;
   mintTargetId = target.aiKeyId;
   const sig = target.signatureName ?? deriveSignatureName(target.aiKeyId);
-  title.textContent = `Mint & freeze mask for ${target.name} (${sig.badge})`;
+  title.textContent = `Mint and freeze a mask for ${target.name} (${sig.badge})`;
   const cat = masksNow.catalog;
   const occupiedNow = () => new Set(masksNow?.occupiedArchetypes ?? []);
   const makeSel = (id, label, items, initial, fmt = prettyWord) => {
@@ -1687,7 +1857,7 @@ function openMintForge(target) {
   const symVal = el('span', { class: 'mask-range-val', text: `${symIn.value}-fold` });
   const symWrap = el('label', {}, el('span', { text: 'Harmonic aura symmetry (3–12)' }), el('div', { class: 'mask-range-row' }, symIn, symVal));
 
-  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (<=80 chars)' });
+  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (up to 80 characters)' });
 
   const stage = el('div', { class: 'mask-preview-stage' });
   const traceEl = el('span', { class: 'mask-trace', 'aria-live': 'polite', text: 'Preparing preview…' });
@@ -1695,7 +1865,7 @@ function openMintForge(target) {
   const colEl = el('p', { class: 'said bad', 'aria-live': 'polite' });
   const statusEl = el('p', { class: 'said', role: 'status' });
   const confirmBox = el('div', { class: 'confirm-box', id: 'mint-confirm-box', hidden: true });
-  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint & freeze for ${target.name}` });
+  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint and freeze for ${target.name}` });
   const cancelBtn = el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
 
   const currentExpr = () => {
@@ -1872,7 +2042,7 @@ function openMintForge(target) {
           el('summary', { text: 'Fine-tune details (optional)' }),
           el('div', { class: 'mask-controls' },
             arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap, patPreview.wrap, sigPreview.wrap, hueWrap, symWrap,
-            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, <=80 chars)' }), captionIn))),
+            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, up to 80 characters)' }), captionIn))),
         colEl,
         confirmBox,
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
@@ -1923,3 +2093,449 @@ function drawHandoffs() {
         verifyBtn));
   }));
 }
+
+// ---- Data protection status (#52 item 7) & DPAPI recovery key offer (#52 item 2 & M7) ----
+// Honest wording only: never show a padlock or the bare word "encrypted" in key-file mode.
+let protectionNow = null;
+let keyOnScreen = false;   // a recovery key is on screen right now, in the offer or in Help (see keyShown below)
+let offerKeyOnScreen = false, helpKeyOnScreen = false;
+function drawProtection(p, notices) {
+  protectionNow = p ?? protectionNow;
+  queueMicrotask(() => drawKeyUnsaved());
+  const statusEl = $('#protection-status');
+  if (statusEl && p?.statusLine) {
+    statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key created)' : ''}.`;
+  }
+  const helpBtn = $('#help-recovery-create');
+  if (helpBtn && p) {
+    helpBtn.textContent = p.hasRecoveryKey ? 'Replace recovery key' : 'Create recovery key';
+  }
+  const noticesEl = $('#seal-notices');
+  if (noticesEl && Array.isArray(notices)) {
+    const list = notices.filter(Boolean);
+    noticesEl.hidden = list.length === 0;
+    if (list.length) {
+      noticesEl.replaceChildren(...list.map(n => el('p', { text: n })));
+    }
+  }
+  drawPassword(p);
+  const offer = $('#recovery-offer');
+  if (offer && p) {
+    // Keep the offer open while its new key is on screen: the create answer already says hasRecoveryKey, and hiding
+    // the offer then hid the shown-once key with it (owner's Win10 run, 12-16: he never saw his key).
+    const showOffer = offerKeyOnScreen || (p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed);
+    offer.hidden = !showOffer;
+  }
+}
+
+// A recovery key is shown once. Owner's Win10 run (12-16): a mouse Back button left the page while it was on screen and
+// the key was never seen. So: while one is on screen the page asks before leaving, the mouse/keyboard Back and Forward
+// do nothing in Home, and if the page is left anyway, Home says so next time and points at making a new one.
+// Only a flag goes in localStorage, never the key.
+const KEY_UNSAVED = 'haus-recovery-unsaved';
+function keyShown(where, on) {
+  if (where === 'offer') offerKeyOnScreen = on; else helpKeyOnScreen = on;
+  keyOnScreen = offerKeyOnScreen || helpKeyOnScreen;
+  on = keyOnScreen;
+  try { if (on) localStorage.setItem(KEY_UNSAVED, '1'); else localStorage.removeItem(KEY_UNSAVED); } catch { /* private mode */ }
+}
+addEventListener('beforeunload', (e) => { if (keyOnScreen && !window.hausLeaving) { e.preventDefault(); e.returnValue = ''; } });
+for (const ev of ['mouseup', 'auxclick']) addEventListener(ev, (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
+addEventListener('keydown', (e) => { if ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) || e.key === 'BrowserBack' || e.key === 'BrowserForward') e.preventDefault(); });
+function drawKeyUnsaved() {
+  let unsaved = false; try { unsaved = localStorage.getItem(KEY_UNSAVED) === '1'; } catch { /* private mode */ }
+  const n = $('#recovery-unsaved'); if (n) n.hidden = !(unsaved && protectionNow?.hasRecoveryKey && !keyOnScreen);
+}
+$('#recovery-unsaved-go')?.addEventListener('click', () => { show('security'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
+$('#help-recovery-done')?.addEventListener('click', () => { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); });
+
+$('#recovery-skip-check')?.addEventListener('change', (e) => {
+  const btn = $('#recovery-offer-skip');
+  if (btn) btn.disabled = !e.target.checked;
+});
+
+$('#recovery-offer-create')?.addEventListener('click', async () => {
+  const said = $('#recovery-offer-said'); if (said) said.textContent = '';
+  try {
+    const r = await api('/api/recovery-key/create', {});
+    const k = $('#recovery-offer-key'); if (k) k.textContent = r.recoveryKey;
+    keyShown('offer', true);
+    const res = $('#recovery-offer-result'); if (res) res.hidden = false;
+    const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
+    const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
+    if (r.protection) drawProtection(r.protection);
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#recovery-offer-copy')?.addEventListener('click', async () => {
+  const k = $('#recovery-offer-key')?.textContent || '';
+  if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
+});
+
+$('#recovery-offer-done')?.addEventListener('click', () => {
+  keyShown('offer', false);
+  const k = $('#recovery-offer-key'); if (k) k.textContent = '';
+  const offer = $('#recovery-offer'); if (offer) offer.hidden = true;
+  $('#say')?.focus();
+});
+
+$('#recovery-offer-skip')?.addEventListener('click', async () => {
+  const said = $('#recovery-offer-said'); if (said) said.textContent = '';
+  const chk = $('#recovery-skip-check');
+  if (!chk?.checked) return;
+  try {
+    const r = await api('/api/recovery-key/skip', { understood: true });
+    drawProtection(r.protection);
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+async function runHelpRecoveryCreate(confirmReplace) {
+  const said = $('#help-recovery-said'); if (said) said.textContent = '';
+  try {
+    const r = await api('/api/recovery-key/create', confirmReplace ? { confirmReplace: true } : {});
+    const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
+    const k = $('#help-recovery-key'); if (k) k.textContent = r.recoveryKey;
+    keyShown('help', true);
+    const out = $('#help-recovery-out'); if (out) out.hidden = false;
+    drawProtection(r.protection);
+  } catch (e) { if (said) said.textContent = e.message; }
+}
+
+$('#help-recovery-create')?.addEventListener('click', () => {
+  if (protectionNow?.hasRecoveryKey) {
+    const box = $('#help-recovery-confirm');
+    if (box) box.hidden = false;
+    return;
+  }
+  void runHelpRecoveryCreate(false);
+});
+
+$('#help-recovery-confirm-yes')?.addEventListener('click', () => { void runHelpRecoveryCreate(true); });
+$('#help-recovery-confirm-no')?.addEventListener('click', () => {
+  const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
+});
+
+$('#help-recovery-copy')?.addEventListener('click', async () => {
+  const k = $('#help-recovery-key')?.textContent || '';
+  if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
+});
+
+// ---- E2 Opt-in Human-only Locked store (#52) ----
+let lockedStatusNow = null;
+async function refreshLockedStore() {
+  const statusEl = $('#locked-status');
+  if (!statusEl) return;
+  try {
+    const s = await api('/api/locked/status');
+    lockedStatusNow = s;
+    const authBtn = $('#locked-auth-btn');
+    const lockBtn = $('#locked-lock-btn');
+    const phraseEl = $('#locked-phrase');
+    const bodyEl = $('#locked-body');
+    if (!s.exists) {
+      statusEl.textContent = 'Not set up yet. Choose a passphrase (12+ characters) to create locked-store.enc.';
+      if (authBtn) { authBtn.textContent = 'Set up'; authBtn.hidden = false; }
+      if (phraseEl) phraseEl.hidden = false;
+      if (lockBtn) lockBtn.hidden = true;
+      if (bodyEl) bodyEl.hidden = true;
+    } else if (!s.unlocked) {
+      statusEl.textContent = `Locked (${s.idleMinutes}-minute idle auto-lock).`;
+      if (authBtn) { authBtn.textContent = 'Unlock'; authBtn.hidden = false; }
+      if (phraseEl) phraseEl.hidden = false;
+      if (lockBtn) lockBtn.hidden = true;
+      if (bodyEl) bodyEl.hidden = true;
+    } else {
+      statusEl.textContent = `Unlocked (${s.entryCount ?? 0} entr${s.entryCount === 1 ? 'y' : 'ies'}; auto-locks after ${s.idleMinutes} min idle or on Quit Haus).`;
+      if (authBtn) authBtn.hidden = true;
+      if (phraseEl) { phraseEl.value = ''; phraseEl.hidden = true; }
+      if (lockBtn) lockBtn.hidden = false;
+      if (bodyEl) bodyEl.hidden = false;
+      const res = await api('/api/locked/entries');
+      const listEl = $('#locked-list');
+      if (listEl) {
+        listEl.replaceChildren(...(res.entries ?? []).map(e => {
+          const del = el('button', { type: 'button', class: 'ghost small', text: 'Delete' });
+          del.addEventListener('click', async () => {
+            await fetch(`/api/locked/entries/${e.id}`, { method: 'DELETE', headers: localToken ? { 'x-haus-session': localToken } : {} });
+            void refreshLockedStore();
+          });
+          return el('p', {}, el('strong', { text: `${e.label}: ` }), el('code', { text: e.value }), ' ', del);
+        }));
+      }
+    }
+  } catch { /* ignore until authenticated */ }
+}
+
+$('#locked-auth-form')?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  const phraseEl = $('#locked-phrase');
+  const phrase = phraseEl?.value || '';
+  try {
+    const path = lockedStatusNow?.exists ? '/api/locked/unlock' : '/api/locked/setup';
+    await api(path, { phrase });
+    if (phraseEl) phraseEl.value = '';
+    await refreshLockedStore();
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#locked-lock-btn')?.addEventListener('click', async () => {
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  try { await api('/api/locked/lock', {}); await refreshLockedStore(); } catch (e) { if (said) said.textContent = e.message; }
+});
+
+$('#locked-add-form')?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const said = $('#locked-said'); if (said) said.textContent = '';
+  const labelEl = $('#locked-label'), valEl = $('#locked-val');
+  try {
+    await api('/api/locked/entries', { label: labelEl?.value || '', value: valEl?.value || '' });
+    if (labelEl) labelEl.value = '';
+    if (valEl) valEl.value = '';
+    await refreshLockedStore();
+  } catch (e) { if (said) said.textContent = e.message; }
+});
+
+
+// ---- the setup guide (owner, 2026-12-16): one next step at a time, pointed at, until the first AI is here ----
+// Calm-page rule (v0.2.10 "A"): one thing asks for attention at a time. The guide reads only what the page already
+// knows (the first-run state, the recovery offer, which cards were read, connections, masks, messages); it sends
+// nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
+// on its own. "Show the setup guide" (Help) brings it back on this page.
+const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
+let expectTouched = false, expectTooTall = false, expectMeasured = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
+document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
+const shownNow = (n) => !!n && n.offsetParent !== null && !n.closest('[hidden]') && !n.disabled;
+const firstShown = (sels) => { for (const s of sels) for (const n of document.querySelectorAll(s)) if (shownNow(n)) return n; return null; };
+const tabNow = () => TABS.find(t => !$(`#${t}`).hidden) ?? 'room';
+const keyList = () => aisNow?.list ?? [];
+const apiOn = () => !!(claudeApi?.configured && claudeApi?.enabled);
+const connected = () => keyList().length > 0 || apiOn();
+const aiSeenAt = () => Math.min(aiFirstAt || Infinity, lastAi?.at || Infinity);
+const minted = () => (masksNow?.targets ?? []).find(t => t.hasMask && !t.revoked && t.kind !== 'claude-api') ?? keyList()[0];
+const apiOnly = () => apiOn() && keyList().length === 0;
+const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
+const AGAIN = {
+  'claude-desktop': 'If you used "Do it by hand instead", paste the settings it showed into Claude Desktop\'s config first. Then quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
+  'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect your AI tab) once in a terminal. Then start a new Claude Code session.',
+  gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect your AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
+};
+// Each step: is it part of this setup, is it done, which tab it lives on, what to point at there, and what to say.
+const GUIDE = [
+  { id: 'permissions', label: 'Choose your permissions', tab: 'room',
+    on: () => true, done: () => !permsNow || permsNow.firstRun?.state !== 'pending',
+    target: () => firstShown(['#first-run .row']),
+    say: () => 'Turn on only what you want, or keep everything off: press "Skip — keep everything OFF" or "Done with setup".', point: 'Choose here', place: ['left', 'above', 'below'] },
+  { id: 'recovery', label: 'Save a recovery key', tab: 'room',
+    on: () => protectionNow?.mode === 'dpapi', done: () => $('#recovery-offer').hidden,
+    target: () => firstShown(['#recovery-offer-done', '#recovery-offer-create']),
+    say: () => 'Create a recovery key and keep it somewhere safe, or tick the box and skip it for now.', point: 'Save your key', place: ['right', 'left', 'below'] },
+  { id: 'card', label: 'Read an AI\'s card', tab: 'connect',
+    on: () => true, done: () => connected() || (cardsRead?.length ?? 0) > 0,
+    target: () => firstShown(['details.model[open] button[data-ack]', '#model-list details.model > summary']),
+    say: () => 'Each AI has a card: where your words go, how easily it can be tricked, its licence and more. Read the one for the AI you use, then press "I\'ve read this".', point: 'Read, then press', place: ['right', 'left', 'above'] },
+  { id: 'connect', label: 'Connect it', tab: 'connect', scroll: true,
+    on: () => true, done: connected,
+    target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
+    say: () => 'Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code or Gemini: press its Show button and run what it shows once in a terminal (Gemini\'s steps also say which settings file can take it instead). Claude API: paste your key under "Claude API (direct in the room)" and press "Use key for this session". What a Show button shows holds this AI\'s own key: put it nowhere else.', point: 'Connect here', place: ['right', 'left', 'below'] },
+  { id: 'mask', label: 'Mint its mask', tab: 'masks', scroll: true,
+    on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask && !t.revoked),
+    target: () => firstShown(['#mint-confirm-yes', '#mint-submit', '#masks-roster .mask-actions button.solid']),
+    say: () => 'Every AI needs its own minted mask before it can speak in Haus. Press "Mint together", choose its look, then mint and freeze it.', point: 'Mint here', place: ['right', 'left', 'below'] },
+  { id: 'hello', label: 'Say hello from your AI app', tab: null,
+    on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
+    target: () => null,
+    say: () => `${AGAIN[minted()?.kind] ?? 'If you haven\'t yet, add the settings its Show button gave you (Connect your AI tab) to that app\'s MCP settings. Then start that app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
+  { id: 'api-hello', label: 'Write to Claude (API)', tab: 'room', scroll: true,
+    on: apiOnly, done: () => aiFirstAt > 0,
+    target: () => firstShown(['#say']),
+    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap (you can change it on the Connect your AI tab).', point: 'Write here', place: ['above'] },
+  { id: 'reply', label: 'Write back', tab: 'room', scroll: true,
+    on: () => !apiOnly(), done: talked,
+    target: () => firstShown(['#say']),
+    say: () => 'Your AI is here. Write back in the message box: it reads the room when it checks Haus.', point: 'Write back', place: ['above'] },
+];
+function noteMessage(m) {
+  if (!m || m.sys || !m.at) return;
+  if (m.ai) { if (!aiFirstAt || m.at < aiFirstAt) aiFirstAt = m.at; } else if (m.at > personLastAt) personLastAt = m.at;
+}
+function guideSteps() { return GUIDE.filter(s => s.on()); }
+function guide() {
+  if (!loaded) return;
+  const box = $('#guide'), steps = guideSteps();
+  // A Home that has already talked with an AI has nothing to set up: the guide never appears there by itself.
+  if (!guideChecked) { guideChecked = true; if ((talked() || (aiFirstAt > 0 && personLastAt > 0) || steps.every(s => s.done())) && !tips.includes('guide')) void retire('guide'); }
+  const now = steps.findIndex(s => !s.done());
+  if (now < 0 && !guideFinished && !box.hidden && !tips.includes('guide')) { guideFinished = true; void retire('guide'); }
+  const off = (tips.includes('guide') && !guideForced && !guideFinished) || (now < 0 && !guideFinished && !guideForced);
+  if (off) { box.hidden = true; pointAt(null); clearInterval(guideTimer); guideTimer = 0; guideKey = ''; return; }
+  if (!guideTimer) guideTimer = setInterval(guide, GUIDE_TICK_MS);
+  box.hidden = false;
+  const dots = steps.map((s, i) => i < now || now < 0 ? 'done' : i === now ? 'now' : '').join(',');
+  if ($('#guide-dots').dataset.was !== dots) { $('#guide-dots').dataset.was = dots; $('#guide-dots').replaceChildren(...dots.split(',').map(c => el('li', { class: c }))); }
+  if (now < 0) {
+    $('#guide-count').textContent = 'Setup done.';
+    $('#guide-label').textContent = 'You and your AI can talk here now.';
+    $('#guide-say').textContent = 'The guide will not come back by itself. "Show the setup guide" under Help shows it again.';
+    $('#guide-go').hidden = true; $('#guide-hide').textContent = 'Close';
+    pointAt(null);
+    if (guideKey !== 'done') { guideKey = 'done'; announce('Setup done. You and your AI can talk here now.'); }
+    return;
+  }
+  // "What to expect" is open while the first step is on, then folds away (unless the person opened or closed it).
+  $('#guide-expect-n').textContent = `${steps.length} steps`;
+  if (!expectTouched) {
+    // Open on step 1, unless the open fold makes the guide taller than GUIDE_TALL of the screen (then it starts folded).
+    const ex = $('#guide-expect'), want = now === 0 && !expectTooTall;
+    if (ex.open !== want) ex.open = want;
+  }
+  // The screen-control warning (owner, 2026-12-16) stands under the guide's buttons on step 1, with "What to expect";
+  // it stays in the plan-signing card and Start here for good. Later steps keep the guide short so the pointer fits.
+  $('#guide-important').hidden = now !== 0;
+  const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
+  const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
+  $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
+  $('#guide-label').textContent = s.label;
+  $('#guide-say').textContent = elsewhere ? `Open the "${$(`.tab[data-tab="${s.tab}"]`)?.textContent.replace(/\s*\(start here\)\s*/, '').replace(/•/, '').trim()}" tab above. ${s.say()}` : s.say();
+  $('#guide-hide').textContent = 'Hide the guide';
+  // Measured once, with this step's texts in place: if the open fold would push the guide's own buttons below the
+  // first screen (page top), it starts folded instead.
+  if (!expectTouched && !expectMeasured && $('#guide-expect').open) {
+    expectMeasured = true;
+    if ($('#guide .guide-row').getBoundingClientRect().bottom + scrollY > innerHeight * GUIDE_TALL) { expectTooTall = true; $('#guide-expect').open = false; }
+  }
+  const key = `${s.id}:${elsewhere ? 'tab' : tab}`;
+  if (key !== guideKey) {
+    const fresh = !guideKey.startsWith(`${s.id}:`);
+    guideKey = key;
+    if (fresh) announce(`Setup, step ${now + 1} of ${steps.length}: ${s.label}.`);
+    // Following the guide brings the next thing into view; reading a card is left to the reader (no jump past it).
+    if (s.scroll && !elsewhere && target && !inView(target)) target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  pointAt(target, elsewhere ? 'Open this tab' : s.point, elsewhere ? ['above', 'below'] : s.place);
+  const go = $('#guide-go');
+  if (elsewhere) { go.hidden = false; go.textContent = 'Take me there'; go.dataset.to = s.tab; }
+  else if (target && !inView(target)) { go.hidden = false; go.textContent = target.getBoundingClientRect().top > 0 ? 'Show me ↓' : 'Show me ↑'; go.dataset.to = ''; }
+  else { go.hidden = true; go.dataset.to = ''; }
+}
+function inView(n) { const r = n.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }
+// The pointer: a label with an arrow, placed by the thing to press, and a ring around that thing. Nothing else moves.
+function pointAt(target, words = '', places = ['above', 'below']) {
+  const p = $('#guide-pointer');
+  if (guideTarget && guideTarget !== target) guideTarget.classList.remove('guide-target');
+  guideTarget = target;
+  if (!target || !shownNow(target)) { p.hidden = true; return; }
+  target.classList.add('guide-target');
+  $('#guide-pointer-text').textContent = words;
+  p.hidden = false;
+  // A target in a bar that stays put on screen (the message box) gets a label that stays put with it.
+  let fixed = false;
+  for (let n = target; n && n !== document.body; n = n.parentElement) { const pos = getComputedStyle(n).position; if (pos === 'sticky' || pos === 'fixed') { fixed = true; break; } }
+  p.classList.toggle('fixed', fixed);
+  const r = target.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight, g = GUIDE_GAP_PX, e = GUIDE_EDGE_PX;
+  // Where the label goes: the first side in the step's list where it fits on screen and covers no text and no other
+  // control (a Back or Cancel next to a confirm button stays in plain view). No such side: the ring alone shows it.
+  const midY = r.top + r.height / 2 - h / 2, midX = Math.max(e, Math.min(innerWidth - w - e, r.left + r.width / 2 - w / 2));
+  const at = {
+    left: { left: r.left - g - w, top: midY, fits: r.left - g - w >= e },
+    right: { left: r.right + g, top: midY, fits: r.right + g + w <= innerWidth - e },
+    above: { left: midX, top: r.top - h - g, fits: r.top - h - g >= e },
+    below: { left: midX, top: r.bottom + g, fits: r.bottom + g + h <= innerHeight - e },
+  };
+  const inViewNow = r.bottom > 0 && r.top < innerHeight;
+  // Off screen: no label (it could land on something while the page scrolls); the next look places it.
+  const side = inViewNow ? places.find(k => at[k].fits && !covers(at[k].left, at[k].top, w, h, target)) : null;
+  if (!side) { p.hidden = true; return; }
+  for (const k of Object.keys(at)) p.classList.toggle(k, k === side);
+  const dx = fixed ? 0 : scrollX, dy = fixed ? 0 : scrollY;
+  p.style.left = `${Math.round(at[side].left + dx)}px`; p.style.top = `${Math.round(at[side].top + dy)}px`;
+  p.style.setProperty('--arrow-x', `${Math.round(Math.max(14, Math.min(w - 14, r.left + r.width / 2 - at[side].left)))}px`);
+}
+// Would a label at this box (viewport pixels) cover any words or any control other than the target? Sampled on a grid.
+const ACTIVE = 'button, a[href], input, select, textarea, summary, label';
+function covers(left, top, w, h, target) {
+  const box = { l: left - 2, t: top - 2, r: left + w + 2, b: top + h + 2 };
+  const hit = (q) => q.left < box.r && q.right > box.l && q.top < box.b && q.bottom > box.t;
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 2; j++) {
+    const n = document.elementFromPoint(box.l + (box.r - box.l) * i / 4, box.t + (box.b - box.t) * j / 2);
+    if (!n || n === target || target.contains(n) || n.closest('#guide-pointer')) continue;
+    const act = n.closest(ACTIVE);
+    if (act && act !== target && !act.contains(target)) return true;
+    if (n.matches('img, svg, canvas, pre, code') || n.closest('svg')) return true;
+    for (const t of n.childNodes) {
+      if (t.nodeType !== 3 || !t.textContent.trim()) continue;
+      const rg = document.createRange(); rg.selectNodeContents(t);
+      for (const q of rg.getClientRects()) if (hit(q)) return true;
+    }
+  }
+  return false;
+}
+$('#guide-expect > summary').addEventListener('click', () => { expectTouched = true; });   // a click, Enter or Space on it
+$('#guide-go').addEventListener('click', () => {
+  const to = $('#guide-go').dataset.to;
+  if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#first-run:not([hidden]) h2') ?? $('#recovery-offer:not([hidden]) p') ?? $('#say'); if (h && !h.matches('textarea, input, button')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
+  const t = guideTarget; if (!t) return;
+  t.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  // Next to a confirmation, focus lands on the warning box, never on the confirm button: the warning is read first.
+  const box = t.closest('.confirm-box');
+  const f = box ?? (t.matches('button, a, input, select, textarea, summary') ? t : t.querySelector('button') ?? t);
+  if (box) box.setAttribute('tabindex', '-1');
+  f.focus?.({ preventScroll: true });
+});
+$('#guide-hide').addEventListener('click', () => {
+  guideForced = false;
+  if (!tips.includes('guide')) void retire('guide');
+  guideFinished = false; guide();
+  $('.tab[aria-pressed="true"]')?.focus({ preventScroll: true });
+  announce('The setup guide is hidden. "Show the setup guide" under Help brings it back.');
+});
+$('#guide-again').addEventListener('click', () => { guideForced = true; guideFinished = false; guideKey = ''; show('room'); guide(); window.scrollTo(0, 0); });
+addEventListener('resize', () => { if (guideTarget) guide(); });
+let guideFrame = 0;
+addEventListener('scroll', () => { if (!guideTarget || guideFrame) return; guideFrame = requestAnimationFrame(() => { guideFrame = 0; guide(); }); }, { passive: true });
+
+// ---- Home password (#68): set, change, turn off, Lock now, auto-lock ----
+function drawPassword(p) {
+  if (!p) return;
+  for (const w of document.querySelectorAll('#home-password .win-only')) w.hidden = p.mode !== 'dpapi';
+  const on = p.password === true;
+  const set = $('#pw-set'), onBox = $('#pw-on'), need = $('#pw-need-recovery');
+  if (set) set.hidden = on || !p.hasRecoveryKey;
+  if (need) need.hidden = on || !!p.hasRecoveryKey;
+  if (onBox) onBox.hidden = !on;
+  const auto = $('#pw-auto');
+  if (auto && document.activeElement !== auto) auto.value = String(p.autoLockMin ?? 30);
+  const statusEl = $('#protection-status');
+  if (statusEl && p.statusLine) statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key created)' : ''}.`;
+}
+function pwSay(text, bad) { const s = $('#pw-said'); if (!s) return; s.textContent = text; s.classList.toggle('bad', !!bad); }
+function clearPw(...ids) { for (const id of ids) { const i = $(id); if (i) i.value = ''; } }
+$('#pw-set')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const a = $('#pw-set-new').value, b = $('#pw-set-again').value;
+  if (a !== b) { pwSay('The two passwords are not the same.', true); return; }
+  pwSay('Setting the password…');
+  try { const r = await api('/api/home-password/set', { password: a }); clearPw('#pw-set-new', '#pw-set-again'); drawProtection(r.protection); pwSay('Password set. Haus asks for it the next time it starts, and when Home locks.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-change')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const a = $('#pw-change-new').value, b = $('#pw-change-again').value;
+  if (a !== b) { pwSay('The two new passwords are not the same.', true); return; }
+  pwSay('Changing the password…');
+  try { const r = await api('/api/home-password/change', { current: $('#pw-current').value, password: a }); clearPw('#pw-current', '#pw-change-new', '#pw-change-again'); drawProtection(r.protection); pwSay('Password changed.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-off-go')?.addEventListener('click', async () => {
+  pwSay('Turning the password off…');
+  try { const r = await api('/api/home-password/off', { current: $('#pw-current').value }); clearPw('#pw-current', '#pw-change-new', '#pw-change-again'); drawProtection(r.protection); pwSay('Password off. Haus opens without a lock screen again.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-auto')?.addEventListener('change', async (e) => {
+  try { const r = await api('/api/home-password/auto-lock', { minutes: Number(e.target.value) }); drawProtection(r.protection); pwSay(Number(e.target.value) ? `Home locks by itself after ${e.target.value} minutes with nothing sent or changed by you in Home.` : 'Home locks only when you press Lock now or Haus starts.'); }
+  catch (err) { pwSay(err.message, true); }
+});
+$('#pw-lock-now')?.addEventListener('click', async () => {
+  try { await api('/api/lock', {}); window.hausLeaving = true; setTimeout(() => location.replace('/'), 300); }
+  catch (err) { pwSay(err.message, true); }
+});

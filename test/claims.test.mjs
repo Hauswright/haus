@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // What Haus says about itself, each claim checked end to end against a running service (v0.2). A claim that is only
 // stated is not a claim: every line in "Kept from the security core" and "Plans only you sign" has its check here.
 // What needs a real page (text shown as text in the DOM, the two-press signature) is in tools/browser-check.mjs.
@@ -10,6 +11,7 @@ import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-claims-'));
 process.env.HAUS_HOME = dir;
@@ -34,7 +36,7 @@ function call(method, path, { headers = {}, body, port = PORT } = {}) {
     req.on('error', reject); if (data !== undefined) req.write(data); req.end();
   });
 }
-const me = (method, path, body) => call(method, path, { body, headers: { cookie, ...(method === 'GET' ? {} : { origin: B }) } });
+const me = (method, path, body) => call(method, path, { body, headers: { cookie, 'x-haus-session': home.localToken, ...(method === 'GET' ? {} : { origin: B }) } });
 const ai = (method, path, body, who = 'Claude') => call(method, path, { body, headers: { authorization: `Bearer ${token}`, 'x-haus-ai': who } });   // the name it gives decides nothing
 
 // The Haus tool, run as an AI app runs it.
@@ -52,11 +54,11 @@ function tool(port, home_, key = token) {
 }
 
 before(async () => {
-  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
   oldToken = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   token = home.keys.mint('claude-desktop').key.key;
-  cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
+  cookie = String((await call('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
 });
 after(async () => { await home.close(); });
 
@@ -69,7 +71,7 @@ test('claim: nothing from a setup suggestion applies before the person approves 
   assert.deepEqual([before_.look, before_.control], [null, 0]);
   const s = (await ai('POST', '/ai/setup', { look: { name: 'Night', bg: '#101820', accent: '#ffcc00' }, control: 3, why: 'You work late.' })).json;
   assert.equal(s.state, 'waiting');
-  const waiting = (await me('GET', '/api/room')).json, onDisk = JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8'));
+  const waiting = (await me('GET', '/api/room')).json, onDisk = readStoredJson(dir, 'room.json');
   assert.deepEqual([waiting.look, waiting.control, waiting.setup.state], [null, 0, 'waiting'], 'suggested, shown, not applied');
   assert.deepEqual([onDisk.look, onDisk.control], [undefined, undefined], 'nor in the file');
   // the AI cannot approve its own suggestion on any door
@@ -130,7 +132,8 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const aiPart = src.slice(a, b), browserPart = src.slice(b, c);
   const personOnly = ['room.decide(', 'room.decideSetup(', 'room.answerAsk(', 'room.setPerson(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo(',
     'room.setControl(', 'room.setSelfName(', 'room.tipDone(', 'room.decideDrafts(', 'room.undoDrafts(', 'keys.renameByPerson(',   // v0.2.10: the level, self-names, tips, draft cards, renaming an AI
-    'room.clearFriction(', 'room.ackModel(', 'keys.setCap(', 'frictionMarkdown(', 'modelsView('];   // v0.2.10: emptying the friction log and saving it, reading a model card, limiting one AI
+    'room.clearFriction(', 'room.ackModel(', 'keys.setCap(', 'frictionMarkdown(', 'modelsView(',   // v0.2.10: emptying the friction log and saving it, reading a model card, limiting one AI
+    'room.touchPerson(', 'room.setIdlePolicy(', 'room.resetIdle('];   // v0.3.0 (M9): person presence and idle policy/reset
   for (const name of personOnly) {
     assert.ok(!aiPart.includes(name), `the AI part calls ${name}`);
     assert.ok(browserPart.includes(name), `${name} is in the browser part (so this check looks for the right names)`);
@@ -147,9 +150,9 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
 test('claim: what an AI writes reaches the page as data, never as markup; the pages allow no inline script', async () => {
   // Haus is restarted here (same data folder): the claim before this one spent the minute's write cap on purpose.
   await home.close();
-  home = await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } }); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
-  cookie = String((await call('GET', '/')).headers['set-cookie']).split(';')[0];
+  cookie = String((await call('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
   const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>"\'&lt;';
   for (const [path, body] of [['/ai/messages', { text: evil }], ['/ai/plans', { title: evil, steps: [evil] }], ['/ai/tasks', { title: evil, notes: evil }],
     ['/ai/notes', { text: evil }], ['/ai/setup', { look: { name: evil }, control: 1, why: evil }]]) assert.equal((await ai('POST', path, body, evil)).status, 200, path);
@@ -176,7 +179,7 @@ test('claim: what an AI writes reaches the page as data, never as markup; the pa
 test('claim: the caps hold. The 31st AI write in a minute is refused and writes nothing', async () => {
   // a fresh service, so this minute's count starts at zero
   const d = mkdtempSync(join(tmpdir(), 'haus-claims-cap-')), port = PORT + 20;
-  const h = await startServer({ port, dir: d });
+  const h = autoMintKeys(await startServer({ port, dir: d }));
   try {
     const t = h.keys.mint('claude-desktop').key.key;
     const post = (path, body) => call('POST', path, { port, body, headers: { authorization: `Bearer ${t}` } });
@@ -199,9 +202,9 @@ test('claim: the caps hold. The 21st open page and the 21st waiting AI are refus
     req.on('error', reject); req.end();
   });
   const pages = [];
-  for (let i = 0; i < LIMITS.streams; i++) { const s = await open('/api/events', { cookie }); assert.equal(s.status, 200, `page ${i + 1}`); pages.push(s); }
+  for (let i = 0; i < LIMITS.streams; i++) { const s = await open('/api/events', { cookie, 'x-haus-session': home.localToken }); assert.equal(s.status, 200, `page ${i + 1}`); pages.push(s); }
   assert.equal(LIMITS.streams, 20);
-  assert.equal((await call('GET', '/api/events', { headers: { cookie } })).status, 429, 'the 21st page');
+  assert.equal((await call('GET', '/api/events', { headers: { cookie, 'x-haus-session': home.localToken } })).status, 429, 'the 21st page');
   for (const s of pages) s.close();
   const waits = [];
   for (let i = 0; i < LIMITS.waiters; i++) waits.push(ai('GET', `/ai/wait?since=${home.room.lastId()}&timeout=6000`));

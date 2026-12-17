@@ -1,3 +1,4 @@
+import { readStoredJson } from './_seal-helper.mjs';
 // v0.2.10, the model cards (owner, 2026-12-13: "one-click add a free model"; frontier models stay the default and the
 // preference, open local and open-weight models are for advanced users; "people will think we're trying to keep them
 // down, we're not. we just want to ensure people using them understand associated risks that still fairly exist for
@@ -17,6 +18,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir, totalmem, cpus, platform, arch } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { autoMintKeys } from './_mask-helper.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'haus-models-'));
 process.env.HAUS_HOME = dir;
@@ -25,7 +27,7 @@ const { OPTIONS, SOURCES, CARD_FIELDS, CARD_LABELS, MODELS_READ, FIT, pcFacts, p
 const { CONTROL_WORDS } = await import('../dist/store.js');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PORT = 4531, B = `http://127.0.0.1:${PORT}`;
-const home = await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] });
+const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }));
 after(() => home.close());
 
 function req(path, { body, headers = {}, method } = {}) {
@@ -38,8 +40,8 @@ function req(path, { body, headers = {}, method } = {}) {
     r.on('error', reject); if (data !== undefined) r.write(data); r.end();
   });
 }
-const cookie = (await req('/')).cookie;
-const me = (path, body) => req(path, { body, headers: { cookie, origin: B } });
+const cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
+const me = (path, body) => req(path, { body, headers: { cookie, "x-haus-session": home.localToken, origin: B } });
 const pc = (over = {}) => ({ os: 'win32', osName: 'Windows', release: '10.0.26100', arch: 'x64', ramGb: 16, cores: 8, cpu: 'Some CPU', diskFreeGb: 200, gpu: 'unknown', appleSilicon: false, ...over });
 const frontier = OPTIONS.filter(o => o.group === 'frontier'), open = OPTIONS.filter(o => o.group === 'open-local' || o.group === 'open-hosted'), locals = OPTIONS.filter(o => o.local);
 
@@ -102,8 +104,8 @@ test('even-handed: the same hard facts on frontier cards as on open ones; no car
   assert.equal(new Set(locals.map(o => o.card.privacy.text)).size, 1); assert.equal(new Set(locals.map(o => o.connect.note)).size, 1);
   // Haus says of itself what it has and has not tried, for frontier and open alike
   assert.deepEqual(OPTIONS.filter(o => o.connect.tried).map(o => o.id), ['claude']);
-  assert.match(gemini.connect.note, /not tried against a real Antigravity/); assert.match(locals[0].connect.note, /Haus has not been tried with LM Studio or with a local model yet/);
-  assert.match(claude.connect.note, /has not been run on Windows yet/);
+  assert.equal(gemini.connect.note, 'Not yet tested with Antigravity.'); assert.match(locals[0].connect.note, /^Not yet tested with LM Studio or a local model\./);
+  assert.equal(claude.connect.note, 'Tested with Claude.');
 });
 
 test('the facts as read on 2026-12-13: sizes and IDs from Ollama\'s library, licences from the makers\' records', () => {
@@ -115,7 +117,7 @@ test('the facts as read on 2026-12-13: sizes and IDs from Ollama\'s library, lic
     assert.ok(o.card.integrity.text.includes(o.local.ollamaId) && /certutil -hashfile <file> SHA256/.test(o.card.integrity.text) && /shasum -a 256/.test(o.card.integrity.text), `${o.id}: how to check the download`);
     assert.match(o.card.hardware.text, /Haus's own rule of thumb, not a maker's figure/); assert.match(o.card.hardware.text, /able to call tools, which Haus needs/);
     assert.equal(o.connect.kind, 'other'); assert.ok(o.connect.name);
-    assert.match(o.connect.steps.join(' '), /Install LM Studio from lmstudio\.ai yourself \(Haus installs nothing\).*Edit mcp\.json.*~\/\.lmstudio\/mcp\.json.*Ollama runs the model, and the pages Haus read do not describe it starting MCP servers itself/);
+    assert.match(o.connect.steps.join(' '), /Install LM Studio from lmstudio\.ai yourself \(Haus installs nothing\).*Edit mcp\.json.*~\/\.lmstudio\/mcp\.json.*Ollama runs the model but does not connect tools itself.*Not yet tested\./);
   }
   assert.match(optionById('openrouter-free').free, /20 requests a minute and 50 a day; 1000 a day once you have bought 10 credits/);
   assert.match(optionById('openrouter-free').connect.note, /^Planned, not built/);
@@ -157,9 +159,9 @@ test('one suggestion per computer, a hosted frontier model first; to run one you
   for (const [over, first] of [[{}, 'claude'], [{ os: 'darwin', osName: 'macOS', arch: 'arm64', appleSilicon: true }, 'claude'], [{ os: 'linux', osName: 'Linux' }, 'claude'], [{ os: 'freebsd', osName: 'freebsd' }, 'gemini'], [{ ramGb: 2 }, 'claude'], [{ ramGb: 128 }, 'claude']]) {
     const r = recommend(pc(over));
     assert.equal(r.first, first); assert.equal(optionById(r.first).group, 'frontier', 'the first suggestion is always a hosted frontier model');
-    assert.match(r.why, /That is a suggestion, not a ranking: every model here is yours to pick\.$/);
+    assert.match(r.why, /This is a suggestion, not a ranking: every model here is yours to pick\.$/);
   }
-  assert.match(recommend(pc()).why, /it has a free plan, it runs on any computer its app runs on, and it is the model Haus has been built and tried with/);
+  assert.match(recommend(pc()).why, /Claude has a free plan and runs on any computer its app runs on/);
   assert.deepEqual([4, 8, 12, 16, 24, 32, 64].map(ram => recommend(pc({ ramGb: ram })).local), [null, 'llama32-3b', 'llama32-3b', 'qwen3-8b', 'gpt-oss-20b', 'gpt-oss-20b', 'gpt-oss-20b']);
   assert.match(recommend(pc({ ramGb: 16 })).localWhy, /^To run one yourself: Qwen3 8B is the largest listed model that fits this computer's 16 GB of memory with room to spare \(an estimate\)\.$/);
   assert.match(recommend(pc({ ramGb: 8 })).localWhy, /Llama 3\.2 3B should load in this computer's 8 GB of memory, tightly \(an estimate\)/);
@@ -225,7 +227,7 @@ test('a card must be read before its connect steps: one tap, the person\'s alone
   // kept in the room file; a second tap keeps the first day
   await me('/api/models/claude', { read: true });
   assert.equal(home.room.modelAcks().claude.at, ack.json.at);
-  assert.equal(JSON.parse(readFileSync(join(dir, 'room.json'), 'utf8')).models.claude.at, ack.json.at);
+  assert.equal(readStoredJson(dir, 'room.json').models.claude.at, ack.json.at);
   // the page: the parts of the Connect tab that belong to a model are hidden until its card was read
   const html = readFileSync(join(ROOT, 'ui', 'room.html'), 'utf8');
   assert.deepEqual([...html.matchAll(/<section class="way"[^>]* data-needs="([a-z-]+)" hidden>\s*<h2>([^<]+)</g)].map(m => [m[1], m[2]]),
@@ -253,15 +255,18 @@ test('the limit on a model\'s freedom level: there for every model alike, set fo
   const llama = shown.desktop.mcpServers.haus.env.HAUS_AI_KEY, as = (key, path, body) => req(path, { body, headers: { authorization: `Bearer ${key}` } });
   assert.equal((await as(llama, '/ai/room')).json.control, 0);
   assert.equal((await as(llama, '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json.state, 'waiting', 'limited to "ask me first": its plan waits');
-  // a frontier model with no limit, in the same room: signed for at once. And with the same limit: it waits, the same way.
+  // Under A1, plans always wait for the person's tap even at level 4; the model cap still governs the AI's effective control level.
   const claude = home.keys.mint('claude-desktop').key.key;
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json.state, 'signed');
+  assert.equal((await as(claude, '/ai/room')).json.control, 4);
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json.state, 'waiting');
   await me('/api/models/claude', { read: true, limit: 0 });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, 0, 'a limit set on the card reaches the connection already made from it');
+  assert.equal((await as(claude, '/ai/room')).json.control, 0);
   assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board', steps: ['group the open tasks'] })).json.state, 'waiting');
   // lifting it on the card lifts it on the connection
   await me('/api/models/claude', { read: true, limit: null });
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, undefined);
-  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board again', steps: ['group the tasks again'] })).json.state, 'signed');
+  assert.equal((await as(claude, '/ai/room')).json.control, 4);
+  assert.equal((await as(claude, '/ai/plans', { title: 'Tidy the board again', steps: ['group the tasks again'] })).json.state, 'waiting');
   await me('/api/control', { level: 0 });
 });

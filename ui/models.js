@@ -14,7 +14,10 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  let tok = '';
+  try { tok = localStorage.getItem('haus_local_token') || ''; } catch { /* ignore */ }
+  const headers = { ...(tok ? { 'x-haus-session': tok } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
+  const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status });
   return j;
@@ -35,7 +38,7 @@ function sources(ids) {
   return el('span', { class: 'src' }, el('span', { text: ids.length === 1 ? 'Source: ' : 'Sources: ' }), ...ids.flatMap((id, i) => {
     const s = view.sources[id];
     return [i ? el('span', { text: '; ' }) : null, el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.what }),
-      el('span', { text: ` (read ${s.read}${s.how === 'summary' ? ', through a summary' : ''})` })];
+      el('span', { text: ` (checked ${s.read})` })];
   }));
 }
 function card(o) {
@@ -106,6 +109,8 @@ function draw() {
   $('#model-list').replaceChildren(...main.map(card));
   $('#model-list-advanced').replaceChildren(...more.map(card));
   gates();
+  // The setup guide (room.js) reads which cards were read from here: ids only, nothing else.
+  document.dispatchEvent(new CustomEvent('haus:cards', { detail: { read: Object.keys(acks) } }));
 }
 async function load() {
   try { const j = await api('/api/models'); view = j; acks = j.acks ?? {}; if (!open.size && !Object.keys(acks).length) open.add(j.recommend.first); $('#models-said').textContent = ''; draw(); }
