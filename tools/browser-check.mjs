@@ -58,7 +58,7 @@ try {
   await step('first run is calm: the room, the way to connect an AI, help; nothing that has nothing in it yet', async () => {
     // v0.3.0: the Masks and Permissions tabs, Quit Haus in the top bar, the setup guide (#65) and the first-run permissions
     // panel are part of the first page by design.
-    const FIRST = ['Room', 'connect-tab', 'masks-tab', 'permissions-tab', 'Help and data', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'fr-level', 'first-run-skip', 'first-run-done', 'Open Permissions', 'Connect your AI', 'pick it yourself', 'say', 'send'];
+    const FIRST = ['Room', 'connect-tab', 'masks-tab', 'permissions-tab', 'security-tab', 'Help', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'fr-level', 'first-run-skip', 'first-run-done', 'Open Permissions', 'Connect your AI', 'pick it yourself', 'say', 'send'];
     assert.deepEqual(await offered(), FIRST);
     for (const id of ['board-tab', 'bar', 'here', 'to', 'freedom', 'tip', 'level-chip', 'board-line', 'pause', 'replying']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} is not on the first page`);
     assert.equal(await page.isVisible('#connect-nudge'), true, 'the Connect tab is marked as the place to start');
@@ -67,7 +67,7 @@ try {
     await page.focus('.tab[data-tab=room]');
     const walked = [];
     for (let i = 0; i < FIRST.length + 2; i++) { walked.push(await page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim())); await page.keyboard.press('Tab'); }
-    const WALK = [...FIRST.slice(0, 7), 'What to expect', ...FIRST.slice(7)];   // the guide's fold is reached by Tab too
+    const WALK = [...FIRST.slice(0, 8), 'What to expect', ...FIRST.slice(8)];   // the guide's fold is reached by Tab too
     assert.deepEqual(walked.slice(0, WALK.length), WALK);
     await page.click('#connect-tab');
     for (const id of ['connected', 'levels']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} waits for a first connection`);

@@ -19,7 +19,8 @@
       <button type="button" class="tab" data-tab="connect" aria-pressed="false" id="connect-tab">Connect your AI<span class="nudge" id="connect-nudge" hidden> <span aria-hidden="true">&bull;</span><span class="sr"> (start here)</span></span></button>
       <button type="button" class="tab" data-tab="masks" aria-pressed="false" id="masks-tab">Masks</button>
       <button type="button" class="tab" data-tab="permissions" aria-pressed="false" id="permissions-tab">Permissions</button>
-      <button type="button" class="tab" data-tab="help" aria-pressed="false">Help and data</button>
+      <button type="button" class="tab" data-tab="security" aria-pressed="false" id="security-tab">Security</button>
+      <button type="button" class="tab" data-tab="help" aria-pressed="false" title="Help and data">Help</button>
       <a class="tab link" href="/setup">Change the look</a>
       <button type="button" class="tab" id="top-quit" hidden title="Stop Haus.exe completely on this computer">Quit Haus</button>
     </nav>
@@ -113,7 +114,7 @@
       <div id="notes"></div>
     </section>
   </main>
-  <main id="connect" class="pane" hidden>
+  <main id="connect" class="pane" hidden data-jump>
     <h1>Bring your AI inHaus</h1>
     <p class="lede">Haus connects your own AI apps into one shared local space on this computer — your <strong>Home</strong> room. Haus never signs into your accounts or downloads models for you.</p>
     <div class="callout-stack" aria-label="Before you connect">
@@ -269,17 +270,12 @@
       <div id="perm-log"></div>
     </section>
   </main>
-  <main id="help" class="pane" hidden>
-    <h1>Help and data</h1>
-    <section class="way">
-      <h2>Take it at your pace</h2>
-      <p>Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: every plan waits for your signature, and you can close Haus anytime.</p>
-    </section>
-    <section class="way">
-      <h2>Your data stays here</h2>
-      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not auto-start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company.</p>
-      <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus.exe. Haus's tool will not start or restart Home on its own.</p>
-      <p class="hint"><strong>Idle limit (always on; it gives your AIs a rest while you're away):</strong> after 15 minutes with no activity from you in Home (or signed-in Remote Mode), Haus counts up to 20 AI requests (except progress on a plan you signed) and then returns <code>idle_paused</code> until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or press <strong>Reset idle</strong> on the Connect tab (where you can also change the limit).</p>
+  <main id="security" class="pane" hidden data-jump>
+    <h1>Security</h1>
+    <p class="hint">Everything that guards your room in one place. Each part is optional except where it says so.</p>
+    <section class="way" id="recovery-part">
+      <h2>Recovery key</h2>
+      <p class="hint">Your way back into this Haus folder if Windows is reinstalled, the folder is copied to another PC, or you forget your Home password. Shown once; save it somewhere safe.</p>
       <p id="protection-status" class="hint" role="status"></p>
       <div id="help-recovery">
         <p><button type="button" class="ghost" id="help-recovery-create">Create recovery key</button> <span class="hint" id="help-recovery-note">Lets you reopen your Haus folder on another PC or Windows account, and resets a forgotten Home password.</span></p>
@@ -290,46 +286,42 @@
         <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <button type="button" class="ghost small" id="help-recovery-done">I saved it</button> <span class="hint">Shown once; Haus never stores it in plain text. Save it: you need it if you forget your Home password or move Haus to a new PC or Windows account.</span></p>
         <p class="said bad" id="help-recovery-said" role="alert"></p>
       </div>
-      <div id="home-password" class="way-sub">
-        <h2>Home password</h2>
-        <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password (or your recovery key) too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running as you while Home is unlocked.</p>
-        <p class="hint" id="pw-need-recovery" hidden>First create a recovery key (above). It is the only way back if you forget the password.</p>
-        <form id="pw-set" class="lock-form" autocomplete="off" hidden>
-          <label for="pw-set-new">New password (at least 12 characters; a few words in a row works well)</label>
-          <input type="password" id="pw-set-new" autocomplete="new-password" maxlength="256">
-          <label for="pw-set-again">New password again</label>
-          <input type="password" id="pw-set-again" autocomplete="new-password" maxlength="256">
-          <p><button type="submit" class="solid small" id="pw-set-go">Set password</button></p>
-        </form>
-        <div id="pw-on" hidden>
-          <p><button type="button" class="solid small" id="pw-lock-now">Lock now</button>
-            <label class="hint" for="pw-auto">Lock by itself after</label>
-            <select id="pw-auto">
-              <option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="0">Never</option>
-            </select>
-            <span class="hint">with nothing sent or changed by you in Home.</span></p>
-          <p class="hint" id="pw-remote-note" hidden>Remote Mode: AIs signed in through the tunnel are refused while Home is locked, and carry on after you unlock as long as Haus keeps running. To sign one out, revoke it on the Connect tab.</p>
-          <details>
-            <summary>Change or turn off the password</summary>
-            <form id="pw-change" class="lock-form" autocomplete="off">
-              <label for="pw-current">Current password</label>
-              <input type="password" id="pw-current" autocomplete="current-password" maxlength="256">
-              <label for="pw-change-new">New password</label>
-              <input type="password" id="pw-change-new" autocomplete="new-password" maxlength="256">
-              <label for="pw-change-again">New password again</label>
-              <input type="password" id="pw-change-again" autocomplete="new-password" maxlength="256">
-              <p><button type="submit" class="ghost small" id="pw-change-go">Change password</button>
-                <button type="button" class="ghost small" id="pw-off-go">Turn password off</button>
-                <span class="hint">(Turning it off needs only the current password.)</span></p>
-            </form>
-          </details>
-        </div>
-        <p class="said" id="pw-said" role="status"></p>
+    </section>
+    <section class="way" id="home-password">
+      <h2>Home password</h2>
+      <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password (or your recovery key) too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running as you while Home is unlocked.</p>
+      <p class="hint" id="pw-need-recovery" hidden>First create a recovery key (above, on this tab). It is the only way back if you forget the password.</p>
+      <form id="pw-set" class="lock-form" autocomplete="off" hidden>
+        <label for="pw-set-new">New password (at least 12 characters; a few words in a row works well)</label>
+        <input type="password" id="pw-set-new" autocomplete="new-password" maxlength="256">
+        <label for="pw-set-again">New password again</label>
+        <input type="password" id="pw-set-again" autocomplete="new-password" maxlength="256">
+        <p><button type="submit" class="solid small" id="pw-set-go">Set password</button></p>
+      </form>
+      <div id="pw-on" hidden>
+        <p><button type="button" class="solid small" id="pw-lock-now">Lock now</button>
+          <label class="hint" for="pw-auto">Lock by itself after</label>
+          <select id="pw-auto">
+            <option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="0">Never</option>
+          </select>
+          <span class="hint">with nothing sent or changed by you in Home.</span></p>
+        <p class="hint" id="pw-remote-note" hidden>Remote Mode: AIs signed in through the tunnel are refused while Home is locked, and carry on after you unlock as long as Haus keeps running. To sign one out, revoke it on the Connect tab.</p>
+        <details>
+          <summary>Change or turn off the password</summary>
+          <form id="pw-change" class="lock-form" autocomplete="off">
+            <label for="pw-current">Current password</label>
+            <input type="password" id="pw-current" autocomplete="current-password" maxlength="256">
+            <label for="pw-change-new">New password</label>
+            <input type="password" id="pw-change-new" autocomplete="new-password" maxlength="256">
+            <label for="pw-change-again">New password again</label>
+            <input type="password" id="pw-change-again" autocomplete="new-password" maxlength="256">
+            <p><button type="submit" class="ghost small" id="pw-change-go">Change password</button>
+              <button type="button" class="ghost small" id="pw-off-go">Turn password off</button>
+              <span class="hint">(Turning it off needs only the current password.)</span></p>
+          </form>
+        </details>
       </div>
-      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (local patina verification seal), <code>ai-token</code> (old shared key, kept off by default), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional passphrase-locked personal notes), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
-      <p class="hint">Upgrading from v0.2: on your first run in an existing v0.2 folder, Haus seals your plain-text data files once, shows a one-run notice while temporary <code>*.v02-backup</code> copies remain, and deletes those backups automatically on your next clean start.</p>
-      <p><button type="button" class="ghost" id="guide-again">Show the setup guide</button> <span class="hint">The guide at the top of Home points at each step of connecting your first AI, one at a time.</span></p>
-      <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
+      <p class="said" id="pw-said" role="status"></p>
     </section>
     <section class="way" id="locked-store-section">
       <h2>Locked store (optional, human-only)</h2>
@@ -352,6 +344,23 @@
         </form>
         <div id="locked-list"></div>
       </div>
+    </section>
+  </main>
+  <main id="help" class="pane" hidden data-jump>
+    <h1>Help and data</h1>
+    <section class="way">
+      <h2>Take it at your pace</h2>
+      <p>Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: every plan waits for your signature, and you can close Haus anytime.</p>
+    </section>
+    <section class="way">
+      <h2>Your data stays here</h2>
+      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not auto-start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company.</p>
+      <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus.exe. Haus's tool will not start or restart Home on its own.</p>
+      <p class="hint"><strong>Idle limit (always on; it gives your AIs a rest while you're away):</strong> after 15 minutes with no activity from you in Home (or signed-in Remote Mode), Haus counts up to 20 AI requests (except progress on a plan you signed) and then returns <code>idle_paused</code> until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or press <strong>Reset idle</strong> on the Connect tab (where you can also change the limit).</p>
+      <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (local patina verification seal), <code>ai-token</code> (old shared key, kept off by default), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional passphrase-locked personal notes), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
+      <p class="hint">Upgrading from v0.2: on your first run in an existing v0.2 folder, Haus seals your plain-text data files once, shows a one-run notice while temporary <code>*.v02-backup</code> copies remain, and deletes those backups automatically on your next clean start.</p>
+      <p><button type="button" class="ghost" id="guide-again">Show the setup guide</button> <span class="hint">The guide at the top of Home points at each step of connecting your first AI, one at a time.</span></p>
+      <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
     </section>
     <section class="way" id="friction-part">
       <h2>What slowed your AIs down in Haus</h2>

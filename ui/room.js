@@ -861,7 +861,7 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
-const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'help'];
+const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'security', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
@@ -874,6 +874,19 @@ function show(name, push = true) {
   guide();
 }
 for (const b of document.querySelectorAll('.tab[data-tab]')) b.addEventListener('click', () => show(b.dataset.tab));
+// Long tabs get a row of jump links to their parts (owner, 2026-12-17: "easy to navigate"). Built from the headings
+// already there; presentation only.
+for (const pane of document.querySelectorAll('main[data-jump]')) {
+  const heads = [...pane.querySelectorAll(':scope > section.way > h2')];
+  if (heads.length < 3) continue;
+  const nav = el('nav', { class: 'jump', 'aria-label': `Parts of ${pane.querySelector('h1')?.textContent || 'this tab'}` });
+  for (const h of heads) {
+    const sec = h.closest('section');
+    nav.append(el('button', { type: 'button', class: 'jump-link', text: h.textContent.replace(/^\d+\.\s*/, '').replace(/\s*\(.*\)\s*$/, ''),
+      on: { click: () => { sec.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } } }));
+  }
+  pane.querySelector('h1')?.after(nav);
+}
 window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
 
 // ---- copying ----
@@ -1554,7 +1567,7 @@ function drawFirstRun(force = false) {
     el('div', { class: 'perm-row' },
       el('div', { class: 'perm-meta' },
         el('span', { class: 'perm-name', text: 'Exact files and how to stop: ' }),
-        el('span', { class: 'hint', text: `Saves only in ${$('#data-dir')?.textContent || 'your Haus data folder'} (the full list of files is under Help and data). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
+        el('span', { class: 'hint', text: `Saves only in ${$('#data-dir')?.textContent || 'your Haus data folder'} (the full list of files is under Help). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
     el('div', { class: 'row' },
       el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
       el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),
@@ -2132,7 +2145,7 @@ function drawKeyUnsaved() {
   let unsaved = false; try { unsaved = localStorage.getItem(KEY_UNSAVED) === '1'; } catch { /* private mode */ }
   const n = $('#recovery-unsaved'); if (n) n.hidden = !(unsaved && protectionNow?.hasRecoveryKey && !keyOnScreen);
 }
-$('#recovery-unsaved-go')?.addEventListener('click', () => { show('help'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
+$('#recovery-unsaved-go')?.addEventListener('click', () => { show('security'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
 $('#help-recovery-done')?.addEventListener('click', () => { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); });
 
 $('#recovery-skip-check')?.addEventListener('change', (e) => {
@@ -2282,13 +2295,13 @@ $('#locked-add-form')?.addEventListener('submit', async (ev) => {
   } catch (e) { if (said) said.textContent = e.message; }
 });
 
-document.querySelector('[data-tab="help"]')?.addEventListener('click', () => { void refreshLockedStore(); });
+document.querySelector('[data-tab="security"]')?.addEventListener('click', () => { void refreshLockedStore(); });
 
 // ---- the setup guide (owner, 2026-12-16): one next step at a time, pointed at, until the first AI is here ----
 // Calm-page rule (v0.2.10 "A"): one thing asks for attention at a time. The guide reads only what the page already
 // knows (the first-run state, the recovery offer, which cards were read, connections, masks, messages); it sends
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
-// on its own. "Show the setup guide" (Help and data) brings it back on this page.
+// on its own. "Show the setup guide" (Help) brings it back on this page.
 const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
 let expectTouched = false, expectTooTall = false, expectMeasured = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
 document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
@@ -2363,7 +2376,7 @@ function guide() {
   if (now < 0) {
     $('#guide-count').textContent = 'Setup done.';
     $('#guide-label').textContent = 'You and your AI can talk here now.';
-    $('#guide-say').textContent = 'The guide will not come back by itself. "Show the setup guide" under Help and data shows it again.';
+    $('#guide-say').textContent = 'The guide will not come back by itself. "Show the setup guide" under Help shows it again.';
     $('#guide-go').hidden = true; $('#guide-hide').textContent = 'Close';
     pointAt(null);
     if (guideKey !== 'done') { guideKey = 'done'; announce('Setup done. You and your AI can talk here now.'); }
@@ -2474,7 +2487,7 @@ $('#guide-hide').addEventListener('click', () => {
   if (!tips.includes('guide')) void retire('guide');
   guideFinished = false; guide();
   $('.tab[aria-pressed="true"]')?.focus({ preventScroll: true });
-  announce('The setup guide is hidden. "Show the setup guide" under Help and data brings it back.');
+  announce('The setup guide is hidden. "Show the setup guide" under Help brings it back.');
 });
 $('#guide-again').addEventListener('click', () => { guideForced = true; guideFinished = false; guideKey = ''; show('room'); guide(); window.scrollTo(0, 0); });
 addEventListener('resize', () => { if (guideTarget) guide(); });

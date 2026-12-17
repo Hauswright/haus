@@ -219,7 +219,7 @@ await step('Windows (the recovery key offered): 7 steps, step 2 points at "Creat
   await p.waitForSelector('#recovery-unsaved:not([hidden])');
   assert.match(await p.textContent('#recovery-unsaved'), /page closed before you pressed "I saved it"/);
   await p.click('#recovery-unsaved-go');
-  assert.equal(await p.isVisible('#help'), true, 'it opens Help and data, where a new key is made');
+  assert.equal(await p.isVisible('#security'), true, 'it opens Security, where a new key is made');
   await p.close(); await t.home.close();
 });
 await step('the owner\'s dedication is under Help and data, word for word', async () => {
