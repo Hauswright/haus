@@ -1126,7 +1126,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 404, { error: 'no such route' }); return;
       }
       if (req.method === 'POST' && path === '/api/lock') {
-        if (!hasHomePassword(dir)) { json(res, 409, { error: 'Set a Home password first: Help and data, Home password.', code: 'NO_PASSWORD' }); return; }
+        if (!hasHomePassword(dir)) { json(res, 409, { error: 'Set a Home password first: Security, Home password.', code: 'NO_PASSWORD' }); return; }
         if (!opts.onLock) { json(res, 409, { error: 'This Home was started without the lock screen, so it cannot lock. Quit Haus instead.', code: 'NO_GATE' }); return; }
         json(res, 200, { ok: true });
         const lockNow = opts.onLock;

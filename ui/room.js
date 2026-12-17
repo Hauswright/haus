@@ -869,6 +869,7 @@ function show(name, push = true) {
   if (name === 'board' && loaded) retire('board');
   if (name === 'masks') { if (masksNow) drawMasks(); else refreshMasks(); }
   if (name === 'permissions') refreshPermissions();
+  if (name === 'security' && typeof refreshLockedStore === 'function') void refreshLockedStore();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
   guide();
@@ -883,7 +884,7 @@ for (const pane of document.querySelectorAll('main[data-jump]')) {
   for (const h of heads) {
     const sec = h.closest('section');
     nav.append(el('button', { type: 'button', class: 'jump-link', text: h.textContent.replace(/^\d+\.\s*/, '').replace(/\s*\(.*\)\s*$/, ''),
-      on: { click: () => { sec.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } } }));
+      on: { click: () => { sec.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); h.addEventListener('blur', () => h.removeAttribute('tabindex'), { once: true }); } } }));
   }
   pane.querySelector('h1')?.after(nav);
 }
@@ -2295,7 +2296,6 @@ $('#locked-add-form')?.addEventListener('submit', async (ev) => {
   } catch (e) { if (said) said.textContent = e.message; }
 });
 
-document.querySelector('[data-tab="security"]')?.addEventListener('click', () => { void refreshLockedStore(); });
 
 // ---- the setup guide (owner, 2026-12-16): one next step at a time, pointed at, until the first AI is here ----
 // Calm-page rule (v0.2.10 "A"): one thing asks for attention at a time. The guide reads only what the page already

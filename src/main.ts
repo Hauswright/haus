@@ -92,7 +92,7 @@ async function main() {
     if (!rawKey) { fail('Pass your recovery key via HAUS_RECOVERY_KEY (environment variable) or stdin — never as a CLI argument.'); return; }
     const opened = recoverInstallKey(dataDir(), rawKey);
     opened.imk.fill(0);
-    console.log(`Haus install key recovered (${opened.statusLine}).${opened.passwordRemoved ? ' Your Home password is now off; set a new one in Home under Help and data.' : ''} You can now start Haus normally.`);
+    console.log(`Haus install key recovered (${opened.statusLine}).${opened.passwordRemoved ? ' Your Home password is now off; set a new one in Home under Security.' : ''} You can now start Haus normally.`);
     return;
   }
   if (argv.includes('--mcp')) { runMcp(); return; }
