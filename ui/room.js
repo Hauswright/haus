@@ -2080,6 +2080,7 @@ function drawHandoffs() {
 // ---- Data protection status (#52 item 7) & DPAPI recovery key offer (#52 item 2 & M7) ----
 // Honest wording only: never show a padlock or the bare word "encrypted" in key-file mode.
 let protectionNow = null;
+let keyOnScreen = false;   // a recovery key is on screen right now (see keyShown below)
 function drawProtection(p, notices) {
   protectionNow = p ?? protectionNow;
   queueMicrotask(() => drawKeyUnsaved());
@@ -2102,7 +2103,9 @@ function drawProtection(p, notices) {
   drawPassword(p);
   const offer = $('#recovery-offer');
   if (offer && p) {
-    const showOffer = p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed;
+    // Keep the offer open while its new key is on screen: the create answer already says hasRecoveryKey, and hiding
+    // the offer then hid the shown-once key with it (owner's Win10 run, 12-16: he never saw his key).
+    const showOffer = keyOnScreen || (p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed);
     offer.hidden = !showOffer;
   }
 }
@@ -2112,7 +2115,6 @@ function drawProtection(p, notices) {
 // do nothing in Home, and if the page is left anyway, Home says so next time and points at making a new one.
 // Only a flag goes in localStorage, never the key.
 const KEY_UNSAVED = 'haus-recovery-unsaved';
-let keyOnScreen = false;
 function keyShown(on) {
   keyOnScreen = on;
   try { if (on) localStorage.setItem(KEY_UNSAVED, '1'); else localStorage.removeItem(KEY_UNSAVED); } catch { /* private mode */ }
