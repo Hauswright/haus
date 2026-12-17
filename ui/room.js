@@ -84,15 +84,18 @@ function when(at) {
 // ---- the thread ----
 function welcome() {
   if (shown.size || $('#welcome')) return;
+  // First impression (owner, 2026-12-16: "so people's first impression isn't low tech"): the mark, one line on what
+  // Haus is, then three tiles. Same facts as before, fewer words on show.
+  const tile = (n, title, ...body) => el('li', { class: 'w-tile' }, el('span', { class: 'w-n', 'aria-hidden': 'true', text: n }), el('div', {}, el('h2', { text: title }), ...body));
   thread.append(el('div', { class: 'empty', id: 'welcome' },
+    el('img', { class: 'w-mark', src: '/icon.svg', alt: '', width: '72', height: '72' }),
     el('h1', { text: 'Welcome to your Home.' }),
-    el('p', { text: 'This room is where you and your own AIs talk and work. It lives on this computer only.' }),
-    el('ol', {},
-      el('li', {}, el('span', { text: 'First, bring your AI in: ' }), el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } })),
-      el('li', {}, el('span', { text: 'Then, in your AI\'s own app, say: ' }), el('q', { text: 'Set up my Haus Home for me.' }),
-        el('span', { text: ' It suggests a look and how freely it may act, from what it knows about you. You see it here first. Or ' }),
-        el('a', { href: '/setup', text: 'pick it yourself' }), el('span', { text: '.' })),
-      el('li', { text: 'Write here whenever you like. Your AI reads the room when it checks Haus, and asks you to sign a plan before it changes anything.' })),
+    el('p', { class: 'w-lede', text: 'One room on this computer where you and your own AIs talk, plan and work. Every AI plan waits for your signature.' }),
+    el('ol', { class: 'w-tiles' },
+      tile('1', 'Bring your AI in', el('p', {}, el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } }))),
+      tile('2', 'Let it set up your Home', el('p', {}, el('span', { text: 'In your AI\'s own app, say ' }), el('q', { text: 'Set up my Haus Home for me.' }),
+        el('span', { text: ' You see its suggestion here first. Or ' }), el('a', { href: '/setup', text: 'pick it yourself' }), el('span', { text: '.' }))),
+      tile('3', 'Talk, then approve', el('p', { text: 'Write here whenever you like. Your AI reads the room when it checks Haus, and asks you to sign a plan before it changes anything.' }))),
   ));
 }
 
