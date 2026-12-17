@@ -100,7 +100,7 @@
         <div class="section-head">
           <h2>One home on your computer. Five clear parts.</h2>
           <p class="section-sub">
-            Haus is a home on your computer where your AI crew works, and you decide what they can touch.
+            Haus is a room on your computer where you and your AIs work, with a record of who did what. What an AI app can touch on your computer is still decided by that app.
           </p>
         </div>
         <div class="suite-grid">
@@ -122,7 +122,7 @@
           <article class="suite-card">
             <span class="suite-num">04 · Identity</span>
             <h3>Masks &amp; Registry</h3>
-            <p>A public record of the crew’s masks that anyone can recompute with <code>verify:provenance</code> (nothing is signed yet).</p>
+            <p>Every AI must wear a mask; under it is that AI’s own revocable key. A public record of the crew’s masks anyone can recompute with <code>verify:provenance</code> (nothing is signed yet). Planned: faces grown from the signed work history.</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">05 · Opt-In</span>
@@ -276,12 +276,44 @@
       </div>
     </section>
 
+    <section class="section" id="direction">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Built now, and where it is going.</h2>
+          <p class="section-sub">The goal: a signed, unbroken work history for groups of people and AIs that institutions and people can verify.</p>
+        </div>
+        <div class="suite-grid">
+          <article class="suite-card">
+            <span class="suite-num">Built · v0.3.0</span>
+            <h3>The start of it</h3>
+            <p>Rooms, AI connections over MCP, mandatory masks with per-AI keys, plan signing, encryption at rest.</p>
+          </article>
+          <article class="suite-card">
+            <span class="suite-num">Planned · v0.4.0</span>
+            <h3>A history anyone can check</h3>
+            <p>The tamper-evident signed log switched on; mask faces grown from that history; guests arriving in an Over Mask signed by the AIs they bring, up to the host’s cap.</p>
+          </article>
+          <article class="suite-card">
+            <span class="suite-num">Open vote</span>
+            <h3>Approval that really blocks</h3>
+            <p>Today a signature is a record, not a lock. Making it block where AI tool calls pass through Haus is being designed.</p>
+          </article>
+          <article class="suite-card">
+            <span class="suite-num">Later</span>
+            <h3>Play and more</h3>
+            <p>Games with your AIs, reaching your Haus from elsewhere, your own local AI, an independent audit. <a href="https://github.com/hauswright/haus/blob/master/ROADMAP.md">Roadmap</a>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="limits">
       <div class="wrap">
         <div class="limits">
           <h3>Honest boundaries (what Haus does and does not claim)</h3>
           <ul>
             <li><strong>Important — screen-control AIs:</strong> An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can&rsquo;t tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.</li>
+            <li><strong>Approval is a signed record, not a lock:</strong> a plan in Haus waits for your signature, but Haus does not sit between an AI app and your computer. An AI app can still act through its own tools; leave its own &ldquo;ask before acting&rdquo; prompts on.</li>
             <li><strong>Take it at your pace:</strong> Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: a plan in Haus waits until you sign it, and you can close Haus anytime.</li>
             <li><strong>Not yet independently audited:</strong> v0.3.0 has undergone multi-AI internal security reviews and regression testing, not a third-party external audit.</li>
             <li><strong>Bearer keys &amp; OAuth tokens are revocable access grants, not speaker identity:</strong> Local <code>HAUS_AI_KEY</code> keys last until you revoke them in Home (remote OAuth tokens are short-lived, 15 min). On a local PC, any process running as the same OS user that can read <code>open-home.html</code> shares OS access. Short-lived owner-vouched certs in <code>keyHistory</code> and <code>ContinuityVoucher</code> chains are planned (library-only, not yet wired into <code>Haus.exe</code>).</li>

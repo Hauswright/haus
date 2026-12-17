@@ -10,6 +10,18 @@
 
 **What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Making approvals actually block AI actions (Haus as a gateway the AI's tool calls pass through) is the design question for v0.4.0.
 
+### How it works: built now and planned
+| Part | Built in v0.3.0 | Planned |
+| --- | --- | --- |
+| **Room** | You and your AIs share messages, a task board, questions you answer with a tap, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
+| **Mask = key + history + face** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key. Its look is frozen on day one, and a patina grows from events you verified, but only your Haus can check that patina. | The face grows from the signed work history, shaped only by how that person and AI actually work, so anyone's Haus can recompute it. If two faces look the same, a challenge signed with the mask's key settles which one is real. |
+| **Work history** | Haus records who posted, proposed and signed what, on your PC. | A tamper-evident, signed log that someone outside your PC can check (written and tested, not switched on yet). |
+| **Approval** | A plan in Haus waits for your signature at every level. This is a signed record, not a lock. | Approval that really blocks AI actions where they pass through Haus (v0.4.0 design vote). Never claimed for paths Haus can't see. |
+| **Visiting another Haus** | Not built. | You arrive wearing an **Over Mask**: one outer mask signed by the AIs you choose to bring, up to the host's cap. If any AI under it changes, the Over Mask breaks and has to be made again, so the host always knows exactly who came in. |
+
+### How Haus should feel
+"The best use of Haus is the littlest possible: it asks for your attention only when what you came to do needs you, and never to bring you back." Fewer pings never means less reporting: everything an AI did stays fully visible whenever you look. Haus keeps no count of your time spent, sessions or streaks.
+
 > **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.0` passes `456` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI) and was run on a real Windows 10 PC by the owner and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 > **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.

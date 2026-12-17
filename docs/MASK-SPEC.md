@@ -49,3 +49,8 @@
 6. `server-room-collision-enforce` — Server-side `enforceRoomCollision()` authoritatively rejects duplicate active silhouettes and proposes an unused alternative.
 7. `visual-security-contract-and-choreo-override` — Proves 3 distinct alert channels (`amber_review` vs `crimson_breach` vs `dead_tombstone`), `shakeAllowed === false`, `motionAllowed === false` when paused/revoked, AI choreography hard-override on breach/revoke, and `contextStuffingWarning` at `>= 85%`.
 8. `spoof-yearly-continuity` — Broken voucher chain, revoked lineage, or future-dated mint always returns `0` years (`stripped`); unbroken 10-year lineage earns `decade_legacy` (`10` bounded markers + `1` decade crest).
+
+## Direction (owner, 2026-12-17): the mask as key + history + face (planned, not built)
+- **Mask = key + history + face `[HIS]`:** under every mask is that AI's own key; the face stays with the person, grows with them, and changes only in ways shaped by that person's real usage, so it cannot be skipped ahead to.
+- **Checkable by anyone (planned, v0.4.0 vote) `[CLAUDE]`:** the face is computed from the signed, hash-chained work log, so any Haus can recompute it. A face is unique, not unforgeable: look-alikes are settled by a challenge signed with the mask's key. Today's patina uses a Home-only HMAC secret, so nobody outside that Home can check it yet.
+- **Over Mask = the guest identity `[HIS]`:** visiting another Haus, a person wears one outer mask signed by the AIs they choose to bring, up to the host's cap. If any AI under it changes or is revoked, the Over Mask breaks and must be re-made; it never hides the verifiable masks underneath.
