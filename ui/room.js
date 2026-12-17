@@ -84,7 +84,8 @@ async function api(path, body) {
 // The Home password, asked again before an act that gives an AI more power. A modal dialog: the password goes only
 // into the request that asked for it, never into the page's storage.
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
-  'recovery-key': 'replace your recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level' };
+  'recovery-key': 'replace your recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
+  'idle-limit': 'loosen the idle limit', 'auto-lock': 'make Home lock itself later, or never' };
 function askPassword(what) {
   return new Promise((resolve) => {
     const input = el('input', { type: 'password', id: 'stepup-pw', autocomplete: 'current-password', maxlength: '256' });
@@ -1384,7 +1385,7 @@ function drawBoard() {
       el('h2', { text: `${label} ${mine.length}` }),
       ...shownNow.map(t => el('article', { class: 'task', 'data-id': String(t.id) },
         el('p', { class: 'title', text: t.title }),
-        el('p', { class: 'who', text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }),
+        el('p', { class: 'who' }, el('span', { text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }), t.taint ? el('span', { class: 'tag taint', title: t.taint, text: 'from outside' }) : null),
         t.notes ? el('p', { class: 'tnotes', text: t.notes }) : null,
         // Plans an AI put up for this task: each a button to its card in the room.
         t.planStates?.length ? el('p', { class: 'hint tplans' }, el('span', { text: 'Plans for it: ' }), ...t.planStates.flatMap((x, i) => [i ? el('span', { text: ', ' }) : null,
@@ -1414,7 +1415,7 @@ function drawNotes() {
   $('#notes-part').hidden = !notes.size;
   if (!notes.size) { box.replaceChildren(el('p', { class: 'hint', text: 'No AI has left notes yet.' })); return; }
   box.replaceChildren(...[...notes.values()].sort((a, b) => b.at - a.at).map(n => el('details', { class: 'way note', 'data-ai': n.ai, open: open.has(n.ai) },
-    el('summary', {}, el('span', { class: 'ai', text: n.ai }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'hint', text: ` ${n.text.length} characters, saved ${when(n.at)}` })),
+    el('summary', {}, el('span', { class: 'ai', text: n.ai }), el('span', { class: 'tag', text: 'AI' }), n.taint ? el('span', { class: 'tag taint', title: n.taint, text: 'from outside' }) : null, el('span', { class: 'hint', text: ` ${n.text.length} characters, saved ${when(n.at)}` })),
     el('pre', { text: n.text }))));
 }
 
@@ -2576,7 +2577,7 @@ $('#pw-off-go')?.addEventListener('click', async () => {
 });
 $('#pw-auto')?.addEventListener('change', async (e) => {
   try { const r = await api('/api/home-password/auto-lock', { minutes: Number(e.target.value) }); drawProtection(r.protection); pwSay(Number(e.target.value) ? `Home locks by itself after ${e.target.value} minutes with nothing sent or changed by you in Home.` : 'Home locks only when you press Lock now or Haus starts.'); }
-  catch (err) { pwSay(err.message, true); }
+  catch (err) { pwSay(err.message, true); try { drawProtection((await api('/api/room')).protection); } catch { /* next refresh */ } }
 });
 $('#pw-lock-now')?.addEventListener('click', async () => {
   try { await api('/api/lock', {}); window.hausLeaving = true; setTimeout(() => location.replace('/'), 300); }

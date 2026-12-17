@@ -158,13 +158,15 @@ install_vps() {
   NODESOURCE_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
   CADDY_FPR=65760C51EDEA2017CEA2CA15155B6D79CA56EA34
   pinned_key() {
-    local url="$1" want="$2" out="$3" tmp got
+    local url="$1" want="$2" out="$3" tmp got keys
     tmp="$(mktemp)"
     curl -fsSL "$url" -o "$tmp"
+    # Exactly one key, and it is the pinned one: a second key in the same file would be trusted too.
+    keys="$(gpg --show-keys --with-colons "$tmp" 2>/dev/null | grep -c '^pub' || true)"
     got="$(gpg --show-keys --with-colons "$tmp" 2>/dev/null | awk -F: '/^fpr/ {print $10; exit}')"
-    if [[ "$got" != "$want" ]]; then
+    if [[ "$keys" != "1" || "$got" != "$want" ]]; then
       rm -f "$tmp"
-      echo "error: the signing key at $url has fingerprint '${got:-none}', not the pinned $want. Nothing was installed." >&2
+      echo "error: the signing key at $url holds ${keys:-0} key(s) with first fingerprint '${got:-none}', not just the pinned $want. Nothing was installed." >&2
       exit 1
     fi
     gpg --dearmor --yes -o "$out" < "$tmp"

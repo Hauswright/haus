@@ -1071,8 +1071,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // without a human click (POST /api/events/ticket). Never GETs/SSE; never reachable by /ai/* or /mcp.
       const PRESENCE_PLUMBING = new Set(['/api/events/ticket']);
       // Step-up (outside review, 2026-12-17, finding 1): with a Home password set, the acts that give an AI more power
-      // or undo a safeguard ask for the password again, every time: signing a plan, raising a level or an AI's limit,
-      // lifting a pause, clearing taint, allowing the old shared key, replacing the recovery key. A program that got
+      // or loosen one of the safeguards listed here ask for the password again, every time: signing a plan, raising a level or an
+      // AI's or a model's limit, lifting a pause, clearing taint, allowing the old shared key, loosening the idle limit or
+      // auto-lock, replacing the recovery key. (Other settings are not covered; THREAT_MODEL section 1A says which.) A program that got
       // hold of the person's session (a same-user AI reading files, say) can't do those without the password.
       // Without a Home password there is nothing to ask for; Security says so (finding 1, still open there).
       const confirmed = (what: string): boolean => {
@@ -1125,6 +1126,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = (b && typeof b === 'object' ? b : null) as { timeoutMinutes?: unknown; maxCalls?: unknown; resetAiKeyId?: unknown; resetAll?: unknown } | null;
         if (!j) { json(res, 400, { error: 'send JSON' }); return; }
         if (j.timeoutMinutes !== undefined || j.maxCalls !== undefined) {
+          const cur = room.idlePolicy();
+          const more = (v: unknown, now: number) => v !== undefined && Number(v) > now;
+          if ((more(j.timeoutMinutes, cur.timeoutMinutes) || more(j.maxCalls, cur.maxCalls)) && !confirmed('idle-limit')) return;
           const r = room.setIdlePolicy({ timeoutMinutes: j.timeoutMinutes, maxCalls: j.maxCalls });
           if (typeof r === 'string') { json(res, 400, { error: r }); return; }
         }
@@ -1199,6 +1203,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           json(res, 200, { ok: true, protection: room.protection() }); return;
         }
         if (what === 'auto-lock') {
+          const now = room.autoLockMinutes();
+          if (typeof j.minutes === 'number' && now !== 0 && (j.minutes === 0 || j.minutes > now) && !confirmed('auto-lock')) return;
           const err = room.setAutoLockMinutes(j.minutes);
           if (err) { json(res, 400, { error: err }); return; }
           json(res, 200, { ok: true, protection: room.protection() }); return;
@@ -1605,8 +1611,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { read?: unknown; limit?: unknown } | undefined;
         if (!optionById(mo[1])) { json(res, 404, { error: 'no such model' }); return; }
         if (!j || j.read !== true) { json(res, 400, { error: 'say read: true and, if you like, limit: a level from 0 to 3 (null for none)' }); return; }
+        // A limit that ends up looser than the card's old one, or than any connection's own limit today, is a raise.
         const had = room.modelAcks()[mo[1]]?.limit;
-        if (had !== undefined && j.limit !== undefined && (j.limit === null || (typeof j.limit === 'number' && j.limit > had)) && !confirmed('model-limit')) return;
+        const looser = (cur: number | undefined | null) => cur !== undefined && cur !== null && (j.limit === null || (typeof j.limit === 'number' && j.limit > cur));
+        if (j.limit !== undefined && (looser(had) || keys.list().some(k => k.model === mo[1] && looser(k.cap))) && !confirmed('model-limit')) return;
         const r = room.ackModel(mo[1], j.limit);
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
         if (j.limit !== undefined) { let any = false; for (const k of keys.list()) if (k.model === mo[1]) { keys.setCap(k.id, r.limit ?? null); any = true; } if (any) tell('ais', ais()); }
@@ -1694,7 +1702,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       const fromCard = (k: AiKey, model: unknown): AiKey => {
         if (typeof model !== 'string') return k;
-        const limit = room.modelAcks()[model]?.limit, r = keys.setCap(k.id, limit ?? k.cap ?? null, model);
+        // The card's limit only ever tightens a connection: it never lifts a lower limit the connection already has.
+        const limit = room.modelAcks()[model]?.limit, own = k.cap;
+        const cap = typeof limit === 'number' ? (typeof own === 'number' ? Math.min(own, limit) : limit) : (own ?? null);
+        const r = keys.setCap(k.id, cap, model);
         if (typeof r !== 'string') tell('ais', ais());
         return typeof r === 'string' ? k : r;
       };

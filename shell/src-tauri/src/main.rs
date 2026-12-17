@@ -214,9 +214,10 @@ fn start(app: AppHandle, win: WebviewWindow) {
   }
   say(&win, "open", "");
   std::thread::sleep(Duration::from_millis(400));
-  // The launch secret is single use (outside review finding 1): a Haus that was already open spent its file, so ask
-  // it for a new one (which ends any session already open in a browser).
-  let target = match launch_url().or_else(|| { renew_launch(); launch_url() }) {
+  // The launch secret is single use (outside review finding 1): always ask Haus for a fresh one first (it ends any
+  // session already open in a browser), so a spent file left behind is never the one this window opens.
+  renew_launch();
+  let target = match launch_url() {
     Some(u) => u,
     None => { trouble(&win, "Haus could not open your Home", "Haus started, but the file it writes to open Home (open-home.html in your Haus folder) is missing or not as expected. Press Try again."); return; }
   };

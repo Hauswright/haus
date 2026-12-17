@@ -565,7 +565,8 @@ ${collisionBanner}
           const others = taskAuthors(t).filter(n => n !== 'you' && n !== me);
           const bodyLine = `[${t.status}] ${t.title}${t.notes ? `\nnotes: ${t.notes}` : ''}`;
           if (!others.length && !t.taint) return `#${t.id} ${bodyLine}`;
-          const who = others.length ? others.map(n => `${n} (an AI)`).join(', ') + (taskAuthors(t).includes('you') ? ` and ${room.person()}` : '') : room.person();
+          const all = taskAuthors(t), ais = [...others.map(n => `${n} (an AI)`), ...(all.includes(me) ? [`${me} (AI, you)`] : [])];
+          const who = [...ais, ...(all.includes('you') || !ais.length ? [room.person()] : [])].join(' and ');
           return `#${t.id} ${fenceData(who, bodyLine, t.taint)}`;
         }).join('\n') || '(no tasks)');
       }
