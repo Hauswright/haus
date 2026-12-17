@@ -1,8 +1,10 @@
 # Haus
 
-**The problem:** when people and AIs work together, anyone who relies on the result, from a single user to an institution such as a city, cannot tell who did what: which parts a person did, which an AI did, who approved them, and whether the record was changed afterwards.
+**The problem:** when people and AIs work together, anyone who relies on the result, from an institution such as a city to a single user, cannot tell who did what: which parts a person did, which an AI did, who approved them, and whether the record was changed afterwards.
 
-**The goal:** Haus keeps a signed, unbroken work history for groups of people and AIs, so people and institutions can verify who did what.
+**The goal:** Haus keeps a signed, unbroken work history for groups of people and AIs, so institutions and people can verify who did what.
+
+**Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 
 **Where v0.3.0 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
 
