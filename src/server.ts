@@ -132,6 +132,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const port = opts.port ?? PORT;
   const dir = opts.dir ?? dataDir();
   let keyInfo = opts.keyInfo ?? openInstallKey(dir);
+  // Whether a Home password is on: what this run knows (opened or set with it) OR the file on disk. A program that
+  // deletes or renames master.key.password can't switch the password checks off by that (round-3 review, H1).
+  const pwOn = (): boolean => keyInfo.password === true || hasHomePassword(dir);
   const room = new Room(dir, keyInfo);
   const tries = opts.passwordTries ?? new PasswordTries();
   const token = aiToken(dir);                                    // the old shared secret: an unverified connection, and the second-start check
@@ -1077,7 +1080,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // hold of the person's session (a same-user AI reading files, say) can't do those without the password.
       // Without a Home password there is nothing to ask for; Security says so (finding 1, still open there).
       const confirmed = (what: string): boolean => {
-        if (!hasHomePassword(dir)) return true;
+        if (!pwOn()) return true;
         const pw = b && typeof b === 'object' ? (b as { password?: unknown }).password : undefined;
         if (typeof pw !== 'string' || !pw) { json(res, 403, { error: 'Type your Home password to confirm this.', code: 'password_required', what }); return false; }
         const why = tries.begin();
@@ -1185,20 +1188,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           return ok;
         };
         if (what === 'set') {
-          if (hasHomePassword(dir)) { json(res, 409, { error: 'A Home password is already set. Use Change instead.', code: 'ALREADY_SET' }); return; }
+          if (pwOn()) { json(res, 409, { error: 'A Home password is already set. Use Change instead.', code: 'ALREADY_SET' }); return; }
           try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
           log('home-password-set');
           json(res, 200, { ok: true, protection: room.protection() }); return;
         }
         if (what === 'change') {
-          if (!hasHomePassword(dir)) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
+          if (!pwOn()) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
           if (!checkCurrent()) return;
           try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
           log('home-password-changed');
           json(res, 200, { ok: true, protection: room.protection() }); return;
         }
         if (what === 'off') {
-          if (!hasHomePassword(dir)) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
+          if (!pwOn()) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
           if (!checkCurrent()) return;
           try { keyInfo = turnOffHomePassword(dir, keyInfo.imk); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
           log('home-password-off');
@@ -1214,7 +1217,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 404, { error: 'no such route' }); return;
       }
       if (req.method === 'POST' && path === '/api/lock') {
-        if (!hasHomePassword(dir)) { json(res, 409, { error: 'Set a Home password first: Security, Home password.', code: 'NO_PASSWORD' }); return; }
+        if (!pwOn()) { json(res, 409, { error: 'Set a Home password first: Security, Home password.', code: 'NO_PASSWORD' }); return; }
         if (!opts.onLock) { json(res, 409, { error: 'This Home was started without the lock screen, so it cannot lock. Quit Haus instead.', code: 'NO_GATE' }); return; }
         json(res, 200, { ok: true });
         const lockNow = opts.onLock;

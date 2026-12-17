@@ -19,6 +19,12 @@ async function api(path, body) {
   const headers = { ...(tok ? { 'x-haus-session': tok } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
   const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
+  // With a Home password, lifting a model's limit asks for it again: the same dialog as the rest of Home (room.js).
+  if (r.status === 403 && j.code === 'password_required' && body !== undefined && !('password' in body) && typeof window.hausAskPassword === 'function') {
+    const pw = await window.hausAskPassword(j.what);
+    if (pw === null) throw Object.assign(new Error('Not done: it needs your Home password.'), { status: 403, cancelled: true });
+    return api(path, { ...body, password: pw });
+  }
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status });
   return j;
 }
@@ -59,7 +65,11 @@ function card(o) {
   const said = el('span', { class: 'said', role: 'status' });
   const save = async () => {
     try { acks = (await api(`/api/models/${o.id}`, { read: true, limit: on.checked ? Number(level.value) : null })).acks; said.className = 'said'; said.textContent = on.checked ? `Saved: ${o.name} acts at "${view.levels[Number(level.value)]}" at most.` : `Saved: no limit of its own for ${o.name}.`; }
-    catch (e) { said.className = 'said bad'; said.textContent = e.message; }
+    catch (e) {
+      said.className = 'said bad'; said.textContent = e.message;
+      // Not saved: put the switch and level back to what Haus holds.
+      const held = acks[o.id]?.limit; on.checked = held !== undefined; level.value = String(held ?? DEFAULT_LIMIT); level.disabled = !on.checked;
+    }
   };
   on.addEventListener('change', () => { level.disabled = !on.checked; if (acks[o.id]) save(); });
   level.addEventListener('change', () => { if (acks[o.id]) save(); });

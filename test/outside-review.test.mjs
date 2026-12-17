@@ -157,6 +157,13 @@ test('round-1 review: model limits, idle limit and auto-lock ask too; a model ca
     const rk = readdirSync(dir).find(f => f === 'master.key.recovery');
     assert.ok(rk); rmSync(join(dir, rk));
     r = await asked('/api/recovery-key/create', {}, 'new recovery key with a password set'); assert.equal(r.status, 200);
+    // Renaming the password file away does not switch the checks off while Haus runs (round-3 review, H1).
+    rmSync(join(dir, 'master.key.password.aside'), { force: true });
+    const { renameSync } = await import('node:fs');
+    renameSync(join(dir, 'master.key.password'), join(dir, 'master.key.password.aside'));
+    r = await me('/api/control', { level: 2, confirm: true }); assert.equal(r.status, 403, 'still asked');
+    assert.equal((await me('/api/home-password/set', { password: 'an attacker password here' })).status, 409, 'no new password over it');
+    renameSync(join(dir, 'master.key.password.aside'), join(dir, 'master.key.password'));
     // Self-naming and Claude API spend.
     r = await asked('/api/selfname', { allow: true, confirm: true }, 'self-naming'); assert.equal(r.status, 200);
     assert.equal((await me('/api/selfname', { allow: false })).status, 200, 'turning it off never asks');

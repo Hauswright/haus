@@ -86,6 +86,7 @@ async function api(path, body) {
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
   'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
   'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never' };
+window.hausAskPassword = (what) => askPassword(what);
 function askPassword(what) {
   return new Promise((resolve) => {
     const input = el('input', { type: 'password', id: 'stepup-pw', autocomplete: 'current-password', maxlength: '256' });
@@ -1195,6 +1196,8 @@ $('#claude-api-opts-save')?.addEventListener('click', async () => {
     said.textContent = 'Saved Claude API model, daily cap, and max output tokens.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
+    // Not saved (a cancelled password, say): show what Haus holds, not what was typed.
+    try { const st = (await api('/api/room')).claudeApi; if (st) $('#claude-api-cap').value = (st.dailyCapCents / 100).toFixed(2); } catch { /* next refresh */ }
   }
   btn.disabled = false;
 });
@@ -1301,7 +1304,7 @@ function drawAis(a) {
       try {
         const r = await api('/api/idle-policy', { timeoutMinutes: Number(minIn.value), maxCalls: Number(callIn.value) });
         idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; $('#ais-said').textContent = 'Idle limit saved.'; drawAis(aisNow);
-      } catch (e) { $('#ais-said').textContent = e.message; }
+      } catch (e) { $('#ais-said').textContent = e.message; minIn.value = String(idlePolicyNow.timeoutMinutes); callIn.value = String(idlePolicyNow.maxCalls); }
     } } });
     box.append(el('p', { class: 'hint idle-policy-bar' },
       el('strong', { text: 'Idle limit (human-only): ' }),
