@@ -30,7 +30,7 @@ hand work to each other. Each AI gets its own key and its own mask, so you alway
 `SHA256.txt` from the GitHub release; if it matches, click More info, then Run anyway. A signed build will replace
 this one once Microsoft approves the certificate.
 
-**Status:** early preview (v0.3.0), no promised schedule. Tested on Windows 10 [confirm] and Linux; Windows 11 and macOS untested. The AI apps you
+**Status:** early preview (v0.3.0), no promised schedule. Tested on Windows 10 and Linux; Windows 11 and macOS untested. The AI apps you
 connect keep their own powers on your computer: leave their own "ask before acting" prompts on.
 
 Source, security policy and roadmap: https://github.com/hauswright/haus

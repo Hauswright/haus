@@ -20,7 +20,7 @@ Microsoft **Azure Artifact Signing** (formerly *Azure Trusted Signing*) is the l
 ## One-Time Setup (5 Steps on Your Windows PC)
 
 1. **Create an Azure Artifact Signing account** in the Azure Portal (`https://portal.azure.com` → search **Artifact Signing** → Basic `$9.99/mo`).
-2. **Submit Individual Identity Validation** inside that Artifact Signing account (personal legal name & ID verification; typically clears in 1–3 business days).
+2. **Submit Individual Identity Validation** inside that Artifact Signing account (personal legal name & ID verification; Microsoft says it can take 1–30 business days).
 3. **Create a Public Trust Certificate Profile** once validation succeeds, and assign yourself the **Artifact Signing Certificate Profile Signer** RBAC role on that account.
 4. **Install signing tools on Windows** (PowerShell):
    ```powershell

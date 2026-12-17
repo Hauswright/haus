@@ -4,7 +4,7 @@
 
 **Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
 
-> **Verification & Audit Notice (`verified: 2026-12-16`):** Haus `v0.3.0` passes `440` automated unit, security-claim, and attack-regression tests (`439` on Linux + `1` Windows-only DPAPI test) and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.0` passes `456` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI) and was run on a real Windows 10 PC by the owner and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 > **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
@@ -26,18 +26,18 @@ Linux and macOS: build from source (below).
 
 | Item | Status | Evidence / Notes |
 | --- | --- | --- |
-| **Windows 10 (`Haus.exe`)** | Tested once on `v0.2.17` (owner, 2026-12-15: clean boot on port 4317). **Not yet tested on Windows 10** since the `open-home.html` session fix (`#39`) or encryption (`#52`). | Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, and `review10 L5` — second start does not open the browser on something that only answers like an old Haus, untested on Windows because the stand-in opener is a shell script); does not replace the owner's Windows 10 run. |
+| **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
-| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `439/439` non-Windows tests (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `456` tests pass (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
-| **Browser** | **Chrome & Chromium tested** for the `open-home.html` session flow. **Edge, Firefox, Safari untested.** | Tested via `npm run check:session` and Lathe recheck-2/3. |
+| **Browser** | Not needed on Windows (Home opens in its own window). From source: **Chrome & Chromium tested**; Edge, Firefox, Safari untested. | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session`. |
 | **Disk space** | Installer `~47 MB`; installed `~176 MB` | `Haus.exe` and `haus-mcp.exe` are `~84 MB` each (self-contained Node SEA). |
 | **RAM & CPU** | **Unmeasured** | Not benchmarked on low-spec hardware yet. |
 | **Ports & network** | Listens on `127.0.0.1:4317` only (`HAUS_PORT` overrides). | Zero outbound calls unless you opt in to Claude API (`api.anthropic.com`) or `--remote`. |
-| **WebView2** | **Not required** in this build | This build opens in your browser (`open-home.html`); no WebView2 runtime needed. |
+| **WebView2** | **Used** by the Windows app window | Windows 11 and most Windows 10 PCs have it; if missing, the installer downloads it from Microsoft (the installer's only network use). |
 | **Accounts** | **None for Haus** | Each AI app uses its own account/plan; optional Claude API lane needs your own Anthropic API key. |
-| **AI apps connected live** | **Claude API (`Celadon`) tested live on Linux** (Vesper). **Claude Desktop, Claude Code, and Antigravity live connections on Windows: untested** (MCP stdio protocol tested via automated harness only). | Owner's Windows 10 run will test live app connections before public launch. |
+| **AI apps connected live** | **Claude API (`Celadon`) tested live** on Windows 10 (owner) and Linux (Vesper). **Claude Desktop, Claude Code and Antigravity live connections on Windows: untested.** | MCP stdio connection tested by an automated harness only. Leave each AI app's own "ask before acting" prompts on. |
 | **Remote Mode on a VPS** | **`tools/install-vps.sh --install` has never run on a live VPS** | Only `--print-only` and unit/HTTP tests have run (see `docs/THREAT_MODEL.md` §4). |
 
 ---
@@ -48,7 +48,7 @@ Linux and macOS: build from source (below).
 - **Safe by default:** First run starts at **Level 0 (*ask me first*)**, `Old shared key` OFF, self-naming OFF, no external file access, and double confirmation for Level 3+ or external config edits.
 - **One key per AI + Signature-Informed Masks:** Each connected AI gets its own key (`ai-keys.json`), deterministic public-key-ID callsign & crest, and a frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
 - **Outside-content lock & Vault:** When an AI tells Haus it used outside content, or reads something in the room that came from outside, Haus holds its writes for your tap. **Haus cannot see what an AI reads in its own app.** Remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds plans matching its security, keys, money, deletion, or outside-action rules for your tap.
-- **Local session secret & port isolation (#29, #43):** Bare `GET /` requests never receive your browser session; Haus opens your browser through a private `0600` `open-home.html` redirect carrying a per-start 256-bit secret, and requires both the `HttpOnly` cookie and a port-scoped `localStorage` token (`X-Haus-Session`) on every `/api/*` call — so a cookie sent by the browser to another `127.0.0.1` port is useless. **Plain limit:** an AI app that can run shell commands or read files as your own OS user can read your Haus data folder and act as you — no local token can stop that.
+- **Local session secret & port isolation (#29, #43):** Bare `GET /` requests never receive your browser session; Haus opens Home (its own window on Windows, your browser from source) through a private `0600` `open-home.html` launch file carrying a per-start 256-bit secret, and requires both the `HttpOnly` cookie and a port-scoped `localStorage` token (`X-Haus-Session`) on every `/api/*` call — so a cookie sent by the browser to another `127.0.0.1` port is useless. **Plain limit:** an AI app that can run shell commands or read files as your own OS user can read your Haus data folder and act as you — no local token can stop that.
 - **Portable & zero-leftover:** Haus never installs in `Program Files`, never adds Windows Registry keys or Startup entries, and never phones home.
 
 ---

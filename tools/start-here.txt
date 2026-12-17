@@ -14,12 +14,14 @@ running, quit Haus, or lock it if you set a Home password.
 TAKE IT AT YOUR PACE: Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: every plan waits for your signature, and you can close Haus anytime.
 
 REQUIREMENTS & WHAT HAS BEEN TESTED
-- Systems: Windows 10 (64-bit) tested on v0.2.17 (not yet re-run on Windows 10
-  since the open-home.html session fix or encryption); Windows 11 & macOS are
-  untested; Linux (Ubuntu 24.04, Node v22.23.5) is tested from source.
+- Systems: Windows 10 (64-bit) tested by the owner on a v0.3.0 release
+  candidate (installer and app window); Windows 11 & macOS are untested;
+  Linux (Ubuntu 24.04, Node v22.23.5) is tested from source.
 - Disk & runtime: ~176 MB unzipped (Haus.exe + haus-mcp.exe are ~84 MB each).
-  No Node.js install and no WebView2 required. RAM/CPU unmeasured.
-- Browser: Chrome/Chromium tested for the open-home.html launch flow. Edge,
+  No Node.js install. This portable zip needs no WebView2 (the installer's
+  app window uses it). RAM/CPU unmeasured.
+- Browser (portable zip only; the installer opens its own window): Chrome/
+  Chromium tested for the open-home.html launch flow. Edge,
   Firefox, and Safari are untested.
 - Network & accounts: listens on 127.0.0.1:4317 only. No Haus account; each
   AI app uses its own account or API key. Live Claude Desktop / Claude Code /

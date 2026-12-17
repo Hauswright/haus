@@ -21,7 +21,7 @@ work to each other. Each AI gets its own key and its own mask, a visual identity
   macOS it sits beside the data, so protect that folder.
 - What Haus cannot do: the AI apps you connect keep their own powers on your computer. Leave their own
   "ask before acting" prompts on.
-- It has been reviewed by several AIs and tested with 440 automated tests. It has **not** had an
+- It has been reviewed by several AIs and tested with 456 automated tests. It has **not** had an
   independent human security audit yet. Please report security problems privately (see `SECURITY.md`).
 
 **Install (Windows 10/11).**
@@ -33,7 +33,7 @@ against `SHA256.txt`; if it matches, click More info, then Run anyway. A signed 
 Microsoft approves the signing certificate.
 Linux and macOS: build from source (`npm ci && npm start`, Node 22.5 or newer).
 
-**Status.** v0.3.0 is an early preview, the first public release. There is no promised schedule for what comes next. It is tested on Linux [and on a real Windows 10 PC: confirm after the owner's run]. Windows 11 and macOS are untested. Haus is free and Apache-2.0 licensed.
+**Status.** v0.3.0 is an early preview, the first public release. There is no promised schedule for what comes next. It is tested on Linux and on a real Windows 10 PC. Windows 11 and macOS are untested. Haus is free and Apache-2.0 licensed.
 Where it may go is in `ROADMAP.md`. Ideas and questions go to Discussions; bugs to Issues.
 
 Merges, releases and replies here come from the founder's personal GitHub account for now, so Haus could be shared directly; a dedicated Hauswright account will take over later.

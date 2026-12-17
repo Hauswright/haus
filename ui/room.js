@@ -1385,7 +1385,7 @@ function drawNotes() {
     el('pre', { text: n.text }))));
 }
 
-// ---- Quit Haus: the program has no window of its own, so this is how it stops ----
+// ---- Quit Haus: how Haus stops from the page (in the app window, closing the window does the same) ----
 function hasQuit() {
   quit = true;
   $('#quit-said').textContent = 'Haus has quit. Start Haus again to open Home.';

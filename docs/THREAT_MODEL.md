@@ -50,6 +50,6 @@ This document gives security researchers and auditors a cold, concise map of Hau
 ## 4. Known Limits & Unverified Items (`verified: 2026-12-15`)
 
 1. No independent third-party human security audit has been completed yet.
-2. `Haus.exe` is not EV code-signed yet (Windows SmartScreen displays a first-run warning).
+2. The v0.3.0 installer and `Haus.exe` are not code-signed yet (Windows SmartScreen displays a first-run warning).
 3. `tools/install-vps.sh --install` has passed dry-run/static tests but has not yet been executed on a live public VPS.
 4. Default local mode trusts processes running under the same OS user account.
