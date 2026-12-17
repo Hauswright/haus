@@ -69,7 +69,7 @@ async function api(path, body) {
   const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   // Home password (#68): Home locked (Lock now, auto-lock): this tab goes to the lock page.
-  if (r.status === 423 && j.code === 'home-locked') { location.replace('/'); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
+  if (r.status === 423 && j.code === 'home-locked') { window.hausLeaving = true; location.replace('/'); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
 }
@@ -2080,7 +2080,8 @@ function drawHandoffs() {
 // ---- Data protection status (#52 item 7) & DPAPI recovery key offer (#52 item 2 & M7) ----
 // Honest wording only: never show a padlock or the bare word "encrypted" in key-file mode.
 let protectionNow = null;
-let keyOnScreen = false;   // a recovery key is on screen right now (see keyShown below)
+let keyOnScreen = false;   // a recovery key is on screen right now, in the offer or in Help (see keyShown below)
+let offerKeyOnScreen = false, helpKeyOnScreen = false;
 function drawProtection(p, notices) {
   protectionNow = p ?? protectionNow;
   queueMicrotask(() => drawKeyUnsaved());
@@ -2105,7 +2106,7 @@ function drawProtection(p, notices) {
   if (offer && p) {
     // Keep the offer open while its new key is on screen: the create answer already says hasRecoveryKey, and hiding
     // the offer then hid the shown-once key with it (owner's Win10 run, 12-16: he never saw his key).
-    const showOffer = keyOnScreen || (p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed);
+    const showOffer = offerKeyOnScreen || (p.mode === 'dpapi' && !p.hasRecoveryKey && !p.recoveryDismissed);
     offer.hidden = !showOffer;
   }
 }
@@ -2115,11 +2116,13 @@ function drawProtection(p, notices) {
 // do nothing in Home, and if the page is left anyway, Home says so next time and points at making a new one.
 // Only a flag goes in localStorage, never the key.
 const KEY_UNSAVED = 'haus-recovery-unsaved';
-function keyShown(on) {
-  keyOnScreen = on;
+function keyShown(where, on) {
+  if (where === 'offer') offerKeyOnScreen = on; else helpKeyOnScreen = on;
+  keyOnScreen = offerKeyOnScreen || helpKeyOnScreen;
+  on = keyOnScreen;
   try { if (on) localStorage.setItem(KEY_UNSAVED, '1'); else localStorage.removeItem(KEY_UNSAVED); } catch { /* private mode */ }
 }
-addEventListener('beforeunload', (e) => { if (keyOnScreen) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', (e) => { if (keyOnScreen && !window.hausLeaving) { e.preventDefault(); e.returnValue = ''; } });
 for (const ev of ['mouseup', 'auxclick']) addEventListener(ev, (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
 addEventListener('keydown', (e) => { if ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) || e.key === 'BrowserBack' || e.key === 'BrowserForward') e.preventDefault(); });
 function drawKeyUnsaved() {
@@ -2127,7 +2130,7 @@ function drawKeyUnsaved() {
   const n = $('#recovery-unsaved'); if (n) n.hidden = !(unsaved && protectionNow?.hasRecoveryKey && !keyOnScreen);
 }
 $('#recovery-unsaved-go')?.addEventListener('click', () => { show('help'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
-$('#help-recovery-done')?.addEventListener('click', () => { keyShown(false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); });
+$('#help-recovery-done')?.addEventListener('click', () => { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); });
 
 $('#recovery-skip-check')?.addEventListener('change', (e) => {
   const btn = $('#recovery-offer-skip');
@@ -2139,7 +2142,7 @@ $('#recovery-offer-create')?.addEventListener('click', async () => {
   try {
     const r = await api('/api/recovery-key/create', {});
     const k = $('#recovery-offer-key'); if (k) k.textContent = r.recoveryKey;
-    keyShown(true);
+    keyShown('offer', true);
     const res = $('#recovery-offer-result'); if (res) res.hidden = false;
     const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
     const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
@@ -2153,9 +2156,10 @@ $('#recovery-offer-copy')?.addEventListener('click', async () => {
 });
 
 $('#recovery-offer-done')?.addEventListener('click', () => {
-  keyShown(false);
+  keyShown('offer', false);
   const k = $('#recovery-offer-key'); if (k) k.textContent = '';
   const offer = $('#recovery-offer'); if (offer) offer.hidden = true;
+  $('#say')?.focus();
 });
 
 $('#recovery-offer-skip')?.addEventListener('click', async () => {
@@ -2174,7 +2178,7 @@ async function runHelpRecoveryCreate(confirmReplace) {
     const r = await api('/api/recovery-key/create', confirmReplace ? { confirmReplace: true } : {});
     const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
     const k = $('#help-recovery-key'); if (k) k.textContent = r.recoveryKey;
-    keyShown(true);
+    keyShown('help', true);
     const out = $('#help-recovery-out'); if (out) out.hidden = false;
     drawProtection(r.protection);
   } catch (e) { if (said) said.textContent = e.message; }
@@ -2516,6 +2520,6 @@ $('#pw-auto')?.addEventListener('change', async (e) => {
   catch (err) { pwSay(err.message, true); }
 });
 $('#pw-lock-now')?.addEventListener('click', async () => {
-  try { await api('/api/lock', {}); setTimeout(() => location.replace('/'), 300); }
+  try { await api('/api/lock', {}); window.hausLeaving = true; setTimeout(() => location.replace('/'), 300); }
   catch (err) { pwSay(err.message, true); }
 });
