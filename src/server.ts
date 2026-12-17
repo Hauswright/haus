@@ -1073,7 +1073,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Step-up (outside review, 2026-12-17, finding 1): with a Home password set, the acts that give an AI more power
       // or loosen one of the safeguards listed here ask for the password again, every time: signing a plan, raising a level or an
       // AI's or a model's limit, lifting a pause, clearing taint, allowing the old shared key, loosening the idle limit or
-      // auto-lock, replacing the recovery key. (Other settings are not covered; THREAT_MODEL section 1A says which.) A program that got
+      // auto-lock, self-naming, Claude API spend, making a recovery key. (Other settings are not covered; THREAT_MODEL section 1A says which.) A program that got
       // hold of the person's session (a same-user AI reading files, say) can't do those without the password.
       // Without a Home password there is nothing to ask for; Security says so (finding 1, still open there).
       const confirmed = (what: string): boolean => {
@@ -1142,8 +1142,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (room.protection().hasRecoveryKey && j?.confirmReplace !== true) {
           json(res, 409, { error: 'A recovery key already exists. Confirm replacement to continue — your previous recovery key will stop working immediately.' }); return;
         }
+        // With a Home password, making any recovery key asks for it (round-2 review): a missing key file must not let
+        // a program holding Home mint one and then reset the password with it on the lock page.
         const replacing = room.protection().hasRecoveryKey;
-        if (replacing && !confirmed('recovery-key')) return;
+        if (!confirmed('recovery-key')) return;
         const recoveryKey = room.createRecoveryKey();
         // A notice that stays in Home until the person dismisses it (finding 2): the old key stopped working.
         if (replacing) { room.noteRecoveryReplaced(); log('recovery-key-replaced', {}); }
@@ -1597,6 +1599,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
         const was = room.selfName();
         if (j.allow && !was && j.confirm !== true) { json(res, 400, { error: 'Letting AIs name themselves requires confirmation (confirm: true).', needsConfirm: true }); return; }
+        if (j.allow && !was && !confirmed('self-name')) return;
         room.setSelfName(j.allow); log(j.allow ? 'self-names-allowed' : 'self-names-off');
         if (was !== j.allow) {
           const src = j.source === 'first_run' || j.source === 'permissions' ? j.source : 'connect';
@@ -1617,6 +1620,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (j.limit !== undefined && (looser(had) || keys.list().some(k => k.model === mo[1] && looser(k.cap))) && !confirmed('model-limit')) return;
         const r = room.ackModel(mo[1], j.limit);
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
+        // A change on the card reaches every connection made from it (raising, with a Home password, asked above).
         if (j.limit !== undefined) { let any = false; for (const k of keys.list()) if (k.model === mo[1]) { keys.setCap(k.id, r.limit ?? null); any = true; } if (any) tell('ais', ais()); }
         log('model-card-read', { model: mo[1], limit: r.limit ?? -1 });
         json(res, 200, { model: mo[1], ...r, acks: room.modelAcks() }); return;
@@ -1767,6 +1771,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (wantEnable && !willHaveKey) {
           json(res, 400, { error: 'Set an Anthropic API key before turning Claude API on.' }); return;
         }
+        // Spending the person's money (round-2 review): turning the API back on with the key already held, or a higher
+        // daily cap, asks for the Home password. Pasting a key is not asked: a program can't read the person's key.
+        { const st = claudeApi.status(); const capUp = typeof j.dailyCapCents === 'number' && j.dailyCapCents > st.dailyCapCents;
+          if (((j.enabled === true && j.apiKey === undefined && !st.enabled) || capUp) && !confirmed('claude-api')) return; }
         if (j.model !== undefined || j.dailyCapCents !== undefined || j.maxOutputTokens !== undefined) {
           const cfgErr = claudeApi.configure({ model: j.model, dailyCapCents: j.dailyCapCents, maxOutputTokens: j.maxOutputTokens });
           if (cfgErr) { json(res, /wait for the current/.test(cfgErr) ? 409 : 400, { error: cfgErr }); return; }

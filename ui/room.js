@@ -84,8 +84,8 @@ async function api(path, body) {
 // The Home password, asked again before an act that gives an AI more power. A modal dialog: the password goes only
 // into the request that asked for it, never into the page's storage.
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
-  'recovery-key': 'replace your recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
-  'idle-limit': 'loosen the idle limit', 'auto-lock': 'make Home lock itself later, or never' };
+  'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
+  'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never' };
 function askPassword(what) {
   return new Promise((resolve) => {
     const input = el('input', { type: 'password', id: 'stepup-pw', autocomplete: 'current-password', maxlength: '256' });

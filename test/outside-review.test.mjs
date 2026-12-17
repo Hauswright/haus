@@ -145,11 +145,26 @@ test('round-1 review: model limits, idle limit and auto-lock ask too; a model ca
       const r = await me(path, body); assert.equal(r.status, 403, `${what}: asked`); assert.equal((await r.json()).code, 'password_required');
       return me(path, { ...body, password: PW });
     };
-    // The card's own old limit is 3; setting it to 3 again or to null would lift this connection's 1: asked.
-    let r = await asked('/api/models/claude', { read: true, limit: 3 }, 'model limit above a connection');
-    assert.equal(r.status, 200); assert.equal(srv.keys.byId(first.ai.id).cap, 3);
+    // A card change reaches its connections; one that would lift this connection's 1 asks, tightening doesn't.
+    assert.equal((await me('/api/models/claude', { read: true, limit: 1 })).status, 200, 'same as the connection: no ask');
+    let r = await asked('/api/models/claude', { read: true, limit: 2 }, 'model limit above a connection');
+    assert.equal(r.status, 200); assert.equal(srv.keys.byId(first.ai.id).cap, 2);
     r = await asked('/api/models/claude', { read: true, limit: null }, 'no model limit'); assert.equal(r.status, 200);
+    assert.equal(srv.keys.byId(first.ai.id).cap, undefined);
     assert.equal((await me('/api/models/claude', { read: true, limit: 0 })).status, 200, 'tightening never asks');
+    assert.equal(srv.keys.byId(first.ai.id).cap, 0);
+    // A recovery key file gone missing: making a new one still asks (else it could reset the password on the lock page).
+    const rk = readdirSync(dir).find(f => f === 'master.key.recovery');
+    assert.ok(rk); rmSync(join(dir, rk));
+    r = await asked('/api/recovery-key/create', {}, 'new recovery key with a password set'); assert.equal(r.status, 200);
+    // Self-naming and Claude API spend.
+    r = await asked('/api/selfname', { allow: true, confirm: true }, 'self-naming'); assert.equal(r.status, 200);
+    assert.equal((await me('/api/selfname', { allow: false })).status, 200, 'turning it off never asks');
+    const cap = srv.claudeApi?.status?.().dailyCapCents;
+    if (typeof cap === 'number') {
+      r = await asked('/api/claude/config', { dailyCapCents: cap + 100 }, 'Claude API cap up'); assert.equal(r.status, 200);
+      assert.equal((await me('/api/claude/config', { dailyCapCents: cap })).status, 200, 'lowering never asks');
+    }
     // Idle limit: looser asks, tighter doesn't.
     const idle = srv.room.idlePolicy();
     r = await asked('/api/idle-policy', { maxCalls: idle.maxCalls + 10 }, 'idle limit'); assert.equal(r.status, 200);
