@@ -3,7 +3,7 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, createRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, createRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -137,6 +137,8 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[];
   /** v0.3.0 (#52 item 2): person acknowledged the plain warning before skipping the DPAPI recovery key offer */
   recoveryDismissed?: boolean;
+  /** Home password (#68): lock Home after this many minutes with no activity from the person (0 = never). */
+  autoLockMin?: number;
   /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts) */
   idlePolicy?: IdlePolicy; idleUsage?: Record<string, IdleUsage>; lastPersonAt?: number }
 export interface IdlePolicy { timeoutMinutes: number; maxCalls: number }
@@ -339,13 +341,23 @@ export class Room {
   #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   #maxExpSeq = new Map<string, bigint>();
   /** Honest protection posture currently in effect for this data folder (#52 item 7). */
-  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean } {
+  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number } {
     return {
       mode: this.#keyInfo.mode,
       statusLine: this.#keyInfo.statusLine,
       hasRecoveryKey: hasRecoveryKey(this.#dir),
       recoveryDismissed: this.#s.recoveryDismissed === true,
+      password: hasHomePassword(this.#dir),
+      autoLockMin: this.autoLockMinutes(),
     };
+  }
+  /** The install key now in use, after the Home password was set, changed or turned off (#68): same key, new wording. */
+  setKeyInfo(k: OpenedInstallKey): void { if (k.kid !== this.#keyInfo.kid) throw new Error('a different install key'); this.#keyInfo = k; }
+  /** Home password (#68): minutes with no activity from the person before Home locks itself; 0 = never. */
+  autoLockMinutes(): number { const m = this.#s.autoLockMin; return typeof m === 'number' && (AUTO_LOCK_CHOICES as readonly number[]).includes(m) ? m : AUTO_LOCK_DEFAULT; }
+  setAutoLockMinutes(m: unknown): string | null {
+    if (typeof m !== 'number' || !(AUTO_LOCK_CHOICES as readonly number[]).includes(m)) return `Auto-lock is one of ${AUTO_LOCK_CHOICES.join(', ')} minutes (0 = never).`;
+    this.#s.autoLockMin = m; this.#save(); log('home-autolock', { minutes: m }); return null;
   }
   /** Generates master.key.recovery once (never logged or stored plain) and returns the 128-bit recovery key. */
   createRecoveryKey(): string {
@@ -1605,7 +1617,7 @@ export class Room {
   }
   /** Server-only per-Home 256-bit HMAC secret for ExperienceChain authenticity (cached in memory; 0600 file; never exported). */
   patinaSecret(): string {
-    if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir);
+    if (!this.#patinaSecretCache) this.#patinaSecretCache = patinaSecretFor(this.#dir, this.#keyInfo);
     return this.#patinaSecretCache;
   }
   /** Appends one server-verified milestone to an active AI mask's keyed ExperienceChain, atomically folding old epochs into an O(1) checkpoint. */
@@ -1907,6 +1919,10 @@ export function patinaSecretFor(dir = dataDir(), keyInfo?: OpenedInstallKey, onN
 }
 
 /** The secret an AI connection uses to reach this computer's Home. Kept in the user's own folder. */
+/** Home password auto-lock (#68): the choices in Help and data, in minutes (0 = never), and the default. */
+export const AUTO_LOCK_CHOICES = [0, 5, 15, 30, 60] as const;
+export const AUTO_LOCK_DEFAULT = 30;
+
 export function aiToken(dir = dataDir()): string {
   const f = join(dir, 'ai-token');
   if (existsSync(f)) { const t = readFileSync(f, 'utf8').trim(); if (/^[a-f0-9]{64}$/.test(t)) return t; }

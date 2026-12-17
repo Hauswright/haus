@@ -42,7 +42,7 @@ export interface ClaudeModelSpec {
 
 export const CLAUDE_API_MODELS: readonly ClaudeModelSpec[] = [
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', summary: 'Everyday balance ($2 / $10 per MTok)', price: { inPerMTokCents: 200, outPerMTokCents: 1000 } },
-  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', summary: 'Fastest & lowest cost ($0.10 / $0.50 per MTok)', price: { inPerMTokCents: 10, outPerMTokCents: 50 } },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', summary: 'Fastest & lowest cost ($0.10 / $0.50 per MTok for prompts up to 100K tokens; Haus sends less)', price: { inPerMTokCents: 10, outPerMTokCents: 50 } },
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', summary: 'Strong coding & knowledge work ($4 / $20 per MTok)', price: { inPerMTokCents: 400, outPerMTokCents: 2000 } },
   { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', summary: 'Deepest reasoning ($8 / $40 per MTok)', price: { inPerMTokCents: 800, outPerMTokCents: 4000 } },
 ] as const;

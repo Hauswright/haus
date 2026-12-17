@@ -14,7 +14,7 @@ import { canText, type Can } from './can.js';
 import { VAULT, vaultWords, ALLOW_SAYS, type Held } from './vault.js';
 import { KEY_FORMAT, RECONNECT } from './keys.js';
 import { PORT, isExe } from './server.js';
-import { whoAnswers, NOT_HAUS, OLD_HAUS, REVOKED } from './hello.js';
+import { whoAnswers, NOT_HAUS, OLD_HAUS, REVOKED, HOME_LOCKED } from './hello.js';
 import { VERSION } from './version.js';
 import { log, logTail } from './log.js';
 
@@ -40,8 +40,9 @@ export const INIT_WAIT_MS = 1500;
 /** The secret goes only to a service that has just proved it is this person's Haus (hello.ts). */
 async function prove() {
   // The proof asked for is of the very secret about to be sent: this connection's key, or the old shared one.
-  const answer = KEY ? await whoAnswers(BASE, PORT, KEY, KEY.slice(0, 16)) : await whoAnswers(BASE, PORT, aiToken());
+  const answer = KEY ? await whoAnswers(BASE, PORT, KEY, KEY.slice(0, 16)) : await whoAnswers(BASE, PORT, aiToken(), '', 4000, { lockedIsLocked: true });
   if (answer === 'haus') return;
+  if (answer === 'locked') throw Object.assign(new Error(HOME_LOCKED), { status: 423 });
   log('not-haus', { port: PORT, answer });
   throw Object.assign(new Error(answer === 'old' ? OLD_HAUS : answer === 'revoked' ? REVOKED : NOT_HAUS), { notHaus: true });
 }
