@@ -407,3 +407,7 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .85re
 .jump-link { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: .2rem .7rem; font-size: .82rem; color: var(--muted); cursor: pointer; }
 .jump-link:hover { color: var(--ink); border-color: var(--accent); }
 .pane section.way { scroll-margin-top: 4.5rem; }
+/* The Home password, asked again before an act that gives an AI more power (outside review, 2026-12-17). */
+dialog.stepup { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); max-width: 26rem; padding: 1rem 1.25rem; }
+dialog.stepup::backdrop { background: rgba(0, 0, 0, .55); }
+dialog.stepup h2 { margin: 0 0 .4rem; font-size: 1.05rem; }

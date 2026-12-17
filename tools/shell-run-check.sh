@@ -80,7 +80,7 @@ service_up && ok "Try again after the crash started Haus" || bad "no restart aft
 sleep 3; xdotool windowactivate --sync "$(win)" key --clearmodifiers alt+F4; wait_gone $SH || kill $SH; sleep 1
 
 echo "== 7: a Haus in remote mode is running -> the window refuses to show it"
-HAUS_HOME=$H HAUS_REMOTE_SECRET=remote-check-secret-0123456789abcdef "$B" --no-open --remote --public-url https://haus.example.com >/dev/null 2>&1 & RM=$!; sleep 2.5
+HAUS_HOME=$H HAUS_REMOTE_SECRET=remote-check-secret-0123456789abcdef "$B" --no-open --remote --no-proxy --public-url https://haus.example.com >/dev/null 2>&1 & RM=$!; sleep 2.5
 run_shell remote; sleep 6; import -window root "$OUT/7-remote.png"
 kill -0 $SH 2>/dev/null && ok "window open on its own screen" || bad "window vanished"
 grep -q "\[shell\]" "$OUT/remote.log"; true

@@ -55,7 +55,7 @@ test('"sends nothing over the internet on its own": the only address outside thi
     for (const m of t.matchAll(/\bfetch\(([^,)]*)/g)) outward.push(`${f}: ${m[1].trim()}`);
   }
   // hello.ts and mcp.ts call Haus's own loopback address; claude-api.ts calls CLAUDE_API_URL.
-  assert.deepEqual(outward.sort(), ['claude-api.ts: CLAUDE_API_URL', 'hello.ts: `${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : \'\'}`', 'mcp.ts: BASE + path']);
+  assert.deepEqual(outward.sort(), ['claude-api.ts: CLAUDE_API_URL', 'hello.ts: `${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : \'\'}`', 'hello.ts: `http://127.0.0.1:${port}/launch/renew`', 'mcp.ts: BASE + path']);
   assert.match(read('src/mcp.ts'), /const BASE = `http:\/\/127\.0\.0\.1:\$\{PORT\}`/);
   // Haus.exe checks a second start against the loopback address only.
   assert.match(read('src/main.ts'), /whoAnswers\(`http:\/\/127\.0\.0\.1:\$\{PORT\}`/);

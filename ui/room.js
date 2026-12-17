@@ -68,10 +68,42 @@ async function api(path, body) {
   const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
   const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
+  // With a Home password, acts that give an AI more power ask for it again (outside review, 2026-12-17). Ask, then send
+  // the same request once more with it; Cancel leaves everything as it was.
+  if (r.status === 403 && j.code === 'password_required' && body !== undefined && typeof body === 'object' && !('password' in body)) {
+    const pw = await askPassword(j.what);
+    if (pw === null) throw Object.assign(new Error('Not done: it needs your Home password.'), { status: 403, data: j, cancelled: true });
+    return api(path, { ...body, password: pw });
+  }
   // Home password (#68): Home locked (Lock now, auto-lock): this tab goes to the lock page.
   if (r.status === 423 && j.code === 'home-locked') { window.hausLeaving = true; location.replace('/'); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
+}
+
+// The Home password, asked again before an act that gives an AI more power. A modal dialog: the password goes only
+// into the request that asked for it, never into the page's storage.
+const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
+  'recovery-key': 'replace your recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level' };
+function askPassword(what) {
+  return new Promise((resolve) => {
+    const input = el('input', { type: 'password', id: 'stepup-pw', autocomplete: 'current-password', maxlength: '256' });
+    const ok = el('button', { type: 'submit', class: 'solid small', text: 'Confirm' });
+    const no = el('button', { type: 'button', class: 'ghost small', text: 'Cancel' });
+    const form = el('form', { method: 'dialog', class: 'lock-form' },
+      el('h2', { text: 'Your Home password' }),
+      el('p', { text: `To ${STEP_UP_WHAT[what] ?? 'do this'}, type your Home password. Haus asks every time, so a program that gets hold of your open Home can't do it for you.` }),
+      el('label', { for: 'stepup-pw', text: 'Home password' }), input, el('p', {}, ok, el('span', { text: ' ' }), no));
+    const dlg = el('dialog', { class: 'stepup', 'aria-label': 'Home password' }, form);
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; try { dlg.close(); } catch { /* closed */ } dlg.remove(); resolve(v); };
+    form.addEventListener('submit', (e) => { e.preventDefault(); finish(input.value); });
+    no.addEventListener('click', () => finish(null));
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(null); });
+    document.body.append(dlg);
+    dlg.showModal();
+    input.focus();
+  });
 }
 
 // ---- times ----
@@ -139,7 +171,7 @@ function taintNote(who, snap) {
   const said = el('span', { class: 'hint' });
   const b = el('button', { type: 'button', class: 'quiet', text: 'I have looked: clear it' });
   b.addEventListener('click', async () => { b.disabled = true; try { taints = (await api('/api/taint', { ai: who, clear: true })).taints ?? []; said.textContent = 'Cleared.'; } catch (e) { said.textContent = e.message; b.disabled = false; } });
-  return el('p', { class: 'taint', role: 'note' }, el('span', { text: `${who} has read text that may carry instructions from outside the room (${t.why}). Haus signs and accepts nothing for it until you sign one of its plans or clear this. ` }), b, said);
+  return el('p', { class: 'taint', role: 'note' }, el('span', { text: `${who} has read text that may carry instructions from outside the room (${t.why}). What it writes is marked and its drafted tasks wait for your tap until you sign one of its plans or clear this; it can still post, add tasks and write notes. ` }), b, said);
 }
 // Haus's verdict on a plan's words, for the card: the vault line, what follows, and each line it flagged with the reason.
 function planVerdict(p, by) {
@@ -952,6 +984,7 @@ async function showWay(kind, out, part, name, said, button, also = null) {
     const put = (o, text) => { o.textContent = text; o.hidden = false; const c = document.querySelector(`[data-copy="${o.id}"]`); if (c) c.hidden = false; };
     put(out, part === 'code' ? j.code : part === 'agy' ? j.agy : JSON.stringify(j.desktop, null, 2));
     if (also) put(also, JSON.stringify(j.desktop, null, 2));           // Gemini: the command, and the same settings to paste by hand
+    if (j.reused) said.textContent = `${j.ai.name} is already connected, so these are its settings, with its own key. An app set up with them speaks as ${j.ai.name}. To connect a second app, give it a name of its own (Another AI, below).`;
     button.disabled = false;
     return j;
   } catch (e) { hideWay(out); if (also) hideWay(also); said.textContent = e.message; button.disabled = false; return null; }
@@ -962,7 +995,7 @@ $('#other-form').addEventListener('submit', async (e) => {
   const input = $('#other-name'), name = input.value.trim(), said = $('#other-said');
   if (!name) { said.textContent = 'Give this AI a name first.'; return; }
   const j = await showWay('other', $('#other-json'), 'json', name, said, $('#other-show'));
-  if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings.`;
+  if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings, with its own key: an app set up with them speaks as ${j.ai.name}. Pick another name to connect a second app.`;
 });
 
 // ---- direct Claude API (starts OFF by default; session-only or automated env/file/stdin key) ----
@@ -1278,7 +1311,7 @@ function drawAis(a) {
   $('#self-name').checked = selfName;
   const old = a.legacy ?? { allowed: false, last: null };
   const legacyConfirm = el('div', { hidden: true });
-  const flip = el('button', { type: 'button', class: 'ghost small', text: old.allowed ? 'Turn the old key off' : 'Allow the old key (high risk)' });
+  const flip = old.allowed ? el('button', { type: 'button', class: 'ghost small', text: 'Turn the old key off' }) : el('span');
   flip.addEventListener('click', async () => {
     if (old.allowed) {
       flip.disabled = true;
@@ -1301,8 +1334,8 @@ function drawAis(a) {
     el('span', { text: old.allowed
       ? `The old shared key is ON. Haus can't tell apps on it apart, so it shows them as "(unverified)" and lets them read and post only.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} `
       : old.denied
-        ? `The old shared key is OFF by default, so an app calling itself "${old.denied.who}" was blocked (${when(old.denied.at)}). Reconnect it above for its own key, or turn the old shared key back on here: `
-        : 'The old shared key is OFF by default: only the keyed connections listed here reach Haus. ' }), flip), legacyConfirm);
+        ? `An app calling itself "${old.denied.who}" tried the old shared key (${when(old.denied.at)}) and was refused. The old key lets nothing in any more: connect that app again above, for its own key and mask.`
+        : 'Only the keyed connections listed here reach Haus. The old shared key from Haus before v0.2 lets nothing in: every AI needs its own key and a mask.' }), flip), legacyConfirm);
 }
 
 // ---- diagnostics: version, system, counts and events. Never what anyone wrote. ----
@@ -2119,6 +2152,11 @@ function drawProtection(p, notices) {
     }
   }
   drawPassword(p);
+  const replaced = $('#recovery-replaced');
+  if (replaced && p) {
+    replaced.hidden = !p.recoveryReplacedAt;
+    const at = $('#recovery-replaced-at'); if (at && p.recoveryReplacedAt) at.textContent = when(p.recoveryReplacedAt);
+  }
   const offer = $('#recovery-offer');
   if (offer && p) {
     // Keep the offer open while its new key is on screen: the create answer already says hasRecoveryKey, and hiding
@@ -2149,6 +2187,9 @@ function drawKeyUnsaved() {
 $('#recovery-unsaved-go')?.addEventListener('click', () => { show('security'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
 $('#help-recovery-done')?.addEventListener('click', () => { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); });
 
+$('#recovery-replaced-ok')?.addEventListener('click', async () => {
+  try { const r = await api('/api/recovery-key/replaced-seen', {}); drawProtection(r.protection); } catch { /* stays up; try again */ }
+});
 $('#recovery-skip-check')?.addEventListener('change', (e) => {
   const btn = $('#recovery-offer-skip');
   if (btn) btn.disabled = !e.target.checked;
@@ -2503,6 +2544,8 @@ function drawPassword(p) {
   if (set) set.hidden = on || !p.hasRecoveryKey;
   if (need) need.hidden = on || !!p.hasRecoveryKey;
   if (onBox) onBox.hidden = !on;
+  const why = $('#pw-why'); if (why) why.hidden = on;
+  const asks = $('#pw-asks'); if (asks) asks.hidden = !on;
   const auto = $('#pw-auto');
   if (auto && document.activeElement !== auto) auto.value = String(p.autoLockMin ?? 30);
   const statusEl = $('#protection-status');

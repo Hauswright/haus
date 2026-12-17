@@ -42,7 +42,7 @@ export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Round 10: reads too, counted for each AI connection by itself (one AI in a loop can't lock the others out).
 // Round 11: a search is the dearest read, so it has its own, smaller allowance (M2); a call refused for what it
 // sent (a wrong type, a missing field) is not counted as a write, and has an allowance of its own so it can't loop.
-export const LIMITS = { streams: 20, waiters: 20, aiWritesPerMinute: 30, aiReadsPerMinute: 120, aiSearchesPerMinute: 10, aiRefusedPerMinute: 120,
+export const LIMITS = { streams: 20, waiters: 20, waitersPerAi: 4, aiWritesPerMinute: 30, aiReadsPerMinute: 120, aiSearchesPerMinute: 10, aiRefusedPerMinute: 120,
   statusText: 80, statusMinutes: 240, onlineMs: 90_000 } as const;   // v0.2.10: an AI's "what I am doing" line, and how long after a call it counts as here
 /** What a waiting AI wakes for (v0.2.10): the person and whatever speaks to it; anyone's new line; only what speaks to it. */
 export const WAIT_FROM = ['person', 'anyone', 'mentions'] as const;
@@ -85,9 +85,12 @@ export function asset(name: string): string {
 }
 
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
-function cookie(req: IncomingMessage, name: string): string {
-  for (const part of String(req.headers.cookie ?? '').split(';')) { const [k, ...v] = part.trim().split('='); if (k === name) return v.join('='); }
-  return '';
+/** Every value sent under this cookie name. Cookies are not kept apart by port, so a page on another 127.0.0.1 port can
+ *  add a second `haus=`; Haus looks at each instead of only the first, and a planted one locks nobody out (outside review, Low). */
+function cookies(req: IncomingMessage, name: string): string[] {
+  const out: string[] = [];
+  for (const part of String(req.headers.cookie ?? '').split(';')) { const [k, ...v] = part.trim().split('='); if (k === name) out.push(v.join('=')); }
+  return out;
 }
 // Diagnostics name the data folder without the account name in its path.
 const tidy = (p: string) => { const h = homedir(); return h && p.startsWith(h) ? '~' + p.slice(h.length) : p; };
@@ -109,7 +112,8 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; launchSecret: string; localToken: string; /** the person's cookie for this run (local mode) */ localSession: string; keyInfo: OpenedInstallKey; remote?: RemoteGate; close(): Promise<void> }
+export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; /** the launch secret open-home.html carries now (single use) */ readonly launchSecret: string; readonly localToken: string; /** the person's cookie for this run (local mode) */ readonly localSession: string; keyInfo: OpenedInstallKey; remote?: RemoteGate; close(): Promise<void>;
+  /** Open Home again (a second start, the app window): ends the person's current session and makes a new launch secret */ renewLaunch(): void }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
   /** opt-in Remote Mode (--remote); omitted/undefined stays strictly 127.0.0.1-only */ remote?: RemoteOptions;
   /** optional preloaded Claude API options (stays OFF by default unless enabled: true) */ claudeApi?: ClaudeApiOptions;
@@ -121,7 +125,8 @@ export interface ServerOptions { port?: number; dir?: string; exePath?: string; 
   /** false: don't listen; the lock gate passes requests in (server.emit('request')) */ listen?: boolean;
   /** Home password (#68): the person pressed "Lock now"; whoever opened the service locks it */ onLock?: () => void;
   /** Home password (#68): the lock gate's Remote Mode sign-ins, kept across a lock */ remoteGate?: RemoteGate;
-  /** Home password (#68): wrong-try count shared with the lock screen */ passwordTries?: PasswordTries }
+  /** Home password (#68): wrong-try count shared with the lock screen */ passwordTries?: PasswordTries;
+  /** the launch secret open-home.html should carry now; null: it was spent, delete the file */ onLaunch?: (secret: string | null) => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const port = opts.port ?? PORT;
@@ -138,10 +143,21 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     ...(opts.anthropicApiKey !== undefined ? { apiKey: opts.anthropicApiKey } : {}),
     ...(opts.claudeApiSend ? { send: opts.claudeApiSend } : {}),
   });
-  const localSession = randomBytes(24).toString('hex');
-  const launchSecret = randomBytes(32).toString('hex');          // per-start 256-bit launch secret (#29): bare GET / never gets a cookie
-  const localToken = randomBytes(32).toString('hex');            // per-start 256-bit origin/port-scoped token (#43): required in X-Haus-Session
+  let localSession = randomBytes(24).toString('hex');
+  // Per-start 256-bit launch secret (#29): bare GET / never gets a cookie. Single use (outside review, 2026-12-17,
+  // finding 1): the first GET /?t= that carries it spends it and open-home.html is deleted, so a program that reads
+  // the file later finds nothing to use. Opening Home again (a second start, the app window) goes through
+  // POST /launch/renew, which ends the session in use: a second holder never shares Home unseen.
+  let launchSecret = randomBytes(32).toString('hex');
+  let localToken = randomBytes(32).toString('hex');              // per-start 256-bit origin/port-scoped token (#43): required in X-Haus-Session
   const eventTickets = new Map<string, number>();                // short-lived single-use SSE tickets for EventSource (#43)
+  const spendLaunch = () => { launchSecret = randomBytes(32).toString('hex'); opts.onLaunch?.(null); };
+  const renewLaunch = () => {
+    localSession = randomBytes(24).toString('hex'); localToken = randomBytes(32).toString('hex'); launchSecret = randomBytes(32).toString('hex');
+    eventTickets.clear(); closeStreamsFor();
+    log('home-reopened', {});
+    opts.onLaunch?.(launchSecret);
+  };
   const REMOTE_SESSION_TTL_MS = 8 * 3600_000;
   const REMOTE_IDLE_TTL_MS = 2 * 3600_000;
   const remoteSessions = new Map<string, { csrf: string; exp: number; idleExp: number }>();
@@ -157,8 +173,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     return { id, csrf };
   };
   const activeSession = (req: IncomingMessage): { id: string; csrf: string } | null => {
-    const c = cookie(req, 'haus');
-    if (!remote) return same(c, localSession) ? { id: localSession, csrf: '' } : null;
+    const all = cookies(req, 'haus');
+    if (!remote) return all.some(c => same(c, localSession)) ? { id: localSession, csrf: '' } : null;
+    const c = all.find(x => remoteSessions.has(x)) ?? '';
     const rec = remoteSessions.get(c);
     if (!rec) return null;
     const now = Date.now();
@@ -227,7 +244,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     firstRun: room.firstRun(),
     current: {
       control: room.control(), controlWord: CONTROL_WORDS[room.control()] ?? String(room.control()),
-      autoDrafts: room.control() >= CONTROL.actAndTell, autoSign: room.control() >= CONTROL.fullFreedom,
+      autoDrafts: room.control() >= CONTROL.actAndTell, autoSign: false,   // Haus signs no plan at any level since v0.3.0 (A1); kept so older readers of this view see the truth
       selfName: room.selfName(), legacyKey: keys.legacyAllowed(), paused: room.paused(),
       connectedAis: keys.list().map(k => ({ id: k.id, name: k.name, kind: k.kind, at: k.at, ...(k.cap !== undefined ? { cap: k.cap } : {}) })),
       fileScope: [] as string[], outsideAccess: false,
@@ -364,10 +381,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       byKey,
     };
   };
+  // An open event stream ends with the session it was opened under (outside review finding 8): a Remote Mode sign-in
+  // past its 2-hour idle or 8-hour limit, or a local session replaced by opening Home again, hears nothing more.
+  const streamStillSignedIn = (s: ServerResponse): boolean => {
+    const id = streamSessions.get(s);
+    if (id === undefined) return true;
+    if (!remote) return id === localSession;
+    const rec = remoteSessions.get(id), now = Date.now();
+    return !!rec && rec.exp > now && rec.idleExp > now;
+  };
   const tell = (kind: string, data: unknown) => {
     const line = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const s of [...streams]) {
       if (s.writableEnded || s.destroyed) { streams.delete(s); continue; }
+      if (!streamStillSignedIn(s)) { streams.delete(s); streamSessions.delete(s); try { s.end(); } catch { /* ignore */ } continue; }
       try { s.write(line); } catch { streams.delete(s); try { s.end(); } catch { /* ignore */ } }
     }
   };
@@ -378,7 +405,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     // Everything Haus did for the person without their tap is in the event log too (never what anyone wrote).
     // Round 11 (M3): for a plan Haus signed, the line also holds the plan's title and steps, so a record of what was
     // signed exists outside the room file. Plan text only: never a message (log.ts).
-    if (e.kind === 'auto') log('auto-signed', { kind: e.data.kind, ref: e.data.ref, level: e.data.level, by: e.data.by, ...(e.text ? { title: e.text.title, steps: e.text.steps } : {}) });
+    if (e.kind === 'auto') log('auto-signed', { kind: e.data.kind, ref: e.data.ref, level: e.data.level, by: e.data.by });   // never its text: haus.log is a plain file (outside review, Low)
     if (e.kind === 'autoseen') log('auto-seen', { records: e.data.length });
     if (e.kind === 'masks') { tell('masks', masksView()); return; }
     tell(e.kind, e.data);
@@ -480,6 +507,18 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (remote && isLocalHost && (!peerLoopback || hasForwarded)) { res.writeHead(421, base).end('wrong host'); return; }
     const url = new URL(req.url ?? '/', `${remote && host === remote.publicHost ? (remote.secureCookie ? 'https' : 'http') : 'http'}://${host}`);
     const path = url.pathname;
+
+    // Open Home again (outside review finding 1): Haus.exe's second start and the app window ask here, proving they can
+    // read this person's Haus folder (the ai-token file, as the hello check does). This computer only; never a web
+    // page (no Origin). The person's current session ends and a new single-use launch file is written.
+    if (path === '/launch/renew') {
+      const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+      if (remote || req.method !== 'POST' || !isLocalHost || !peerLoopback || hasForwarded || req.headers.origin !== undefined || !bearer || !same(bearer, token)) {
+        json(res, 404, { error: 'not found' }); return;
+      }
+      renewLaunch();
+      json(res, 200, { ok: true }); return;
+    }
 
     // ---- opt-in Remote Mode (--remote only): Human Login Gate + OAuth 2.1 + Streamable HTTP /mcp ----
     if (remote) {
@@ -590,6 +629,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (req.method !== 'POST') { res.writeHead(405, { ...base, Allow: 'POST' }).end(); return; }
         const b = await body(req);
         if (b === TOO_BIG) { json(res, 413, { error: 'too large' }, NO_STORE); return; }
+        // Pause, revoke or a mask revoked while the body was still arriving wins (outside review finding 9): asked again now.
+        { const again = remote.authenticate(bearer, keys), m2 = room.masks()[key.id];
+          if (!again || again.id !== key.id) { wwwAuth(res, remote.publicOrigin, base); return; }
+          if (!m2 || m2.revokedAt) { json(res, 403, { error: 'This AI\'s mask was revoked.', code: 'mask_required', retryable: false }, NO_STORE); return; }
+          if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; } }
         // Enforce identical per-AI read/write rate limits as local `/ai/` connections.
         const now = Date.now(), slot = key.id;
         const rpcMethod = (b as { method?: unknown; params?: { name?: unknown } } | undefined)?.method;
@@ -714,6 +758,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           ...(was ? { formerly: was.name } : {}), canName: canName(), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
+      // Pause, revoke or a mask revoked while the body was still arriving wins (outside review finding 9): asked again now.
+      if (req.method === 'POST') {
+        const again = keys.find(bearer), m2 = room.masks()[key.id];
+        if (!again || again.id !== key.id) { send(res, 401, { error: 'not connected' }); return; }
+        if (!m2 || m2.revokedAt) { send(res, 403, { error: 'This AI\'s mask was revoked. Mint its mask in Home first.', code: 'mask_required', retryable: false }); return; }
+        if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
+      }
       // M8: Haus decides idle from lastPersonAt (never relies on AI self-marking). Counts both reads & writes;
       // only progress updates on a plan the person already signed (/ai/plans/:id/steps) are exempt.
       const isSignedPlanStep = req.method === 'POST' && /^\/ai\/plans\/[^/]+\/steps$/.test(path);
@@ -768,6 +819,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           stop: () => finish(423, { error: PAUSED, paused: true }), drop: () => finish(401, { error: 'not connected' }), quiet: () => finish(200, { messages: [], last: room.lastId(), from }) };
         const timer = setTimeout(() => finish(200, { messages: [], last: room.lastId(), from }), ms);
         if (waiters.size >= LIMITS.waiters) { finish(429, { error: 'too many waiting; try again in a moment' }); return; }
+        // One AI can't hold every waiting place and keep the others out (outside review, Low): a few each.
+        if ([...waiters].filter(x => x.slot === slot).length >= LIMITS.waitersPerAi) { finish(429, { error: `you have ${LIMITS.waitersPerAi} waits open already; let one finish first` }); return; }
         waiters.add(w); req.on('close', () => { done = true; waiters.delete(w); clearTimeout(timer); });
         return;
       }
@@ -1017,6 +1070,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Remote Mode) counts as presence — EXCEPT plumbing routes the page fires automatically on load/reconnect
       // without a human click (POST /api/events/ticket). Never GETs/SSE; never reachable by /ai/* or /mcp.
       const PRESENCE_PLUMBING = new Set(['/api/events/ticket']);
+      // Step-up (outside review, 2026-12-17, finding 1): with a Home password set, the acts that give an AI more power
+      // or undo a safeguard ask for the password again, every time: signing a plan, raising a level or an AI's limit,
+      // lifting a pause, clearing taint, allowing the old shared key, replacing the recovery key. A program that got
+      // hold of the person's session (a same-user AI reading files, say) can't do those without the password.
+      // Without a Home password there is nothing to ask for; Security says so (finding 1, still open there).
+      const confirmed = (what: string): boolean => {
+        if (!hasHomePassword(dir)) return true;
+        const pw = b && typeof b === 'object' ? (b as { password?: unknown }).password : undefined;
+        if (typeof pw !== 'string' || !pw) { json(res, 403, { error: 'Type your Home password to confirm this.', code: 'password_required', what }); return false; }
+        const why = tries.begin();
+        if (why) { json(res, 429, { error: why, code: 'BACKOFF' }); return false; }
+        let ok = false;
+        try { const k = unlockWithPassword(dir, pw); ok = k.kid === keyInfo.kid; k.imk.fill(0); }
+        catch (e) { if (!(e instanceof SealedStoreError && e.code === 'WRONG_PASSWORD')) { tries.cancel(); json(res, 500, { error: 'Haus could not check the password. Nothing was changed.' }); return false; } }
+        tries.done(ok);
+        if (!ok) { log('step-up-failed', { what }); json(res, 401, { error: 'That is not your Home password. Nothing was changed.', code: 'WRONG_PASSWORD' }); return false; }
+        log('step-up-ok', { what });
+        return true;
+      };
       if ((req.method === 'POST' || req.method === 'DELETE') && !PRESENCE_PLUMBING.has(path)) room.touchPerson();
       // Whose task, as you say it: yours, nobody's, or a connected AI's by its name as Haus has it (v0.2.10: "claude"
       // used to make a second owner next to "Claude", whose tasks that AI never saw as its own).
@@ -1066,8 +1138,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (room.protection().hasRecoveryKey && j?.confirmReplace !== true) {
           json(res, 409, { error: 'A recovery key already exists. Confirm replacement to continue — your previous recovery key will stop working immediately.' }); return;
         }
+        const replacing = room.protection().hasRecoveryKey;
+        if (replacing && !confirmed('recovery-key')) return;
         const recoveryKey = room.createRecoveryKey();
+        // A notice that stays in Home until the person dismisses it (finding 2): the old key stopped working.
+        if (replacing) { room.noteRecoveryReplaced(); log('recovery-key-replaced', {}); }
         json(res, 200, { ok: true, recoveryKey, protection: room.protection() }); return;
+      }
+      if (req.method === 'POST' && path === '/api/recovery-key/replaced-seen') {
+        room.dismissRecoveryReplaced();
+        json(res, 200, { ok: true, protection: room.protection() }); return;
       }
       if (req.method === 'POST' && path === '/api/recovery-key/skip') {
         const j = (b && typeof b === 'object' ? b : null) as { understood?: unknown } | null;
@@ -1363,6 +1443,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const drop = () => { if (closed) return; closed = true; clearInterval(ping); streams.delete(res); streamSessions.delete(res); };
         const ping = setInterval(() => {
           if (res.writableEnded || res.destroyed) { drop(); return; }
+          if (!streamStillSignedIn(res)) { drop(); try { res.end(); } catch { /* ignore */ } return; }
           try { res.write(': ping\n\n'); } catch { drop(); }
         }, 20_000);
         req.on('close', drop);
@@ -1430,6 +1511,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { paused?: unknown; source?: unknown } | undefined;
         if (!j || typeof j.paused !== 'boolean') { json(res, 400, { error: 'say paused: true or false' }); return; }
         const was = room.paused();
+        if (was && !j.paused && !confirmed('resume')) return;
         room.setPaused(j.paused);
         const revoked = j.paused && remote ? remote.revokeAll() : 0;
         if (j.paused) {
@@ -1476,6 +1558,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             json(res, 400, { error: `Raising AI freedom to level ${lvl} ("${CONTROL_WORDS[lvl]}") requires confirmation (confirm: true).`, needsConfirm: true }); return;
           }
         }
+        if (j && Number.isInteger(j.level) && (j.level as number) > was && !confirmed('level')) return;
         const r = j ? room.setControl(j.level) : 'send JSON';
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
         log('control-set', { level: r });
@@ -1498,6 +1581,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/taint') {
         const j = b as { ai?: unknown; clear?: unknown } | undefined;
         if (!j || typeof j.ai !== 'string' || j.clear !== true) { json(res, 400, { error: 'say ai and clear: true' }); return; }
+        if (!room.taintOf(j.ai)) { json(res, 404, { error: 'that AI is not tainted' }); return; }
+        if (!confirmed('taint')) return;
         if (!room.clearTaint(j.ai)) { json(res, 404, { error: 'that AI is not tainted' }); return; }
         log('taint-cleared', {}); json(res, 200, { taints: room.taints() }); return;
       }
@@ -1520,6 +1605,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { read?: unknown; limit?: unknown } | undefined;
         if (!optionById(mo[1])) { json(res, 404, { error: 'no such model' }); return; }
         if (!j || j.read !== true) { json(res, 400, { error: 'say read: true and, if you like, limit: a level from 0 to 3 (null for none)' }); return; }
+        const had = room.modelAcks()[mo[1]]?.limit;
+        if (had !== undefined && j.limit !== undefined && (j.limit === null || (typeof j.limit === 'number' && j.limit > had)) && !confirmed('model-limit')) return;
         const r = room.ackModel(mo[1], j.limit);
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
         if (j.limit !== undefined) { let any = false; for (const k of keys.list()) if (k.model === mo[1]) { keys.setCap(k.id, r.limit ?? null); any = true; } if (any) tell('ais', ais()); }
@@ -1567,6 +1654,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             json(res, 400, { error: `Approving a setup that raises AI freedom to level ${pending.control} requires confirmation (confirm: true).`, needsConfirm: true }); return;
           }
         }
+        if (j.approve && pending && pending.state === 'waiting' && j.id === pending.id && pending.control > was && !confirmed('setup-level')) return;
         const r = room.decideSetup(j.approve, j.id, j.reason);
         if (typeof r !== 'string') {
           tell('setup', r);
@@ -1643,7 +1731,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const m = !j ? 'send JSON' : j.kind === 'other' && typeof j.name === 'string' && room.person() !== 'the person' && fold(j.name) === fold(room.person()) ? 'that is the name you go by in the room yourself; pick another for this AI' : keys.mint(j.kind, j.name);
         if (typeof m === 'string') { json(res, / at most\. Revoke|never gives a name out twice/.test(m) ? 409 : 400, { error: m }); return; }
         const k = fromCard(made(m), j!.model);
-        json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, ...connectInfo(opts.exePath, k.key) }); return;
+        // reused: these are the settings, and the key, of an AI already connected (outside review, Low): the page says
+        // so, since an app set up with them speaks as that AI.
+        json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, reused: !m.made, ...connectInfo(opts.exePath, k.key) }); return;
       }
       // Direct Claude API (session-only key in memory or preloaded via env/file/stdin; starts OFF by default).
       // Browser-only: no /ai/* route can read, set, configure, clear, toggle, or trigger outbound Claude API calls.
@@ -1724,6 +1814,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // Limit this one AI's freedom level (0 to 3), or lift the limit (null). Optional for any AI; yours alone to set.
         if (j && j.limit !== undefined) {
           const prev = keys.byId(kid[1])?.cap;
+          if (prev !== undefined && (j.limit === null || (typeof j.limit === 'number' && j.limit > prev)) && !confirmed('ai-limit')) return;
           const r = keys.setCap(kid[1], j.limit);
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
           room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: 'connect', detail: r.name });
@@ -1749,9 +1840,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { allow?: unknown; confirm?: unknown; doubleConfirm?: unknown; source?: unknown } | undefined;
         if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
         const was = keys.legacyAllowed();
+        // Since v0.3.0 every AI needs its own key and a frozen mask (#28), so the old shared key gets nobody in whatever
+        // this says (outside review, 2026-12-17). Home no longer offers to turn it on; the answer says it does nothing.
         if (j.allow && !was && (j.confirm !== true || j.doubleConfirm !== true)) {
           json(res, 400, { error: 'Allowing the old unverified shared key requires double confirmation (confirm: true and doubleConfirm: true).', needsDoubleConfirm: true }); return;
         }
+        if (j.allow && !was && !confirmed('legacy-key')) return;
         keys.setLegacy(j.allow);
         if (!j.allow) for (const w of [...waiters]) if (w.slot === 'legacy') w.drop();
         if (was !== j.allow) {
@@ -1759,7 +1853,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           room.logPermission({ perm: 'legacy_key', action: j.allow ? 'grant' : 'revoke', from: was ? 'allowed (unverified)' : 'off', to: j.allow ? 'allowed (unverified)' : 'off', risk: 'high', confirmed: j.allow ? 'double' : 'none', source: src });
         }
         log(j.allow ? 'old-key-allowed' : 'old-key-off'); tell('ais', ais());
-        json(res, 200, { ais: ais(), permissions: permissionsView() }); return;
+        json(res, 200, { ais: ais(), permissions: permissionsView(), ...(j.allow ? { note: 'This has no effect: every AI needs its own key and a mask, so the old shared key lets nothing in.' } : {}) }); return;
       }
       // The board, from your side: add a task, or change one (close it, reopen it, hand it to someone).
       if (req.method === 'POST' && path === '/api/tasks') {
@@ -1786,6 +1880,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && m) {
         const j = b as { sign?: unknown; reason?: unknown; planHash?: unknown } | undefined;
         if (!j || typeof j.sign !== 'boolean') { json(res, 400, { error: 'say sign: true or false' }); return; }
+        if (j.sign && !confirmed('sign')) return;
         const r = room.decide(m[1], j.sign, j.reason, { planHash: typeof j.planHash === 'string' ? j.planHash : undefined });
         if (typeof r !== 'string') log(j.sign ? 'plan-signed' : r.auto ? 'plan-taken-back' : 'plan-declined');
         answer(res, r, 409); return;
@@ -1808,6 +1903,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Accept a valid 256-bit ?t= regardless of Sec-Fetch-Site (#39): file:// -> http://127.0.0.1 sends Sec-Fetch-Site: cross-site in real browsers.
       // Redirect with #s=<localToken> (#43) so the page stores a port-scoped token in localStorage; cookie alone is useless to other 127.0.0.1 ports.
       if (t && same(t, launchSecret)) {
+        spendLaunch();
         res.writeHead(200, {
           ...base,
           ...NO_STORE,
@@ -1822,7 +1918,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (!activeSession(req)) {
         res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(
           '<!doctype html><meta charset="utf-8"><title>Haus</title>'
-          + '<body><p>Start Haus again to open your Home.</p></body>'
+          + '<body><p>Start Haus again to open your Home. If Home is open in another window, that window closes its session when you do.</p></body>'
         );
         return;
       }
@@ -1840,6 +1936,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   });
 
   const bind = remote ? remote.bind : '127.0.0.1';
+  // Getters: the launch secret, cookie and session token change when they are spent or renewed.
+  const hausServer = (): HausServer => ({ server, room, keys, claudeApi, port, keyInfo, ...(remote ? { remote } : {}), close: closeHome, renewLaunch,
+    get launchSecret() { return launchSecret; }, get localToken() { return localToken; }, get localSession() { return localSession; } });
   const closeHome = () => new Promise<void>(r => {
     locked.lock('quit');
     claudeApi.abort();
@@ -1849,13 +1948,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   });
   if (opts.listen === false) {
     // Behind the lock gate (homelock.ts): the gate listens and passes requests in; closing ends only what Home holds.
-    return Promise.resolve({ server, room, keys, claudeApi, port, launchSecret, localToken, localSession, keyInfo, ...(remote ? { remote } : {}), close: closeHome });
+    return Promise.resolve(hausServer());
   }
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
-    server.listen(port, bind, () => {
-      resolve({ server, room, keys, claudeApi, port, launchSecret, localToken, localSession, keyInfo, ...(remote ? { remote } : {}), close: closeHome });
-    });
+    server.listen(port, bind, () => resolve(hausServer()));
   });
 }
 

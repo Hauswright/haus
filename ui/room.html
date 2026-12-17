@@ -67,6 +67,7 @@
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
     <div class="banner" id="seal-notices" role="status" hidden></div>
     <p class="banner bad" id="recovery-unsaved" role="status" hidden>A recovery key was made but the page closed before you pressed "I saved it", so it may not be saved anywhere. Make a new one now; the old one stops working. <button type="button" class="solid small" id="recovery-unsaved-go">Make a new recovery key</button></p>
+    <p class="banner bad" id="recovery-replaced" role="status" hidden>Your recovery key was replaced (<span id="recovery-replaced-at"></span>). The key you had before no longer works. If you did not do this, something on this computer used your open Home: set a Home password on the Security tab, and make a new recovery key. <button type="button" class="ghost small" id="recovery-replaced-ok">I did this</button></p>
     <section class="banner" id="recovery-offer" role="region" aria-label="Recovery key offer" hidden>
       <p><strong>Save a recovery key for your Haus folder.</strong> Your data is protected by your Windows account. Copying this folder to another PC, another Windows account, reinstalling Windows, or an administrator resetting your Windows password will make it unopenable without a recovery key.</p>
       <p><button type="button" class="solid small" id="recovery-offer-create">Create recovery key</button></p>
@@ -290,6 +291,8 @@
     <section class="way" id="home-password">
       <h2>Home password</h2>
       <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password (or your recovery key) too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running as you while Home is unlocked.</p>
+      <p class="hint" id="pw-why"><strong>Why it matters:</strong> without a Home password, a program running as you on this computer (an AI app with its own file and command tools, for one) could open Home the way Haus does and act as you: sign plans, raise levels, replace your recovery key. Opening Home again ends the session already open, so you would see it, but only afterwards.</p>
+      <p class="hint" id="pw-asks" hidden>Haus asks for the password again, every time, before signing a plan, raising a level or an AI's limit, letting paused AIs back in, clearing an outside-content mark, allowing the old shared key and replacing the recovery key.</p>
       <p class="hint" id="pw-need-recovery" hidden>First create a recovery key (above, on this tab). It is the only way back if you forget the password.</p>
       <form id="pw-set" class="lock-form" autocomplete="off" hidden>
         <label for="pw-set-new">New password (at least 12 characters; a few words in a row works well)</label>

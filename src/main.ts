@@ -10,7 +10,7 @@ import { PORT, isExe } from './server.js';
 import { openHomeGate, type HomeGate } from './homelock.js';
 import { generateAdminSecret, MIN_ADMIN_SECRET_LEN } from './remote.js';
 import { loadClaudeStartup } from './claude-api.js';
-import { whoAnswers } from './hello.js';
+import { whoAnswers, renewLaunch } from './hello.js';
 import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
 import { log } from './log.js';
@@ -81,14 +81,22 @@ function fail(reason: string) {
 
 async function main() {
   const argv = process.argv.slice(2);   // the same in Haus.exe: Node repeats the exe path where the script path would be
+  // Secrets given as settings are read once from this copy and taken out of process.env at once, so no program Haus
+  // starts (PowerShell for DPAPI, whoami, icacls, the browser) inherits them (outside review, 2026-12-17, Low).
+  const startEnv: NodeJS.ProcessEnv = { ...process.env };
+  for (const k of ['ANTHROPIC_API_KEY', 'HAUS_REMOTE_SECRET', 'HAUS_RECOVERY_KEY']) delete process.env[k];
   if (argv.includes('--version')) { console.log(`Haus ${VERSION}`); return; }
   hardenWindowsDataDir(dataDir());
   if (argv.includes('--allow-keyfile-fallback')) {
     process.env.HAUS_ALLOW_KEYFILE_FALLBACK = '1';
     log('seal-keyfile-fallback', { explicit: true });
+  } else if (process.platform === 'win32' && process.env.HAUS_ALLOW_KEYFILE_FALLBACK === '1') {
+    // The setting does what the switch does, so it is said and logged the same way (outside review, Low).
+    console.warn('HAUS_ALLOW_KEYFILE_FALLBACK=1: your Haus key is kept in a plain key file instead of being protected by your Windows account.');
+    log('seal-keyfile-fallback', { explicit: true, from: 'env' });
   }
   if (argv.includes('--recover-key')) {
-    const rawKey = (process.env.HAUS_RECOVERY_KEY || (process.stdin.isTTY ? '' : readFileSync(0, 'utf8'))).trim();
+    const rawKey = (startEnv.HAUS_RECOVERY_KEY || (process.stdin.isTTY ? '' : readFileSync(0, 'utf8'))).trim();
     if (!rawKey) { fail('Pass your recovery key via HAUS_RECOVERY_KEY (environment variable) or stdin — never as a CLI argument.'); return; }
     const opened = recoverInstallKey(dataDir(), rawKey);
     opened.imk.fill(0);
@@ -107,7 +115,7 @@ async function main() {
     const bind = (argVal('--bind') || process.env.HAUS_BIND || '').trim() || undefined;
     const trustedProxies = (argVal('--trust-proxy') || process.env.HAUS_TRUST_PROXY || '').split(',').map(s => s.trim()).filter(Boolean);
     const extra = (argVal('--remote-redirect') || process.env.HAUS_REMOTE_REDIRECTS || '').split(',').map(s => s.trim()).filter(Boolean);
-    const envSecret = (process.env.HAUS_REMOTE_SECRET || '').trim();
+    const envSecret = (startEnv.HAUS_REMOTE_SECRET || '').trim();
     let adminSecret: string;
     if (envSecret) {
       if (envSecret.length < MIN_ADMIN_SECRET_LEN || /\s/.test(envSecret)) {
@@ -125,10 +133,14 @@ async function main() {
         saveSecretFile(secretFile, adminSecret);
       }
     }
-    if (!trustedProxies.length) {
-      console.warn('WARNING: --remote started without --trust-proxy. Behind a reverse proxy, all visitors will share one rate-limit bucket (127.0.0.1). Pass --trust-proxy 127.0.0.1 when running behind Caddy/nginx.');
-      log('remote-no-trust-proxy');
+    // Behind a reverse proxy without --trust-proxy, every visitor shares the proxy's address, so five wrong sign-ins a
+    // minute from anyone would lock the owner out (outside review, 2026-12-17, finding 7). Say which it is, or Haus
+    // does not start: --trust-proxy <proxy address> behind Caddy/nginx, --no-proxy when nothing stands in front
+    // (an SSH tunnel, a direct bind).
+    if (!trustedProxies.length && !argv.includes('--no-proxy') && process.env.HAUS_NO_PROXY !== '1') {
+      fail('--remote needs --trust-proxy <address> (behind Caddy or nginx: --trust-proxy 127.0.0.1), or --no-proxy when nothing stands in front of Haus (an SSH tunnel). Without it, anyone could lock you out of signing in.'); return;
     }
+    if (!trustedProxies.length) log('remote-no-proxy');
     remote = {
       publicUrl, bind,
       ...(trustedProxies.length ? { trustedProxies } : {}),
@@ -138,7 +150,7 @@ async function main() {
       ...(secretFile ? { onSecretRotated: (next) => saveSecretFile(secretFile!, next) } : {}),
     };
   }
-  const claudeStartup = await loadClaudeStartup(argv, process.env);
+  const claudeStartup = await loadClaudeStartup(argv, startEnv);
   if ('error' in claudeStartup) { fail(claudeStartup.error); return; }
   const url = `http://127.0.0.1:${PORT}/`;
   let gate: HomeGate;
@@ -163,7 +175,9 @@ async function main() {
     // The browser is not sent there.
     if (there !== 'haus') { fail(`An older Haus (before v0.2), or another program that answers like one, is using Haus's address (${url}). It could not prove it is this Haus, so Home was not opened there. Close the older Haus (its black window) or that program, or restart the computer, then start Haus again.`); return; }
     console.log(`Haus is already open: ${url}`); log('second-start', { there });
-    if (!argv.includes('--no-open')) openLaunchTarget(launchFile, url);
+    // The launch secret is single use (outside review finding 1): ask the running Haus for a new one. That ends the
+    // session already open, so Home is never shared with a second holder unseen.
+    if (!argv.includes('--no-open')) { await renewLaunch(PORT, aiToken()); openLaunchTarget(launchFile, url); }
     return;
   }
   process.once('exit', cleanLaunchFile);

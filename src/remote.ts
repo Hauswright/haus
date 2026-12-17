@@ -9,7 +9,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { VERSION } from './version.js';
 import type { AiKeys, AiKey } from './keys.js';
-import type { Room } from './store.js';
+import { taskAuthors, type Room } from './store.js';
 
 export interface RemoteOptions {
   /** Public HTTPS origin (e.g. https://haus.example.com) advertised in OAuth metadata and allowed in Host/Origin. */
@@ -543,7 +543,7 @@ ${collisionBanner}
         for (const m of ms) room.handed(me, m);
         if (ms.length) room.markSeen(me, ms[ms.length - 1].id);
         const taint = room.taintOf(me);
-        const head = taint ? `You are ${me}. [TAINTED — read-only until cleared: ${taint.why}]` : `You are ${me}.`;
+        const head = taint ? `You are ${me}. [TAINTED: ${taint.why}. What you write is marked for the person, and your plans and drafts wait for their tap, until they sign one of your plans or clear it.]` : `You are ${me}.`;
         const lines = ms.map(m => {
           if (m.ai && m.who !== me) return `#${m.id} ${fenceData(`${m.who} (an AI)`, m.text, m.taint)}`;
           if (m.taint) return `#${m.id} ${fenceData(m.ai ? m.who : room.person(), m.text, m.taint)}`;
@@ -560,9 +560,13 @@ ${collisionBanner}
         const list = room.tasks(a.done === true);
         for (const t of list) room.handedRecord(me, t, `task ${t.id}`);
         return txt(list.map(t => {
-          const otherAuthor = (t.by && t.by !== 'you' && t.by !== me) || !!t.taint;
+          // Every author of the title and notes, not the task's creator alone (outside review finding 4): another AI's
+          // words added to this AI's own task come fenced, as the local tool does (mcp.ts, taskAuthors).
+          const others = taskAuthors(t).filter(n => n !== 'you' && n !== me);
           const bodyLine = `[${t.status}] ${t.title}${t.notes ? `\nnotes: ${t.notes}` : ''}`;
-          return otherAuthor ? `#${t.id} ${fenceData(t.by === 'you' ? room.person() : `${t.by} (an AI)`, bodyLine, t.taint)}` : `#${t.id} ${bodyLine}`;
+          if (!others.length && !t.taint) return `#${t.id} ${bodyLine}`;
+          const who = others.length ? others.map(n => `${n} (an AI)`).join(', ') + (taskAuthors(t).includes('you') ? ` and ${room.person()}` : '') : room.person();
+          return `#${t.id} ${fenceData(who, bodyLine, t.taint)}`;
         }).join('\n') || '(no tasks)');
       }
       if (name === 'haus_task_add') {

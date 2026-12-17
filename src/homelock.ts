@@ -55,10 +55,6 @@ export interface HomeGate {
 }
 
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
-function cookie(req: IncomingMessage, name: string): string {
-  for (const part of String(req.headers.cookie ?? '').split(';')) { const [k, ...v] = part.trim().split('='); if (k === name) return v.join('='); }
-  return '';
-}
 function readJson(req: IncomingMessage): Promise<Record<string, unknown> | null> {
   return new Promise((resolve) => {
     if (Number(req.headers['content-length']) > MAX_BODY || !/^application\/json\b/.test(String(req.headers['content-type'] ?? ''))) { req.resume(); resolve(null); return; }
@@ -93,10 +89,12 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
   const quit = () => { if (quitting) return; quitting = true; o.onQuit?.(); };
 
   const openHome = async (keyInfo: OpenedInstallKey): Promise<HausServer> => {
-    const h = await startServer({
+    let h0: HausServer | null = null;
+    const h = h0 = await startServer({
       ...(o.serverOpts ?? {}), port, dir, listen: false, keyInfo, passwordTries: tries,
       ...(remoteGate ? { remoteGate, remote: o.remote } : {}),
       onLock: () => { void lock('person'); },
+      onLaunch: (secret) => { if (home === h0) launch(remoteGate ? null : secret); },
       ...(o.onQuit ? { onQuit: quit } : {}),
     });
     home = h;
@@ -129,6 +127,15 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     const here = isLocalHost && peerLoopback && !hasForwarded;      // this computer, not through a tunnel or proxy
     const url = new URL(req.url ?? '/', `http://${host}`);
     const path = url.pathname;
+    // Open the lock page again (Haus.exe's second start, the app window): as Home's /launch/renew (server.ts).
+    if (path === '/launch/renew') {
+      const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+      if (!here || req.method !== 'POST' || req.headers.origin !== undefined || !bearer || !same(bearer, aiToken(dir))) { json(res, 404, { error: 'not found' }); return; }
+      lockSecret = fresh(); lockSession = fresh(); lockToken = fresh();
+      launch(lockSecret);
+      log('home-reopened', { locked: true });
+      json(res, 200, { ok: true }); return;
+    }
     const aiRoute = path.startsWith('/ai/') || path === '/mcp' || path.startsWith('/oauth') || path.startsWith('/.well-known/') || path === '/register' || path === '/authorize' || path === '/token';
     if (aiRoute) {
       const nonce = url.searchParams.get('nonce') ?? '';
@@ -142,11 +149,12 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
       res.writeHead(423, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><meta charset="utf-8"><title>Haus is locked</title><body><p>${LOCKED_REMOTE}</p></body>`);
       return;
     }
-    const signedIn = same(cookie(req, 'haus'), lockSession);
+    const signedIn = String(req.headers.cookie ?? '').split(';').some(part => { const [k, ...v] = part.trim().split('='); return k === 'haus' && same(v.join('='), lockSession); });
     if (req.method === 'GET' || req.method === 'HEAD') {
       if (path === '/') {
         const t = url.searchParams.get('t') ?? '';
         if (t && same(t, lockSecret)) {
+          lockSecret = fresh(); launch(null);                         // single use, as Home's (outside review finding 1)
           res.writeHead(200, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': `haus=${lockSession}; HttpOnly; SameSite=Strict; Path=/` }).end(
             `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/#s=${lockToken}"><title>Opening Haus…</title><body><p>Opening Haus…</p></body>`);
           return;

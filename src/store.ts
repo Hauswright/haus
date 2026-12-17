@@ -137,6 +137,8 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   ownerKeyId?: string; masks?: Record<string, StoredMask>; handoffs?: HandoffCard[];
   /** v0.3.0 (#52 item 2): person acknowledged the plain warning before skipping the DPAPI recovery key offer */
   recoveryDismissed?: boolean;
+  /** when the recovery key was last replaced; shown in Home until the person dismisses it (outside review finding 2) */
+  recoveryReplacedAt?: number;
   /** Home password (#68): lock Home after this many minutes with no activity from the person (0 = never). */
   autoLockMin?: number;
   /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts) */
@@ -341,7 +343,7 @@ export class Room {
   #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   #maxExpSeq = new Map<string, bigint>();
   /** Honest protection posture currently in effect for this data folder (#52 item 7). */
-  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number } {
+  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number; recoveryReplacedAt: number | null } {
     return {
       mode: this.#keyInfo.mode,
       statusLine: this.#keyInfo.statusLine,
@@ -349,8 +351,12 @@ export class Room {
       recoveryDismissed: this.#s.recoveryDismissed === true,
       password: hasHomePassword(this.#dir),
       autoLockMin: this.autoLockMinutes(),
+      recoveryReplacedAt: typeof this.#s.recoveryReplacedAt === 'number' ? this.#s.recoveryReplacedAt : null,
     };
   }
+  /** The recovery key was replaced: Home says so until the person dismisses it (outside review finding 2). */
+  noteRecoveryReplaced(): void { this.#s.recoveryReplacedAt = Date.now(); this.#save(); }
+  dismissRecoveryReplaced(): void { delete this.#s.recoveryReplacedAt; this.#save(); }
   /** The install key now in use, after the Home password was set, changed or turned off (#68): same key, new wording. */
   setKeyInfo(k: OpenedInstallKey): void { if (k.kid !== this.#keyInfo.kid) throw new Error('a different install key'); this.#keyInfo = k; }
   /** Home password (#68): minutes with no activity from the person before Home locks itself; 0 = never. */
@@ -499,6 +505,7 @@ export class Room {
           this.#s.nextChange = Math.max(Number(j.nextChange) || 1, this.#s.changes.reduce((n, c) => Math.max(n, c.seq), 0) + 1);
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
           if (j.recoveryDismissed === true) this.#s.recoveryDismissed = true; else delete this.#s.recoveryDismissed;
+          if (typeof j.recoveryReplacedAt === 'number' && Number.isFinite(j.recoveryReplacedAt)) this.#s.recoveryReplacedAt = j.recoveryReplacedAt; else delete this.#s.recoveryReplacedAt;
         } else if (wasSealed) {
           throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not a valid Haus room. Nothing was changed on disk; restore a backup of your Haus folder.');
         } else this.#backup();
@@ -622,7 +629,7 @@ export class Room {
     let v = verdict(r, level, more.unverified !== true), note = '';
     // Haus signs no further plan for a connection while the person has not looked at what it already signed for it.
     const tainted = this.taintOf(who);
-    if (v === 'auto' && tainted) { v = 'tap'; note = `You have read tainted text (${tainted.why}), so Haus signs nothing for you until the person signs one of your plans or clears it.`; }
+    if (v === 'auto' && tainted) { v = 'tap'; note = `You have read tainted text (${tainted.why}), so your drafted tasks wait for the person's tap until they sign one of your plans or clear it.`; }
     if (v === 'auto' && !this.#autoRoom(who, key)) { v = 'tap'; note = `Haus has signed or added ${STORE.maxAutoUnseen} things for you that the person has not looked at yet, so this one waits for their tap.`; }
     return { t, st, r, who, key, level, v, note, task, reading: plain(more.reading, STORE.maxReading).replace(/\s+/g, ' ') };
   }

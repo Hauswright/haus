@@ -37,6 +37,9 @@ bash /opt/haus/tools/install-vps.sh --print-only haus.yourdomain.com
 3. Rotate the passphrase anytime (`POST /api/remote/rotate-secret`) — rotating immediately invalidates all old browser cookies, closes all open SSE event streams, and revokes active OAuth tokens. **Keep your admin passphrase private:** whoever holds it can talk to your connected, tool-capable AI apps as you (messages sent through Remote Mode are marked `sent over the network` when AIs read them).
 4. Connect remote AIs via OAuth MCP URL: `https://haus.yourdomain.com/mcp`. Note: Haus's 4 owner-reserved OAuth registration slots only apply to registrations carrying the owner's signed-in cookie; an AI app's own unauthenticated registration request will still receive HTTP `429` during an active registration flood until the flood clears.
 
+## Starting Remote Mode by hand
+`--remote` refuses to start unless it is told what stands in front of it: `--trust-proxy 127.0.0.1` behind Caddy or nginx (each visitor then has their own sign-in limit), or `--no-proxy` when nothing does. Without either, every visitor through a proxy would share one limit of five wrong sign-ins a minute, and anyone could lock you out.
+
 ## Emergency SSH tunnel fallback
 If you ever cannot reach your public domain (or want to sign in without going through the public reverse proxy), forward Haus's loopback port over SSH:
 ```bash
