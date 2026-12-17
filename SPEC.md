@@ -29,7 +29,7 @@ unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript
 5. Prompt-injection regression suite against real models (needs the API pilot).
 
 ## How it's checked (the owner doesn't read specs, so the system checks itself)
-`npm test` (440 tests across the full repo) · `REVIEWS.md` · an independent reviewer reads the code cold after each step.
+`npm test` (457 tests across the full repo; 456 pass on Linux, 1 is Windows-only) · `REVIEWS.md` · an independent reviewer reads the code cold after each step.
 
 ## Planned v0 library defences in plain words (NOT all active in `Haus.exe` `v0.3.0` — see [`docs/unwired.md`](docs/unwired.md))
 > **Note:** Most bullets below describe the **planned v0 security libraries** (`watcher.ts`, `identity.ts`, `tokens.ts`, `audit.ts`, `deployer.ts`, `invites.ts`, `flow.ts`, `policy.ts`) that are unit-tested but **not yet loaded by `Haus.exe`**. For what `Haus.exe` actually enforces today, see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).

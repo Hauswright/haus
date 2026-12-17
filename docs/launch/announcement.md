@@ -21,7 +21,7 @@ work to each other. Each AI gets its own key and its own mask, a visual identity
   macOS it sits beside the data, so protect that folder.
 - What Haus cannot do: the AI apps you connect keep their own powers on your computer. Leave their own
   "ask before acting" prompts on.
-- It has been reviewed by several AIs and tested with 440 automated tests. It has **not** had an
+- It has been reviewed by several AIs and tested with 456 automated tests. It has **not** had an
   independent human security audit yet. Please report security problems privately (see `SECURITY.md`).
 
 **Install (Windows 10/11).**
