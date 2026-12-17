@@ -194,10 +194,11 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
 await step('Windows (the recovery key offered): 7 steps, step 2 points at "Create recovery key"', async () => {
   // Linux has no DPAPI: the room's protection line is set to what a Windows start without a recovery key reports.
   const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
+  let made = false;
   const p = await browser.newPage({ viewport: { width: 1100, height: 800 } }); watch(p);
   await p.route('**/api/room', async (route) => {
     const r = await route.fetch(), j = await r.json();
-    j.protection = { ...(j.protection ?? {}), mode: 'dpapi', hasRecoveryKey: false, recoveryDismissed: false };
+    j.protection = { ...(j.protection ?? {}), mode: 'dpapi', hasRecoveryKey: made, recoveryDismissed: false };
     await route.fulfill({ response: r, json: j });
   });
   await p.goto(t.url); await p.waitForSelector('#welcome');
@@ -210,6 +211,15 @@ await step('Windows (the recovery key offered): 7 steps, step 2 points at "Creat
   assert.equal(g.count, 'Setup, step 2 of 7:'); assert.deepEqual(g.ring, ['recovery-offer-create']); assert.equal(g.pointer, 'Save your key');
   assert.ok(await near(p));
   await p.screenshot({ path: `${SHOTS}/9-recovery.png` });
+  // The key is shown once: Back on a mouse does nothing in Home, and leaving the page before "I saved it" is caught next time.
+  assert.equal(await p.evaluate(() => { const e = new MouseEvent('mouseup', { button: 3, cancelable: true, bubbles: true }); document.body.dispatchEvent(e); return e.defaultPrevented; }), true, 'mouse Back is refused');
+  await p.click('#recovery-offer-create'); await p.waitForSelector('#recovery-offer-key:not(:empty)'); made = true;
+  assert.equal(await p.evaluate(() => localStorage.getItem('haus-recovery-unsaved')), '1');
+  await p.goto(t.url); await p.waitForSelector('#welcome');
+  await p.waitForSelector('#recovery-unsaved:not([hidden])');
+  assert.match(await p.textContent('#recovery-unsaved'), /page closed before you pressed "I saved it"/);
+  await p.click('#recovery-unsaved-go');
+  assert.equal(await p.isVisible('#help'), true, 'it opens Help and data, where a new key is made');
   await p.close(); await t.home.close();
 });
 await step('the owner\'s dedication is under Help and data, word for word', async () => {

@@ -328,6 +328,10 @@ fn navigation(app: &AppHandle, u: &Url) -> bool {
     }
     return false;
   }
+  // Once Home is showing, nothing goes back to the start screen except the shell itself (it clears home_shown first).
+  // A mouse Back button took Home away while a one-time recovery key was on screen (owner's Win10 run, 2026-12-16).
+  let start_screen = (u.scheme() == "tauri" && u.host_str() == Some("localhost")) || (u.scheme() == "http" && u.host_str() == Some("tauri.localhost"));
+  if start_screen && app.state::<Arc<Shell>>().home_shown.load(Ordering::SeqCst) { return false; }
   if allowed_here(u) { return true; }
   open_outside(u);
   false

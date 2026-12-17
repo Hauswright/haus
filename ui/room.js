@@ -1649,7 +1649,7 @@ function miniMaskByKey(aiKeyId, aiName) {
   if (!aiKeyId) return null;
   const m = masksNow?.byKey?.[aiKeyId];
   if (!m?.miniSvg) return null;
-  const img = maskImg(m.miniSvg, `${aiName || 'AI'} key mask (${m.archetype}, ${m.label})`, 20, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
+  const img = maskImg(m.miniSvg, `${aiName || 'AI'} key mask (${m.archetype}, ${m.label})`, 24, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
   if (!img) return null;
   return el('span', { class: 'mini-mask', title: `${aiName || 'AI'} · ${m.label} (${m.archetype} · ${m.traceStamp})` }, img);
 }
@@ -1705,7 +1705,7 @@ function drawMasks() {
           el('div', { class: 'mask-meta' },
             el('span', { class: 'mask-name', text: t.name }),
             el('div', { class: 'mask-tags' },
-              el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? 'connected' : 'off' }),
+              el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? (t.kind === 'claude-api' ? 'key added' : 'connected') : 'off', title: t.kind === 'claude-api' && t.connected ? 'Haus checks the key with Anthropic on your first message to Claude.' : undefined }),
               el('span', { class: 'tag', title: `Key-derived callsign (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
               el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind })),
             el('span', { class: 'hint', text: `No frozen mask yet · key-born suggestion: ${sig.suggestedName} · ${writeHint}.` }))),
@@ -2080,6 +2080,7 @@ function drawHandoffs() {
 let protectionNow = null;
 function drawProtection(p, notices) {
   protectionNow = p ?? protectionNow;
+  queueMicrotask(() => drawKeyUnsaved());
   const statusEl = $('#protection-status');
   if (statusEl && p?.statusLine) {
     statusEl.textContent = `Data protection: ${p.statusLine}${p.hasRecoveryKey ? ' (recovery key created)' : ''}.`;
@@ -2103,6 +2104,26 @@ function drawProtection(p, notices) {
   }
 }
 
+// A recovery key is shown once. Owner's Win10 run (12-16): a mouse Back button left the page while it was on screen and
+// the key was never seen. So: while one is on screen the page asks before leaving, the mouse/keyboard Back and Forward
+// do nothing in Home, and if the page is left anyway, Home says so next time and points at making a new one.
+// Only a flag goes in localStorage, never the key.
+const KEY_UNSAVED = 'haus-recovery-unsaved';
+let keyOnScreen = false;
+function keyShown(on) {
+  keyOnScreen = on;
+  try { if (on) localStorage.setItem(KEY_UNSAVED, '1'); else localStorage.removeItem(KEY_UNSAVED); } catch { /* private mode */ }
+}
+addEventListener('beforeunload', (e) => { if (keyOnScreen) { e.preventDefault(); e.returnValue = ''; } });
+for (const ev of ['mouseup', 'auxclick']) addEventListener(ev, (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
+addEventListener('keydown', (e) => { if ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) || e.key === 'BrowserBack' || e.key === 'BrowserForward') e.preventDefault(); });
+function drawKeyUnsaved() {
+  let unsaved = false; try { unsaved = localStorage.getItem(KEY_UNSAVED) === '1'; } catch { /* private mode */ }
+  const n = $('#recovery-unsaved'); if (n) n.hidden = !(unsaved && protectionNow?.hasRecoveryKey && !keyOnScreen);
+}
+$('#recovery-unsaved-go')?.addEventListener('click', () => { show('help'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
+$('#help-recovery-done')?.addEventListener('click', () => { keyShown(false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); });
+
 $('#recovery-skip-check')?.addEventListener('change', (e) => {
   const btn = $('#recovery-offer-skip');
   if (btn) btn.disabled = !e.target.checked;
@@ -2113,6 +2134,7 @@ $('#recovery-offer-create')?.addEventListener('click', async () => {
   try {
     const r = await api('/api/recovery-key/create', {});
     const k = $('#recovery-offer-key'); if (k) k.textContent = r.recoveryKey;
+    keyShown(true);
     const res = $('#recovery-offer-result'); if (res) res.hidden = false;
     const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
     const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
@@ -2130,6 +2152,7 @@ $('#recovery-offer-copy')?.addEventListener('click', async () => {
 });
 
 $('#recovery-offer-done')?.addEventListener('click', () => {
+  keyShown(false);
   const k = $('#recovery-offer-key'); if (k) k.textContent = '';
   const offer = $('#recovery-offer'); if (offer) offer.hidden = true;
 });
@@ -2150,6 +2173,7 @@ async function runHelpRecoveryCreate(confirmReplace) {
     const r = await api('/api/recovery-key/create', confirmReplace ? { confirmReplace: true } : {});
     const box = $('#help-recovery-confirm'); if (box) box.hidden = true;
     const k = $('#help-recovery-key'); if (k) k.textContent = r.recoveryKey;
+    keyShown(true);
     const out = $('#help-recovery-out'); if (out) out.hidden = false;
     drawProtection(r.protection);
   } catch (e) { if (said) said.textContent = e.message; }

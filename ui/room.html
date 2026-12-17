@@ -65,6 +65,7 @@
     <p class="said bad" id="me-note" role="alert"></p>
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
     <div class="banner" id="seal-notices" role="status" hidden></div>
+    <p class="banner bad" id="recovery-unsaved" role="status" hidden>A recovery key was made but the page closed before you pressed "I saved it", so it may not be saved anywhere. Make a new one now; the old one stops working. <button type="button" class="solid small" id="recovery-unsaved-go">Make a new recovery key</button></p>
     <section class="banner" id="recovery-offer" role="region" aria-label="Recovery key offer" hidden>
       <p><strong>Save a recovery key for your Haus folder.</strong> Your data is protected by your Windows account. Copying this folder to another PC, another Windows account, reinstalling Windows, or an administrator resetting your Windows password will make it unopenable without a recovery key.</p>
       <p><button type="button" class="solid small" id="recovery-offer-create">Create recovery key</button></p>
@@ -285,7 +286,7 @@
           <p class="hint"><strong>Warning:</strong> Replacing your recovery key makes your previous recovery key stop working immediately. Write down the new key once it appears.</p>
           <p><button type="button" class="solid small" id="help-recovery-confirm-yes">Confirm replace</button> <button type="button" class="ghost small" id="help-recovery-confirm-no">Cancel</button></p>
         </div>
-        <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <span class="hint">Shown once; Haus never stores it in plain text.</span></p>
+        <p id="help-recovery-out" hidden><code id="help-recovery-key"></code> <button type="button" class="ghost small" id="help-recovery-copy">Copy</button> <button type="button" class="ghost small" id="help-recovery-done">I saved it</button> <span class="hint">Shown once; Haus never stores it in plain text.</span></p>
         <p class="said bad" id="help-recovery-said" role="alert"></p>
       </div>
       <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (local patina verification seal), <code>ai-token</code> (old shared key, kept off by default), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>locked-store.enc</code> (optional passphrase-locked personal notes), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>

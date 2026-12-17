@@ -296,7 +296,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         canWrite: t.canWrite && !revoked,
         emotive: t.connected ? 'ready' : 'waiting',
         patina,
-        size: 24,
+        size: 52,   // above the renderer's tiny cut-off (48): keeps the glyphs, so a 24 px chip reads as a mask, not a dark blob (owner's Win10 run, 12-16)
       });
       const dna = deriveMaskDNA(rec.mask);
       return {
