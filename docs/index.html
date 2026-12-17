@@ -14,7 +14,7 @@
     <div class="wrap topbar-inner">
       <a class="brand" href="#top">
         <span>Haus</span>
-        <span class="brand-ver">v0.3.0 · Apache-2.0</span>
+        <span class="brand-ver">v0.3.1 · Apache-2.0</span>
       </a>
       <nav class="nav" aria-label="Primary">
         <a class="hide-sm" href="#proof">Verify</a>
@@ -33,7 +33,7 @@
           <p class="eyebrow">Hauswright · Local-First AI Workspace</p>
           <h1>Bring your AI inHaus.</h1>
           <p class="hero-sub">
-            When people and AIs work together, anyone who relies on the result, from a city to a single user, can’t tell who did what. The goal: a signed, unbroken work history for people and AI groups that anyone can verify. Haus v0.3.0 is the start of it, free and Apache-2.0 licensed. Your records and your AI crew run on your machine — nothing is streamed to a cloud by default, and security fixes are never paywalled.
+            When people and AIs work together, anyone who relies on the result, from a city to a single user, can’t tell who did what. The goal: a signed, unbroken work history for people and AI groups that anyone can verify. Haus v0.3.1 is the start of it, free and Apache-2.0 licensed. Your records and your AI crew run on your machine — nothing is streamed to a cloud by default, and security fixes are never paywalled.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" id="hero-itch-cta" href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">Get Windows Build on itch.io</a>
@@ -161,7 +161,7 @@
           </article>
           <article class="proof-card">
             <span class="proof-kicker">03 · Honest Release Status</span>
-            <h3>Public v0.3.0 — not yet audited</h3>
+            <h3>Public v0.3.1 — not yet audited</h3>
             <p>
               Verified locally on 2026-12-17 (<strong>456</strong> automated tests pass on Linux, plus 1 Windows-only DPAPI test on Windows CI; run on a real Windows 10 PC by the owner; zero-dep TypeScript build, and provenance internal-consistency checks green). Private vulnerability reporting is open in <code>SECURITY.md</code> before any third-party audit happens.
             </p>
@@ -249,7 +249,7 @@
             <span class="get-price">Free · Donations welcome</span>
             <h3>Windows installer on itch.io</h3>
             <p>
-              Download <code>Haus-v0.3.0-setup.exe</code> (<code>SHA256.txt</code> sits beside it on the GitHub release). It installs for your Windows user only, with no admin prompt, and opens Haus in its own window. No Node.js setup required.
+              Download <code>Haus-v0.3.1-setup.exe</code> (<code>SHA256.txt</code> sits beside it on the GitHub release). It installs for your Windows user only, with no admin prompt, and opens Haus in its own window. No Node.js setup required.
             </p>
             <ul class="get-list">
               <li>Built from tagged GitHub source with release SHA-256 checksum published alongside each release</li>
@@ -283,7 +283,7 @@
           <ul>
             <li><strong>Important — screen-control AIs:</strong> An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can&rsquo;t tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.</li>
             <li><strong>Take it at your pace:</strong> Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: a plan in Haus waits until you sign it, and you can close Haus anytime.</li>
-            <li><strong>Not yet independently audited:</strong> v0.3.0 has undergone multi-AI internal security reviews and regression testing, not a third-party external audit.</li>
+            <li><strong>Not yet independently audited:</strong> v0.3.1 has undergone multi-AI internal security reviews, an outside code-reading review whose findings it fixes, and regression testing, not a third-party external audit.</li>
             <li><strong>Bearer keys &amp; OAuth tokens are revocable access grants, not speaker identity:</strong> Local <code>HAUS_AI_KEY</code> keys last until you revoke them in Home (remote OAuth tokens are short-lived, 15 min). On a local PC, any process running as the same OS user that can read <code>open-home.html</code> shares OS access. Short-lived owner-vouched certs in <code>keyHistory</code> and <code>ContinuityVoucher</code> chains are planned (library-only, not yet wired into <code>Haus.exe</code>).</li>
             <li><strong>Provenance shows internal consistency, not goodness:</strong> Recomputing a <code>recipeHash</code> checks internal consistency only (nothing is signed yet; Ed25519 signatures will prove who signed once crew keys exist) — and never proves that code is bug-free.</li>
           </ul>
@@ -309,7 +309,7 @@
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span>Haus v0.3.0 · Hauswright · Apache-2.0 License</span>
+      <span>Haus v0.3.1 · Hauswright · Apache-2.0 License</span>
       <div class="footer-links">
         <a href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">itch.io</a>
         <a href="https://github.com/hauswright/haus" target="_blank" rel="noopener">GitHub</a>

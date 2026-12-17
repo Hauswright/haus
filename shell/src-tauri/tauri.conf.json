@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Haus",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "identifier": "app.haus.window",
   "build": {
     "frontendDist": "../splash"
@@ -28,10 +28,10 @@
       "icons/icon.png"
     ],
     "resources": {
-      "../../build/release/v0.3.0/Haus.exe": "service/Haus.exe",
-      "../../build/release/v0.3.0/haus-mcp.exe": "service/haus-mcp.exe",
-      "../../build/release/v0.3.0/Licences.txt": "Licences.txt",
-      "../../build/release/v0.3.0/Start here.txt": "service/Start here.txt"
+      "../../build/release/v0.3.1/Haus.exe": "service/Haus.exe",
+      "../../build/release/v0.3.1/haus-mcp.exe": "service/haus-mcp.exe",
+      "../../build/release/v0.3.1/Licences.txt": "Licences.txt",
+      "../../build/release/v0.3.1/Start here.txt": "service/Start here.txt"
     },
     "windows": {
       "webviewInstallMode": {

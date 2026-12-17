@@ -453,7 +453,7 @@ try {
     assert.equal(await page.locator('#ais .conn').count(), 4);
     await page.screenshot({ path: `${SHOTS}/4-connect.png`, fullPage: true });
   });
-  await step('Connected AIs: Revoke takes two presses, and that AI is refused at once; the old shared key can be turned off', async () => {
+  await step('Connected AIs: Revoke takes two presses, and that AI is refused at once; the old shared key lets nothing in and is not offered', async () => {
     const gem = JSON.parse(await page.textContent('#gemini-json')).mcpServers.haus.env.HAUS_AI_KEY;
     const asGemini = () => fetch(B + '/ai/ping', { headers: { authorization: `Bearer ${gem}` } });
     assert.equal((await asGemini()).status, 200);
@@ -472,7 +472,7 @@ try {
     const oldKey = readFileSync(join(dir, 'ai-token'), 'utf8').trim(), asOld = () => fetch(B + '/ai/ping', { headers: { authorization: `Bearer ${oldKey}`, 'x-haus-ai': 'Claude' } });
     // since v0.2.12 the old shared key is off by default: it is refused, and the page says so
     assert.equal((await asOld()).status, 401, 'the old shared key is refused by default');
-    await page.waitForFunction(() => /OFF by default/.test(document.querySelector('#old-key').textContent));
+    await page.waitForFunction(() => /lets nothing in/.test(document.querySelector('#old-key').textContent));   // since v0.3.1 Home no longer offers to turn it on
     await page.screenshot({ path: `${SHOTS}/4b-connected-ais.png`, fullPage: true });
     await ai('/ai/ping');                                     // Claude is the last one seen again, as before this step
   });

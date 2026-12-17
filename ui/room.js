@@ -37,7 +37,7 @@ const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 3
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
 const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 const LEVEL_MEANS = [
-  'In Haus, your AIs ask before they act. Every plan waits for your signature.',
+  'In Haus, your AIs ask before they act. They can still post, add tasks and keep notes here; every plan waits for your signature.',
   'In Haus, your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
@@ -293,7 +293,7 @@ function fillPlan(card, m) {
       const decide = (sign) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
         try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign, ...(p.planHash ? { planHash: p.planHash } : {}) } : { sign, reason: why.value })); retire('sign'); }
-        catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
+        catch (e) { if (sign) disarm(); note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
       // Sign plan, then Confirm sign (restating top effect per A4): the first press only arms the button, and it goes back by itself.
       let armedAt = 0, back = 0;

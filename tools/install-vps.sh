@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Haus Remote Mode VPS installer for Ubuntu 24.04 (Hostinger KVM / any clean Ubuntu VPS).
-# Sets up: GPG-pinned Node.js 22 (signed apt keyring, no piped shell installers), non-root `haus` user,
+# Sets up: Node.js 22 and Caddy from their signed apt repositories (each signing key checked against a pinned fingerprint;
+# no piped shell installers; the Haus git tag itself is not signature-checked, since Haus tags are not signed yet), non-root `haus` user,
 # root-owned read-only /opt/haus, hardened systemd service (--remote --trust-proxy 127.0.0.1 + 0600 /etc/haus/haus.env),
 # Caddy automatic HTTPS reverse proxy (HSTS, 128KB body limit, no /api/* compression, SSE flush_interval -1),
 # and UFW firewall (22/80/443 only).
@@ -17,7 +18,7 @@ ENV_FILE="$ENV_DIR/haus.env"
 HAUS_PORT="${HAUS_PORT:-4317}"
 HAUS_USER="${HAUS_USER:-haus}"
 REPO_URL="${HAUS_REPO_URL:-https://github.com/hauswright/haus.git}"
-REPO_REF="${HAUS_REF:-v0.3.0}"
+REPO_REF="${HAUS_REF:-v0.3.1}"
 if [[ ! "$REPO_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
   echo "Refusing HAUS_REF '$REPO_REF': use a release tag such as v0.3.0" >&2
   exit 2
@@ -152,10 +153,28 @@ install_vps() {
   apt-get update -y
   apt-get install -y ca-certificates curl gnupg git ufw debian-keyring debian-archive-keyring apt-transport-https
 
+  # Each apt signing key is fetched, its primary fingerprint compared with the one pinned here, and only then trusted
+  # (outside review, 2026-12-17: the key was trusted as downloaded). Fingerprints read from the live keys 2026-12-17.
+  NODESOURCE_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
+  CADDY_FPR=65760C51EDEA2017CEA2CA15155B6D79CA56EA34
+  pinned_key() {
+    local url="$1" want="$2" out="$3" tmp got
+    tmp="$(mktemp)"
+    curl -fsSL "$url" -o "$tmp"
+    got="$(gpg --show-keys --with-colons "$tmp" 2>/dev/null | awk -F: '/^fpr/ {print $10; exit}')"
+    if [[ "$got" != "$want" ]]; then
+      rm -f "$tmp"
+      echo "error: the signing key at $url has fingerprint '${got:-none}', not the pinned $want. Nothing was installed." >&2
+      exit 1
+    fi
+    gpg --dearmor --yes -o "$out" < "$tmp"
+    rm -f "$tmp"
+  }
+
   # 1. Node.js 22+ via GPG-signed apt repository (no piped remote shell scripts)
   if ! command -v node >/dev/null 2>&1 || ! node -e 'const [M,m]=process.versions.node.split(".").map(Number); process.exit(M>22||(M===22&&m>=5)?0:1)'; then
     install -d -m 0755 /etc/apt/keyrings
-    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+    pinned_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key "$NODESOURCE_FPR" /etc/apt/keyrings/nodesource.gpg
     chmod 0644 /etc/apt/keyrings/nodesource.gpg
     echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
     apt-get update -y
@@ -164,7 +183,7 @@ install_vps() {
 
   # 2. Caddy (automatic HTTPS via Let's Encrypt)
   if ! command -v caddy >/dev/null 2>&1; then
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    pinned_key 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' "$CADDY_FPR" /usr/share/keyrings/caddy-stable-archive-keyring.gpg
     curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
     apt-get update -y
     apt-get install -y caddy

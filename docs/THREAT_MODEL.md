@@ -1,6 +1,6 @@
 # Haus Threat Model
 
-`verified: 2026-12-16` · Applies to `v0.3.0` (`hauswright/haus`)
+`verified: 2026-12-17` · Applies to `v0.3.1` (`hauswright/haus`)
 
 This document gives security researchers and auditors a cold, concise map of Haus's trust boundaries, cryptographic guarantees, and explicit limits.
 
@@ -10,8 +10,8 @@ This document gives security researchers and auditors a cold, concise map of Hau
 
 ### A. Local Loopback Desktop Mode (Default: `127.0.0.1:4317`)
 - **Trusted:** The signed-in OS user on that machine and the local browser opened through Haus's `0600` launch redirect (`open-home.html`).
-- **Untrusted:** Connected AI models/apps that only talk to Haus over MCP/HTTP (no local file access), cross-site web pages in the same browser (`Host`, `Origin`, `Sec-Fetch-Site`, and CSRF checks enforced), and any other local OS user accounts (POSIX `0700` data dir / `0600` `open-home.html`; Windows startup `icacls` inheritance stripping via numeric user SID). Bare `GET /` requests never receive a session cookie. Every `/api/*` call also requires a per-start port-scoped `X-Haus-Session` token stored in `localStorage` (and single-use tickets for `/api/events` SSE), so a cookie sent by the browser to a server on another `127.0.0.1` port cannot use Haus (#43).
-- **Known Boundary (Cannot Be Closed Locally):** Any AI app or program that can run commands or read files as the *same* OS user account can read `%APPDATA%\Haus` / `~/.haus` (including `open-home.html`) and act as the person. No local token stops a same-user shell process. "Only you can sign / pause / raise levels" holds against AIs that reach Haus through the Haus tool and nothing else, and against other OS accounts and web pages — not against an unrestricted shell running as your own user.
+- **Untrusted:** What connected AI models/apps send to Haus over MCP/HTTP (an app that also has its own shell or file tools, such as Claude Code, is inside the same-user boundary below), cross-site web pages in the same browser (`Host`, `Origin`, `Sec-Fetch-Site`, and CSRF checks enforced), and any other local OS user accounts (POSIX `0700` data dir / `0600` `open-home.html`; Windows startup `icacls` inheritance stripping via numeric user SID). Bare `GET /` requests never receive a session cookie. Every `/api/*` call also requires a per-start port-scoped `X-Haus-Session` token stored in `localStorage` (and single-use tickets for `/api/events` SSE), so a cookie sent by the browser to a server on another `127.0.0.1` port cannot use Haus (#43).
+- **Known Boundary (Cannot Be Closed Locally):** Any AI app or program that can run commands or read files as the *same* OS user account can read `%APPDATA%\Haus` / `~/.haus` and each AI app's settings file (where its `HAUS_AI_KEY` sits in plain text), and can open Home as the person. No local token stops a same-user shell process. Claude Code, Antigravity, Gemini CLI and similar apps run commands and read files as you, so they are inside this boundary, not outside it. Such a program can read `%APPDATA%\\Haus` / `~/.haus`, including each AI's connection key in its app's settings file (finding 5), and can open Home the way Haus does. What v0.3.1 does about it: the launch file works once and is deleted when used; opening Home again (`POST /launch/renew`, which needs the `ai-token` file) ends the session already open, so a second holder is visible, not silent; and with a **Home password** set, signing a plan, raising a level or an AI's limit, letting paused AIs back in, clearing an outside-content mark and replacing the recovery key ask for the password every time. Without a Home password, a same-user program can still act as you in Home. Windows Hello confirmation is not built. "Only you can sign / pause / raise levels" holds against AIs that reach Haus through the Haus tool and nothing else, against other OS accounts and web pages, and, with a Home password, against a same-user program that took over Home without knowing the password.
 - **Connected AI apps keep their own powers (#59 G1):** Haus gives an AI no way to click, type, run a command or open a file on your computer. The AI apps you connect can, with their own tools, and Haus cannot see or stop that. The level you set here and the plans you sign are rules Haus asks each AI to follow; what an AI app is able to do on your computer is decided by that app's own permission settings. Leave its own "ask before acting" prompts on.
 
 ### B. Opt-In Remote Mode (`--remote`, HTTPS + Reverse Proxy)
@@ -47,9 +47,11 @@ This document gives security researchers and auditors a cold, concise map of Hau
 
 ---
 
-## 4. Known Limits & Unverified Items (`verified: 2026-12-15`)
+## 4. Known Limits & Unverified Items (`verified: 2026-12-17`)
 
-1. No independent third-party human security audit has been completed yet.
-2. The v0.3.0 installer and `Haus.exe` are not code-signed yet (Windows SmartScreen displays a first-run warning).
-3. `tools/install-vps.sh --install` has passed dry-run/static tests but has not yet been executed on a live public VPS.
-4. Default local mode trusts processes running under the same OS user account.
+1. No independent third-party human security audit has been completed yet. An outside code-reading review (several AI reviewers, 2026-12-17, not run, not a professional audit) found the items v0.3.1 fixes; its open items are below.
+2. The installer and `Haus.exe` are not code-signed yet (Windows SmartScreen displays a first-run warning). `SHA256.txt` is not signed either, and releases are built on a maintainer's machine, not in CI with build provenance: a compromised GitHub account could replace both the download and its checksum. Zip timestamps now follow `SOURCE_DATE_EPOCH` (or the last commit), so the same source gives the same zip.
+3. `tools/install-vps.sh --install` has passed dry-run/static tests but has not yet been executed on a live public VPS. It pins the NodeSource and Caddy apt signing-key fingerprints; the Haus git tag it checks out is not signature-verified (tags are not signed).
+4. Default local mode trusts processes running under the same OS user account (section 1A). Without a Home password, such a process can act as you in Home.
+5. Outside-content marks (taint) mark an AI's writes and hold its drafted tasks for a tap; they block no route. Level 0 likewise lets an AI post, add tasks and keep notes; only plans wait.
+6. About 25 library modules (token scoping, policy, identity, abuse, invites, watcher, live, audit and others) are tested but not loaded by the running program (`docs/unwired.md`): their protections do not run.

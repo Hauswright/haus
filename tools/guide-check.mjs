@@ -25,8 +25,12 @@ async function open(dir, opts = {}) {
   const cfg = join(dir, 'Claude', 'claude_desktop_config.json');
   const home = await startServer({ port, dir, claudeConfigs: [cfg], onQuit: () => {} });
   const launch = join(dir, 'open-home.html');
-  writeFileSync(launch, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}">`, { mode: 0o600 });
-  return { home, B, cfg, launch, url: pathToFileURL(launch).href, ...opts };
+  // The launch secret works once (v0.3.1): every open goes the way a second start of Haus does, through a renew that
+  // ends the session open before and writes a fresh launch file.
+  const write = () => writeFileSync(launch, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}">`, { mode: 0o600 });
+  write();
+  let fresh = true;
+  return { home, B, cfg, launch, get url() { if (!fresh) { home.renewLaunch(); write(); } fresh = false; return pathToFileURL(launch).href; }, ...opts };
 }
 const browser = await chromium.launch();
 const errors = [];
