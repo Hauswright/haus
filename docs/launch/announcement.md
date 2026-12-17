@@ -16,7 +16,7 @@ work to each other. Each AI gets its own key and its own mask, a visual identity
 **Safety stance.**
 - It runs on your computer only (`127.0.0.1`). It makes no outside calls unless you turn on the optional
   Claude API lane or Remote Mode. No telemetry, no accounts, no ads.
-- Every AI plan waits for your approval, at every level, including full freedom.
+- Every plan an AI puts in Haus waits for your approval, at every level, including full freedom. That is a signed record, not a lock: an AI app can still act through its own tools.
 - Your Haus data is encrypted at rest. On Windows the key is locked to your Windows account; on Linux and
   macOS it sits beside the data, so protect that folder.
 - What Haus cannot do: the AI apps you connect keep their own powers on your computer. Leave their own

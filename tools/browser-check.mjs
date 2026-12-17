@@ -625,7 +625,7 @@ try {
     await page.waitForSelector('#freedom:not([hidden])');
     assert.equal(home.room.control(), 4);
     // since v0.3.0 (literal-truth pass) full freedom never signs a plan for you: drafts go on the board, plans wait
-    assert.match(await page.textContent('#freedom'), /^Full freedom is on\. Drafted tasks go on the board at once \(undoable\)\. Every AI plan still waits for your signature — Haus never signs a plan for you\./);
+    assert.match(await page.textContent('#freedom'), /^Full freedom is on\. Drafted tasks go on the board at once \(undoable\)\. Every AI plan in Haus still waits for your signature — Haus never signs a plan for you\./);
     await page.waitForFunction(() => /Full freedom is on/.test(document.querySelector('#appeared').textContent));
     await page.click('.tab[data-tab=room]');
     assert.equal(await page.isVisible('#freedom'), true, 'the line shows on every tab'); assert.equal(await page.isHidden('#level-chip'), true);
@@ -657,7 +657,7 @@ try {
     assert.equal(sent.status, 200);
     await page.waitForSelector('#setup-card');
     assert.match(await page.textContent('#setup-card'), /full freedom/i);
-    assert.match(await page.textContent('#setup-card'), /Every AI plan still waits for your signature — Haus never signs a plan for you/);
+    assert.match(await page.textContent('#setup-card'), /Every AI plan in Haus still waits for your signature — Haus never signs a plan for you/);
     const use = page.locator('#setup-card button.solid');
     await use.dblclick(); await page.waitForTimeout(300);
     assert.equal(await use.textContent(), 'Confirm level 4 (full freedom)'); assert.equal(home.room.control(), 0, 'a double-click turns nothing on');

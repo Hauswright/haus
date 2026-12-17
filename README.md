@@ -1,14 +1,18 @@
 # Haus
 
-**Haus is a free, open-source (Apache-2.0), local-first app where you and several AIs (Claude, Gemini and other MCP apps) work together in one room, and every AI plan waits for your approval.** It runs on your own Windows PC (installer) or on Linux from source, works as an MCP server for the AI apps you already use, and can be self-hosted on your own server for remote use. Human-in-the-loop by design: each AI starts at "ask me first", gets its own revocable key and a visible mask, and only a person can sign a plan.
+**The problem:** when people and AIs work together, anyone who relies on the result, from a single user to an institution such as a city, cannot tell who did what: which parts a person did, which an AI did, who approved them, and whether the record was changed afterwards.
 
-**Haus** is a local-first Home on your own computer where you and your own AIs talk, plan, and work together — with **zero runtime dependencies**, safe-by-default permissions, and per-AI keys with frozen Day-1 masks.
+**The goal:** Haus keeps a signed, unbroken work history for groups of people and AIs, so people and institutions can verify who did what.
+
+**Where v0.3.0 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
+
+**What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Making approvals actually block AI actions (Haus as a gateway the AI's tool calls pass through) is the design question for v0.4.0.
 
 > **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.0` passes `456` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI) and was run on a real Windows 10 PC by the owner and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 > **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
-> **Take it at your pace:** Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: every plan waits for your signature, and you can close Haus anytime.
+> **Take it at your pace:** Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: a plan in Haus waits until you sign it, and you can close Haus anytime.
 
 ## Install on Windows 10/11 (3 steps)
 

@@ -11,7 +11,7 @@ and types for you) can press Haus buttons as if it were you, including
 signing a plan. Haus can't tell its clicks from yours. While one is
 running, quit Haus, or lock it if you set a Home password.
 
-TAKE IT AT YOUR PACE: Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: every plan waits for your signature, and you can close Haus anytime.
+TAKE IT AT YOUR PACE: Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: a plan in Haus waits until you sign it, and you can close Haus anytime.
 
 REQUIREMENTS & WHAT HAS BEEN TESTED
 - Systems: Windows 10 (64-bit) tested by the owner on a v0.3.0 release
@@ -134,7 +134,7 @@ Your AIs can do more on their own, inside lines you set:
   to do on your computer is decided by that app's own permission
   settings. Leave its own "ask before acting" prompts on.
 - Full freedom: drafted tasks go on the board at once (undoable). Every
-  AI plan still waits for your signature at every level — Haus never
+  AI plan in Haus still waits for your signature at every level — Haus never
   auto-signs a plan for you. It takes two presses to turn on. While it
   is on, a line at the top of the page says so and has one button to go
   back to "ask me first". Any legacy plan signed in an earlier version

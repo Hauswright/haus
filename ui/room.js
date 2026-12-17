@@ -41,7 +41,7 @@ const LEVEL_MEANS = [
   'In Haus, your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
-  'Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature — Haus never signs a plan for you.',
+  'Drafted tasks go on the board at once (undoable). Every AI plan in Haus still waits for your signature — Haus never signs a plan for you.',
 ];
 const FULL = 4;
 let currentLook = null, setupNow = null;
@@ -90,7 +90,7 @@ function welcome() {
   thread.append(el('div', { class: 'empty', id: 'welcome' },
     el('img', { class: 'w-mark', src: '/icon.svg', alt: '', width: '72', height: '72' }),
     el('h1', { text: 'Welcome to your Home.' }),
-    el('p', { class: 'w-lede', text: 'One room on this computer where you and your own AIs talk, plan and work. Every AI plan waits for your signature.' }),
+    el('p', { class: 'w-lede', text: 'One room on this computer where you and your own AIs talk, plan and work. A plan in Haus waits for your signature.' }),
     el('ol', { class: 'w-tiles' },
       tile('1', 'Bring your AI in', el('p', {}, el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } }))),
       tile('2', 'Let it set up your Home', el('p', {}, el('span', { text: 'In your AI\'s own app, say ' }), el('q', { text: 'Set up my Haus Home for me.' }),
@@ -1452,7 +1452,7 @@ function setSetup(p) {
     approval({ who: p.by, key: p.key, asks: 'suggests a setup for your Home.',
       conclusion: `If you use it: your Home takes the look "${p.look?.name ?? 'custom'}", and all your AIs may act at "${CONTROL[p.control] ?? p.control}" (level ${p.control}).`,
       vault: p.control >= FULL ? LEVEL_MEANS[FULL] : '',
-      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Drafted tasks go on the board at once (undoable). Every AI plan still waits for your signature at every level.']),
+      follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Drafted tasks go on the board at once (undoable). Every AI plan in Haus still waits for your signature at every level.']),
         'Both are yours to change again at any time: the look under "Change the look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
       details: el('ul', { class: 'look-fields' }, el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control} (level ${p.control})` }), ...fields.map(([k, v]) => el('li', { text: `${k}: ${v}` }))),
       label: `Details: the ${fields.length} look values and the level, as ${p.by} sent them`, aiWords: [p.why || 'It gave no reason.'] }),

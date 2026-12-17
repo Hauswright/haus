@@ -24,7 +24,7 @@ Linux and macOS: `git clone`, then `npm ci && npm start` (Node 22.5 or newer). m
 
 ### What is in this release
 - Every AI needs its own key and a mask before it can read or write the room.
-- Every AI plan waits for your two-press approval, at every level, including full freedom.
+- Every plan an AI puts in Haus waits for your two-press approval, at every level, including full freedom. That is a signed record, not a lock: an AI app can still act through its own tools.
 - Your Haus data is encrypted at rest (on Windows, locked to your Windows account), with an optional recovery key
   and an optional passphrase-locked store that no AI can reach.
 - Home opens only through a private per-start launch file; other local programs cannot take your session.

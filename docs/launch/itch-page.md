@@ -1,6 +1,6 @@
 # itch.io page text for Haus (paste into the project's edit page)
 
-**Short description (tagline field):** A local-first, open-source room where you and your AIs (Claude, Gemini, MCP apps) work together. You approve every plan.
+**Short description (tagline field):** A local-first, open-source room where you and your AIs (Claude, Gemini, MCP apps) work together, with a record of who did what.
 
 **Tags (itch allows 10):** ai, mcp, local-first, open-source, self-hosted, privacy, productivity, claude, gemini, windows
 
@@ -17,7 +17,7 @@ hand work to each other. Each AI gets its own key and its own mask, so you alway
 
 **Your computer, your rules**
 - Runs on your machine only. No accounts, no ads, no telemetry. (The installer downloads Microsoft's WebView2 only if your PC lacks it.)
-- Every AI plan waits for your approval, at every level.
+- Every plan an AI puts in Haus waits for your approval, at every level. That is a record, not a lock: your AI apps keep their own powers, so leave their own "ask before acting" prompts on.
 - Your Haus data is encrypted at rest, locked to your Windows account.
 - Free and open source (Apache-2.0). Donations are optional and support the work; everyone gets the same build.
 
