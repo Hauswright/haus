@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const read = (p) => readFileSync(join(ROOT, p), 'utf8');
+// Line ends as LF whatever the checkout did (a Windows checkout can turn them into CRLF): the checks below read code.
+const read = (p) => readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 const RS = read('shell/src-tauri/src/main.rs');
 const CONF = JSON.parse(read('shell/src-tauri/tauri.conf.json'));
 const CARGO = read('shell/src-tauri/Cargo.toml');
