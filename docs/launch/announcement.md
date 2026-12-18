@@ -1,5 +1,7 @@
 # First public post (draft for the owner; posts nowhere by itself)
 
+> **History note:** written for the first public release, v0.3.0 (2026-12-17). For what is current, see the README and `CHANGELOG.md`.
+
 Use for: the GitHub release notes of the first public tag, the pinned Discussions post, and the itch.io page.
 Lines in [brackets] depend on move day and are filled in or removed then.
 

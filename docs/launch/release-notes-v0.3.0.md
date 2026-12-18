@@ -1,5 +1,7 @@
 # GitHub release text for v0.3.0 (paste into the release form on move day)
 
+> **History note:** drafted for the v0.3.0 release (2026-12-17). Later releases have their own notes on the GitHub Releases page.
+
 Title: `Haus v0.3.0: early preview`
 
 ---

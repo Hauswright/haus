@@ -22,7 +22,7 @@ in the README's "built now and planned" table.
 - **Tidy up.** Finish or remove the parts of the code that are built but not switched on, before new features.
 - **A promise ledger.** Every public safety claim tied to the automatic test that proves it; a build that adds a claim
   without one fails. Claims that can't be tested say who checked them by hand, and when.
-- **Institution or Everyday** chosen on first run, Institution first.
+- **Institution or Everyday** chosen on first run, Institution first: done in v0.3.3.
 - **Outsiders try to break each release.**
 
 ## v0.4.0 (decided by the owner after crew votes, in this order)

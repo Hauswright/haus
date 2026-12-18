@@ -20,7 +20,8 @@ Haus is the start of it: one room on your own computer where you and the AI apps
 hand work to each other. Each AI must wear a mask, and under the mask is its own revocable key, so your room shows which
 AI did what.
 
-**Built now:** rooms, AI connections, masks, plan signing, encryption at rest.
+**Built now:** rooms, AI connections, masks, plan signing, encryption at rest, and a first-run choice of Institution
+(locked down, the default: add-ons off) or Everyday (add-ons such as Claude API in the room can be turned on).
 **Planned:** the tamper-evident log switched on, faces grown from that history, guests in an Over Mask, approvals that
 really block where AI tools pass through Haus, and optional add-ons (games, watching together, your own local AI) you install by choice. Roadmap: https://github.com/hauswright/haus/blob/master/ROADMAP.md
 
@@ -28,20 +29,20 @@ really block where AI tools pass through Haus, and optional add-ons (games, watc
 
 **Your computer, your rules**
 - Runs on your machine only. No accounts, no ads, no telemetry. (The installer downloads Microsoft's WebView2 only if your PC lacks it.)
-- Every plan an AI puts in Haus waits for your approval, at every level. That is a record, not a lock: your AI apps keep their own powers, so leave their own "ask before acting" prompts on.
+- Every plan an AI puts in Haus waits for your approval, at every level. That is a signed record, not a lock: your AI apps keep their own powers, so leave their own "ask before acting" prompts on.
 - Your Haus data is encrypted at rest, locked to your Windows account.
 - Free and open source (Apache-2.0). Donations are optional and support the work; everyone gets the same build.
 
 **Install**
-1. Download `Haus-v0.3.0-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
+1. Download `Haus-v0.3.3-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
 2. Open Haus from the Start menu. Home opens in its own window.
-3. The setup guide walks you through connecting an AI and making its mask.
+3. Pick Institution or Everyday. The setup guide then walks you through connecting an AI and making its mask.
 
 **Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). Compare the installer with
 `SHA256.txt` from the GitHub release; if it matches, click More info, then Run anyway. A signed build will replace
 this one once Microsoft approves the certificate.
 
-**Status:** early preview (v0.3.0), no promised schedule. Tested on Windows 10 and Linux; Windows 11 and macOS untested. The AI apps you
+**Status:** early preview (v0.3.3), no promised schedule. Tested on Windows 10 (v0.3.0) and Linux (v0.3.3); Windows 11 and macOS untested. The AI apps you
 connect keep their own powers on your computer: leave their own "ask before acting" prompts on.
 
 Source, security policy and roadmap: https://github.com/hauswright/haus
