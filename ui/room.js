@@ -1720,7 +1720,7 @@ function refreshMasks() {
 }
 const prettyWord = (s) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const signedWorkLine = (w) => {
-  if (!w?.checked) return 'Its record of signed work failed its check, so no count is shown.';
+  if (!w?.checked) return 'Log check failed: count withheld. Its record of signed work did not pass its check, so it may have been changed or damaged.';
   if (!w.total) return 'No signed work yet.';
   return `${w.total} signed action${w.total === 1 ? '' : 's'}: ${w.plansSigned} plan${w.plansSigned === 1 ? '' : 's'} you signed, ${w.tasksApproved} task${w.tasksApproved === 1 ? '' : 's'} you approved, ${w.handoffsChecked} handoff${w.handoffsChecked === 1 ? '' : 's'} you checked.`;
 };
@@ -1761,7 +1761,9 @@ function drawMasks() {
     if (img) stage.append(img);
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
       head(stage,
-        [el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }), kindTag],
+        [el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }), kindTag,
+         // v0.3.6 (Vigil): a failed log check is a visible warning, never a quiet line that looks like an empty record.
+         !t.revoked && t.signedWork && !t.signedWork.checked ? el('span', { class: 'tag risk-high', 'data-log-check': 'failed', text: 'Log check failed' }) : null],
         `Mask made ${when(t.mintedAt)}. ${t.revoked ? 'Key revoked; its signed-work count is no longer shown.' : signedWorkLine(t.signedWork)}`),
       t.pickedLook
         ? el('details', { class: 'mask-history' },

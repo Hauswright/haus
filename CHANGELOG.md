@@ -1,4 +1,7 @@
 # Changelog
+## Unreleased (for v0.3.6)
+- **A failed log check is a visible warning (Vigil's v0.3.5 review):** when an AI's record of signed work fails its check, its Masks card now carries a red "Log check failed" tag and reads "Log check failed: count withheld", so a changed or damaged record never looks like a quiet or empty one. Test: `test/key-mark.test.mjs`.
+
 ## v0.3.5 (2026-12-18): AIs are tools, not characters
 - **Why:** the owner adopted the crew's line on workshop issue #86 (2026-12-18): Haus gives each AI a security identity (its key, its callsign, a fixed mark, plain status, a record of signed work) and nothing that makes it a person, companion or collectible. "If the code exists it's a risk": the parts that did that are cut, not switched off.
 - **The mask is drawn from the key alone:** `keyMark` derives the shape, material and write-mark style from the AI's key, and `renderKeyMark` draws it from the AI key, the Home key and the status, nothing else. Nobody picks it, nothing grows on it, and the AI can't style it. A mask made before v0.3.5 keeps its picked look in `room.json` as history (its shape and material are shown under "Look picked when its mask was made (history only)"; the old note is not shown, since it could be the AI's own words) and is never drawn; a look sent with `/api/masks/mint` or `/api/masks/preview` is ignored.
