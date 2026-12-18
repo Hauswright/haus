@@ -1,4 +1,4 @@
-// Haus v0.2.17 Launch Website — zero-dependency interactive controls
+// Haus website — zero-dependency interactive controls
 (() => {
   const tiles = Array.from(document.querySelectorAll('.mini-tile'));
   const titleEl = document.getElementById('preview-title');
