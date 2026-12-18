@@ -8,11 +8,11 @@ Haus Remote Mode (`--remote`) stays strictly on `127.0.0.1:4317` behind **Caddy*
 3. **Open Hostinger's Browser Terminal** (or SSH in from your Windows PC: `ssh root@<VPS_IP>`).
 
 ## One-command setup on the VPS
-Because `hauswright/haus` is a private repository, clone it once using a **read-only GitHub deploy key** (recommended over personal tokens) to `/opt/haus`, then run the installer:
+`hauswright/haus` is public, so no GitHub key or token is needed. Clone it to `/opt/haus`, check out a release tag, then run the installer:
 
 ```bash
 git clone https://github.com/hauswright/haus.git /opt/haus
-sudo git -C /opt/haus checkout --detach v0.3.0   # install a release tag, not whatever master is
+sudo git -C /opt/haus checkout --detach v0.3.4   # install a release tag, not whatever master is
 sudo bash /opt/haus/tools/install-vps.sh --install haus.yourdomain.com
 ```
 

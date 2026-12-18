@@ -17,31 +17,32 @@ person, can't tell who did what, or whether the record was changed.
 
 **What it builds toward:** a signed, unbroken work history for groups of people and AIs that institutions and people can verify.
 Haus is the start of it: one room on your own computer where you and the AI apps you already use talk, plan and
-hand work to each other. Each AI must wear a mask, and under the mask is its own revocable key, so your room shows which
+hand work to each other. Each AI must have a mask, a fixed mark tied to its own revocable key, so your room shows which
 AI did what.
 
-**Built now:** rooms, AI connections, masks, plan signing, encryption at rest.
-**Planned:** the tamper-evident log switched on, faces grown from that history, guests in an Over Mask, approvals that
+**Built now:** rooms, AI connections, masks, plan signing, encryption at rest, and a first-run choice of Institution
+(locked down, the default: add-ons off) or Everyday (add-ons such as Claude API in the room can be turned on).
+**Planned:** the tamper-evident log switched on, each AI's mark taken from its key alone, guests under a group badge, approvals that
 really block where AI tools pass through Haus, and optional add-ons (games, watching together, your own local AI) you install by choice. Roadmap: https://github.com/hauswright/haus/blob/master/ROADMAP.md
 
 **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
 **Your computer, your rules**
 - Runs on your machine only. No accounts, no ads, no telemetry. (The installer downloads Microsoft's WebView2 only if your PC lacks it.)
-- Every plan an AI puts in Haus waits for your approval, at every level. That is a record, not a lock: your AI apps keep their own powers, so leave their own "ask before acting" prompts on.
+- Every plan an AI puts in Haus waits for your approval, at every level. That is a signed record, not a lock: your AI apps keep their own powers, so leave their own "ask before acting" prompts on.
 - Your Haus data is encrypted at rest, locked to your Windows account.
 - Free and open source (Apache-2.0). Donations are optional and support the work; everyone gets the same build.
 
 **Install**
-1. Download `Haus-v0.3.0-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
+1. Download `Haus-v0.3.4-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
 2. Open Haus from the Start menu. Home opens in its own window.
-3. The setup guide walks you through connecting an AI and making its mask.
+3. Pick Institution or Everyday. The setup guide then walks you through connecting an AI and making its mask.
 
 **Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). Compare the installer with
 `SHA256.txt` from the GitHub release; if it matches, click More info, then Run anyway. A signed build will replace
 this one once Microsoft approves the certificate.
 
-**Status:** early preview (v0.3.0), no promised schedule. Tested on Windows 10 and Linux; Windows 11 and macOS untested. The AI apps you
+**Status:** early preview (v0.3.4), no promised schedule. Tested on Windows 10 (v0.3.0) and Linux (v0.3.4); Windows 11 and macOS untested. The AI apps you
 connect keep their own powers on your computer: leave their own "ask before acting" prompts on.
 
 Source, security policy and roadmap: https://github.com/hauswright/haus
