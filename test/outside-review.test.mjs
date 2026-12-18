@@ -43,6 +43,7 @@ test('finding 1: the launch secret works once; /launch/renew ends the open sessi
   const port = 4601, base = `http://127.0.0.1:${port}`;
   const launched = [];
   const srv = await startServer({ port, dir, onLaunch: (s) => launched.push(s) });
+  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
   try {
     const first = srv.launchSecret;
     const s1 = await open(base, first);
@@ -69,6 +70,7 @@ test('finding 8: an open event stream ends when Home is opened again (its sessio
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-sse-'));
   const port = 4602, base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ port, dir });
+  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
   try {
     const s = await open(base, srv.launchSecret);
     const ended = await new Promise((resolve, reject) => {
@@ -88,6 +90,7 @@ test('findings 1 + 2: with a Home password, signing, levels, resume, taint and r
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-stepup-'));
   const port = 4603, base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ port, dir });
+  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
   try {
     const me = person(base, await open(base, srv.launchSecret));
     // No password yet: nothing extra is asked.
@@ -131,6 +134,7 @@ test('round-1 review: model limits, idle limit and auto-lock ask too; a model ca
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-stepup2-'));
   const port = 4609, base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ port, dir });
+  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
   try {
     const me = person(base, await open(base, srv.launchSecret));
     // The card's limit tightens a connection, never loosens it: a limit 1 connection stays at 1 under a card at 3.
@@ -208,6 +212,7 @@ test('finding 9: a pause that lands while an AI is still sending its request win
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-race-'));
   const port = 4604, base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ port, dir });
+  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
   try {
     const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id);
     const body = JSON.stringify({ text: 'late line' });
@@ -225,6 +230,7 @@ test('finding 9: a pause that lands while an AI is still sending its request win
 test('finding 4: Remote Mode fences another AI\'s words added to this AI\'s own task', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-fence-'));
   const srv = await startServer({ port: 4605, dir, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-outside-review-test' } });
+  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
   try {
     const a = srv.keys.mint('other', 'Alpha').key, b = srv.keys.mint('other', 'Beta').key;
     mintTestMask(srv, a.id); mintTestMask(srv, b.id);
@@ -263,6 +269,7 @@ test('Lows: a planted second cookie locks nobody out; four waits per AI; no conn
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-lows-'));
   const port = 4607, base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ port, dir });
+  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
   try {
     const s = await open(base, srv.launchSecret);
     const planted = await fetch(`${base}/api/room`, { headers: { cookie: `haus=planted-by-another-port; ${s.cookie}`, 'x-haus-session': s.tok } });

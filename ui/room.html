@@ -81,6 +81,14 @@
       </div>
       <p class="said bad" id="recovery-offer-said" role="alert"></p>
     </section>
+    <section class="banner" id="home-choice" role="region" aria-label="Choose how your Home is protected" hidden>
+      <p><strong>Choose how your Home is protected.</strong> Haus connects no AI until you choose.</p>
+      <p>Without a Home password, any program running as you on this computer can open Home and act as you: sign plans, raise levels, let paused AIs back in. AI apps that can run commands or read your files, such as Claude Code, are programs like that. A Home password stops that through Home: Haus asks for it before any of those.</p>
+      <p><button type="button" class="solid small" id="home-choice-password">Set a Home password</button> <span class="hint">(on the Security tab; it asks you to save a recovery key first)</span></p>
+      <p><label class="hint"><input type="checkbox" id="home-choice-check"> I understand: without a Home password, programs running as me on this computer can act as me in Home.</label>
+        <button type="button" class="ghost small" id="home-choice-none" disabled>Continue without a password</button></p>
+      <p class="said bad" id="home-choice-said" role="alert"></p>
+    </section>
     <section class="thread" id="thread" aria-live="polite" aria-label="Messages"></section>
     <p class="tip" id="tip" role="note" hidden><span id="tip-text"></span> <button type="button" class="ghost small" id="tip-ok">Got it</button></p>
     <p class="replying" id="replying" hidden><span id="replying-to"></span> <button type="button" class="ghost small" id="reply-cancel">Cancel reply</button></p>

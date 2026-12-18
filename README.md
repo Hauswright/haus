@@ -6,11 +6,11 @@
 
 **Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 
-**Where v0.3.1 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
+**Where v0.3.2 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
 
 **What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Making approvals actually block AI actions (Haus as a gateway the AI's tool calls pass through) is the design question for v0.4.0.
 
-> **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.1` passes `467` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0` was run on a real Windows 10 PC by the owner; `v0.3.1` has not been yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixes (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.2` passes `469` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0` was run on a real Windows 10 PC by the owner; `v0.3.1` and `v0.3.2` have not been yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixed (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 > **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
@@ -18,7 +18,7 @@
 
 ## Install on Windows 10/11 (3 steps)
 
-1. Download `Haus-v0.3.1-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+1. Download `Haus-v0.3.2-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
 2. Run it. It installs for your Windows user only (no admin prompt), in `%LOCALAPPDATA%\Haus`, with a Start menu entry and an uninstaller under Installed apps. If your PC lacks Microsoft's WebView2, the installer downloads it from Microsoft: the only time the installer goes online.
 3. Open **Haus** from the Start menu. Home opens in its own window and the setup guide walks you through connecting an AI and making its mask. Closing the window quits Haus.
 

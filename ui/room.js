@@ -2161,6 +2161,8 @@ function drawProtection(p, notices) {
     replaced.hidden = !p.recoveryReplacedAt;
     const at = $('#recovery-replaced-at'); if (at && p.recoveryReplacedAt) at.textContent = when(p.recoveryReplacedAt);
   }
+  const choice = $('#home-choice');
+  if (choice && p) choice.hidden = p.homeChoiceMade !== false;
   const offer = $('#recovery-offer');
   if (offer && p) {
     // Keep the offer open while its new key is on screen: the create answer already says hasRecoveryKey, and hiding
@@ -2170,6 +2172,15 @@ function drawProtection(p, notices) {
   }
 }
 
+// v0.3.2 (owner, 12-17): a Home password, or a plain "I understand" about having none, before any AI connects.
+$('#home-choice-check')?.addEventListener('change', (e) => { $('#home-choice-none').disabled = !e.target.checked; });
+$('#home-choice-none')?.addEventListener('click', async () => {
+  const b = $('#home-choice-none'), said = $('#home-choice-said');
+  b.disabled = true; said.textContent = '';
+  try { drawProtection((await api('/api/home-choice', { noPassword: true, understood: true })).protection); }
+  catch (err) { said.textContent = err.message; b.disabled = !$('#home-choice-check').checked; }
+});
+$('#home-choice-password')?.addEventListener('click', () => { show('security'); $('#home-password')?.scrollIntoView({ block: 'start' }); });
 // A recovery key is shown once. Owner's Win10 run (12-16): a mouse Back button left the page while it was on screen and
 // the key was never seen. So: while one is on screen the page asks before leaving, the mouse/keyboard Back and Forward
 // do nothing in Home, and if the page is left anyway, Home says so next time and points at making a new one.
@@ -2375,6 +2386,10 @@ const GUIDE = [
     on: () => protectionNow?.mode === 'dpapi', done: () => $('#recovery-offer').hidden,
     target: () => firstShown(['#recovery-offer-done', '#recovery-offer-create']),
     say: () => 'Create a recovery key and keep it somewhere safe, or tick the box and skip it for now.', point: 'Save your key', place: ['right', 'left', 'below'] },
+  { id: 'protect', label: 'Choose how Home is protected', tab: () => (tabNow() === 'security' ? 'security' : 'room'),
+    on: () => true, done: () => protectionNow?.homeChoiceMade !== false,
+    target: () => tabNow() === 'security' ? firstShown(['#pw-set-new', '#help-recovery-create']) : firstShown(['#home-choice-password']),
+    say: () => 'Set a Home password (Security tab; it asks for a recovery key first), or tick "I understand" and continue without one. Without a password, programs running as you on this computer can act as you in Home.', point: 'Choose here', place: ['right', 'left', 'below'] },
   { id: 'card', label: 'Read an AI\'s card', tab: 'connect',
     on: () => true, done: () => connected() || (cardsRead?.length ?? 0) > 0,
     target: () => firstShown(['details.model[open] button[data-ack]', '#model-list details.model > summary']),
@@ -2437,7 +2452,7 @@ function guide() {
   // The screen-control warning (owner, 2026-12-16) stands under the guide's buttons on step 1, with "What to expect";
   // it stays in the plan-signing card and Start here for good. Later steps keep the guide short so the pointer fits.
   $('#guide-important').hidden = now !== 0;
-  const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
+  const s0 = steps[now], s = { ...s0, tab: typeof s0.tab === 'function' ? s0.tab() : s0.tab }, tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
   const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
   $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
   $('#guide-label').textContent = s.label;

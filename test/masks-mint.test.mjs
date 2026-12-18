@@ -66,6 +66,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // Restart BEFORE minting -> ownerKeyId MUST remain identical!
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' } });
+    home.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
     const cookiePre = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const mePre = (method, path, body) => req(method, path, { headers: { Cookie: cookiePre, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await mePre('GET', '/api/masks')).json.ownerKeyId, initial.json.ownerKeyId, 'ownerKeyId persists across restart before first mint');
@@ -138,6 +139,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // 7. Persistence across restart + key revocation strip
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey2, enabled: true, model: 'claude-haiku-5-5' } });
+    home.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
     const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const me2 = (method, path, body) => req(method, path, { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await me2('GET', '/api/masks')).json.targets.find(t => t.aiKeyId === agKeyId).mask.archetype, 'astrolabe');

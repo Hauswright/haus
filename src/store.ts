@@ -139,6 +139,8 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   recoveryDismissed?: boolean;
   /** when the recovery key was last replaced; shown in Home until the person dismisses it (outside review finding 2) */
   recoveryReplacedAt?: number;
+  /** v0.3.2 (owner, 12-17): when the person said they understand what having no Home password means (or never) */
+  noPasswordAckAt?: number;
   /** Home password (#68): lock Home after this many minutes with no activity from the person (0 = never). */
   autoLockMin?: number;
   /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts) */
@@ -343,7 +345,7 @@ export class Room {
   #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   #maxExpSeq = new Map<string, bigint>();
   /** Honest protection posture currently in effect for this data folder (#52 item 7). */
-  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number; recoveryReplacedAt: number | null } {
+  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number; recoveryReplacedAt: number | null; noPasswordAck: boolean; homeChoiceMade: boolean } {
     return {
       mode: this.#keyInfo.mode,
       statusLine: this.#keyInfo.statusLine,
@@ -352,8 +354,15 @@ export class Room {
       password: this.homePasswordOn() || hasHomePassword(this.#dir),
       autoLockMin: this.autoLockMinutes(),
       recoveryReplacedAt: typeof this.#s.recoveryReplacedAt === 'number' ? this.#s.recoveryReplacedAt : null,
+      noPasswordAck: typeof this.#s.noPasswordAckAt === 'number',
+      homeChoiceMade: this.homeChoiceMade(),
     };
   }
+  /** v0.3.2 (owner, 12-17): before a first AI connects, the person either sets a Home password or says, in plain words,
+   *  that they understand what having none means. Turning the password off asks again. */
+  homeChoiceMade(): boolean { return this.homePasswordOn() || hasHomePassword(this.#dir) || typeof this.#s.noPasswordAckAt === 'number'; }
+  ackNoPassword(): void { this.#s.noPasswordAckAt = Date.now(); this.#save(); log('home-no-password-understood', {}); }
+  clearNoPasswordAck(): void { if (this.#s.noPasswordAckAt !== undefined) { delete this.#s.noPasswordAckAt; this.#save(); } }
   /** The recovery key was replaced: Home says so until the person dismisses it (outside review finding 2). */
   noteRecoveryReplaced(): void { this.#s.recoveryReplacedAt = Date.now(); this.#save(); }
   dismissRecoveryReplaced(): void { delete this.#s.recoveryReplacedAt; this.#save(); }
@@ -508,6 +517,7 @@ export class Room {
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
           if (j.recoveryDismissed === true) this.#s.recoveryDismissed = true; else delete this.#s.recoveryDismissed;
           if (typeof j.recoveryReplacedAt === 'number' && Number.isFinite(j.recoveryReplacedAt)) this.#s.recoveryReplacedAt = j.recoveryReplacedAt; else delete this.#s.recoveryReplacedAt;
+          if (typeof j.noPasswordAckAt === 'number' && Number.isFinite(j.noPasswordAckAt)) this.#s.noPasswordAckAt = j.noPasswordAckAt; else delete this.#s.noPasswordAckAt;
         } else if (wasSealed) {
           throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not a valid Haus room. Nothing was changed on disk; restore a backup of your Haus folder.');
         } else this.#backup();

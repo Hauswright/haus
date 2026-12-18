@@ -135,6 +135,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // Whether a Home password is on: what this run knows (opened or set with it) OR the file on disk. A program that
   // deletes or renames master.key.password can't switch the password checks off by that (round-3 review, H1).
   const pwOn = (): boolean => keyInfo.password === true || hasHomePassword(dir);
+  const HOME_CHOICE = 'First choose how your Home is protected: set a Home password (Security tab), or confirm on the card at the top of the room that you understand what having none means.';
   const room = new Room(dir, keyInfo);
   const tries = opts.passwordTries ?? new PasswordTries();
   const token = aiToken(dir);                                    // the old shared secret: an unverified connection, and the second-start check
@@ -1139,6 +1140,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         else if (typeof j.resetAiKeyId === 'string' && j.resetAiKeyId.trim()) room.resetIdle(j.resetAiKeyId.trim());
         json(res, 200, { ok: true, idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage() }); return;
       }
+      // v0.3.2 (owner, 12-17): no new AI connection until the person has chosen how Home is protected: a Home password,
+      // or a plain "I understand" about having none. Human-only; never reachable by /ai/* or /mcp.
+      if (req.method === 'POST' && path === '/api/home-choice') {
+        const j = (b && typeof b === 'object' ? b : null) as { noPassword?: unknown; understood?: unknown } | null;
+        if (!j || j.noPassword !== true || j.understood !== true) { json(res, 400, { error: 'say noPassword: true and understood: true, or set a Home password instead' }); return; }
+        if (!pwOn()) room.ackNoPassword();
+        json(res, 200, { ok: true, protection: room.protection() }); return;
+      }
       // Human-only install recovery key (#52 item 2 & M7): never reachable by AI routes, never logged or stored plain.
       if (req.method === 'POST' && path === '/api/recovery-key/create') {
         const j = (b && typeof b === 'object' ? b : null) as { confirmReplace?: unknown } | null;
@@ -1204,6 +1213,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (!pwOn()) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
           if (!checkCurrent()) return;
           try { keyInfo = turnOffHomePassword(dir, keyInfo.imk); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
+          room.clearNoPasswordAck();   // no password again: Home asks the person to choose again (v0.3.2)
           log('home-password-off');
           json(res, 200, { ok: true, protection: room.protection() }); return;
         }
@@ -1725,6 +1735,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (j?.confirm !== true || j?.doubleConfirm !== true) {
           json(res, 400, { error: 'Writing Claude Desktop\'s settings file outside Haus\'s data folder requires double confirmation (confirm: true and doubleConfirm: true).', needsDoubleConfirm: true, targets: (opts.claudeConfigs ?? claudeDesktopConfigs()).map(tidy) }); return;
         }
+        if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         const m = keys.mint('claude-desktop');
         if (typeof m === 'string') { json(res, 409, { error: m }); return; }
         const entry = connectInfo(opts.exePath, fromCard(made(m, j.source === 'first_run' ? 'first_run' : 'connect'), j.model).key).desktop.mcpServers.haus;
@@ -1746,6 +1757,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (j && j.kind !== 'other' && !Object.hasOwn(KINDS, String(j.kind))) { json(res, 400, { error: 'no such kind of connection' }); return; }
         const unread = cardOf(j?.model, j?.kind);
         if (unread) { json(res, 409, { error: unread }); return; }
+        if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         const m = !j ? 'send JSON' : j.kind === 'other' && typeof j.name === 'string' && room.person() !== 'the person' && fold(j.name) === fold(room.person()) ? 'that is the name you go by in the room yourself; pick another for this AI' : keys.mint(j.kind, j.name);
         if (typeof m === 'string') { json(res, / at most\. Revoke|never gives a name out twice/.test(m) ? 409 : 400, { error: m }); return; }
         const k = fromCard(made(m), j!.model);
@@ -1768,6 +1780,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const unread = cardOf('claude', 'claude-desktop');
           if (unread) { json(res, 409, { error: unread }); return; }
         }
+        if (j.apiKey !== undefined && !room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         if (j.apiKey !== undefined && !validateApiKey(j.apiKey)) {
           json(res, 400, { error: 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.' }); return;
         }
