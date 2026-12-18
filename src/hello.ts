@@ -42,3 +42,12 @@ export async function whoAnswers(base: string, port: number, secret: string, key
   if (proved && j?.locked === true && opts.lockedIsLocked) return 'locked';
   return proved ? 'haus' : 'other';
 }
+
+/** Ask the Haus running on this computer for a new single-use launch file (outside review finding 1): POST
+ *  /launch/renew on the loopback address with the ai-token, as Haus.exe's second start does. Ends the open session. */
+export async function renewLaunch(port: number, token: string, timeoutMs = 3000): Promise<boolean> {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/launch/renew`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(timeoutMs) });
+    return r.status === 200;
+  } catch { return false; }
+}

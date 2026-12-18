@@ -207,7 +207,14 @@ test('claim: the caps hold. The 21st open page and the 21st waiting AI are refus
   assert.equal((await call('GET', '/api/events', { headers: { cookie, 'x-haus-session': home.localToken } })).status, 429, 'the 21st page');
   for (const s of pages) s.close();
   const waits = [];
-  for (let i = 0; i < LIMITS.waiters; i++) waits.push(ai('GET', `/ai/wait?since=${home.room.lastId()}&timeout=6000`));
+  // A few waits each (outside review, Low: one AI can't hold all 20): five AIs with four each fill the 20 places.
+  assert.equal(LIMITS.waitersPerAi, 4);
+  const waitKeys = Array.from({ length: LIMITS.waiters / LIMITS.waitersPerAi }, (_, i) => home.keys.mint('other', `Waiter ${i + 1}`).key.key);
+  const waitAs = (k) => call('GET', `/ai/wait?since=${home.room.lastId()}&timeout=6000`, { headers: { authorization: `Bearer ${k}` } });
+  for (let i = 0; i < LIMITS.waitersPerAi; i++) waits.push(waitAs(waitKeys[0]));
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal((await waitAs(waitKeys[0])).status, 429, 'a fifth wait from one AI');
+  for (const k of waitKeys.slice(1)) for (let i = 0; i < LIMITS.waitersPerAi; i++) waits.push(waitAs(k));
   await new Promise(r => setTimeout(r, 300));
   assert.equal(LIMITS.waiters, 20);
   assert.equal((await ai('GET', `/ai/wait?since=${home.room.lastId()}&timeout=6000`)).status, 429, 'the 21st waiting call');

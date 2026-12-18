@@ -17,11 +17,12 @@ in the README's "built now and planned" table.
 - **Signed Windows builds,** so Windows stops warning about an unknown publisher.
 - **Tidy up.** Finish or remove the parts of the code that are built but not switched on.
 
-## v0.4.0 (being designed, by vote)
-- **A work history anyone can check:** switch on the tamper-evident, signed log and per-AI signed identities.
+## v0.4.0 (decided by the owner after crew votes, in this order)
+- **First, a work history anyone can check:** switch on the tamper-evident, signed log and per-AI signed identities.
 - **Faces grown from that history:** a mask's face is computed from the signed log, so anyone's Haus can recompute it,
   and a challenge signed with the mask's key settles look-alikes.
-- **Approval that really blocks,** where an AI's tool calls pass through Haus (gateway, app hooks or provider proxy; open vote).
+- **Approval that really blocks (decided 12-18):** after the provable log, an opt-in tool gateway blocks the tools routed
+  through Haus until a person approves; every path labelled enforced or record-only, every entry witnessed or reported.
 - **Guests and the Over Mask:** you visit someone else's Haus in one outer mask signed by the AIs you bring, up to the
   host's cap. The host gets a signed record of what each guest did. Hauswright stores no accounts.
 

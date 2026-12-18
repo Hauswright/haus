@@ -44,6 +44,7 @@ export function mintAllTestMasks(srv) {
 /** Wraps srv.keys.mint in legacy test fixtures so newly created keys immediately receive a valid frozen test mask. */
 export function autoMintKeys(srv) {
   mintAllTestMasks(srv);
+  srv.room.ackNoPassword();   // v0.3.2: the person has made their Home protection choice (no password, understood)
   const origMint = srv.keys.mint.bind(srv.keys);
   srv.keys.mint = (...args) => {
     const r = origMint(...args);

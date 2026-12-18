@@ -312,9 +312,11 @@ function stripSignature(buf) {
 
 // A plain zip (deflate), enough for two files. No dependency.
 function zip(files) {
-  const now = new Date();
-  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
-  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  // SOURCE_DATE_EPOCH (seconds) fixes the times inside the zip, so the same source builds the same zip (outside review,
+  // 2026-12-17: release builds were not reproducible). Unset: the time of the last commit, or now outside git.
+  const now = new Date(1000 * Number(process.env.SOURCE_DATE_EPOCH || lastCommitSeconds() || Date.now() / 1000));
+  const time = (now.getUTCHours() << 11) | (now.getUTCMinutes() << 5) | (now.getUTCSeconds() >> 1);   // UTC: the same in every time zone
+  const date = ((now.getUTCFullYear() - 1980) << 9) | ((now.getUTCMonth() + 1) << 5) | now.getUTCDate();
   const parts = [], central = [];
   let offset = 0;
   for (const f of files) {
@@ -373,6 +375,10 @@ async function selfTest(exe) {
     // the person's Connect action for Claude Desktop ("Do it by hand"): it makes that connection's own key
     // the person reads the Claude card first: Connect is refused from an unread card, named or not (round 11, Low e)
     await fetch(B + '/api/models/claude', { method: 'POST', headers: postHdr, body: '{"read":true}' });
+    // v0.3.2: no AI connects before the person's Home protection choice; refused first, then made
+    const beforeChoice = await fetch(B + '/api/connect/show', { method: 'POST', headers: postHdr, body: '{"kind":"claude-desktop"}' });
+    if (beforeChoice.status !== 409 || (await beforeChoice.json()).code !== 'HOME_CHOICE') throw new Error(`connect before the Home protection choice answered ${beforeChoice.status}`);
+    if ((await fetch(B + '/api/home-choice', { method: 'POST', headers: postHdr, body: '{"noPassword":true,"understood":true}' })).status !== 200) throw new Error('/api/home-choice refused');
     const shown = await (await fetch(B + '/api/connect/show', { method: 'POST', headers: postHdr, body: '{"kind":"claude-desktop"}' })).json();
     const entry = shown.desktop?.mcpServers.haus;
     if (room.version !== VERSION || entry?.command !== exe || entry.args.join(' ') !== '--mcp' || !/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(entry.env?.HAUS_AI_KEY ?? '') || shown.ai?.name !== 'Claude') throw new Error(`/api/connect/show: ${JSON.stringify({ ...shown, desktop: '(not printed: it holds a key)' })}`);
@@ -521,4 +527,8 @@ async function selfTest(exe) {
     })));
     rmSync(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
   }
+}
+
+function lastCommitSeconds() {
+  try { return Number(execFileSync('git', ['log', '-1', '--format=%ct'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()) || 0; } catch { return 0; }
 }

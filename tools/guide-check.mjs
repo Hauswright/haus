@@ -1,5 +1,5 @@
 // The setup guide (v0.3.0, owner 2026-12-16), walked in a real headless browser the way a new person meets it:
-// first-run permissions, a model card, Claude Desktop (two presses), the mask, the AI's hello, the person's reply.
+// first-run permissions, the Home protection choice, a model card, Claude Desktop (two presses), the mask, the AI's hello, the person's reply.
 // At each step: the guide names the step and its number, a ring and an arrow sit on the one thing to press (or on
 // the tab it lives on), and the step moves on only when the person did it. Then: the guide retires and does not come
 // back after a reload; "Show the setup guide" brings it back; a Home that has already talked never shows it; reduced
@@ -25,8 +25,12 @@ async function open(dir, opts = {}) {
   const cfg = join(dir, 'Claude', 'claude_desktop_config.json');
   const home = await startServer({ port, dir, claudeConfigs: [cfg], onQuit: () => {} });
   const launch = join(dir, 'open-home.html');
-  writeFileSync(launch, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}">`, { mode: 0o600 });
-  return { home, B, cfg, launch, url: pathToFileURL(launch).href, ...opts };
+  // The launch secret works once (v0.3.1): every open goes the way a second start of Haus does, through a renew that
+  // ends the session open before and writes a fresh launch file.
+  const write = () => writeFileSync(launch, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}">`, { mode: 0o600 });
+  write();
+  let fresh = true;
+  return { home, B, cfg, launch, get url() { if (!fresh) { home.renewLaunch(); write(); } fresh = false; return pathToFileURL(launch).href; }, ...opts };
 }
 const browser = await chromium.launch();
 const errors = [];
@@ -65,25 +69,39 @@ const side = (page) => page.evaluate(() => ['left', 'right'].find(k => document.
 
 const s = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } }); watch(page);
-await step('1 of 6 on a new Home: choose your permissions, pointed at in the first-run card', async () => {
+await step('1 of 7 on a new Home: choose your permissions, pointed at in the first-run card', async () => {
   await page.goto(s.url); await page.waitForSelector('#welcome');
   let g = await until(page, 'Choose your permissions');
   assert.ok(await page.evaluate(() => document.querySelector('#guide').getBoundingClientRect().top >= 0), 'first look: the guide is on screen, not scrolled past');
   if (g.go) { await page.click('#guide-go'); await page.waitForTimeout(900); g = await G(page); }
-  assert.equal(g.count, 'Setup, step 1 of 6:');
+  assert.equal(g.count, 'Setup, step 1 of 7:');
   assert.equal(await page.evaluate(() => document.querySelector('#guide-expect').open), true, '"What to expect" is open on step 1');
-  assert.match(await page.textContent('#guide-expect'), /Setup is 6 steps\./);
+  assert.match(await page.textContent('#guide-expect'), /Setup is 7 steps\./);
   assert.match(await page.textContent('#help'), /Take it at your pace\s*Working with several AIs at once can feel intense\./, 'the pace note leads Help and data (owner, 2026-12-16)');
   assert.match(await page.textContent('#guide-important'), /^Important: an AI app that controls your screen/, 'the screen-control warning sits under the guide buttons (owner, 2026-12-16)');
   assert.equal(g.pointer, 'Choose here'); assert.ok(g.ring.some(r => /row/.test(r)), JSON.stringify(g.ring));
   assert.ok(await near(page), 'the pointer is beside its ring');
-  assert.equal(await page.locator('#guide-dots li').count(), 6);
+  assert.equal(await page.locator('#guide-dots li').count(), 7);
   await page.screenshot({ path: `${SHOTS}/1-permissions.png` });
 });
-await step('2: read a card; the guide points at the Connect tab and "Take me there" opens it', async () => {
+await step('2: choose how Home is protected (owner, 2026-12-17); no AI connects before', async () => {
   await page.click('#first-run-skip');
+  let g = await until(page, 'Choose how Home is protected');
+  assert.equal(g.count, 'Setup, step 2 of 7:'); assert.deepEqual(g.ring, ['home-choice-password']); assert.equal(g.pointer, 'Choose here');
+  assert.ok(await near(page));
+  assert.equal(await page.isDisabled('#home-choice-none'), true, '"Continue without a password" waits for the tick');
+  await page.screenshot({ path: `${SHOTS}/2-protect.png` });
+  // "Set a Home password" opens Security, and the guide follows it there
+  await page.click('#home-choice-password'); await page.waitForTimeout(GUIDE_TICK);
+  assert.equal(await page.isVisible('#security'), true);
+  g = await G(page); assert.equal(g.go, '', 'no "Take me there" back to the room while choosing on Security'); assert.ok(g.ring.length === 1 && !/tab/.test(g.ring[0]), JSON.stringify(g.ring));
+  await page.click('.tab[data-tab=room]');
+  await page.check('#home-choice-check'); await page.click('#home-choice-none');
+  await page.waitForSelector('#home-choice', { state: 'hidden' }); await page.evaluate(() => scrollTo(0, 0));
+});
+await step('3: read a card; the guide points at the Connect tab and "Take me there" opens it', async () => {
   let g = await until(page, 'Read an AI\'s card');
-  assert.equal(g.count, 'Setup, step 2 of 6:'); assert.equal(g.pointer, 'Open this tab'); assert.deepEqual(g.ring, ['connect-tab']);
+  assert.equal(g.count, 'Setup, step 3 of 7:'); assert.equal(g.pointer, 'Open this tab'); assert.deepEqual(g.ring, ['connect-tab']);
   assert.match(g.say, /^Open the "Connect your AI" tab above\./);
   assert.equal(g.go, 'Take me there');
   assert.equal(await page.evaluate(() => document.querySelector('#guide-expect').open), false, 'it folds away after step 1');
@@ -98,7 +116,7 @@ await step('2: read a card; the guide points at the Connect tab and "Take me the
   await page.click('#guide-go'); await page.waitForTimeout(900);
   assert.equal((await G(page)).pointer, 'Read, then press'); assert.ok(await near(page)); await page.screenshot({ path: `${SHOTS}/2c-card-button.png` });
 });
-await step('3: connect it; Claude Desktop\'s two presses are each pointed at in turn', async () => {
+await step('4: connect it; Claude Desktop\'s two presses are each pointed at in turn', async () => {
   await page.click('button[data-ack="claude"]');
   let g = await until(page, 'Connect it');
   assert.deepEqual(g.ring, ['add-desktop']); assert.equal(g.pointer, 'Connect here');
@@ -111,9 +129,9 @@ await step('3: connect it; Claude Desktop\'s two presses are each pointed at in 
   await page.screenshot({ path: `${SHOTS}/3b-confirm.png` });
   await page.click('#desktop-step2');
   g = await until(page, 'Mint its mask');
-  assert.equal(g.count, 'Setup, step 4 of 6:'); assert.deepEqual(g.ring, ['masks-tab']);
+  assert.equal(g.count, 'Setup, step 5 of 7:'); assert.deepEqual(g.ring, ['masks-tab']);
 });
-await step('4: mint its mask; the pointer follows the forge to "Confirm — freeze mask"', async () => {
+await step('5: mint its mask; the pointer follows the forge to "Confirm — freeze mask"', async () => {
   await page.click('#guide-go'); await page.waitForTimeout(GUIDE_TICK);
   let g = await G(page); assert.equal(g.pointer, 'Mint here'); assert.ok(g.ring.length === 1 && !/masks/.test(g.ring[0]), JSON.stringify(g.ring));
   await page.screenshot({ path: `${SHOTS}/4-mask.png` });
@@ -129,19 +147,19 @@ await step('4: mint its mask; the pointer follows the forge to "Confirm — free
   assert.equal(await page.evaluate(() => document.activeElement.id), 'mint-confirm-box');
   await page.click('#mint-confirm-yes');
   g = await until(page, 'Say hello from your AI app');
-  assert.equal(g.count, 'Setup, step 5 of 6:');
+  assert.equal(g.count, 'Setup, step 6 of 7:');
   assert.equal(g.pointer, '', 'Haus can\'t see the AI app: nothing on the page to point at'); assert.deepEqual(g.ring, []);
   assert.match(g.say, /Then quit Claude Desktop fully .* "Join my Haus room and say hello\." .* this step is done when your AI checks in here\.$/);
   await page.screenshot({ path: `${SHOTS}/5-hello.png` });
 });
-await step('5 to 6: the AI\'s hello moves the guide to "Write back"; writing back finishes it', async () => {
+await step('6 to 7: the AI\'s hello moves the guide to "Write back"; writing back finishes it', async () => {
   const key = JSON.parse(readFileSync(s.cfg, 'utf8')).mcpServers.haus.env.HAUS_AI_KEY;
   assert.ok(key, 'Claude Desktop got its own key');
   const r = await fetch(`${s.B}/ai/messages`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Hello from Claude.' }) });
   assert.equal(r.status, 200, await r.text());
   await page.click('.tab[data-tab=room]');
   let g = await until(page, 'Write back');
-  assert.equal(g.count, 'Setup, step 6 of 6:'); assert.deepEqual(g.ring, ['say']); assert.equal(g.pointer, 'Write back');
+  assert.equal(g.count, 'Setup, step 7 of 7:'); assert.deepEqual(g.ring, ['say']); assert.equal(g.pointer, 'Write back');
   assert.ok(await near(page));
   await page.screenshot({ path: `${SHOTS}/6-reply.png` });
   await page.fill('#say', 'Hi Claude.'); await page.press('#say', 'Enter');
@@ -177,7 +195,8 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
   await p.goto(t.url); await p.waitForSelector('#welcome'); await until(p, 'Choose your permissions');
   const anim = await p.evaluate(() => [getComputedStyle(document.querySelector('.guide-target')).animationName, getComputedStyle(document.querySelector('#guide-pointer')).animationName]);
   assert.deepEqual(anim, ['none', 'none']);
-  await p.click('#first-run-skip'); await until(p, 'Read an AI\'s card');
+  await p.click('#first-run-skip'); await until(p, 'Choose how Home is protected');
+  await p.check('#home-choice-check'); await p.click('#home-choice-none'); await until(p, 'Read an AI\'s card');
   const box = await p.evaluate(() => { const r = document.querySelector('#guide-pointer').getBoundingClientRect(); return [r.left, r.right, innerWidth]; });
   assert.ok(box[0] >= 0 && box[1] <= box[2], `pointer on screen: ${box}`);
   await p.screenshot({ path: `${SHOTS}/8-narrow.png` });
@@ -191,7 +210,7 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
   }
   await ctx.close(); await t.home.close();
 });
-await step('Windows (the recovery key offered): 7 steps, step 2 points at "Create recovery key"', async () => {
+await step('Windows (the recovery key offered): 8 steps, step 2 points at "Create recovery key"', async () => {
   // Linux has no DPAPI: the room's protection line is set to what a Windows start without a recovery key reports.
   const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
   let made = false;
@@ -202,13 +221,13 @@ await step('Windows (the recovery key offered): 7 steps, step 2 points at "Creat
     await route.fulfill({ response: r, json: j });
   });
   await p.goto(t.url); await p.waitForSelector('#welcome');
-  let g = await until(p, 'Choose your permissions'); assert.equal(g.count, 'Setup, step 1 of 7:');
-  assert.match(await p.textContent('#guide-expect'), /Setup is 7 steps\./);
+  let g = await until(p, 'Choose your permissions'); assert.equal(g.count, 'Setup, step 1 of 8:');
+  assert.match(await p.textContent('#guide-expect'), /Setup is 8 steps\./);
   await p.click('#guide-expect summary'); await p.click('#guide-expect summary');   // closed and opened again by the person: it stays as they left it
   await p.click('#first-run-skip');
   g = await until(p, 'Save a recovery key');
   assert.equal(await p.evaluate(() => document.querySelector('#guide-expect').open), true, 'a fold the person set stays as they set it');
-  assert.equal(g.count, 'Setup, step 2 of 7:'); assert.deepEqual(g.ring, ['recovery-offer-create']); assert.equal(g.pointer, 'Save your key');
+  assert.equal(g.count, 'Setup, step 2 of 8:'); assert.deepEqual(g.ring, ['recovery-offer-create']); assert.equal(g.pointer, 'Save your key');
   assert.ok(await near(p));
   await p.screenshot({ path: `${SHOTS}/9-recovery.png` });
   // The key is shown once: Back on a mouse does nothing in Home, and leaving the page before "I saved it" is caught next time.

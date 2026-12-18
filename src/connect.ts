@@ -83,7 +83,17 @@ export function addToClaudeDesktop(file: string, entry: McpEntry, now = Date.now
     if (servers !== undefined && !isObject(servers)) return { ok: false, file, error: 'The mcpServers part of Claude Desktop\'s settings isn\'t a list of servers, so Haus left the file untouched.' };
     if (isObject(servers) && JSON.stringify(servers.haus) === JSON.stringify(entry)) return { ok: true, file, created: false, unchanged: true };
     let backup: string | undefined;
-    if (had) { backup = `${file}.before-haus-${stamp(now)}`; copyFileSync(file, backup); }
+    if (had) {
+      backup = `${file}.before-haus-${stamp(now)}`;
+      // A Haus entry already in the file carries a connection key: the backup keeps everything else as it was, but not
+      // that key, so no extra plain copy of it is left lying around (outside review, 2026-12-17, finding 5).
+      const oldEnv = isObject(servers) && isObject(servers.haus) && isObject((servers.haus as Record<string, unknown>).env) ? (servers.haus as Record<string, unknown>).env as Record<string, unknown> : null;
+      if (oldEnv && 'HAUS_AI_KEY' in oldEnv) {
+        const copy = JSON.parse(JSON.stringify(config)) as { mcpServers: { haus: { env: Record<string, unknown> } } };
+        copy.mcpServers.haus.env.HAUS_AI_KEY = '(removed by Haus: a connection key is never kept in a backup)';
+        writeFileSync(backup, JSON.stringify(copy, null, 2) + '\n', { mode: 0o600 });
+      } else copyFileSync(file, backup);
+    }
     else mkdirSync(dirname(file), { recursive: true });
     config.mcpServers = { ...(isObject(servers) ? servers : {}), haus: entry };
     const tmp = `${file}.haus-tmp`;

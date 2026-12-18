@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const read = (p) => readFileSync(join(ROOT, p), 'utf8');
+// Line ends as LF whatever the checkout did (a Windows checkout can turn them into CRLF): the checks below read code.
+const read = (p) => readFileSync(join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 const RS = read('shell/src-tauri/src/main.rs');
 const CONF = JSON.parse(read('shell/src-tauri/tauri.conf.json'));
 const CARGO = read('shell/src-tauri/Cargo.toml');
@@ -55,7 +56,7 @@ test('"sends nothing over the internet on its own": the only address outside thi
     for (const m of t.matchAll(/\bfetch\(([^,)]*)/g)) outward.push(`${f}: ${m[1].trim()}`);
   }
   // hello.ts and mcp.ts call Haus's own loopback address; claude-api.ts calls CLAUDE_API_URL.
-  assert.deepEqual(outward.sort(), ['claude-api.ts: CLAUDE_API_URL', 'hello.ts: `${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : \'\'}`', 'mcp.ts: BASE + path']);
+  assert.deepEqual(outward.sort(), ['claude-api.ts: CLAUDE_API_URL', 'hello.ts: `${base}/ai/hello?nonce=${nonce}${keyId ? `&key=${keyId}` : \'\'}`', 'hello.ts: `http://127.0.0.1:${port}/launch/renew`', 'mcp.ts: BASE + path']);
   assert.match(read('src/mcp.ts'), /const BASE = `http:\/\/127\.0\.0\.1:\$\{PORT\}`/);
   // Haus.exe checks a second start against the loopback address only.
   assert.match(read('src/main.ts'), /whoAnswers\(`http:\/\/127\.0\.0\.1:\$\{PORT\}`/);

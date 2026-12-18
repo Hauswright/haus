@@ -37,7 +37,7 @@ const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 3
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
 const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 const LEVEL_MEANS = [
-  'In Haus, your AIs ask before they act. Every plan waits for your signature.',
+  'In Haus, your AIs ask before they act. They can still post, add tasks and keep notes here; every plan waits for your signature.',
   'In Haus, your AIs may bring ideas unasked. Every plan still waits for your signature.',
   'Tasks an AI drafts from your talk go on the board at once, and you are told. Plans still wait for your signature.',
   'The same, and your AIs are told they may arrange their own work freely. Plans still wait for your signature.',
@@ -68,10 +68,44 @@ async function api(path, body) {
   const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
   const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
+  // With a Home password, acts that give an AI more power ask for it again (outside review, 2026-12-17). Ask, then send
+  // the same request once more with it; Cancel leaves everything as it was.
+  if (r.status === 403 && j.code === 'password_required' && body !== undefined && typeof body === 'object' && !('password' in body)) {
+    const pw = await askPassword(j.what);
+    if (pw === null) throw Object.assign(new Error('Not done: it needs your Home password.'), { status: 403, data: j, cancelled: true });
+    return api(path, { ...body, password: pw });
+  }
   // Home password (#68): Home locked (Lock now, auto-lock): this tab goes to the lock page.
   if (r.status === 423 && j.code === 'home-locked') { window.hausLeaving = true; location.replace('/'); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
   if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status, data: j });
   return j;
+}
+
+// The Home password, asked again before an act that gives an AI more power. A modal dialog: the password goes only
+// into the request that asked for it, never into the page's storage.
+const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
+  'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
+  'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never' };
+window.hausAskPassword = (what) => askPassword(what);
+function askPassword(what) {
+  return new Promise((resolve) => {
+    const input = el('input', { type: 'password', id: 'stepup-pw', autocomplete: 'current-password', maxlength: '256' });
+    const ok = el('button', { type: 'submit', class: 'solid small', text: 'Confirm' });
+    const no = el('button', { type: 'button', class: 'ghost small', text: 'Cancel' });
+    const form = el('form', { method: 'dialog', class: 'lock-form' },
+      el('h2', { text: 'Your Home password' }),
+      el('p', { text: `To ${STEP_UP_WHAT[what] ?? 'do this'}, type your Home password. Haus asks every time, so a program that gets hold of your open Home can't do it for you.` }),
+      el('label', { for: 'stepup-pw', text: 'Home password' }), input, el('p', {}, ok, el('span', { text: ' ' }), no));
+    const dlg = el('dialog', { class: 'stepup', 'aria-label': 'Home password' }, form);
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; try { dlg.close(); } catch { /* closed */ } dlg.remove(); resolve(v); };
+    form.addEventListener('submit', (e) => { e.preventDefault(); finish(input.value); });
+    no.addEventListener('click', () => finish(null));
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(null); });
+    document.body.append(dlg);
+    dlg.showModal();
+    input.focus();
+  });
 }
 
 // ---- times ----
@@ -139,7 +173,7 @@ function taintNote(who, snap) {
   const said = el('span', { class: 'hint' });
   const b = el('button', { type: 'button', class: 'quiet', text: 'I have looked: clear it' });
   b.addEventListener('click', async () => { b.disabled = true; try { taints = (await api('/api/taint', { ai: who, clear: true })).taints ?? []; said.textContent = 'Cleared.'; } catch (e) { said.textContent = e.message; b.disabled = false; } });
-  return el('p', { class: 'taint', role: 'note' }, el('span', { text: `${who} has read text that may carry instructions from outside the room (${t.why}). Haus signs and accepts nothing for it until you sign one of its plans or clear this. ` }), b, said);
+  return el('p', { class: 'taint', role: 'note' }, el('span', { text: `${who} has read text that may carry instructions from outside the room (${t.why}). What it writes is marked and its drafted tasks wait for your tap until you sign one of its plans or clear this; it can still post, add tasks and write notes. ` }), b, said);
 }
 // Haus's verdict on a plan's words, for the card: the vault line, what follows, and each line it flagged with the reason.
 function planVerdict(p, by) {
@@ -261,7 +295,7 @@ function fillPlan(card, m) {
       const decide = (sign) => async () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
         try { setPlan(await api(`/api/plans/${p.id}`, sign ? { sign, ...(p.planHash ? { planHash: p.planHash } : {}) } : { sign, reason: why.value })); retire('sign'); }
-        catch (e) { note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
+        catch (e) { if (sign) disarm(); note.textContent = e.message; for (const b of row.querySelectorAll('button')) b.disabled = false; if (e.status === 409) load(); }
       };
       // Sign plan, then Confirm sign (restating top effect per A4): the first press only arms the button, and it goes back by itself.
       let armedAt = 0, back = 0;
@@ -952,6 +986,7 @@ async function showWay(kind, out, part, name, said, button, also = null) {
     const put = (o, text) => { o.textContent = text; o.hidden = false; const c = document.querySelector(`[data-copy="${o.id}"]`); if (c) c.hidden = false; };
     put(out, part === 'code' ? j.code : part === 'agy' ? j.agy : JSON.stringify(j.desktop, null, 2));
     if (also) put(also, JSON.stringify(j.desktop, null, 2));           // Gemini: the command, and the same settings to paste by hand
+    if (j.reused) said.textContent = `${j.ai.name} is already connected, so these are its settings, with its own key. An app set up with them speaks as ${j.ai.name}. To connect a second app, give it a name of its own (Another AI, below).`;
     button.disabled = false;
     return j;
   } catch (e) { hideWay(out); if (also) hideWay(also); said.textContent = e.message; button.disabled = false; return null; }
@@ -962,7 +997,7 @@ $('#other-form').addEventListener('submit', async (e) => {
   const input = $('#other-name'), name = input.value.trim(), said = $('#other-said');
   if (!name) { said.textContent = 'Give this AI a name first.'; return; }
   const j = await showWay('other', $('#other-json'), 'json', name, said, $('#other-show'));
-  if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings.`;
+  if (j && j.ai.name !== name) said.textContent = `A connected AI already has a name that reads like that (${j.ai.name}). These are its settings, with its own key: an app set up with them speaks as ${j.ai.name}. Pick another name to connect a second app.`;
 });
 
 // ---- direct Claude API (starts OFF by default; session-only or automated env/file/stdin key) ----
@@ -1161,6 +1196,8 @@ $('#claude-api-opts-save')?.addEventListener('click', async () => {
     said.textContent = 'Saved Claude API model, daily cap, and max output tokens.';
   } catch (err) {
     said.className = 'said bad'; said.textContent = err.message;
+    // Not saved (a cancelled password, say): show what Haus holds, not what was typed.
+    try { const st = (await api('/api/room')).claudeApi; if (st) $('#claude-api-cap').value = (st.dailyCapCents / 100).toFixed(2); } catch { /* next refresh */ }
   }
   btn.disabled = false;
 });
@@ -1267,7 +1304,7 @@ function drawAis(a) {
       try {
         const r = await api('/api/idle-policy', { timeoutMinutes: Number(minIn.value), maxCalls: Number(callIn.value) });
         idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; $('#ais-said').textContent = 'Idle limit saved.'; drawAis(aisNow);
-      } catch (e) { $('#ais-said').textContent = e.message; }
+      } catch (e) { $('#ais-said').textContent = e.message; minIn.value = String(idlePolicyNow.timeoutMinutes); callIn.value = String(idlePolicyNow.maxCalls); }
     } } });
     box.append(el('p', { class: 'hint idle-policy-bar' },
       el('strong', { text: 'Idle limit (human-only): ' }),
@@ -1278,7 +1315,7 @@ function drawAis(a) {
   $('#self-name').checked = selfName;
   const old = a.legacy ?? { allowed: false, last: null };
   const legacyConfirm = el('div', { hidden: true });
-  const flip = el('button', { type: 'button', class: 'ghost small', text: old.allowed ? 'Turn the old key off' : 'Allow the old key (high risk)' });
+  const flip = old.allowed ? el('button', { type: 'button', class: 'ghost small', text: 'Turn the old key off' }) : el('span');
   flip.addEventListener('click', async () => {
     if (old.allowed) {
       flip.disabled = true;
@@ -1301,8 +1338,8 @@ function drawAis(a) {
     el('span', { text: old.allowed
       ? `The old shared key is ON. Haus can't tell apps on it apart, so it shows them as "(unverified)" and lets them read and post only.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} `
       : old.denied
-        ? `The old shared key is OFF by default, so an app calling itself "${old.denied.who}" was blocked (${when(old.denied.at)}). Reconnect it above for its own key, or turn the old shared key back on here: `
-        : 'The old shared key is OFF by default: only the keyed connections listed here reach Haus. ' }), flip), legacyConfirm);
+        ? `An app calling itself "${old.denied.who}" tried the old shared key (${when(old.denied.at)}) and was refused. The old key lets nothing in any more: connect that app again above, for its own key and mask.`
+        : 'Only the keyed connections listed here reach Haus. The old shared key from Haus before v0.2 lets nothing in: every AI needs its own key and a mask.' }), flip), legacyConfirm);
 }
 
 // ---- diagnostics: version, system, counts and events. Never what anyone wrote. ----
@@ -1351,7 +1388,7 @@ function drawBoard() {
       el('h2', { text: `${label} ${mine.length}` }),
       ...shownNow.map(t => el('article', { class: 'task', 'data-id': String(t.id) },
         el('p', { class: 'title', text: t.title }),
-        el('p', { class: 'who', text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }),
+        el('p', { class: 'who' }, el('span', { text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }), t.taint ? el('span', { class: 'tag taint', title: t.taint, text: 'from outside' }) : null),
         t.notes ? el('p', { class: 'tnotes', text: t.notes }) : null,
         // Plans an AI put up for this task: each a button to its card in the room.
         t.planStates?.length ? el('p', { class: 'hint tplans' }, el('span', { text: 'Plans for it: ' }), ...t.planStates.flatMap((x, i) => [i ? el('span', { text: ', ' }) : null,
@@ -1381,7 +1418,7 @@ function drawNotes() {
   $('#notes-part').hidden = !notes.size;
   if (!notes.size) { box.replaceChildren(el('p', { class: 'hint', text: 'No AI has left notes yet.' })); return; }
   box.replaceChildren(...[...notes.values()].sort((a, b) => b.at - a.at).map(n => el('details', { class: 'way note', 'data-ai': n.ai, open: open.has(n.ai) },
-    el('summary', {}, el('span', { class: 'ai', text: n.ai }), el('span', { class: 'tag', text: 'AI' }), el('span', { class: 'hint', text: ` ${n.text.length} characters, saved ${when(n.at)}` })),
+    el('summary', {}, el('span', { class: 'ai', text: n.ai }), el('span', { class: 'tag', text: 'AI' }), n.taint ? el('span', { class: 'tag taint', title: n.taint, text: 'from outside' }) : null, el('span', { class: 'hint', text: ` ${n.text.length} characters, saved ${when(n.at)}` })),
     el('pre', { text: n.text }))));
 }
 
@@ -2119,6 +2156,13 @@ function drawProtection(p, notices) {
     }
   }
   drawPassword(p);
+  const replaced = $('#recovery-replaced');
+  if (replaced && p) {
+    replaced.hidden = !p.recoveryReplacedAt;
+    const at = $('#recovery-replaced-at'); if (at && p.recoveryReplacedAt) at.textContent = when(p.recoveryReplacedAt);
+  }
+  const choice = $('#home-choice');
+  if (choice && p) choice.hidden = p.homeChoiceMade !== false;
   const offer = $('#recovery-offer');
   if (offer && p) {
     // Keep the offer open while its new key is on screen: the create answer already says hasRecoveryKey, and hiding
@@ -2128,6 +2172,15 @@ function drawProtection(p, notices) {
   }
 }
 
+// v0.3.2 (owner, 12-17): a Home password, or a plain "I understand" about having none, before any AI connects.
+$('#home-choice-check')?.addEventListener('change', (e) => { $('#home-choice-none').disabled = !e.target.checked; });
+$('#home-choice-none')?.addEventListener('click', async () => {
+  const b = $('#home-choice-none'), said = $('#home-choice-said');
+  b.disabled = true; said.textContent = '';
+  try { drawProtection((await api('/api/home-choice', { noPassword: true, understood: true })).protection); }
+  catch (err) { said.textContent = err.message; b.disabled = !$('#home-choice-check').checked; }
+});
+$('#home-choice-password')?.addEventListener('click', () => { show('security'); $('#home-password')?.scrollIntoView({ block: 'start' }); });
 // A recovery key is shown once. Owner's Win10 run (12-16): a mouse Back button left the page while it was on screen and
 // the key was never seen. So: while one is on screen the page asks before leaving, the mouse/keyboard Back and Forward
 // do nothing in Home, and if the page is left anyway, Home says so next time and points at making a new one.
@@ -2149,6 +2202,9 @@ function drawKeyUnsaved() {
 $('#recovery-unsaved-go')?.addEventListener('click', () => { show('security'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
 $('#help-recovery-done')?.addEventListener('click', () => { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); });
 
+$('#recovery-replaced-ok')?.addEventListener('click', async () => {
+  try { const r = await api('/api/recovery-key/replaced-seen', {}); drawProtection(r.protection); } catch { /* stays up; try again */ }
+});
 $('#recovery-skip-check')?.addEventListener('change', (e) => {
   const btn = $('#recovery-offer-skip');
   if (btn) btn.disabled = !e.target.checked;
@@ -2330,6 +2386,10 @@ const GUIDE = [
     on: () => protectionNow?.mode === 'dpapi', done: () => $('#recovery-offer').hidden,
     target: () => firstShown(['#recovery-offer-done', '#recovery-offer-create']),
     say: () => 'Create a recovery key and keep it somewhere safe, or tick the box and skip it for now.', point: 'Save your key', place: ['right', 'left', 'below'] },
+  { id: 'protect', label: 'Choose how Home is protected', tab: () => (tabNow() === 'security' ? 'security' : 'room'),
+    on: () => true, done: () => protectionNow?.homeChoiceMade !== false,
+    target: () => tabNow() === 'security' ? firstShown(['#pw-set-new', '#help-recovery-create']) : firstShown(['#home-choice-password']),
+    say: () => 'Set a Home password (Security tab; it asks for a recovery key first), or tick "I understand" and continue without one. Without a password, programs running as you on this computer can act as you in Home.', point: 'Choose here', place: ['right', 'left', 'below'] },
   { id: 'card', label: 'Read an AI\'s card', tab: 'connect',
     on: () => true, done: () => connected() || (cardsRead?.length ?? 0) > 0,
     target: () => firstShown(['details.model[open] button[data-ack]', '#model-list details.model > summary']),
@@ -2392,7 +2452,7 @@ function guide() {
   // The screen-control warning (owner, 2026-12-16) stands under the guide's buttons on step 1, with "What to expect";
   // it stays in the plan-signing card and Start here for good. Later steps keep the guide short so the pointer fits.
   $('#guide-important').hidden = now !== 0;
-  const s = steps[now], tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
+  const s0 = steps[now], s = { ...s0, tab: typeof s0.tab === 'function' ? s0.tab() : s0.tab }, tab = tabNow(), elsewhere = s.tab && s.tab !== tab;
   const target = elsewhere ? $(`.tab[data-tab="${s.tab}"]`) : s.target();
   $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
   $('#guide-label').textContent = s.label;
@@ -2503,6 +2563,8 @@ function drawPassword(p) {
   if (set) set.hidden = on || !p.hasRecoveryKey;
   if (need) need.hidden = on || !!p.hasRecoveryKey;
   if (onBox) onBox.hidden = !on;
+  const why = $('#pw-why'); if (why) why.hidden = on;
+  const asks = $('#pw-asks'); if (asks) asks.hidden = !on;
   const auto = $('#pw-auto');
   if (auto && document.activeElement !== auto) auto.value = String(p.autoLockMin ?? 30);
   const statusEl = $('#protection-status');
@@ -2533,7 +2595,7 @@ $('#pw-off-go')?.addEventListener('click', async () => {
 });
 $('#pw-auto')?.addEventListener('change', async (e) => {
   try { const r = await api('/api/home-password/auto-lock', { minutes: Number(e.target.value) }); drawProtection(r.protection); pwSay(Number(e.target.value) ? `Home locks by itself after ${e.target.value} minutes with nothing sent or changed by you in Home.` : 'Home locks only when you press Lock now or Haus starts.'); }
-  catch (err) { pwSay(err.message, true); }
+  catch (err) { pwSay(err.message, true); try { drawProtection((await api('/api/room')).protection); } catch { /* next refresh */ } }
 });
 $('#pw-lock-now')?.addEventListener('click', async () => {
   try { await api('/api/lock', {}); window.hausLeaving = true; setTimeout(() => location.replace('/'), 300); }

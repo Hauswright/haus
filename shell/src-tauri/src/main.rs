@@ -214,6 +214,9 @@ fn start(app: AppHandle, win: WebviewWindow) {
   }
   say(&win, "open", "");
   std::thread::sleep(Duration::from_millis(400));
+  // The launch secret is single use (outside review finding 1): always ask Haus for a fresh one first (it ends any
+  // session already open in a browser), so a spent file left behind is never the one this window opens.
+  renew_launch();
   let target = match launch_url() {
     Some(u) => u,
     None => { trouble(&win, "Haus could not open your Home", "Haus started, but the file it writes to open Home (open-home.html in your Haus folder) is missing or not as expected. Press Try again."); return; }
@@ -260,8 +263,18 @@ fn http(req: &str) -> Option<String> {
   }
   Some(String::from_utf8_lossy(&buf).into_owned())
 }
+/// Ask the running Haus for a new single-use launch file: POST /launch/renew with the ai-token from this person's
+/// Haus folder (the same file the hello proof uses), no Origin. It ends the session open now.
+fn renew_launch() -> bool {
+  let token = match std::fs::read_to_string(data_dir().join("ai-token")) { Ok(t) => t.trim().to_string(), Err(_) => return false };
+  if token.len() != 64 || !token.bytes().all(|c| c.is_ascii_hexdigit()) { return false; }
+  http(&format!("POST /launch/renew HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+    .map(|r| r.starts_with("HTTP/1.1 200")).unwrap_or(false)
+}
 fn ask_haus_to_quit() -> bool {
-  // The same steps as the page: open Home with the launch secret (cookie + session token), then "Quit Haus".
+  // The same steps as the page: open Home with a fresh launch secret (cookie + session token), then "Quit Haus".
+  // The window is closing, so ending its own session first costs nothing.
+  if !renew_launch() { return false; }
   let Some(u) = launch_url() else { return false };
   let q = u.query().unwrap_or("");
   let page = match http(&format!("GET /?{q} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nConnection: close\r\n\r\n")) { Some(p) => p, None => return false };
@@ -313,7 +326,9 @@ fn open_outside(u: &Url) {
 
 fn navigation(app: &AppHandle, u: &Url) -> bool {
   if u.scheme() == "haus-shell" {
-    // The start screen's two buttons. Refused as navigation; acted on here.
+    // The start screen's two buttons. Refused as navigation; acted on here, and only while the start screen is what
+    // the window shows: Home (or anything it links to) can't restart or stop the service this way (outside review).
+    if app.state::<Arc<Shell>>().home_shown.load(Ordering::SeqCst) { return false; }
     match u.host_str() {
       Some("retry") => {
         if let Some(w) = app.get_webview_window("main") {

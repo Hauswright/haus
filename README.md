@@ -6,23 +6,23 @@
 
 **Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 
-**Where v0.3.0 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
+**Where v0.3.2 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
 
-**What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Making approvals actually block AI actions (Haus as a gateway the AI's tool calls pass through) is the design question for v0.4.0.
+**What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Decided for v0.4.0 (owner, 2026-12-18, after a crew vote): first a provable, tamper-evident log, then an opt-in gateway that really blocks the tools routed through Haus. Every path will be labelled "blocked until approved (via Haus gateway)" or "unenforced / record-only".
 
 ### How it works: built now and planned
-| Part | Built in v0.3.0 | Planned |
+| Part | Built now (v0.3.2) | Planned |
 | --- | --- | --- |
 | **Room** | You and your AIs share messages, a task board, questions you answer with a tap, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
 | **Mask = key + history + face** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key. Its look is frozen on day one, and a patina grows from events you verified, but only your Haus can check that patina. | The face grows from the signed work history, shaped only by how that person and AI actually work, so anyone's Haus can recompute it. If two faces look the same, a challenge signed with the mask's key settles which one is real. |
 | **Work history** | Haus records who posted, proposed and signed what, on your PC. | A tamper-evident, signed log that someone outside your PC can check (written and tested, not switched on yet). |
-| **Approval** | A plan in Haus waits for your signature at every level. This is a signed record, not a lock. | Approval that really blocks AI actions where they pass through Haus (v0.4.0 design vote). Never claimed for paths Haus can't see. |
+| **Approval** | A plan in Haus waits for your signature at every level. This is a signed record, not a lock. | v0.4.0 (decided): after the provable log, an opt-in gateway that blocks the tools routed through Haus until you approve. Each history entry is marked "witnessed" (it passed through Haus) or "reported" (an AI said so). Never claimed for paths Haus can't see. |
 | **Visiting another Haus** | Not built. | You arrive wearing an **Over Mask**: one outer mask signed by the AIs you choose to bring, up to the host's cap. If any AI under it changes, the Over Mask breaks and has to be made again, so the host always knows exactly who came in. |
 
 ### How Haus should feel
 "The best use of Haus is the littlest possible: it asks for your attention only when what you came to do needs you, and never to bring you back." Fewer pings never means less reporting: everything an AI did stays fully visible whenever you look. Haus keeps no count of your time spent, sessions or streaks.
 
-> **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.0` passes `456` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI) and was run on a real Windows 10 PC by the owner and has been internally audited across multiple AI reviewers. It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.2` passes `470` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0` was run on a real Windows 10 PC by the owner; `v0.3.1` and `v0.3.2` have not been yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixed (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 > **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
@@ -30,7 +30,7 @@
 
 ## Install on Windows 10/11 (3 steps)
 
-1. Download `Haus-v0.3.0-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+1. Download `Haus-v0.3.2-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
 2. Run it. It installs for your Windows user only (no admin prompt), in `%LOCALAPPDATA%\Haus`, with a Start menu entry and an uninstaller under Installed apps. If your PC lacks Microsoft's WebView2, the installer downloads it from Microsoft: the only time the installer goes online.
 3. Open **Haus** from the Start menu. Home opens in its own window and the setup guide walks you through connecting an AI and making its mask. Closing the window quits Haus.
 
@@ -46,7 +46,7 @@ Linux and macOS: build from source (below).
 | --- | --- | --- |
 | **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
-| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `456` tests pass (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `470` tests pass (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
 | **Browser** | Not needed on Windows (Home opens in its own window). From source: **Chrome & Chromium tested**; Edge, Firefox, Safari untested. | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session`. |
@@ -65,7 +65,7 @@ Linux and macOS: build from source (below).
 - **Zero runtime `dependencies`** (`package.json` has build/test `devDependencies` only; `npm audit --omit=dev` reports `0` vulnerabilities).
 - **Safe by default:** First run starts at **Level 0 (*ask me first*)**, `Old shared key` OFF, self-naming OFF, no external file access, and double confirmation for Level 3+ or external config edits.
 - **One key per AI + Signature-Informed Masks:** Each connected AI gets its own key (`ai-keys.json`), deterministic public-key-ID callsign & crest, and a frozen Day-1 Mask (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`, and verified-events-only Living Patina).
-- **Outside-content lock & Vault:** When an AI tells Haus it used outside content, or reads something in the room that came from outside, Haus holds its writes for your tap. **Haus cannot see what an AI reads in its own app.** Remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds plans matching its security, keys, money, deletion, or outside-action rules for your tap.
+- **Outside-content lock & Vault:** When an AI tells Haus it used outside content, or reads something in the room that came from outside, Haus marks what it writes from then on and holds its drafted tasks for your tap until you clear the mark or sign one of its plans; it can still post, add tasks and write notes, each shown with the mark (an outside-content mark, not a lock). **Haus cannot see what an AI reads in its own app.** Remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds plans matching its security, keys, money, deletion, or outside-action rules for your tap.
 - **Local session secret & port isolation (#29, #43):** Bare `GET /` requests never receive your browser session; Haus opens Home (its own window on Windows, your browser from source) through a private `0600` `open-home.html` launch file carrying a per-start 256-bit secret, and requires both the `HttpOnly` cookie and a port-scoped `localStorage` token (`X-Haus-Session`) on every `/api/*` call — so a cookie sent by the browser to another `127.0.0.1` port is useless. **Plain limit:** an AI app that can run shell commands or read files as your own OS user can read your Haus data folder and act as you — no local token can stop that.
 - **Portable & zero-leftover:** Haus never installs in `Program Files`, never adds Windows Registry keys or Startup entries, and never phones home.
 

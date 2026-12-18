@@ -18,6 +18,9 @@ import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { dataDir, plain, fold, reservedName } from './store.js';
 
+/** The Claude API lane's name in the room (claude-api.ts CLAUDE_API_NAME). No connection may read like it: lines sent
+ *  to that lane alone would reach it (outside review, 2026-12-17, Low). */
+const API_LANE_NAME = 'Claude (API)';
 export const KEYS = { max: 16, maxName: 40, maxOwnName: 24, maxOwnWords: 3, formerlyDays: 30, maxWas: 20 } as const;
 /** The connections Home offers by name, and what each AI is called. */
 export const KINDS = { 'claude-desktop': 'Claude', 'claude-code': 'Claude Code', gemini: 'Gemini' } as const;
@@ -192,7 +195,7 @@ export class AiKeys {
     if (!wanted) return 'give this AI a name';
     if (wanted.length > KEYS.maxName) return `a name is ${KEYS.maxName} characters at most`;
     if (mixedScripts(wanted)) return MIXED_NAME;
-    if (reservedName(fold(wanted)) || /\((unverified|ai)\)/i.test(fold(wanted))) return 'that name reads as you, as Haus or as a label Haus adds itself; pick another';
+    if (reservedName(fold(wanted)) || /\((unverified|ai|api)\)/i.test(fold(wanted)) || skel(wanted) === skel(API_LANE_NAME)) return 'that name reads as you, as Haus or as a label Haus adds itself; pick another';
     const had = (kind !== 'other' && this.#keys.find(k => k.kind === kind)) || this.byName(wanted);
     if (had) return { key: { ...had }, made: false };
     const took = (n: string) => this.retired(n) || this.#keys.some(k => skel(k.name) === skel(n) || k.was?.some(w => skel(w.name) === skel(n)));
@@ -230,7 +233,7 @@ export class AiKeys {
     }
     if (mixedScripts(n)) return MIXED_NAME;
     if (this.retired(n)) return RETIRED_NAME;
-    if (reservedName(f) || /^(ai|assistant|user|human|everyone|nobody|anyone|all)$/.test(f) || /\((unverified|ai)\)/i.test(f) || taken(f)) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick another';
+    if (reservedName(f) || /^(ai|assistant|user|human|everyone|nobody|anyone|all)$/.test(f) || /\((unverified|ai|api)\)/i.test(f) || skel(n) === skel(API_LANE_NAME) || taken(f)) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick another';
     if (Object.entries(KINDS).some(([kind, name]) => skel(name) === skel(n) && kind !== k.kind)) return 'that is the name Haus gives another kind of AI app; pick another';
     const sk = skel(n), other = this.#keys.find(x => x !== k && (skel(x.name) === sk || x.was?.some(w => skel(w.name) === sk)));
     if (other) return `${skel(other.name) === sk ? 'another connected AI has' : `${other.name} went by`} a name that reads like that; pick another`;
