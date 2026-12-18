@@ -3,9 +3,9 @@
 > **History note:** this is a design spec written from the private workshop repository. PR and issue numbers and commit ids in it refer to that repository, not this one.
 
 
-> **Status:** `v0.3.0` · **verified:** `2026-12-15`  
+> **Status:** `v0.3.3` · **verified:** `2026-12-18` (`src/masks.ts` unchanged since v0.3.0)  
 > **Builds on:** `src/masks.ts` & `docs/MASKS.md` (PR #4, `masks-v0.2.14`)  
-> **Shipping status (`v0.3.0`):** `Haus.exe` currently calls `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not yet wired into the server or UI**.  
+> **Shipping status (`v0.3.3`):** `Haus.exe` currently calls `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not yet wired into the server or UI**.  
 > **Rule Origin Tags:** `[HIS]` = Hauswright's principle · `[CLAUDE]` = Claude's design choice · `[ANTIGRAVITY]` = Antigravity's design proposal
 
 ## 1. Core Principles
