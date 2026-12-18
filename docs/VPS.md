@@ -12,7 +12,7 @@ Haus Remote Mode (`--remote`) stays strictly on `127.0.0.1:4317` behind **Caddy*
 
 ```bash
 git clone https://github.com/hauswright/haus.git /opt/haus
-sudo git -C /opt/haus checkout --detach v0.3.4   # install a release tag, not whatever master is
+sudo git -C /opt/haus checkout --detach v0.3.5   # install a release tag, not whatever master is
 sudo bash /opt/haus/tools/install-vps.sh --install haus.yourdomain.com
 ```
 

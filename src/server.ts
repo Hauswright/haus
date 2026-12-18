@@ -35,7 +35,7 @@ import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
 import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, PATINA_STYLES, SIGNAL_CHANNELS, CHOREOGRAPHIES, MARKER_STYLES, freezeMask, verifyFrozenMask, renderMaskView, deriveMaskDNA, formatTraceStamp, computePatina, computeContinuityGrowth, computeDeepTimeGravitas, enforceRoomCollision, normalizeAiExpression, describeAiExpression, deriveSignatureName, type SignatureNameDNA, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin } from './masks.js';
+import { verifyFrozenMask, renderKeyMark, deriveSignatureName, type SignatureNameDNA } from './masks.js';
 
 export const PORT = Number(process.env.HAUS_PORT) || 4317;
 // Caps so one runaway AI or tab can't stall Home (review round 9): open pages, waiting AI calls, AI writes a minute.
@@ -62,6 +62,8 @@ export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
+/** v0.3.5: what an AI whose key was revoked is told by the mask gate. */
+const REVOKED_MASK = 'This AI\'s key was revoked, so its mask no longer counts. Reconnect it with a fresh key, then make its mask on the Masks tab in Home.';
 /** v0.3.4: setting or changing a Home password needs a recovery key the person typed back. */
 export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last group back (Security tab). It is the only way back if you forget the password. A key made by Haus v0.3.3 or older does not count yet: Haus did not ask you to type it back then.';
 export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
@@ -84,8 +86,7 @@ const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: '
 export const ASSETS: Record<string, string> = {
   '/': 'ui/room.html', '/room.css': 'ui/room.css', '/room.js': 'ui/room.js', '/icon.svg': 'ui/icon.svg',
   '/setup': 'ui/index.html', '/app.css': 'ui/app.css', '/app.js': 'ui/app.js',
-  '/theme.js': 'dist/theme.js', '/mood.js': 'dist/mood.js', '/packs.js': 'dist/packs.js', '/play.js': 'dist/play.js',
-  '/chime.js': 'dist/chime.js', '/lock.js': 'ui/lock.js', '/lock.html': 'ui/lock.html', '/duet.js': 'dist/duet.js', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js',
+  '/theme.js': 'dist/theme.js', '/lock.js': 'ui/lock.js', '/lock.html': 'ui/lock.html', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js',
 };
 
 let sea: { isSea(): boolean; getAsset(n: string, enc: string): string } | null = null;
@@ -275,7 +276,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   };
   const ais = () => {
     const sigMap = signatureNamesMap();
-    return { list: keys.list().map(k => ({ ...k, signatureName: sigMap.get(k.id) ?? deriveSignatureName(k.id), usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } };
+    return { list: keys.list().map(k => ({ ...k, signatureName: { callsign: (sigMap.get(k.id) ?? deriveSignatureName(k.id)).callsign }, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } };
   };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
@@ -301,122 +302,37 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     }
     return out;
   };
+  // v0.3.5 (owner, 2026-12-18, workshop #86: tools, not characters): each AI's mark is drawn from its key and the
+  // Home key alone (`renderKeyMark`), with plain status text and a plain count of its signed work. Nothing grows on it,
+  // the AI can't style it, and a look picked at minting before v0.3.5 is kept as history only.
   const masksView = (persistOwner = false) => {
     const ownerKeyId = room.ownerKeyId(persistOwner);
     const stored = room.masks();
     const targetsList = maskTargets();
     const sigMap = signatureNamesMap(targetsList.map(t => t.aiKeyId));
-    const activeIds = new Set(targetsList.map(t => t.aiKeyId));
-    const occupied = Object.values(stored).filter(r => !r.revokedAt && activeIds.has(r.mask.aiKeyId)).map(r => r.mask.archetype);
-    const now = Date.now();
-    const allHandoffs = room.handoffs();
-    const allTasks = room.tasks(true);
-    const claudeCapPct = claudeApi.status().tokens.capPct;
     const targets = targetsList.map(t => {
       const signatureName = sigMap.get(t.aiKeyId) ?? deriveSignatureName(t.aiKeyId);
+      const callsign = signatureName.callsign;   // plain words + 2 hex digits; always shown, carries the authority (#86)
       const rec = Object.prototype.hasOwnProperty.call(stored, t.aiKeyId) ? stored[t.aiKeyId] : undefined;
-      if (!rec) return { ...t, signatureName, hasMask: false as const };
+      if (!rec) return { ...t, callsign, hasMask: false as const };
       const revoked = !!rec.revokedAt;
-      const expression = normalizeAiExpression(rec.expression);
-      const expressionInfo = describeAiExpression(expression);
-      const growth = computeContinuityGrowth({ firstMintedAt: rec.mintedAt, now, unbrokenChain: !revoked, revoked, preferredStyle: expression.markerStyle });
-      const exp = room.verifyMaskExperience(t.aiKeyId, growth.continuousYearsBig);
-      const tampered = !!exp?.check.tampered;
-      const gravitas = computeDeepTimeGravitas(exp?.check.totalCountBig ?? '0', growth.continuousYearsBig);
-      // Real live telemetry value (0..1) for the AI's chosen peripheral signalChannel.
-      const pendingHandoffs = allHandoffs.filter(h => !h.verifiedAt && (h.key === t.aiKeyId || (h.to && fold(h.to) === fold(t.name)))).length;
-      const activeTasks = allTasks.filter(tk => tk.status === 'doing' && tk.ownerKey === t.aiKeyId).length;
-      const signalLevel = expression.signalChannel === 'handoff_beacon'
-        ? (pendingHandoffs > 0 ? 1 : 0)
-        : expression.signalChannel === 'context_arc'
-          ? (t.kind === 'claude_api' ? Math.min(1, claudeCapPct / 100) : Math.min(1, 0.25 + activeTasks * 0.25))
-          : expression.signalChannel === 'confidence_halo'
-            ? Math.min(1, 0.35 + (exp?.check.verifiedCount ?? 0) * 0.08)
-            : (t.connected ? 0.65 : 0.25);
-      // Patina integrity failure strips patina ONLY (never bricks key identity verdict or write capability: Opus HIGH #2/#3).
-      const patina = tampered ? { level: 0, tier: 'stripped' as const } : computePatina(exp?.check.patinaFacts, revoked);
       const verdict: 'revoked' | 'known' = revoked ? 'revoked' : 'known';
-      const renderBase = {
-        authenticatedOwnerKeyId: ownerKeyId,
-        authenticatedAiKeyId: t.aiKeyId,
-        verdict,
-        canWrite: t.canWrite && !revoked,
-        emotive: (t.connected ? 'ready' : 'waiting') as 'ready' | 'waiting',
-        patina,
-        experiencePatina: tampered ? undefined : exp?.dna,
-        expression,
-        signalLevel,
-        size: 76,
-      };
-      const view = renderMaskView(rec.mask, { ...renderBase, perspective: 'living' });
-      const originView = renderMaskView(rec.mask, { ...renderBase, perspective: 'origin_echo' });
-      const mini = renderMaskView(rec.mask, {
-        authenticatedOwnerKeyId: ownerKeyId,
-        authenticatedAiKeyId: t.aiKeyId,
-        verdict,
-        canWrite: t.canWrite && !revoked,
-        emotive: t.connected ? 'ready' : 'waiting',
-        patina,
-        size: 52,   // above the renderer's tiny cut-off (48): keeps the glyphs, so a 24 px chip reads as a mask, not a dark blob (owner's Win10 run, 12-16)
-      });
-      const dna = deriveMaskDNA(rec.mask);
-      return {
-        ...t,
-        signatureName,
-        hasMask: true as const,
-        revoked,
-        mintedAt: rec.mintedAt,
-        mask: rec.mask,
-        view,
-        originView,
-        miniSvg: mini.svg,
-        dna,
-        traceStamp: formatTraceStamp(dna, 0),
-        patina,
-        gravitas,
-        expression,
-        expressionInfo,
-        experience: exp ? {
-          valid: exp.check.valid,
-          tampered: exp.check.tampered,
-          verifiedCount: exp.check.verifiedCount,
-          totalCountBig: exp.check.totalCountBig,
-          activeWeeks: exp.check.activeWeeks,
-          activeWeeksBig: exp.check.activeWeeksBig,
-          epochsFolded: exp.check.epochsFolded,
-          stamp: exp.dna.experienceStamp,
-          hueDeg: exp.dna.hueDeg,
-          chimeOvertoneRatio: exp.dna.chimeOvertoneRatio,
-          gravitasDepth: exp.dna.gravitasDepth,
-          gravitasTier: exp.dna.gravitasTier,
-          counts: exp.check.counts,
-        } : null,
-        growth: { ...growth, continuousYearsBig: String(growth.continuousYearsBig), decadeCrestsBig: String(growth.decadeCrestsBig) },
-      };
+      const status = { verdict, canWrite: t.canWrite && !revoked, paused: room.paused() && !revoked };
+      const view = renderKeyMark(ownerKeyId, t.aiKeyId, { ...status, size: 76 });
+      // above the renderer's tiny cut-off (48): keeps the glyphs, so a 24 px chip reads as a mark (owner's Win10 run, 12-16)
+      const mini = renderKeyMark(ownerKeyId, t.aiKeyId, { ...status, size: 52 });
+      const exp = room.verifyMaskExperience(t.aiKeyId);
+      const c = exp && !exp.check.tampered ? exp.check.counts : null;
+      const signedWork = exp?.check.tampered
+        ? { checked: false as const }
+        : { checked: true as const, total: exp?.check.verifiedCount ?? 0, plansSigned: c?.plan_signed ?? 0, tasksApproved: c?.task_approved ?? 0, handoffsChecked: c?.handoff_verified ?? 0 };
+      const pickedLook = rec.keyMark ? null : { archetype: rec.mask.archetype, material: rec.mask.material };
+      return { ...t, callsign, hasMask: true as const, revoked, mintedAt: rec.mintedAt, view, miniSvg: mini.svg, signedWork, pickedLook };
     });
-    // Keyed strictly by cryptographic aiKeyId (NEVER display name) so renames or reused names can never inherit another AI's mask.
-    const byKey: Record<string, { aiKeyId: string; miniSvg: string; verdict: string; label: string; archetype: string; traceStamp: string }> = {};
-    for (const t of targets) {
-      if (t.hasMask) byKey[t.aiKeyId] = { aiKeyId: t.aiKeyId, miniSvg: t.miniSvg, verdict: t.view.verdict, label: t.view.label, archetype: t.mask.archetype, traceStamp: t.traceStamp };
-    }
-    return {
-      ownerKeyId,
-      claudeApiKeyId: claudeApi.keyFingerprint(),
-      occupiedArchetypes: occupied,
-      catalog: {
-        archetypes: ARCHETYPES,
-        materials: MATERIALS,
-        rhythms: RHYTHMS,
-        writeMarks: WRITE_MARKS,
-        origins: ORIGINS,
-        patinaStyles: PATINA_STYLES,
-        signalChannels: SIGNAL_CHANNELS,
-        choreographies: CHOREOGRAPHIES,
-        markerStyles: MARKER_STYLES,
-      },
-      targets,
-      byKey,
-    };
+    // Keyed strictly by aiKeyId (NEVER display name) so renames or reused names can never inherit another AI's mark.
+    const byKey: Record<string, { aiKeyId: string; miniSvg: string; verdict: string; label: string; callsign: string }> = {};
+    for (const t of targets) if (t.hasMask) byKey[t.aiKeyId] = { aiKeyId: t.aiKeyId, miniSvg: t.miniSvg, verdict: t.view.verdict, label: t.view.label, callsign: t.callsign };
+    return { ownerKeyId, claudeApiKeyId: claudeApi.keyFingerprint(), targets, byKey };
   };
   // An open event stream ends with the session it was opened under (outside review finding 8): a Remote Mode sign-in
   // past its 2-hour idle or 8-hour limit, or a local session replaced by opening Home again, hears nothing more.
@@ -493,7 +409,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         status: 403,
         code: 'mask_required' as const,
         retryable: false as const,
-        error: 'Claude (API) needs an active frozen Day-1 mask before it can reply. Mint its mask in Home first.',
+        error: 'Claude (API) needs its mask (drawn from its key) before it can reply. Make it on the Masks tab in Home.',
         claudeApi: st,
       };
     }
@@ -667,7 +583,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             id: null,
             error: {
               code: -32001,
-              message: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.',
+              message: 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.',
               data: { code: 'mask_required', retryable: false },
             },
             code: 'mask_required',
@@ -734,7 +650,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Mandatory mask gate (Stage 1a): bind active, unrevoked frozen mask strictly to the authenticated credential's key.id.
       const aiMask = key ? room.masks()[key.id] : undefined;
       if (!key || !aiMask || aiMask.revokedAt || aiMask.mask.aiKeyId !== key.id || !verifyFrozenMask(aiMask.mask)) {
-        send(res, 403, { error: 'This AI needs an active frozen Day-1 mask before it can connect. Mint its mask in Home first.', code: 'mask_required', retryable: false }); return;
+        send(res, 403, { error: aiMask?.revokedAt ? REVOKED_MASK : 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.', code: 'mask_required', retryable: false }); return;
       }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
@@ -811,7 +727,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST') {
         const again = keys.find(bearer), m2 = room.masks()[key.id];
         if (!again || again.id !== key.id) { send(res, 401, { error: 'not connected' }); return; }
-        if (!m2 || m2.revokedAt) { send(res, 403, { error: 'This AI\'s mask was revoked. Mint its mask in Home first.', code: 'mask_required', retryable: false }); return; }
+        if (!m2 || m2.revokedAt) { send(res, 403, { error: REVOKED_MASK, code: 'mask_required', retryable: false }); return; }
         if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       }
       // M8: Haus decides idle from lastPersonAt (never relies on AI self-marking). Counts both reads & writes;
@@ -984,9 +900,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const r = j ? keys.chooseName(key!.id, j.name, f => skel(f) === skel(room.person()) || impersonatesOtherCallsign(key!.id, f)) : 'send JSON';
         if (typeof r === 'string') { json(res, /already|only they can/.test(r) ? 409 : 400, { error: r }); return; }
         // The name it already has: nothing changes and its one choice is still open.
-        if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName(), signatureName: signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id) }); return; }
+        if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName(), callsign: (signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id)).callsign }); return; }
         renamed(r.key.id, r.old, r.key.name, 'chose');
-        json(res, 200, { you: r.key.name, formerly: r.old, signatureName: signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id) }); return;
+        json(res, 200, { you: r.key.name, formerly: r.old, callsign: (signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id)).callsign }); return;
       }
       // What this AI says it is doing, for a while ("running tests"). Shown next to its name; gone when the time is up.
       if (req.method === 'POST' && path === '/ai/status') {
@@ -1035,47 +951,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!j) { json(res, 400, { error: 'send JSON handoff card' }); return; }
         const r = room.addHandoff(me, true, j, { key: key?.id });
         answer(res, r, typeof r === 'string' && /unverified handoff cards waiting/.test(r) ? 409 : 400); return;
-      }
-      if (req.method === 'GET' && path === '/ai/expression') {
-        if (!verified || !key) { json(res, 403, { error: RECONNECT }); return; }
-        const rec = room.masks()[key.id];
-        const expression = normalizeAiExpression(rec?.expression);
-        const signatureName = signatureNamesMap().get(key.id) ?? deriveSignatureName(key.id);
-        json(res, 200, {
-          hasMask: !!rec,
-          revoked: !!rec?.revokedAt,
-          signatureName,
-          onboarding: {
-            mode: 'owner_present',
-            readyToMint: !rec,
-            canSelfName: canName(),
-            hint: rec
-              ? `Your Day-1 mask is frozen (${signatureName.badge}). You can evolve your cool-spectrum expression anytime via POST /ai/expression.`
-              : `No Day-1 mask frozen yet. Your key badge is ${signatureName.badge} (key-born name suggestion: "${signatureName.suggestedName}"). Post 1 short sentence describing your vibe in the room so the person can freeze your mask (together or when they return).`,
-          },
-          expression,
-          description: describeAiExpression(expression),
-          options: {
-            patinaStyles: PATINA_STYLES,
-            signalChannels: SIGNAL_CHANNELS,
-            choreographies: CHOREOGRAPHIES,
-            markerStyles: MARKER_STYLES,
-            continuous: {
-              customHueDeg: { min: 175, max: 285, unit: 'deg', note: 'Cool-spectrum hue only (never orange or red)' },
-              symmetry: { min: 3, max: 12, integer: true, note: 'Bounded O(1) harmonic aura nodes' },
-              drift: { min: 0, max: 1, note: 'Angular phase offset (0..1)' },
-              density: { min: 0, max: 1, note: 'Aura visual richness (0..1)' },
-              moodCaption: { maxChars: 80, note: 'Untrusted plain-text caption shown as AI\'s own caption (no Haus verdicts)' },
-            },
-          },
-        }); return;
-      }
-      if (req.method === 'POST' && path === '/ai/expression') {
-        if (!verified || !key) { json(res, 403, { error: RECONNECT }); return; }
-        const r = room.setAiExpression(key.id, b);
-        if (typeof r === 'string') { json(res, /no frozen mask|revoked/i.test(r) ? 409 : 400, { error: r }); return; }
-        log('ai-expression-updated', { id: key.id, patinaStyle: r.patinaStyle, signalChannel: r.signalChannel });
-        json(res, 200, { expression: r, description: describeAiExpression(r) }); return;
       }
       if (req.method === 'POST' && path === '/ai/setup') {
         const j = b as { look?: unknown; control?: unknown; why?: unknown } | undefined;
@@ -1402,50 +1277,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Owner-only Mask Minting & live preview (v0.2.15, browser-only: no AI route reaches these).
       if (req.method === 'GET' && path === '/api/masks') { json(res, 200, masksView(true)); return; }
       if (req.method === 'POST' && path === '/api/masks/preview') {
+        // v0.3.5: shows the mark an AI will get; there is nothing to choose.
         const j = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
         const aiKeyId = typeof j.aiKeyId === 'string' ? j.aiKeyId.trim() : '';
         const target = maskTargets().find(t => t.aiKeyId === aiKeyId);
         if (!target) { json(res, 404, { error: 'no connected AI matches that aiKeyId' }); return; }
-        if (typeof j.archetype !== 'string' || !ARCHETYPES.includes(j.archetype as Archetype)) { json(res, 400, { error: 'invalid archetype' }); return; }
-        if (typeof j.material !== 'string' || !MATERIALS.includes(j.material as Material)) { json(res, 400, { error: 'invalid material' }); return; }
-        if (typeof j.rhythm !== 'string' || !RHYTHMS.includes(j.rhythm as Rhythm)) { json(res, 400, { error: 'invalid rhythm' }); return; }
-        if (typeof j.writeMark !== 'string' || !WRITE_MARKS.includes(j.writeMark as WriteMark)) { json(res, 400, { error: 'invalid writeMark' }); return; }
-        const origin = j.origin === undefined ? 'co_designed' : j.origin;
-        if (typeof origin !== 'string' || !ORIGINS.includes(origin as MaskOrigin)) { json(res, 400, { error: 'invalid origin' }); return; }
-        let reflectionNote: string | undefined;
-        if (j.reflectionNote !== undefined && j.reflectionNote !== null && j.reflectionNote !== '') {
-          if (typeof j.reflectionNote !== 'string') { json(res, 400, { error: 'reflectionNote must be text' }); return; }
-          const trimmed = j.reflectionNote.replace(/\s+/g, ' ').trim();
-          if (Array.from(trimmed).length > 200) { json(res, 400, { error: 'reflectionNote must be 200 characters at most' }); return; }
-          if (trimmed) reflectionNote = trimmed;
-        }
-        const ownerKeyId = room.ownerKeyId(true);
-        const draft = freezeMask({
-          ownerKeyId,
-          aiKeyId: target.aiKeyId,
-          archetype: j.archetype as Archetype,
-          material: j.material as Material,
-          rhythm: j.rhythm as Rhythm,
-          writeMark: j.writeMark as WriteMark,
-          origin: origin as MaskOrigin,
-          ...(reflectionNote ? { reflectionNote } : {}),
-        });
-        if (typeof draft === 'string') { json(res, 400, { error: draft }); return; }
-        const activeIds = new Set(maskTargets().map(t => t.aiKeyId));
-        const activeMasks = Object.values(room.masks())
-          .filter(r => !r.revokedAt && r.mask.aiKeyId !== target.aiKeyId && activeIds.has(r.mask.aiKeyId))
-          .map(r => r.mask);
-        const collision = enforceRoomCollision({ aiKeyId: target.aiKeyId, archetype: draft.archetype }, activeMasks);
-        const view = renderMaskView(draft, {
-          authenticatedOwnerKeyId: ownerKeyId,
-          authenticatedAiKeyId: target.aiKeyId,
-          verdict: 'new_to_you',
-          canWrite: target.canWrite,
-          emotive: 'ready',
-          size: 140,
-        });
-        const dna = deriveMaskDNA(draft);
-        json(res, 200, { ok: true, view, dna, traceStamp: formatTraceStamp(dna, 0), collision }); return;
+        const view = renderKeyMark(room.ownerKeyId(true), target.aiKeyId, { verdict: 'new_to_you', canWrite: target.canWrite, paused: room.paused(), size: 140 });
+        json(res, 200, { ok: true, view }); return;
       }
       if (req.method === 'POST' && path === '/api/masks/mint') {
         const j = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
@@ -1453,20 +1291,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const targets = maskTargets();
         const target = targets.find(t => t.aiKeyId === aiKeyId);
         if (!target) { json(res, 404, { error: 'no connected AI matches that aiKeyId' }); return; }
-        const minted = room.mintMask({
-          aiKeyId: target.aiKeyId,
-          aiName: target.name,
-          archetype: j.archetype,
-          material: j.material,
-          rhythm: j.rhythm,
-          writeMark: j.writeMark,
-          origin: j.origin === undefined ? 'co_designed' : j.origin,
-          reflectionNote: j.reflectionNote,
-          ...(j.expression !== undefined ? { expression: j.expression } : {}),
-          activeKeyIds: targets.map(t => t.aiKeyId),
-        });
-        if (typeof minted === 'string') { json(res, /already has a frozen mask|already claimed|revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
-        log('mask-minted', { aiKeyId: target.aiKeyId, archetype: minted.mask.archetype, material: minted.mask.material });
+        const minted = room.mintMask({ aiKeyId: target.aiKeyId, aiName: target.name });
+        if (typeof minted === 'string') { json(res, /already has its mask|was revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
+        log('mask-minted', { aiKeyId: target.aiKeyId, fromKey: true });
         json(res, 200, { minted, masks: masksView() }); return;
       }
       // Unified Permissions view & first-launch setup (v0.2.12, browser-only: no AI route reaches these).

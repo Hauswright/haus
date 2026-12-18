@@ -270,7 +270,7 @@ test('attack: per-IP DCR/token isolation, ::ffff: proxy normalization, IPv6 /64 
   }
 });
 
-test('attack: Sec-Fetch-Site blocks cross-site browser requests, dataDir sets 0700, and Room restart preserves folded >64-milestone checkpoint & AI expression', async () => {
+test('attack: Sec-Fetch-Site blocks cross-site browser requests, dataDir sets 0700, and Room restart preserves folded >64-milestone checkpoint & key-only mark', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-sec-restart-'));
   const prevHome = process.env.HAUS_HOME;
   process.env.HAUS_HOME = join(dir, 'home700');
@@ -307,10 +307,9 @@ test('attack: Sec-Fetch-Site blocks cross-site browser requests, dataDir sets 07
   assert.equal(afterRestart.check.valid, true, 'folded experienceCheckpoint must verify cleanly after Room restart');
   assert.equal(afterRestart.check.tampered, false);
   assert.equal(afterRestart.check.totalCountBig, '70');
-  const storedExpr = r2.masks()['abcdef0123456789'].expression;
-  assert.equal(storedExpr.customHueDeg, 222);
-  assert.equal(storedExpr.symmetry, 8);
-  assert.equal(storedExpr.moodCaption, 'Navigating deep time');
+  // v0.3.5: an expression sent at minting is ignored; the mark is drawn from the key only
+  assert.equal(r2.masks()['abcdef0123456789'].expression, undefined);
+  assert.equal(r2.masks()['abcdef0123456789'].keyMark, true);
 
   // Sec-Fetch-Site: cross-site GET / does NOT mint local cookie, and cross-site /api/room gets 403
   const port = nextPort++;
@@ -386,8 +385,8 @@ test('attack (Windows 10 EOL hardening): System32 full-path pinning blocks CWD/U
   }
 });
 
-test('signature-informed naming & Together/Apart onboarding: deterministic public-key callsign, collision stepping, anti-impersonation guard, and idempotent AI onboarding status', async () => {
-  const { deriveSignatureName, buildAsyncOnboardingInvite } = await import('../dist/masks.js');
+test('signature-informed naming & Together/Apart onboarding: deterministic public-key callsign, collision stepping, anti-impersonation guard, and callsign never re-rolls', async () => {
+  const { deriveSignatureName } = await import('../dist/masks.js');
 
   // 1. Determinism & domain separation
   const s1a = deriveSignatureName('29819c2307f96af2');
@@ -401,11 +400,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
   assert.notEqual(stepped.callsign, s1a.callsign, 'colliding callsign must deterministically step');
   assert.notEqual(stepped.suggestedName, s1a.suggestedName, 'colliding key-born name must deterministically step');
 
-  // 3. Async onboarding invite includes key badge & key-born suggestion
-  const inv = buildAsyncOnboardingInvite('Gemini Web', s1a);
-  assert.ok(inv.includes(s1a.badge) && inv.includes(s1a.suggestedName));
-
-  // 4. Live server: anti-impersonation guard + idempotent GET /ai/expression onboarding status
+  // 3. Live server: anti-impersonation guard; the callsign never re-rolls when the mark is made
   const dir = mkdtempSync(join(tmpdir(), 'haus-sig-naming-'));
   const port = nextPort++;
   const srv = await startServer({ port, dir });
@@ -433,14 +428,14 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     const masksRes = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie, 'x-haus-session': srv.localToken } })).text);
     const t1 = masksRes.targets.find(t => t.aiKeyId === k1.id);
     const t2 = masksRes.targets.find(t => t.aiKeyId === k2.id);
-    assert.ok(t1?.signatureName?.callsign && t2?.signatureName?.callsign);
-    assert.notEqual(t1.signatureName.callsign, t2.signatureName.callsign);
+    assert.ok(t1?.callsign && t2?.callsign);
+    assert.notEqual(t1.callsign, t2.callsign);
 
     // Attack: Beta tries to self-name as Alpha's cryptographic callsign -> 400 refused
     const spoofSelf = await rawReq(port, {
       method: 'POST', path: '/ai/name',
       headers: { authorization: `Bearer ${k2.key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: t1.signatureName.callsign }),
+      body: JSON.stringify({ name: t1.callsign }),
     });
     assert.equal(spoofSelf.status, 400, 'AI must not impersonate another AI callsign');
 
@@ -448,25 +443,23 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     const spoofPerson = await rawReq(port, {
       method: 'POST', path: `/api/keys/${k2.id}`,
       headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ rename: t1.signatureName.callsign }),
+      body: JSON.stringify({ rename: t1.callsign }),
     });
     assert.equal(spoofPerson.status, 400, 'rename must not assign another AI callsign');
 
-    // Mandatory mask gate (#28): unminted k1 gets 403 mask_required on GET /ai/expression,
-    // and readyToMint=false + identical badge after minting (idempotent, never re-rolls callsign).
-    const preExprRes = await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${k1.key}` } });
-    assert.equal(preExprRes.status, 403);
-    assert.equal(JSON.parse(preExprRes.text).code, 'mask_required');
-
+    // Mandatory mask gate (#28): unmarked k1 gets 403 mask_required; making its mark never re-rolls the callsign
+    const pre = await rawReq(port, { path: '/ai/ping', headers: { authorization: `Bearer ${k1.key}` } });
+    assert.equal(pre.status, 403);
+    assert.equal(JSON.parse(pre.text).code, 'mask_required');
     const mintRes = await rawReq(port, {
       method: 'POST', path: '/api/masks/mint',
       headers: { cookie, 'x-haus-session': srv.localToken, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ aiKeyId: k1.id, archetype: 'astrolabe', material: 'titanium', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed' }),
+      body: JSON.stringify({ aiKeyId: k1.id }),
     });
     assert.equal(mintRes.status, 200);
-    const postExpr = JSON.parse((await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${k1.key}` } })).text);
-    assert.equal(postExpr.onboarding.readyToMint, false);
-    assert.equal(postExpr.signatureName.callsign, t1.signatureName.callsign, 'minting must never re-roll signatureName');
+    assert.equal((await rawReq(port, { path: '/ai/ping', headers: { authorization: `Bearer ${k1.key}` } })).status, 200);
+    const after = JSON.parse((await rawReq(port, { path: '/api/masks', headers: { cookie, 'x-haus-session': srv.localToken } })).text);
+    assert.equal(after.targets.find(t => t.aiKeyId === k1.id).callsign, t1.callsign, 'making the mark never re-rolls the callsign');
   } finally {
     await srv.close();
     rmSync(dir, { recursive: true, force: true });

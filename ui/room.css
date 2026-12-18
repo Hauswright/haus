@@ -287,7 +287,7 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .9rem
 .token-panel ul { margin: .35rem 0 .25rem; padding-left: 1.1rem; color: var(--muted); font-size: .92rem; font-variant-numeric: tabular-nums; }
 .token-panel li { margin: .15rem 0; }
 
-/* Masks tab: free-floating cryptographic AI masks & owner mint studio (v0.2.15) */
+/* Masks tab: each AI's fixed mark drawn from its key (v0.3.5) */
 #masks h1 { font-size: 1.8rem; margin: .5rem 0; }
 .masks-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .8rem; margin-top: .7rem; }
 .mask-card { border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem; background: var(--bg); display: flex; flex-direction: column; gap: .55rem; }
@@ -301,11 +301,6 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .9rem
 .mask-forge-layout { display: grid; grid-template-columns: minmax(13rem, 16rem) 1fr; gap: 1rem; align-items: start; margin-top: .6rem; }
 @media (max-width: 640px) { .mask-forge-layout { grid-template-columns: 1fr; } }
 .mask-preview-box { border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem; background: var(--bg); display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; }
-.mask-preview-stage { width: 148px; height: 148px; display: flex; align-items: center; justify-content: center; }
-.mask-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); gap: .6rem; align-items: end; }
-.mask-controls label { display: flex; flex-direction: column; gap: .2rem; font-size: .9rem; color: var(--muted); }
-.mask-controls select, .mask-controls input { font: inherit; font-size: .9rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .55rem; }
-.mask-controls .full { grid-column: 1 / -1; }
 .mask-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .75rem; }
 .mini-mask { display: inline-flex; align-items: center; vertical-align: middle; margin-right: .3rem; line-height: 0; }
 .mini-mask img { width: 24px; height: 24px; display: block; }
@@ -320,20 +315,10 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .9rem
 .handoff-qs { margin: .15rem 0 0; padding-left: 1.15rem; font-size: .92rem; color: var(--muted); }
 .handoff-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .2rem; font-size: .9rem; color: var(--muted); }
 .mask-tags .tag, .handoff-files .tag { margin-left: 0; }
-.mask-expr { border-top: 1px solid var(--line); padding-top: .45rem; font-size: .9rem; }
-.mask-expr summary { margin-top: 0; color: var(--ink); font-weight: 500; }
-.mask-expr p { margin: .25rem 0 0; }
-.mask-caption { margin: .15rem 0 0; padding: .2rem 0 .2rem .55rem; border-left: 2px dashed var(--line); font-size: .9rem; color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
-.mask-caption-lab { font-style: normal; font-size: .74rem; letter-spacing: .03em; text-transform: uppercase; opacity: .85; }
-.mask-vibe-box { display: flex; flex-direction: column; gap: .45rem; margin-bottom: .75rem; }
-.mask-vibe-box label { display: flex; flex-direction: column; gap: .25rem; font-size: .9rem; color: var(--ink); font-weight: 500; }
-.mask-vibe-box input[type="text"] { font: inherit; font-size: .95rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .55rem .7rem; }
-.mask-vibe-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-.mask-finetune { border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .75rem; margin-bottom: .65rem; background: var(--surface); }
-.mask-finetune > summary { cursor: pointer; font-size: .92rem; color: var(--muted); font-weight: 500; }
-.mask-finetune[open] > summary { margin-bottom: .6rem; color: var(--ink); }
-.mask-range-row { display: flex; align-items: center; gap: .45rem; }
-.mask-range-row input[type="range"] { flex: 1; padding: 0; accent-color: var(--accent2); }
+.mask-callsign { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 500; font-size: .9rem; color: var(--muted); }
+.mask-history { border-top: 1px solid var(--line); padding-top: .45rem; font-size: .9rem; }
+.mask-history summary { color: var(--muted); }
+.mask-history p { margin: .25rem 0 0; }
 
 /* Severity-tiered callouts (Connect / guardrails: clear hierarchy without visual noise) */
 .callout-stack { display: flex; flex-direction: column; gap: .45rem; margin: .7rem 0 .95rem; }

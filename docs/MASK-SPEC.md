@@ -1,13 +1,13 @@
 # Haus Mask Architecture Spec — `v0.2.15` (Free-Floating Signed Avatars)
 
-> **Decision 2026-12-18:** Haus treats AIs as tools, not characters. The living patina, AI expression channels and minting as customization are being cut from the core; the mark will come from the key alone. See [VISION.md](VISION.md#ais-are-tools-not-characters). This spec describes the code as it is in v0.3.4.
-
 > **History note:** this is a design spec written from the private workshop repository. PR and issue numbers and commit ids in it refer to that repository, not this one.
 
 
-> **Status:** `v0.3.4` · **verified:** `2026-12-18` (`src/masks.ts` unchanged since v0.3.0)  
+> **v0.3.5 (2026-12-18, workshop #86: AIs are tools, not characters):** `Haus.exe` now draws every mask with `keyMark()`/`renderKeyMark()` from the AI key, the Home key and the status only, and checks it with `verifyFrozenMask()` on the mask gate. Patina, expression, DNA, continuity vouchers and the room collision guard described below were cut from `src/masks.ts`; this spec is kept as history.
+
+> **Status:** `v0.3.0` · **verified:** `2026-12-15`  
 > **Builds on:** `src/masks.ts` & `docs/MASKS.md` (PR #4, `masks-v0.2.14`)  
-> **Shipping status (`v0.3.4`):** `Haus.exe` currently calls `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not yet wired into the server or UI**.  
+> **Shipping status up to `v0.3.4` (history):** `Haus.exe` called `verifyFrozenMask()` (verifying `recipeHash` on the mask gate), `enforceRoomCollision()` at mint, and `deriveMaskDNA()` for rendering. The additional helpers below (`verifyMaskEnvelope()`, `ContinuityVoucher`/`verifyContinuityChain()`, `resolveMaskPresentation()`, `contextStuffingWarning`, and runtime `dnaHash` comparison) are **tested library functions in `src/masks.ts` not wired into the server or UI**; v0.3.5 cut them.  
 > **Rule Origin Tags:** `[HIS]` = Hauswright's principle · `[CLAUDE]` = Claude's design choice · `[ANTIGRAVITY]` = Antigravity's design proposal
 
 ## 1. Core Principles

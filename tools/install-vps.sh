@@ -18,7 +18,7 @@ ENV_FILE="$ENV_DIR/haus.env"
 HAUS_PORT="${HAUS_PORT:-4317}"
 HAUS_USER="${HAUS_USER:-haus}"
 REPO_URL="${HAUS_REPO_URL:-https://github.com/hauswright/haus.git}"
-REPO_REF="${HAUS_REF:-v0.3.4}"
+REPO_REF="${HAUS_REF:-v0.3.5}"
 if [[ ! "$REPO_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
   echo "Refusing HAUS_REF '$REPO_REF': use a release tag such as v0.3.0" >&2
   exit 2

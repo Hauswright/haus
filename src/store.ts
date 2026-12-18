@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, classifyPlanEffects, type VaultCat, type Held, type Verdict, type EffectClass } from './vault.js';
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, parseSafeBigInt, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
+import { EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, verifyFrozenMask, keyMark, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, parseSafeBigInt, type FrozenMask, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification } from './masks.js';
 
 export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps: 20, maxStep: 300,
   maxTasks: 200, maxTaskTitle: 200, maxTaskNotes: 2000, maxNotes: 16000, maxNotebooks: 24, maxSeen: 50,
@@ -115,8 +115,11 @@ export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'a
 export interface PermissionEvent { id: string; at: number; perm: PermKind; action: 'grant' | 'revoke' | 'change' | 'skip' | 'undo'; from: string; to: string;
   risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none' | 'password'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks' | 'security'; detail?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
-/** Owner-minted frozen AI mask persisted in room.json (v0.2.15). Immutable once minted; revocation leaves a tombstone. */
-export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experienceCheckpoint?: ExperienceCheckpoint; experience?: ExperienceLink[]; expression?: AiExpression }
+/** An AI's mask record in room.json. Immutable once made; revoking the key leaves a tombstone. Since v0.3.5 `mask` is the
+ *  recipe drawn from the AI's key (`keyMark: true`); a record without `keyMark` holds a look picked at minting before
+ *  v0.3.5, kept as history only (the mark shown is always drawn from the key). An `expression` an AI set before v0.3.5
+ *  is dropped when the room loads. */
+export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experienceCheckpoint?: ExperienceCheckpoint; experience?: ExperienceLink[]; keyMark?: true }
 export const HANDOFF_STATES = ['ready_for_review', 'in_progress', 'blocked', 'shipped'] as const;
 export type HandoffState = typeof HANDOFF_STATES[number];
 export const HANDOFF_VERIFICATIONS = ['passed', 'partial', 'unverified'] as const;
@@ -187,6 +190,8 @@ export const EXTRAS = [
 export type ExtraId = typeof EXTRAS[number]['id'];
 export const EXTRA_IDS: readonly ExtraId[] = EXTRAS.map(e => e.id);
 /** The highest AI freedom level while 'high-freedom' is off. */
+/** v0.3.5: a stored recipe counts as drawn from the key only if it is exactly the one `keyMark` draws. */
+const isKeyMark = (m: FrozenMask, owner: string, kid: string): boolean => { const k = keyMark(owner, kid); return typeof k !== 'string' && k.recipeHash === m.recipeHash; };
 /** v0.3.4: wrong last groups allowed before a shown recovery key is dropped (review round 1). */
 export const RECOVERY_CONFIRM_TRIES = 3;
 export const INSTITUTION_MAX_LEVEL = CONTROL.actAndTell;
@@ -367,7 +372,7 @@ export class Room {
   #keyInfo: OpenedInstallKey;
   #sealNotices: string[] = [];
   #patinaSecretCache: string | null = null;
-  #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
+  #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; check: ExperienceChainVerification }>();
   #maxExpSeq = new Map<string, bigint>();
   #pendingRecovery: string | null = null;
   #pendingMisses = 0;   // v0.3.4: a recovery key shown, not yet typed back (memory only)
@@ -556,7 +561,6 @@ export class Room {
                 && typeof ck.headDigest === 'string' && /^[a-f0-9]{64}$/.test(ck.headDigest)
                 && typeof ck.checkpointMac === 'string' && /^[a-f0-9]{64}$/.test(ck.checkpointMac)
                 ? ck : undefined;
-              const validExpr = rec.expression && typeof rec.expression === 'object' ? normalizeAiExpression(rec.expression) : undefined;
               loadedMasks[kid] = {
                 mask: rec.mask,
                 aiName: plain(rec.aiName, 40) || 'AI',
@@ -564,7 +568,7 @@ export class Room {
                 ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}),
                 ...(validCkpt ? { experienceCheckpoint: validCkpt } : {}),
                 ...(exp?.length ? { experience: exp } : {}),
-                ...(validExpr ? { expression: validExpr } : {}),
+                ...(rec.keyMark === true && isKeyMark(rec.mask, expectedOwner, kid) ? { keyMark: true as const } : {}),
               };
             }
             this.#s.masks = loadedMasks;
@@ -1683,36 +1687,21 @@ export class Room {
     if (!m || !Object.prototype.hasOwnProperty.call(m, aiKeyId)) return undefined;
     return JSON.parse(JSON.stringify(m[aiKeyId]));
   }
-  /** Owner mints and freezes a mask for one connected AI key. Immutable once minted; room silhouette collision is enforced. */
-  mintMask(input: { aiKeyId: string; aiName: string; archetype: unknown; material: unknown; rhythm: unknown; writeMark: unknown; origin: unknown; reflectionNote?: unknown; expression?: unknown; activeKeyIds?: readonly string[] }): StoredMask | string {
+  /** The person makes the mask for one connected AI key. Immutable once made; two AIs may share a shape. */
+  /** v0.3.5 (owner, 2026-12-18, workshop #86): making an AI's mark is one short step with no choices. Its look comes
+   *  from its key alone (`keyMark`); nothing it or anyone picks is stored as its look. Extra fields an older caller
+   *  sends (archetype, material, expression...) are ignored. */
+  mintMask(input: { aiKeyId: string; aiName: string; [old: string]: unknown }): StoredMask | string {
     if (!/^[a-z0-9_-]{8,64}$/i.test(input.aiKeyId)) return 'aiKeyId must be 8..64 letters, digits, _ or -';
-    if (typeof input.archetype !== 'string' || !ARCHETYPES.includes(input.archetype as Archetype)) return `archetype must be one of: ${ARCHETYPES.join(', ')}`;
-    if (typeof input.material !== 'string' || !MATERIALS.includes(input.material as Material)) return `material must be one of: ${MATERIALS.join(', ')}`;
-    if (typeof input.rhythm !== 'string' || !RHYTHMS.includes(input.rhythm as Rhythm)) return `rhythm must be one of: ${RHYTHMS.join(', ')}`;
-    if (typeof input.writeMark !== 'string' || !WRITE_MARKS.includes(input.writeMark as WriteMark)) return `writeMark must be one of: ${WRITE_MARKS.join(', ')}`;
-    if (typeof input.origin !== 'string' || !ORIGINS.includes(input.origin as MaskOrigin)) return `origin must be one of: ${ORIGINS.join(', ')}`;
-    let reflectionNote: string | undefined;
-    if (input.reflectionNote !== undefined && input.reflectionNote !== null && input.reflectionNote !== '') {
-      if (typeof input.reflectionNote !== 'string') return 'reflectionNote must be text';
-      const trimmed = input.reflectionNote.replace(/\s+/g, ' ').trim();
-      if (Array.from(trimmed).length > 200) return 'reflectionNote must be 200 characters at most';
-      if (trimmed) reflectionNote = trimmed;
-    }
-    let expression: AiExpression | undefined;
-    if (input.expression !== undefined && input.expression !== null) {
-      const checkedExpr = validateAiExpression(input.expression);
-      if (typeof checkedExpr === 'string') return checkedExpr;
-      expression = checkedExpr;
-    }
     const all = this.#s.masks ?? (this.#s.masks = {});
     if (Object.prototype.hasOwnProperty.call(all, input.aiKeyId)) {
       const existing = all[input.aiKeyId];
-      if (existing.revokedAt) return 'this AI key was revoked; reconnect with a fresh key to mint a new mask';
-      return 'this AI already has a frozen mask; masks are immutable once minted';
+      if (existing.revokedAt) return 'this AI key was revoked; reconnect it with a fresh key to make a new mask';
+      return 'this AI already has its mask; a mask never changes';
     }
     const activeCount = Object.values(all).filter(r => !r.revokedAt).length;
     if (activeCount >= STORE.maxMasks) return `at most ${STORE.maxMasks} active masks can be stored in one Home`;
-    // Keep tombstone history bounded so key rotation never permanently locks out minting (Opus HIGH #2).
+    // Keep tombstone history bounded so key rotation never permanently locks out making marks (Opus HIGH #2).
     const maxTotal = STORE.maxMasks * 4;
     if (Object.keys(all).length >= maxTotal) {
       const tombstones = Object.entries(all).filter(([, r]) => !!r.revokedAt).sort((a, b) => (a[1].revokedAt ?? 0) - (b[1].revokedAt ?? 0));
@@ -1721,38 +1710,23 @@ export class Room {
         delete all[oldKey];
       }
     }
-    const activeSet = input.activeKeyIds ? new Set(input.activeKeyIds) : null;
-    const activeMasks = Object.values(all)
-      .filter(r => !r.revokedAt && (!activeSet || activeSet.has(r.mask.aiKeyId)))
-      .map(r => r.mask);
-    const col = enforceRoomCollision({ aiKeyId: input.aiKeyId, archetype: input.archetype as Archetype }, activeMasks);
-    if (!col.ok) return col.suggestedArchetype ? `${col.reason} (try ${col.suggestedArchetype})` : col.reason;
-    const frozen = freezeMask({
-      ownerKeyId: this.ownerKeyId(true),
-      aiKeyId: input.aiKeyId,
-      archetype: input.archetype as Archetype,
-      material: input.material as Material,
-      rhythm: input.rhythm as Rhythm,
-      writeMark: input.writeMark as WriteMark,
-      origin: input.origin as MaskOrigin,
-      ...(reflectionNote ? { reflectionNote } : {}),
-    });
+    const frozen = keyMark(this.ownerKeyId(true), input.aiKeyId);
     if (typeof frozen === 'string') return frozen;
-    const rec: StoredMask = { mask: frozen, aiName: name(input.aiName), mintedAt: Date.now(), ...(expression ? { expression } : {}) };
+    const rec: StoredMask = { mask: frozen, aiName: name(input.aiName), mintedAt: Date.now(), keyMark: true };
     all[input.aiKeyId] = rec;
-    this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'unminted', to: `${frozen.archetype} / ${frozen.material} (${rec.aiName})`, risk: 'normal', confirmed: 'double', source: 'masks', detail: `${input.aiKeyId} · ${frozen.origin}` });
+    this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'no mask', to: `mask drawn from its key (${rec.aiName})`, risk: 'normal', confirmed: 'single', source: 'masks', detail: input.aiKeyId });
     this.#save();
     this.#emit({ kind: 'masks', data: this.masks() });
     return JSON.parse(JSON.stringify(rec));
   }
-  /** Revokes an AI's frozen mask tombstone when its key is revoked (strips Living Patina to 0 permanently). */
+  /** Revokes an AI's frozen mask tombstone when its key is revoked (its signed-work count is no longer shown). */
   revokeMask(aiKeyId: string): StoredMask | null {
     const all = this.#s.masks;
     if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;
     const rec = all[aiKeyId];
     if (rec.revokedAt) return JSON.parse(JSON.stringify(rec));
     rec.revokedAt = Date.now();
-    this.logPermission({ perm: 'mask_revoke', action: 'revoke', from: `${rec.mask.archetype} (${rec.aiName})`, to: 'revoked (patina stripped)', risk: 'normal', confirmed: 'none', source: 'masks', detail: aiKeyId });
+    this.logPermission({ perm: 'mask_revoke', action: 'revoke', from: `mask (${rec.aiName})`, to: 'revoked (its signed-work count no longer shows)', risk: 'normal', confirmed: 'none', source: 'masks', detail: aiKeyId });
     this.#save();
     this.#emit({ kind: 'masks', data: this.masks() });
     return JSON.parse(JSON.stringify(rec));
@@ -1810,8 +1784,9 @@ export class Room {
     this.#emit({ kind: 'masks', data: this.masks() });
     return { ...link };
   }
-  /** Verifies an AI mask's O(1) checkpoint + recent tail (cached in memory; rollback-guarded) and derives unique ExperiencePatinaDNA. */
-  verifyMaskExperience(aiKeyId: string, continuousYears: bigint | number = 0n): { check: ExperienceChainVerification; dna: ExperiencePatinaDNA } | null {
+  /** Verifies an AI's record of signed work: O(1) checkpoint + recent tail (cached in memory; rollback-guarded). Haus
+   *  shows only its counts (v0.3.5); nothing about it changes how the AI's mark looks. */
+  verifyMaskExperience(aiKeyId: string): { check: ExperienceChainVerification } | null {
     const all = this.#s.masks;
     if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;
     const rec = all[aiKeyId];
@@ -1820,10 +1795,9 @@ export class Room {
     const ckptHead = ckpt ? `${ckpt.epochsFolded}:${ckpt.headDigest}` : '';
     const head = links.length ? String(links[links.length - 1]?.digest ?? '') : '';
     const revoked = !!rec.revokedAt;
-    const yearsKey = String(continuousYears);
     const hit = this.#expCache.get(aiKeyId);
-    if (hit && hit.ckptHead === ckptHead && hit.len === links.length && hit.head === head && hit.revoked === revoked && hit.years === yearsKey) {
-      return { check: hit.check, dna: hit.dna };
+    if (hit && hit.ckptHead === ckptHead && hit.len === links.length && hit.head === head && hit.revoked === revoked) {
+      return { check: hit.check };
     }
     const minSeq = this.#maxExpSeq.get(aiKeyId);
     const check = verifyExperienceChain(rec.mask, links, this.patinaSecret(), revoked, ckpt, minSeq);
@@ -1833,24 +1807,10 @@ export class Room {
         this.#maxExpSeq.set(aiKeyId, seenSeq);
       }
     }
-    const dna = deriveExperiencePatinaDNA(rec.mask, check, continuousYears);
-    this.#expCache.set(aiKeyId, { ckptHead, len: links.length, head, revoked, years: yearsKey, check, dna });
-    return { check, dna };
+    this.#expCache.set(aiKeyId, { ckptHead, len: links.length, head, revoked, check });
+    return { check };
   }
-  /** Lets a verified AI evolve how its own living patina & peripheral signals appear (strict allowlists; never alters frozen recipeHash). */
-  setAiExpression(aiKeyId: string, raw: unknown): AiExpression | string {
-    const all = this.#s.masks;
-    if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return 'no frozen mask minted for this AI key yet';
-    const rec = all[aiKeyId];
-    if (rec.revokedAt) return 'cannot update expression on a revoked mask';
-    const current = normalizeAiExpression(rec.expression);
-    const next = validateAiExpression(raw, current);
-    if (typeof next === 'string') return next;
-    rec.expression = next;
-    this.#save();
-    this.#emit({ kind: 'masks', data: this.masks() });
-    return { ...next };
-  }
+
 
   // ---- structured AI handoff cards (co-designed live with Claude): shared workspace clarity + verified aging ----
   handoffs(limit = 40): HandoffCard[] {

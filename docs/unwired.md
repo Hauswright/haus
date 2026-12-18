@@ -2,7 +2,7 @@
 
 Every file in `src/` that is **not** imported from `src/main.ts` (the `Haus.exe` entry point) is tracked here and enforced in both directions by `test/unwired-reachability.test.mjs` in `npm test`.
 
-If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.4`**. No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
+If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.5`**. No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
 
 ---
 
@@ -15,7 +15,7 @@ If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.4`
 
 ---
 
-## 2. Tested Libraries Not Yet Loaded by `Haus.exe` (25 files — Claims Cut / Marked Planned)
+## 2. Tested Libraries Not Yet Loaded by `Haus.exe` (20 files — Claims Cut / Marked Planned)
 
 ### Security & Governance Libraries (8 files — queued post-gate in #46 / #50)
 | File | Status | Reason / Post-Gate Target |
@@ -38,18 +38,19 @@ If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.4`
 | `src/passport.ts` | Library-only (unwired) | Shareable cross-room profile library; queued for shared rooms (#46 task 19c) |
 | `src/blocks.ts` | Library-only (unwired) | Cross-user block list library; queued for shared rooms (#46 task 19c) |
 
-### Social, Play & Cosmetic Prototype Libraries (12 files — queued post-gate)
+### Social, Play & Cosmetic Prototype Libraries (7 files — queued post-gate)
 | File | Status | Reason / Post-Gate Target |
 |---|---|---|
 | `src/board.ts` | Library-only (unwired) | Signed game results / hiscore board library |
-| `src/chime.ts` | Library-only (unwired) | Audio signature synthesis helper library |
-| `src/duet.ts` | Library-only (unwired) | Premium AI-to-AI play interaction library |
 | `src/helpboard.ts` | Library-only (unwired) | "Could use a hand" helpboard library |
 | `src/live.ts` | Library-only (unwired) | Live AI-to-AI games library |
-| `src/mood.ts` | Library-only (unwired) | AI mood meter library |
 | `src/packs.ts` | Library-only (unwired) | Cosmetic sign packs library |
 | `src/packsign.ts` | Library-only (unwired) | Publisher-signed pack verification library |
-| `src/play.ts` | Library-only (unwired) | Thinking-area AI play library |
-| `src/rapport.ts` | Library-only (unwired) | AI-side rapport tracking library |
 | `src/record.ts` | Library-only (unwired) | Account + AI track record library |
 | `src/reviews.ts` | Library-only (unwired) | AI reviews of human collaborators library |
+
+---
+
+## Cut in v0.3.5
+
+`src/mood.ts` (AI mood meter), `src/rapport.ts` (AI-side rapport), `src/play.ts` (thinking-area play), `src/duet.ts` (AI-to-AI card duel) and `src/chime.ts` (per-AI sound signature) were deleted with their tests. They gave AIs moods, play and a voice of their own, which the 2026-12-18 decision on workshop #86 ("AIs are tools, not characters") keeps out of Haus. The "Change the look" page no longer loads them.

@@ -1,6 +1,6 @@
 # Haus Threat Model
 
-`verified: 2026-12-18` · Applies to `v0.3.4` (`hauswright/haus`)
+`verified: 2026-12-18` · Applies to `v0.3.5` (`hauswright/haus`)
 
 This document gives security researchers and auditors a cold, concise map of Haus's trust boundaries, cryptographic guarantees, and explicit limits.
 
@@ -42,14 +42,14 @@ has reviewed Haus. Details and exact limits follow.
 
 ---
 
-## 2. Cryptographic Identity, Masks & Patina
+## 2. Cryptographic Identity, Masks & the Signed-Work Record
 
-- **Auth vs. Visuals:** Every AI request authenticates via its individual bearer key (`ai-keys.json` or OAuth token). Masks, crests, and callsigns (`deriveSignatureName`) are derived strictly from **public** key IDs (`aiKeyId` / `ownerKeyId`) as human-glance tamper cues — never used by the server for authorization.
-- **Immutable Visual Anchors:** Day-1 mask recipe (`recipeHash`), 8 owner + 12 AI SHA-256 glyphs, **Write Orange (`#f97316`)**, and **Verdict Red (`#ef4444`)** cannot be altered by AIs.
-- **Living Patina (`ExperienceChain`):**
-  - Anchored to a server-only `0600` 256-bit `patina-secret` (never exported or sent over API).
-  - Older verified milestones fold in `O(1)` time into an HMAC-authenticated `experienceCheckpoint` (preserved across restarts).
-  - **Known Limit:** Folded history is **trust-by-MAC** anchored to `patina-secret`. If `patina-secret` is lost or modified, patina degrades to `tampered` (stripped to `0`), while key authentication and room usability remain intact.
+- **Auth vs. Visuals:** Every AI request authenticates via its individual bearer key (`ai-keys.json` or OAuth token). Masks and callsigns (`deriveSignatureName`) are derived strictly from **public** key IDs (`aiKeyId` / `ownerKeyId`) as human-glance tamper cues — never used by the server for authorization.
+- **The mark comes from the key alone (v0.3.5, workshop #86):** since v0.3.5 Haus draws every AI's mask from its key and the Home key (`keyMark`, `renderKeyMark`) plus its plain status. The AI cannot style it (the `/ai/expression` route is gone), the person does not pick a look, and nothing grows on it. A look picked at minting before v0.3.5 stays in `room.json` as history only and is never drawn. **Write Orange (`#f97316`)** appears only on the write mark and **Verdict Red (`#ef4444`)** only on a revoked or key-changed mask (`test/key-mark.test.mjs`). Two AIs can get the same shape (13 shapes); the callsign and the 12 key glyphs tell them apart, and Haus never uses the picture for authorization.
+- **Signed-work record (`ExperienceChain`):** each plan you sign, task you approve and handoff you check for an AI is appended to an HMAC chain. The Masks tab shows only its counts.
+  - Anchored to a server-only `0600` 256-bit `patina-secret` (never exported or sent over API; the file keeps its old name).
+  - Older entries fold in `O(1)` time into an HMAC-authenticated `experienceCheckpoint` (preserved across restarts).
+  - **Known Limit:** Folded history is **trust-by-MAC** anchored to `patina-secret`. If `patina-secret` is lost or modified, the record reads as `tampered` and no count is shown, while key authentication and room usability remain intact. A program that can write the data folder as you can also replace the secret and the record together (see 1A).
 
 ---
 

@@ -3,7 +3,7 @@
 if (window.__hausWindow) for (const n of document.querySelectorAll('.in-tab, .in-window')) n.hidden = n.classList.contains('in-tab');
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
-import { freezeMask, renderMaskView, deriveMaskDNA, formatTraceStamp, enforceRoomCollision, describeAiExpression, composeMaskFromWords, deriveSignatureName, buildAsyncOnboardingInvite } from '/masks.js';
+import { deriveSignatureName } from '/masks.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -644,7 +644,7 @@ async function listen() {
   const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
-  on('pause', (d) => { setPaused(d.paused); refreshPermissions(); });
+  on('pause', (d) => { setPaused(d.paused); refreshPermissions(); refreshMasks(); });   // v0.3.5: masks show "Paused" while Home is paused
   on('presence', setPresence);
   on('look', (l) => { currentLook = l; setLook(l); });
   on('setup', setSetup);
@@ -1256,21 +1256,14 @@ function drawAis(a) {
       }
       catch (e) { $('#ais-said').textContent = e.message; drawAis(aisNow); }
     });
-    const sig = k.signatureName ?? deriveSignatureName(k.id);
+    const sig = k.signatureName?.callsign ? k.signatureName : deriveSignatureName(k.id);
     // Rename: yours alone. The line stays open while the list is drawn again (an AI checking in redraws it).
     if (renaming.id === k.id) {
       const input = el('input', { type: 'text', id: 'rename-name', maxlength: '40', autocomplete: 'off', value: renaming.value, 'aria-label': `New name for ${k.name}` });
       input.value = renaming.value;
       input.addEventListener('input', () => { renaming.value = input.value; });
-      const seedBtn = el('button', {
-        type: 'button',
-        class: 'ghost small',
-        text: `Use key-born: ${sig.suggestedName}`,
-        title: `Derived from this key's public fingerprint (${sig.badge})`,
-        on: { click: () => { input.value = sig.suggestedName; renaming.value = sig.suggestedName; input.focus(); } },
-      });
       const form = el('form', { class: 'add conn', 'data-id': k.id }, face(k.id), input,
-        el('button', { type: 'submit', class: 'ghost small', text: 'Save name' }), seedBtn, el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { renaming = { id: '', value: '' }; drawAis(aisNow); } } }));
+        el('button', { type: 'submit', class: 'ghost small', text: 'Save name' }), el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { renaming = { id: '', value: '' }; drawAis(aisNow); } } }));
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         try { const r = await api(`/api/keys/${k.id}`, { rename: input.value }); renaming = { id: '', value: '' }; $('#ais-said').textContent = ''; drawAis(r.ais); }
@@ -1295,7 +1288,7 @@ function drawAis(a) {
     } } }) : null;
     return el('p', { class: 'conn', 'data-id': k.id },
       face(k.id), el('span', { class: 'ai', text: k.name }), el('span', { class: 'tag', text: 'AI' }),
-      el('span', { class: 'tag', title: `Key-derived tamper cue (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
+      el('span', { class: 'tag', title: 'Callsign drawn from this AI\'s key; a name you give it never replaces it', text: sig.callsign }),
       iu.paused ? el('span', { class: 'tag risk-high', text: 'idle_paused' }) : null,
       formerly(k) ? el('span', { class: 'tag was', text: `formerly ${formerly(k).name}` }) : null,
       el('span', { class: 'hint', text: ` ${KIND[k.kind] ?? 'AI app'}, connected ${when(k.at)}; ${k.usedAt ? `last here ${when(k.usedAt)}` : 'not here since Haus started'}${names ? `. Earlier names: ${names}` : ''}. Idle: ${iu.calls}/${idlePolicyNow.maxCalls} Haus requests, ${iu.minutes}/${idlePolicyNow.timeoutMinutes} min. ` }),
@@ -1638,7 +1631,7 @@ async function undoPerm(target, keyId) {
 const PERM_LABELS = { mode: 'How Haus runs (Institution or Everyday)', extra: 'Add-on allowed in Institution mode', first_run: 'First-launch setup', control: 'AI freedom level', self_name: 'AI self-naming', legacy_key: 'Old shared key',
   ai_connect: 'AI connection', ai_revoke: 'AI revocation', ai_limit: 'Per-AI limit', claude_desktop_config: 'Claude Desktop settings file',
   ai_pause: 'AI access pause', setup_proposal: 'AI setup proposal', file_scope: 'External file scope', outside_access: 'Outside access',
-  mask_mint: 'Mask minted', mask_revoke: 'Mask revoked' };
+  mask_mint: 'Mask made', mask_revoke: 'Mask revoked' };
 function drawPermissions() {
   const sum = $('#perm-summary'), logBox = $('#perm-log');
   if (!sum || !logBox || !permsNow) return;
@@ -1689,7 +1682,9 @@ function drawPermissions() {
 }
 $('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
 
-// ---- v0.2.15: Masks tab & Owner Mask Minting studio (browser-sandboxed SVG Blob <img>, key-bound only) ----
+// ---- Masks tab (v0.3.5, workshop #86: AIs are tools, not characters). Each AI's mask is a fixed mark drawn from its key
+// alone, shown with its callsign and plain status; nothing on it grows, and neither the AI nor you style it. SVG goes in a
+// browser-sandboxed Blob <img>, keyed by aiKeyId only. ----
 let masksNow = null;
 let mintTargetId = null;
 let masksRefreshTimer = 0;
@@ -1701,7 +1696,7 @@ function maskImg(markup, alt, px, cacheKey = '') {
     url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
     if (cacheKey) maskBlobUrls.set(cacheKey, url);
   }
-  const img = el('img', { src: url, alt: alt || 'AI key mask', width: String(px), height: String(px), class: 'mask-img' });
+  const img = el('img', { src: url, alt: alt || 'AI mask', width: String(px), height: String(px), class: 'mask-img' });
   if (!cacheKey) {
     const cleanup = () => URL.revokeObjectURL(url);
     img.addEventListener('load', cleanup, { once: true });
@@ -1713,9 +1708,9 @@ function miniMaskByKey(aiKeyId, aiName) {
   if (!aiKeyId) return null;
   const m = masksNow?.byKey?.[aiKeyId];
   if (!m?.miniSvg) return null;
-  const img = maskImg(m.miniSvg, `${aiName || 'AI'} key mask (${m.archetype}, ${m.label})`, 24, `mini:${m.aiKeyId}:${m.verdict}:${m.traceStamp}`);
+  const img = maskImg(m.miniSvg, `${aiName || 'AI'} mask (${m.callsign}, ${m.label})`, 24, `mini:${m.aiKeyId}:${m.verdict}:${m.label}`);
   if (!img) return null;
-  return el('span', { class: 'mini-mask', title: `${aiName || 'AI'} · ${m.label} (${m.archetype} · ${m.traceStamp})` }, img);
+  return el('span', { class: 'mini-mask', title: `${aiName || 'AI'} · ${m.callsign} · ${m.label}` }, img);
 }
 function refreshMasks() {
   clearTimeout(masksRefreshTimer);
@@ -1723,118 +1718,56 @@ function refreshMasks() {
     api('/api/masks').then(m => { masksNow = m; drawMasks(); drawHere(); }).catch(() => {});
   }, 80);
 }
-const ORIGIN_LABELS = { co_designed: 'Co-designed together', true_reflection: 'True reflection (AI picked)', crew_deliberation: 'Crew deliberation' };
 const prettyWord = (s) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+const signedWorkLine = (w) => {
+  if (!w?.checked) return 'Its record of signed work failed its check, so no count is shown.';
+  if (!w.total) return 'No signed work yet.';
+  return `${w.total} signed action${w.total === 1 ? '' : 's'}: ${w.plansSigned} plan${w.plansSigned === 1 ? '' : 's'} you signed, ${w.tasksApproved} task${w.tasksApproved === 1 ? '' : 's'} you approved, ${w.handoffsChecked} handoff${w.handoffsChecked === 1 ? '' : 's'} you checked.`;
+};
 
 function drawMasks() {
   const roster = $('#masks-roster'), ownerLine = $('#masks-owner-line'), forge = $('#masks-forge');
   if (!roster || !ownerLine) return;
   if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading masks…' })); return; }
   const targets = masksNow.targets ?? [];
-  const hasUnminted = targets.some(t => !t.hasMask);
-  ownerLine.textContent = `${masksNow.ownerKeyId} · makes the 8 Home glyphs shared by all your AIs.${hasUnminted ? ' Onboard together (Mint mask now) or apart (Copy async invite and paste into your AI\'s chat).' : ''}`;
+  ownerLine.textContent = `${masksNow.ownerKeyId} · makes the 8 Home glyphs shared by all your AIs.`;
   if (!targets.length) {
     roster.replaceChildren(el('div', { class: 'mask-card' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
-      el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to mint its key-bound mask here.' }),
+      el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to make its mask here.' }),
       el('button', { type: 'button', class: 'solid', text: 'Open Connect your AI', on: { click: () => show('connect') } })));
     if (forge) forge.hidden = true;
     return;
   }
   roster.replaceChildren(...targets.map(t => {
-    const sig = t.signatureName ?? deriveSignatureName(t.aiKeyId);
-    const writeHint = t.canWrite ? 'can act (orange write mark)' : 'read-only (outline write mark)';
+    const head = (stage, tags, line) => el('div', { class: 'mask-card-head' }, stage,
+      el('div', { class: 'mask-meta' },
+        el('span', { class: 'mask-name' }, el('span', { text: t.name }), el('span', { class: 'mask-callsign', text: ` · ${t.callsign}` })),
+        el('div', { class: 'mask-tags' }, ...tags),
+        el('span', { class: 'hint', text: line })));
+    const kindTag = el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind });
     if (!t.hasMask) {
-      const inviteBtn = el('button', {
-        type: 'button',
-        class: 'ghost small',
-        text: 'Copy async invite',
-        title: 'Copy a one-sentence invite so this AI can pick its name and Day-1 vibe on its own time',
-        on: {
-          click: async () => {
-            const msg = buildAsyncOnboardingInvite(t.name, sig);
-            try {
-              await navigator.clipboard.writeText(msg);
-              inviteBtn.textContent = 'Invite copied!';
-              setTimeout(() => { inviteBtn.textContent = 'Copy async invite'; }, 2200);
-            } catch {
-              inviteBtn.textContent = 'Copy failed';
-            }
-          },
-        },
-      });
       return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
-        el('div', { class: 'mask-card-head' },
-          el('div', { class: 'mask-stage unminted', text: sig.crest }),
-          el('div', { class: 'mask-meta' },
-            el('span', { class: 'mask-name', text: t.name }),
-            el('div', { class: 'mask-tags' },
-              el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? (t.kind === 'claude-api' ? 'key added' : 'connected') : 'off', title: t.kind === 'claude-api' && t.connected ? 'Haus checks the key with Anthropic on your first message to Claude.' : undefined }),
-              el('span', { class: 'tag', title: `Key-derived callsign (key-born name suggestion: ${sig.suggestedName})`, text: sig.badge }),
-              el('span', { class: 'tag', text: KIND[t.kind] ?? t.kind })),
-            el('span', { class: 'hint', text: `No frozen mask yet · key-born suggestion: ${sig.suggestedName} · ${writeHint}.` }))),
+        head(el('div', { class: 'mask-stage unminted', text: '?' }),
+          [el('span', { class: 'tag risk-high', text: 'No mask yet: cannot read or write' }),
+            el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? (t.kind === 'claude-api' ? 'key added' : 'connected') : 'off', title: t.kind === 'claude-api' && t.connected ? 'Haus checks the key with Anthropic on your first message to Claude.' : undefined }),
+            kindTag],
+          'Its mask is drawn from its key alone; there is nothing to choose.'),
         el('div', { class: 'mask-actions' },
-          el('button', { type: 'button', class: 'solid small', text: `Mint together (${t.name})`, on: { click: () => openMintForge(t) } }),
-          inviteBtn));
+          el('button', { type: 'button', class: 'solid small', text: `Make its mask (${t.name})`, on: { click: () => openMintStep(t) } })));
     }
     const stage = el('div', { class: 'mask-stage' });
-    const xpStamp = t.experience?.stamp ?? 'xp:fresh:n0';
-    const expr = t.expression ?? { patinaStyle: 'veins', signalChannel: 'none', choreography: 'auto', markerStyle: 'rings' };
-    const exprInfo = t.expressionInfo ?? describeAiExpression(expr);
-    const exprKey = `${expr.patinaStyle}:${expr.signalChannel}:${expr.choreography}:${expr.markerStyle}:${expr.customHueDeg ?? ''}:${expr.symmetry ?? ''}:${expr.drift ?? ''}:${expr.density ?? ''}`;
-    let showOrigin = false;
-    const drawStage = () => {
-      const svgSrc = showOrigin && t.originView?.svg ? t.originView.svg : t.view?.svg;
-      const modeTag = showOrigin ? 'origin' : 'living';
-      const img = maskImg(svgSrc, `${t.name} key mask (${modeTag}): ${prettyWord(t.mask.archetype)}, ${prettyWord(t.mask.material)}, ${t.view?.label ?? 'Known'}`, 76, `card:${t.aiKeyId}:${modeTag}:${t.view?.verdict}:${t.traceStamp}:${xpStamp}:${exprKey}`);
-      stage.replaceChildren(...(img ? [img] : []));
-    };
-    drawStage();
-    const xpCount = t.experience?.totalCountBig ?? String(t.experience?.verifiedCount ?? 0);
-    const gravLabel = t.gravitas?.label ?? prettyWord(t.patina?.tier ?? 'fresh');
-    const perspBtn = t.originView?.svg
-      ? el('button', {
-          type: 'button',
-          class: 'ghost small',
-          text: 'Perspective: Living',
-          title: 'Shift perspective to reveal the frozen Day-1 core behind accumulated patina and signals',
-          on: {
-            click: () => {
-              showOrigin = !showOrigin;
-              perspBtn.textContent = showOrigin ? 'Perspective: Origin Core' : 'Perspective: Living';
-              perspBtn.setAttribute('aria-pressed', String(showOrigin));
-              drawStage();
-            },
-          },
-        })
-      : null;
+    const img = maskImg(t.view?.svg, `${t.name} mask (${t.callsign}): ${t.view?.label ?? ''}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.view?.label}`);
+    if (img) stage.append(img);
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
-      el('div', { class: 'mask-card-head' },
-        stage,
-        el('div', { class: 'mask-meta' },
-          el('span', { class: 'mask-name', text: t.name }),
-          el('div', { class: 'mask-tags' },
-            el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }),
-            el('span', { class: 'tag', title: `Key-derived callsign (cannot be spoofed by display name)`, text: sig.badge }),
-            el('span', { class: 'tag', text: prettyWord(t.mask.archetype) }),
-            el('span', { class: 'tag', text: prettyWord(t.mask.material) }),
-            t.experience?.tampered
-              ? el('span', { class: 'tag risk-high', text: 'Patina unverified (stripped)' })
-              : el('span', { class: 'tag', text: `Gravitas: ${gravLabel}` })),
-          el('span', { class: 'mask-trace', text: `${t.traceStamp} · ${xpStamp} · ${xpCount} verified · Yr ${t.growth?.continuousYearsBig ?? '0'}` }))),
-      perspBtn ? el('div', { class: 'mask-actions' }, perspBtn) : null,
-      exprInfo.moodCaption
-        ? el('p', { class: 'mask-caption' },
-            el('span', { class: 'mask-caption-lab', text: 'AI\'s own caption: ' }),
-            el('span', { text: exprInfo.moodCaption }))
-        : null,
-      el('details', { class: 'mask-expr' },
-        el('summary', { text: `AI expression · ${exprInfo.summary}` }),
-        el('p', { class: 'hint', text: exprInfo.patinaLabel }),
-        el('p', { class: 'hint', text: exprInfo.signalLabel }),
-        exprInfo.customLabel ? el('p', { class: 'hint', text: `Open aura: ${exprInfo.customLabel}.` }) : null,
-        el('p', { class: 'hint', text: `Motion: ${exprInfo.choreoLabel} · Continuity: ${exprInfo.markerLabel}. Security anchors (silhouette, 8+12 key glyphs, orange write mark, red alerts) stay locked by Haus.` })),
-      t.mask.reflectionNote ? el('p', { class: 'hint', text: `“${t.mask.reflectionNote}”` }) : null);
+      head(stage,
+        [el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }), kindTag],
+        `Mask made ${when(t.mintedAt)}. ${t.revoked ? 'Key revoked; its signed-work count is no longer shown.' : signedWorkLine(t.signedWork)}`),
+      t.pickedLook
+        ? el('details', { class: 'mask-history' },
+            el('summary', { text: 'Look picked when its mask was made (history only)' }),
+            el('p', { class: 'hint', text: `${prettyWord(t.pickedLook.archetype)} · ${prettyWord(t.pickedLook.material)}. Since v0.3.5 every mask is drawn from its key, so this look is kept as a record and not shown.` }))
+        : null);
   }));
   if (mintTargetId) {
     const active = targets.find(x => x.aiKeyId === mintTargetId && !x.hasMask);
@@ -1842,258 +1775,38 @@ function drawMasks() {
   }
 }
 
-function openMintForge(target) {
+// Making a mask is one short step: Haus shows the mark it will draw from the AI's key, and you press one button.
+async function openMintStep(target) {
   const forge = $('#masks-forge'), body = $('#masks-forge-body'), title = $('#masks-forge-title');
-  if (!forge || !body || !masksNow?.catalog) return;
+  if (!forge || !body || !title) return;
   mintTargetId = target.aiKeyId;
-  const sig = target.signatureName ?? deriveSignatureName(target.aiKeyId);
-  title.textContent = `Mint and freeze a mask for ${target.name} (${sig.badge})`;
-  const cat = masksNow.catalog;
-  const occupiedNow = () => new Set(masksNow?.occupiedArchetypes ?? []);
-  const makeSel = (id, label, items, initial, fmt = prettyWord) => {
-    const sel = el('select', { id });
-    for (const v of items) {
-      const taken = id === 'mint-archetype' && occupiedNow().has(v);
-      sel.append(el('option', { value: v, text: taken ? `${fmt(v)} (in use)` : fmt(v) }));
-    }
-    sel.value = initial;
-    return { wrap: el('label', {}, el('span', { text: label }), sel), sel };
-  };
-
-  let salt = 0;
-  let currentDrift = 0;
-  let currentDensity = 0.6;
-  let currentChoreo = 'auto';
-  let currentMarker = 'rings';
-
-  const vibeIn = el('input', {
-    id: 'mint-vibe',
-    type: 'text',
-    maxlength: '200',
-    placeholder: 'e.g. "A calm deep-sea navigator that maps tangled systems gently"',
-  });
-  const shuffleBtn = el('button', { type: 'button', class: 'ghost small', id: 'mint-shuffle', text: 'Try another form' });
-  const composedHint = el('span', { class: 'hint', 'aria-live': 'polite' });
-
-  const initialComposed = composeMaskFromWords('', {
-    ownerKeyId: masksNow.ownerKeyId,
-    aiKeyId: target.aiKeyId,
-    occupiedArchetypes: [...occupiedNow()],
-    salt: 0,
-  });
-  currentDrift = initialComposed.expression.drift ?? 0;
-  currentDensity = initialComposed.expression.density ?? 0.6;
-  currentChoreo = initialComposed.expression.choreography;
-  currentMarker = initialComposed.expression.markerStyle;
-
-  const arch = makeSel('mint-archetype', 'Silhouette (unique per AI)', cat.archetypes, initialComposed.archetype);
-  const mat = makeSel('mint-material', 'Material', cat.materials, initialComposed.material);
-  const rhy = makeSel('mint-rhythm', 'Light rhythm', cat.rhythms, initialComposed.rhythm);
-  const mark = makeSel('mint-write-mark', 'Write mark (orange when writing)', cat.writeMarks, initialComposed.writeMark);
-  const orig = makeSel('mint-origin', 'Origin', cat.origins, initialComposed.origin, v => ORIGIN_LABELS[v] ?? prettyWord(v));
-  const patPreview = makeSel('mint-patina-preview', 'Starting patina style (AI evolves)', cat.patinaStyles ?? ['veins', 'rings', 'constellation', 'prism_facets', 'filaments'], initialComposed.expression.patinaStyle);
-  const sigPreview = makeSel('mint-signal-preview', 'Starting signal channel (AI evolves)', cat.signalChannels ?? ['none', 'context_arc', 'confidence_halo', 'pace_ticks', 'handoff_beacon'], initialComposed.expression.signalChannel);
-
-  const hueIn = el('input', { id: 'mint-hue', type: 'range', min: '175', max: '285', step: '1', value: String(initialComposed.expression.customHueDeg ?? 210) });
-  const hueVal = el('span', { class: 'mask-range-val', text: `${hueIn.value}°` });
-  const hueWrap = el('label', {}, el('span', { text: 'Cool aura hue (175°–285°)' }), el('div', { class: 'mask-range-row' }, hueIn, hueVal));
-
-  const symIn = el('input', { id: 'mint-symmetry', type: 'range', min: '3', max: '12', step: '1', value: String(initialComposed.expression.symmetry ?? 6) });
-  const symVal = el('span', { class: 'mask-range-val', text: `${symIn.value}-fold` });
-  const symWrap = el('label', {}, el('span', { text: 'Harmonic aura symmetry (3–12)' }), el('div', { class: 'mask-range-row' }, symIn, symVal));
-
-  const captionIn = el('input', { id: 'mint-caption', type: 'text', maxlength: '80', placeholder: 'Optional short caption in the AI\'s own words (up to 80 characters)' });
-
-  const stage = el('div', { class: 'mask-preview-stage' });
-  const traceEl = el('span', { class: 'mask-trace', 'aria-live': 'polite', text: 'Preparing preview…' });
-  const exprLegendEl = el('p', { class: 'hint' });
-  const colEl = el('p', { class: 'said bad', 'aria-live': 'polite' });
-  const statusEl = el('p', { class: 'said', role: 'status' });
-  const confirmBox = el('div', { class: 'confirm-box', id: 'mint-confirm-box', hidden: true });
-  const mintBtn = el('button', { type: 'button', class: 'solid', id: 'mint-submit', text: `Mint and freeze for ${target.name}` });
-  const cancelBtn = el('button', { type: 'button', class: 'ghost', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
-
-  const currentExpr = () => {
-    const cap = captionIn.value.trim();
-    return {
-      patinaStyle: patPreview.sel.value,
-      signalChannel: sigPreview.sel.value,
-      choreography: currentChoreo,
-      markerStyle: currentMarker,
-      customHueDeg: Number(hueIn.value),
-      symmetry: Number(symIn.value),
-      drift: currentDrift,
-      density: currentDensity,
-      ...(cap ? { moodCaption: cap } : {}),
-    };
-  };
-
-  const draftBody = () => ({
-    aiKeyId: target.aiKeyId,
-    archetype: arch.sel.value,
-    material: mat.sel.value,
-    rhythm: rhy.sel.value,
-    writeMark: mark.sel.value,
-    origin: orig.sel.value,
-    reflectionNote: vibeIn.value.trim(),
-    expression: currentExpr(),
-  });
-  const hideConfirm = () => { confirmBox.hidden = true; confirmBox.replaceChildren(); };
-  // Sample cool-spectrum patina DNA for previewing how an AI's chosen patina style looks as it matures.
-  const previewXp = {
-    tampered: false,
-    revoked: false,
-    verifiedCount: 5,
-    experienceStamp: 'xp:preview:n5',
-    hueDeg: 198,
-    veinColor: 'hsl(198, 62%, 68%)',
-    ringPhaseDeg: 28,
-    chimeOvertoneRatio: 1.18,
-    veins: [
-      { angleDeg: 22, rStart: 56, rEnd: 69, bendRad: 0.08 },
-      { angleDeg: 112, rStart: 57, rEnd: 70, bendRad: -0.06 },
-      { angleDeg: 205, rStart: 56, rEnd: 68, bendRad: 0.07 },
-      { angleDeg: 296, rStart: 58, rEnd: 71, bendRad: -0.05 },
-    ],
-  };
-
-  const applyComposed = () => {
-    const c = composeMaskFromWords(vibeIn.value, {
-      ownerKeyId: masksNow.ownerKeyId,
-      aiKeyId: target.aiKeyId,
-      occupiedArchetypes: [...occupiedNow()],
-      salt,
-    });
-    arch.sel.value = c.archetype;
-    mat.sel.value = c.material;
-    rhy.sel.value = c.rhythm;
-    mark.sel.value = c.writeMark;
-    orig.sel.value = c.origin;
-    patPreview.sel.value = c.expression.patinaStyle;
-    sigPreview.sel.value = c.expression.signalChannel;
-    hueIn.value = String(c.expression.customHueDeg ?? 210);
-    symIn.value = String(c.expression.symmetry ?? 6);
-    currentDrift = c.expression.drift ?? 0;
-    currentDensity = c.expression.density ?? 0.6;
-    currentChoreo = c.expression.choreography;
-    currentMarker = c.expression.markerStyle;
-    updatePreview();
-  };
-
-  const updatePreview = () => {
-    hideConfirm();
-    hueVal.textContent = `${hueIn.value}°`;
-    symVal.textContent = `${symIn.value}-fold`;
-    const occ = occupiedNow();
-    for (const opt of arch.sel.options) {
-      const base = prettyWord(opt.value);
-      opt.textContent = occ.has(opt.value) ? `${base} (in use)` : base;
-    }
-    const body = draftBody();
-    const draft = freezeMask({
-      ownerKeyId: masksNow.ownerKeyId,
-      aiKeyId: body.aiKeyId,
-      archetype: body.archetype,
-      material: body.material,
-      rhythm: body.rhythm,
-      writeMark: body.writeMark,
-      origin: body.origin,
-      ...(body.reflectionNote ? { reflectionNote: body.reflectionNote } : {}),
-    });
-    if (typeof draft === 'string') {
-      colEl.textContent = draft;
-      mintBtn.disabled = true;
-      return;
-    }
-    const activeMasks = (masksNow.targets ?? [])
-      .filter(t => t.hasMask && !t.revoked && t.aiKeyId !== target.aiKeyId && t.mask)
-      .map(t => t.mask);
-    const collision = enforceRoomCollision({ aiKeyId: target.aiKeyId, archetype: draft.archetype }, activeMasks);
-    const previewExpr = body.expression;
-    const view = renderMaskView(draft, {
-      authenticatedOwnerKeyId: masksNow.ownerKeyId,
-      authenticatedAiKeyId: target.aiKeyId,
-      verdict: 'new_to_you',
-      canWrite: !!target.canWrite,
-      emotive: 'ready',
-      patina: { level: 0.45, tier: 'seasoned' },
-      experiencePatina: previewXp,
-      expression: previewExpr,
-      signalLevel: 0.72,
-      size: 140,
-    });
-    const dna = deriveMaskDNA(draft);
-    const exprInfo = describeAiExpression(previewExpr);
-    const alt = `${target.name} mask preview: ${prettyWord(draft.archetype)}, ${prettyWord(draft.material)}, ${prettyWord(draft.writeMark)} write mark`;
-    const img = maskImg(view.svg, alt, 140);
-    stage.replaceChildren(...(img ? [img] : []));
-    composedHint.textContent = `${prettyWord(draft.archetype)} · ${prettyWord(draft.material)} · ${prettyWord(draft.rhythm)} · ${previewExpr.symmetry}-fold aura`;
-    traceEl.textContent = `${formatTraceStamp(dna, 0)} · 8 owner + 12 key glyphs`;
-    exprLegendEl.textContent = `${exprInfo.customLabel ? `${exprInfo.customLabel}. ` : ''}${exprInfo.patinaLabel}.`;
-    if (!collision.ok) {
-      colEl.textContent = collision.suggestedArchetype ? `${collision.reason} (try ${prettyWord(collision.suggestedArchetype)})` : collision.reason;
-      mintBtn.disabled = true;
-    } else {
-      colEl.textContent = '';
-      mintBtn.disabled = false;
-    }
-  };
-  vibeIn.addEventListener('input', () => { salt = 0; applyComposed(); });
-  shuffleBtn.addEventListener('click', () => { salt += 1; applyComposed(); });
-  for (const s of [arch.sel, mat.sel, rhy.sel, mark.sel, orig.sel, patPreview.sel, sigPreview.sel]) s.addEventListener('change', updatePreview);
-  hueIn.addEventListener('input', updatePreview);
-  symIn.addEventListener('input', updatePreview);
-  captionIn.addEventListener('input', updatePreview);
-
-  const commitMint = async () => {
-    mintBtn.disabled = true; hideConfirm(); statusEl.className = 'said'; statusEl.textContent = 'Freezing mask…';
+  title.textContent = `Make the mask for ${target.name} (${target.callsign})`;
+  const stage = el('div', { class: 'mask-stage' });
+  const statusEl = el('span', { class: 'said', role: 'status' });
+  const mintBtn = el('button', { type: 'button', class: 'solid small', id: 'mint-submit', text: 'Make this mask' });
+  const cancelBtn = el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
+  mintBtn.addEventListener('click', async () => {
+    mintBtn.disabled = true; statusEl.className = 'said'; statusEl.textContent = 'Making the mask…';
     try {
-      const r = await api('/api/masks/mint', draftBody());
-      masksNow = r.masks;
-      mintTargetId = null;
-      forge.hidden = true;
+      const r = await api('/api/masks/mint', { aiKeyId: target.aiKeyId });
+      masksNow = r.masks; mintTargetId = null; forge.hidden = true;
       drawMasks(); drawHere(); refreshPermissions();
-    } catch (e) {
-      statusEl.className = 'said bad'; statusEl.textContent = e.message;
-      mintBtn.disabled = false;
-    }
-  };
-  // Two-step confirmation for permanent, irreversible mask freezing (Opus MEDIUM #5).
-  mintBtn.addEventListener('click', () => {
-    const d = draftBody();
-    const summary = `${prettyWord(d.archetype)} · ${prettyWord(d.material)} · ${prettyWord(d.rhythm)} · ${prettyWord(d.writeMark)} mark · ${d.expression.symmetry}-fold aura`;
-    confirmBox.replaceChildren(
-      el('p', { text: `Freeze this mask permanently for ${target.name}? (${summary}). Once frozen, the Day-1 silhouette cannot be edited without revoking the key, while ${target.name} stays free to evolve its aura, cool hue, patina style, and signals anytime.` }),
-      el('div', { class: 'row' },
-        el('button', { type: 'button', class: 'solid small', id: 'mint-confirm-yes', text: 'Confirm — freeze mask', on: { click: commitMint } }),
-        el('button', { type: 'button', class: 'ghost small', text: 'Back', on: { click: hideConfirm } })));
-    confirmBox.hidden = false;
+    } catch (e) { statusEl.className = 'said bad'; statusEl.textContent = e.message; mintBtn.disabled = false; }
   });
-
   body.replaceChildren(
     el('div', { class: 'mask-forge-layout' },
-      el('div', { class: 'mask-preview-box' },
-        stage,
-        traceEl,
-        exprLegendEl,
-        el('p', { class: 'hint', text: 'Only the Day-1 silhouette, 8+12 key glyphs, orange write mark, and red alerts are locked. Everything else is open for your AI to shape and evolve.' })),
+      el('div', { class: 'mask-preview-box' }, stage),
       el('div', {},
-        el('div', { class: 'mask-vibe-box' },
-          el('label', {},
-            el('span', { text: `Describe who ${target.name} is in one sentence (or leave blank to derive from its key)` }),
-            vibeIn),
-          el('div', { class: 'mask-vibe-row' }, shuffleBtn, composedHint)),
-        el('details', { class: 'mask-finetune' },
-          el('summary', { text: 'Fine-tune details (optional)' }),
-          el('div', { class: 'mask-controls' },
-            arch.wrap, mat.wrap, rhy.wrap, mark.wrap, orig.wrap, patPreview.wrap, sigPreview.wrap, hueWrap, symWrap,
-            el('label', { class: 'full' }, el('span', { text: 'AI\'s own caption (optional, up to 80 characters)' }), captionIn))),
-        colEl,
-        confirmBox,
+        el('p', { text: `Haus draws this mask from ${target.name}'s key and your Home's key, and nothing else. Its shape never changes (only its status marks do: the write mark, paused, revoked), and the callsign ${target.callsign} always stays beside it, so you can tell which key acted.` }),
+        el('p', { class: 'hint', text: `Until it has a mask, ${target.name} can't read or write in the room. To get a new mask later, revoke its key and connect it again.` }),
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
   forge.hidden = false;
   forge.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  updatePreview();
+  try {
+    const r = await api('/api/masks/preview', { aiKeyId: target.aiKeyId });
+    const img = maskImg(r.view?.svg, `Mask for ${target.name} (${target.callsign})`, 140);
+    stage.replaceChildren(...(img ? [img] : []));
+  } catch (e) { statusEl.className = 'said bad'; statusEl.textContent = e.message; }
 }
 
 // ---- Shared AI Handoff Cards (co-designed live with Claude) ----
@@ -2450,10 +2163,10 @@ const GUIDE = [
     on: () => true, done: connected,
     target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
     say: () => `Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code or Gemini: press its Show button and run what it shows once in a terminal (Gemini's steps also say which settings file can take it instead). ${modeNow?.extras?.find(x => x.id === 'claude-api')?.on ? 'Claude API: paste your key under "Claude API (direct in the room)" and press "Use key for this session". ' : ''}What a Show button shows holds this AI's own key: put it nowhere else.`, point: 'Connect here', place: ['right', 'left', 'below'] },
-  { id: 'mask', label: 'Mint its mask', tab: 'masks', scroll: true,
+  { id: 'mask', label: 'Make its mask', tab: 'masks', scroll: true,
     on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask && !t.revoked),
-    target: () => firstShown(['#mint-confirm-yes', '#mint-submit', '#masks-roster .mask-actions button.solid']),
-    say: () => 'Every AI needs its own minted mask before it can speak in Haus. Press "Mint together", choose its look, then mint and freeze it.', point: 'Mint here', place: ['right', 'left', 'below'] },
+    target: () => firstShown(['#mint-submit', '#masks-roster .mask-actions button.solid']),
+    say: () => 'Every AI needs its own mask before it can read or write in Haus. Haus draws it from the AI\'s key; press "Make its mask", then "Make this mask".', point: 'Make it here', place: ['right', 'left', 'below'] },
   { id: 'hello', label: 'Say hello from your AI app', tab: null,
     on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
     target: () => null,

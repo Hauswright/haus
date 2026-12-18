@@ -174,6 +174,18 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.msg.plan .state.declined').length === 2);
     assert.equal(await page.title(), 'Haus: Home');
   });
+  await step('Masks (v0.3.5): each mask is drawn from its key; callsign and plain status first, signed work as a count, no persona words', async () => {
+    await page.click('#masks-tab');
+    const card = page.locator('#masks-roster .mask-card').first();
+    await card.locator('img.mask-img').waitFor();
+    assert.match(await card.locator('.mask-callsign').textContent(), /^ · [A-Z][a-z]+ [A-Z][a-z]+-[0-9A-F]{2}$/, 'the callsign is always shown beside the name');
+    assert.match(await card.locator('.mask-tags .tag').first().textContent(), /^(May write|Read-only|Paused|Revoked)/, 'plain status leads');
+    assert.match(await card.textContent(), /\d+ signed actions?: \d+ plans? you signed|No signed work yet\./);
+    const words = (await page.evaluate(() => document.body.innerText)).toLowerCase();
+    for (const w of ['patina', 'crew', 'aura', 'perspective', 'vibe', 'key-born', 'mint together']) assert.ok(!words.includes(w), `"${w}" is not on the page`);
+    await page.screenshot({ path: `${SHOTS}/2c2-masks.png`, fullPage: true });
+    await page.click('.tab[data-tab=room]');
+  });
   await step('who is here: you name yourself; an AI\'s status shows on its chip, as text, and clears itself', async () => {
     assert.equal(await page.textContent('#me-chip'), 'You (set the name your AIs see)');
     assert.deepEqual(await page.locator('#here .chip.ai .nm').allTextContents(), ['Claude']);
@@ -326,6 +338,10 @@ try {
     await page.waitForSelector('#paused:not([hidden])');
     assert.equal((await ai('/ai/room')).status, 423);
     await page.screenshot({ path: `${SHOTS}/3-paused.png` });
+    // v0.3.5: the Masks tab shows "Paused" without a reload
+    await page.click('#masks-tab');
+    await page.waitForFunction(() => document.querySelector('#masks-roster .mask-card .mask-tags .tag')?.textContent === 'Paused');
+    await page.click('.tab[data-tab=room]');
     await page.click('#pause');
     await page.waitForSelector('#paused', { state: 'hidden' });
     assert.equal((await ai('/ai/room')).status, 200);

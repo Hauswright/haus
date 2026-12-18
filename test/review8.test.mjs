@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Ledger, DAY } from '../dist/ledger.js';
 import { RateGate, RATE, RATE_KEYS, BurstWatch, InviteChain, wireHolds } from '../dist/abuse.js';
-import { emptyScene, advance } from '../dist/play.js';
 import { HAUS_PACKS, checkPack } from '../dist/packs.js';
 const NOW = 1000 * DAY;
 
@@ -62,14 +61,6 @@ test('Medium 6: the burst watch stays small and fast when one sender repeats, an
   assert.ok(Date.now() - t0 < 1000, 'was 4.2 s');
   w.see({ subject: 'x', from: 'far', fromJoinedAt: NOW, at: NOW + 1e12 }, NOW);
   assert.equal(w.see({ subject: 'x', from: 'near', fromJoinedAt: NOW + 2 * DAY, at: NOW + 2 * DAY }, NOW + 2 * DAY), false, 'the future event aged out like any other');
-});
-
-test('Low 8-9: play ignores steps without a real task and names that are not strings', () => {
-  let s = emptyScene();
-  for (let i = 0; i < 24; i++) s = advance(s, { kind: 'step', ai: 'claude', at: 1 }, 1);
-  assert.equal(s.towersBanked, 0); assert.equal(s.tower.length, 0);
-  s = advance(s, { kind: 'start', ai: ['claude'], task: 't', steps: 2, at: 1 }, 1);
-  assert.equal(s.lanes.length, 0);
 });
 
 test('Low 11: pack names refuse invisible and direction-changing characters', () => {
