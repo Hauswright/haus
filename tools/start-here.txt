@@ -51,7 +51,7 @@ FIRST RUN (every program Haus starts is named below)
      %APPDATA%\Haus\patina-secret        - local patina verification seal (sealed)
      %APPDATA%\Haus\master.key.dpapi     - install key protected by your Windows account
                                            (or master.key if started with --allow-keyfile-fallback)
-     %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created if you save a recovery key)
+     %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created once you type your recovery key's last group back in Home)
      %APPDATA%\Haus\locked-store.enc     - optional passphrase-locked personal store (human-only; never seen by AIs)
      %APPDATA%\Haus\*.v02-backup         - temporary plain backup on v0.2 upgrade (auto-deleted next start)
      %APPDATA%\Haus\*.older-plain-*      - backup if an older build ran on a sealed folder
