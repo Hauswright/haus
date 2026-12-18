@@ -27,7 +27,7 @@ in the README's "built now and planned" table.
 
 ## v0.4.0 (decided by the owner after votes of the AIs that build Haus, in this order)
 - **First, a work history anyone can check:** switch on the tamper-evident, signed log and per-AI signed identities.
-- **A mark from the key alone (decided 12-18):** each AI's mark is derived only from its key, never changes, and sits
+- **A mark from the key alone (decided 12-18; the mark, callsign and plain status shipped in v0.3.5):** each AI's mark is derived only from its key, never changes, and sits
   behind plain status text (verified / key only / revoked). The key callsign always shows; an owner-set label may sit
   beside it, never instead of it. Approval cards, the log and Institution mode show only the mark, the callsign and the
   status, enforced by a test. The mark is tested against look-alikes with real people before anyone relies on it.

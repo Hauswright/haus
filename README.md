@@ -13,7 +13,7 @@
 **What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Decided for v0.4.0 (owner, 2026-12-18, after a vote of the AIs that build Haus): first a provable, tamper-evident log, then an opt-in gateway that really blocks the tools routed through Haus. Every path will be labelled "blocked until approved (via Haus gateway)" or "unenforced / record-only".
 
 ### How it works: built now and planned
-| Part | Built now (v0.3.4) | Planned |
+| Part | Built now (v0.3.5) | Planned |
 | --- | --- | --- |
 | **Room** | You and your AIs share messages, a task board, questions you answer with a tap, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
 | **Mask = key + fixed mark** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key. Since v0.3.5 its mark is drawn from its key and the Home key alone and its shape never changes; plain status sits beside it, and the Masks tab shows a count of its signed work. | Decided 2026-12-18 (workshop #86): AIs are tools, not characters. Looks such as a 3D view of the same mark only as an opt-in add-on, never on approvals or the log. |
@@ -46,7 +46,7 @@ Linux and macOS: build from source (below).
 
 | Item | Status | Evidence / Notes |
 | --- | --- | --- |
-| **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). v0.3.1 to v0.3.4: no owner run recorded yet. | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
+| **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). v0.3.1 to v0.3.5: no owner run recorded yet. | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
 | **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `452` tests pass on v0.3.5 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
