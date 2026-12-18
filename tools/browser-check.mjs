@@ -56,7 +56,7 @@ try {
   // What a person and a screen reader are offered: every control that is shown (hidden ones are out of the tab order too).
   const offered = () => page.evaluate(() => [...document.querySelectorAll('button, a[href], input, select, textarea')].filter(e => e.offsetParent !== null && !e.closest('[hidden]')).map(e => e.id || e.textContent.trim()));
   await step('first run is calm: the room, the way to connect an AI, help; nothing that has nothing in it yet', async () => {
-    // v0.3.0: the Masks and Permissions tabs, Quit Haus in the top bar, the setup guide (#65) and (v0.3.3) the mode choice
+    // v0.3.0: the Masks and Permissions tabs, Quit Haus in the top bar, the setup guide (#65); the v0.3.3 mode choice is not here because this harness picks Everyday before the page opens (guide-check walks it)
     // panel are part of the first page by design.
     const FIRST = ['Room', 'connect-tab', 'masks-tab', 'permissions-tab', 'security-tab', 'Help', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'Connect your AI', 'pick it yourself', 'say', 'send'];
     assert.deepEqual(await offered(), FIRST);

@@ -54,7 +54,9 @@ test('Institution by default: every extra route answers 404 before its code runs
   try {
     srv.room.ackNoPassword();
     assert.equal(srv.room.mode(), 'institution'); assert.equal(srv.room.modeChosen(), false);
-    assert.equal(srv.claudeApi.configured(), false, 'the key given at start was let go');
+    // before the person picks, a key given at start is kept but nothing can use it (review round 2: a server install
+    // that picks Everyday keeps it); the routes below are all refused and nothing is sent
+    assert.equal(srv.claudeApi.configured(), true, 'kept until the person picks');
     assert.ok(srv.room.modeView().extras.every(x => !x.on), 'no extra is on');
     const me = person(base, await open(base, srv.launchSecret));
     const k = srv.keys.mint('claude-code'); mintTestMask(srv, k.key.id);
@@ -79,7 +81,7 @@ test('Institution by default: every extra route answers 404 before its code runs
   try {
     const srv = srv2, me = person(`http://127.0.0.1:${port + 10}`, await open(`http://127.0.0.1:${port + 10}`, srv2.launchSecret));
     srv.room.ackNoPassword();
-    assert.equal(srv.claudeApi.configured(), false);
+    assert.equal(srv.claudeApi.configured(), true, 'not picked yet: kept, unusable');
     // a message to the room never wakes Claude API either
     assert.equal((await me('/api/messages', { text: 'hello Claude' })).status, 200);
     await new Promise(r => setTimeout(r, 50));
@@ -91,7 +93,16 @@ test('Institution by default: every extra route answers 404 before its code runs
     assert.equal((await me('/api/selfname', { allow: true, confirm: true })).status, 403);
     assert.equal(srv.room.selfName(), false);
     assert.equal(srv.room.control(), 2);
+    // picking Institution lets the start-up key go
+    assert.equal((await me('/api/mode', { mode: 'institution' })).status, 200);
+    assert.equal(srv.claudeApi.configured(), false, 'let go once Institution is picked');
   } finally { await srv2.close(); rmSync(dir2, { recursive: true, force: true }); }
+  // a Home that already runs in Institution mode lets a start-up key go at once
+  const dir3 = mkdtempSync(join(tmpdir(), 'haus-inst-chosen-'));
+  const s3 = await startServer({ port: port + 11, dir: dir3, quiet: true });
+  s3.room.setMode('institution'); await s3.close();
+  const s4 = await startServer({ port: port + 11, dir: dir3, quiet: true, anthropicApiKey: 'sk-ant-test-0000000000', claudeApiSend: send });
+  try { assert.equal(s4.claudeApi.configured(), false); } finally { await s4.close(); rmSync(dir3, { recursive: true, force: true }); }
 });
 
 test('only the person changes the mode; Everyday or one extra asks for the Home password and is logged; Institution again tightens', async () => {
@@ -192,5 +203,30 @@ test('review round 1: an upgraded Home at level 4 with self-naming on is lowered
     srv2.room.setMode('everyday'); srv2.room.setMode('institution');
     assert.equal(srv2.room.extraOn('self-name'), false, 'allowed extras are taken back by Institution');
     assert.deepEqual(srv2.room.extrasAllowed(), []);
+  } finally { await srv2.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('review round 2: a stored level 4 in a room already in Institution mode is brought down at start; a waiting setup at level 4 is refused before any password is asked', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-inst-r2-'));
+  const port = 4647, base = `http://127.0.0.1:${port}`;
+  const srv = await startServer({ port, dir, quiet: true });
+  srv.room.setMode('everyday'); srv.room.setControl(4); srv.room.setMode('institution'); srv.room.setMode('everyday'); srv.room.setControl(4);
+  await srv.close();
+  const { readStoredText, writeStoredJson } = await import('./_seal-helper.mjs');
+  const stored = JSON.parse(readStoredText(dir, 'room.json', 'room')); stored.mode = 'institution'; stored.control = 4; writeStoredJson(dir, 'room.json', stored);
+  const srv2 = await startServer({ port, dir, quiet: true });
+  try {
+    assert.equal(srv2.room.export().control, 2);
+    srv2.room.allowExtra('high-freedom', true);
+    assert.equal(srv2.room.control(), 2, 'allowing levels 3 and 4 raised nothing by itself');
+    srv2.room.allowExtra('high-freedom', false);
+    srv2.room.ackNoPassword();
+    const k = srv2.keys.mint('claude-code'); mintTestMask(srv2, k.key.id);
+    const prop = srv2.room.proposeSetup(k.key.name, {}, 4, 'more freedom');
+    const me = person(base, await open(base, srv2.launchSecret));
+    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    assert.equal((await me('/api/home-password/set', { password: 'correct horse battery staple' })).status, 200);
+    const r = await me('/api/setup', { approve: true, id: prop.id, confirm: true, doubleConfirm: true });
+    assert.equal(r.status, 409); assert.equal((await r.json()).code, 'EXTRA_OFF', 'refused before the password is asked');
   } finally { await srv2.close(); rmSync(dir, { recursive: true, force: true }); }
 });

@@ -568,6 +568,9 @@ export class Room {
     // v0.3.3: a Home from before the mode choice runs under Institution rules until the person picks. What an extra
     // left stored (a level above 2, self-naming on) is taken down now, on disk too, so picking Everyday later raises
     // nothing by itself: the person raises again with the usual confirmations (review round 1).
+    // Also on every start in Institution mode: a stored value an add-on left (written into the file by hand, say)
+    // is brought down, so allowing the add-on later raises nothing by itself (review round 2).
+    if (this.#s.mode !== 'everyday' && this.#s.mode !== undefined && this.#tighten()) { this.#save(); log('mode-institution-tightened', {}); }
     if (this.#s.mode === undefined && this.#tighten()) {
       this.#save();
       log('mode-unset-tightened', { control: this.#s.control ?? 0 });

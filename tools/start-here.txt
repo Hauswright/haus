@@ -3,7 +3,7 @@ Haus {VERSION}  -  start here
 
 Haus is a room on your own computer where you and your own AI talk and work.
 Haus itself sends nothing off this computer unless you turn on Remote Mode
-or give Haus an AI key. Any AI you connect sends what it reads in Home to
+or, in Everyday mode, give Haus a Claude API key. Any AI you connect sends what it reads in Home to
 its own company.
 
 IMPORTANT: An AI that can see and control your screen (an app that clicks

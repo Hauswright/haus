@@ -211,7 +211,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // before any of its code runs (extraFor, at the top of handle), and Haus lets go of what it holds for it.
   const apiOn = () => room.extraOn('claude-api') && claudeApi.enabled();
   const applyMode = (started = false) => {
-    if (!room.extraOn('claude-api') && (claudeApi.configured() || claudeApi.enabled() || claudeApi.inFlight())) {
+    // Before the person picks a mode, a key Haus was started with is kept but unusable (every route and reply is
+    // gated), so a server install that then picks Everyday keeps it (review round 2). Picking Institution lets it go.
+    if (!room.extraOn('claude-api') && (room.modeChosen() || !started) && (claudeApi.configured() || claudeApi.enabled() || claudeApi.inFlight())) {
       const running = claudeApi.inFlight();
       claudeApi.clearKey();   // also stops a reply in flight
       if (running) tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
@@ -507,7 +509,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       tell('claudeApi', st);
       return { ok: false as const, status: r.status, error: r.error, claudeApi: st };
     }
-    if (room.paused()) {
+    if (room.paused() || !room.extraOn('claude-api')) {   // v0.3.3: or Claude API was turned off while it answered
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
       tell('claudeApi', st);
@@ -1759,6 +1761,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             json(res, 400, { error: `Approving a setup that raises AI freedom to level ${pending.control} requires confirmation (confirm: true).`, needsConfirm: true }); return;
           }
         }
+        if (j.approve && pending && pending.state === 'waiting' && j.id === pending.id && pending.control > INSTITUTION_MAX_LEVEL && !room.extraOn('high-freedom')) { json(res, 409, { error: LEVEL_CAPPED, code: 'EXTRA_OFF', extra: 'high-freedom' }); return; }
         if (j.approve && pending && pending.state === 'waiting' && j.id === pending.id && pending.control > was && !confirmed('setup-level')) return;
         const r = room.decideSetup(j.approve, j.id, j.reason);
         if (typeof r !== 'string') {

@@ -1606,8 +1606,10 @@ async function pickMode(mode, said) {
   try {
     const r = await api('/api/mode', { mode });
     drawMode(r.mode); if (typeof r.control === 'number') { control = r.control; drawLevels(); } if (r.permissions) { permsNow = r.permissions; drawPermissions(); }
-    said.textContent = `Haus runs in ${mode === 'institution' ? 'Institution' : 'Everyday'} mode now.`;
+    const done = `Haus runs in ${mode === 'institution' ? 'Institution' : 'Everyday'} mode now.`;
+    said.textContent = done; announce(done);   // the split screen hides itself: the screen reader still hears it
     guide();
+    if (said.closest('[hidden]')) { const next = $('#home-choice:not([hidden]) p') ?? $('#say'); if (next) { if (!next.matches('textarea')) next.setAttribute('tabindex', '-1'); next.focus({ preventScroll: true }); } }
   } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
 }
 async function setExtra(id, on, ck) {
@@ -1633,7 +1635,7 @@ async function undoPerm(target, keyId) {
     said.textContent = 'Undone.';
   } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
 }
-const PERM_LABELS = { first_run: 'First-launch setup', control: 'AI freedom level', self_name: 'AI self-naming', legacy_key: 'Old shared key',
+const PERM_LABELS = { mode: 'How Haus runs (Institution or Everyday)', extra: 'Add-on allowed in Institution mode', first_run: 'First-launch setup', control: 'AI freedom level', self_name: 'AI self-naming', legacy_key: 'Old shared key',
   ai_connect: 'AI connection', ai_revoke: 'AI revocation', ai_limit: 'Per-AI limit', claude_desktop_config: 'Claude Desktop settings file',
   ai_pause: 'AI access pause', setup_proposal: 'AI setup proposal', file_scope: 'External file scope', outside_access: 'Outside access',
   mask_mint: 'Mask minted', mask_revoke: 'Mask revoked' };

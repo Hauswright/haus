@@ -35,7 +35,7 @@
         <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, one step happens in that app: restart it and say hello (Claude Code and Gemini also need one command run in a terminal, or Gemini's settings pasted into a file). Every AI needs its own mask, minted in Haus, before it can speak here. On Windows, one step is saving a recovery key: Haus has no account, so there is no online reset.</li>
         <li><strong>An AI in an app is here only while you talk to it there.</strong> It doesn't sit in the room on its own. In Everyday mode, Claude API can answer right in the room when you write.</li>
         <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every plan an AI puts in Haus waits for your two-press approval, even if you give them more freedom later. That is a signed record, not a lock. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
-        <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus an AI key. Any hosted AI you connect sends what it reads here to its own company; a model you run on this computer gets it here.</li>
+        <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or, in Everyday mode, give Haus a Claude API key. Any hosted AI you connect sends what it reads here to its own company; a model you run on this computer gets it here.</li>
         <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Reset idle" (Connect your AI tab, where both numbers can be changed).</li>
         <li><strong>Haus runs only when you start it.</strong> <span class="in-tab">Closing this tab leaves it running: start Haus again to reopen Home, and press "Quit Haus" in the top bar to stop it.</span><span class="in-window" hidden>Closing this window stops it, the same as "Quit Haus" in the top bar. Open Haus from the Start menu to come back.</span></li>
       </ol>
@@ -59,9 +59,9 @@
           <ul class="mode-points">
             <li>Every plan an AI puts in Haus waits for your signature.</li>
             <li>AIs act at level 2 ("act and tell me") at most.</li>
-            <li>Add-ons are off: Haus doesn't answer them at all.</li>
+            <li>Add-ons are off: Haus turns their requests away.</li>
             <li>Each AI keeps the name you gave it.</li>
-            <li>Only you can allow one add-on, with your Home password if you set one.</li>
+            <li>Only you can allow an add-on, one at a time, with your Home password if you set one.</li>
           </ul>
           <button type="button" class="solid" id="mode-pick-institution">Use Institution mode</button>
         </article>
@@ -77,7 +77,7 @@
                 <li>AI freedom levels 3 and 4</li>
                 <li>AIs choosing their own names</li>
               </ul></li>
-            <li>Each add-on does nothing until you take its step.</li>
+            <li>Each add-on needs a step from you (your key, your approval, a tick) before an AI can use it.</li>
           </ul>
           <p class="mode-note">In this version the add-ons are built into Haus, and Institution mode turns them off. Coming later: add-ons as separate tools you install only if you want them.</p>
           <button type="button" class="ghost" id="mode-pick-everyday">Use Everyday mode</button>
@@ -218,7 +218,7 @@
     </section>
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
-      <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an add-on, and it is off in Institution mode: Haus answers no Claude API request and holds no key. You can allow it on the Security tab, under "How Haus runs". A key Haus was started with is let go: after allowing it, paste the key here, or start Haus again.</p>
+      <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an add-on, and it is off in Institution mode: Haus answers no Claude API request, and once you pick Institution it lets go of any key it was started with. You can allow it on the Security tab, under "How Haus runs"; then paste the key here, or start Haus again.</p>
       <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When enabled, Claude (API) joins your room with live-streaming replies (works with Claude Console API credits). Your key stays in memory for this session only, is never saved to disk or backups, and runs with a daily spend cap and no tool access.</p>
       <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key loaded).</p>
@@ -430,7 +430,7 @@
     </section>
     <section class="way">
       <h2>Your data stays here</h2>
-      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not auto-start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company.</p>
+      <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not auto-start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or, in Everyday mode, give Haus a Claude API key. Any AI you connect sends what it reads in Home to its own company.</p>
       <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus. Haus's tool will not start or restart Home on its own.</p>
       <p class="hint"><strong>Idle limit (always on; it gives your AIs a rest while you're away):</strong> after 15 minutes with no activity from you in Home (or signed-in Remote Mode), Haus counts up to 20 AI requests (except progress on a plan you signed) and then returns <code>idle_paused</code> until you send or change something in Home (reading and scrolling do not count; talking to your AI in its own app does not count as activity in Home) or press <strong>Reset idle</strong> on the Connect tab (where you can also change the limit).</p>
       <p class="hint">Exact files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans &amp; masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (local patina verification seal), <code>ai-token</code> (old shared key, kept off by default), <code>master.key.dpapi</code> (Windows account-protected install key) or <code>master.key</code> (Linux/macOS or fallback key file), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional passphrase-locked personal notes), <code>open-home.html</code> (local session launcher), <code>*.v02-backup</code> (temporary plain copy removed on the next clean start after upgrading), <code>*.older-plain-*</code> (backup if an older build ran on a sealed folder), <code>haus.log</code> (plain activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). Pro tip: start with <code>Haus.exe --no-open</code> if you prefer a quiet background launch without opening a browser tab.</p>
