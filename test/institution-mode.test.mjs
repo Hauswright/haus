@@ -11,7 +11,7 @@ import { request } from 'node:http';
 import { startServer, EXTRA_ROUTES, extraFor } from '../dist/server.js';
 import { EXTRAS, EXTRA_IDS } from '../dist/store.js';
 import { logTail } from '../dist/log.js';
-import { mintTestMask } from './_mask-helper.mjs';
+import { mintTestMask, typeBackKey } from './_mask-helper.mjs';
 
 async function open(base, secret) {
   const r = await fetch(`${base}/?t=${secret}`, { redirect: 'manual' });
@@ -138,7 +138,7 @@ test('only the person changes the mode; Everyday or one extra asks for the Home 
     assert.equal(srv.room.export().control, 2);
     assert.ok(srv.room.messages(0, 50).some(m => m.sys && /Institution mode/.test(m.text)), 'the AIs are told');
     // now set a Home password: Everyday, and allowing one extra, ask for it
-    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    { const made = await me('/api/recovery-key/create', {}); assert.equal(made.status, 200); assert.equal((await typeBackKey(me, made)).status, 200); }
     assert.equal((await me('/api/home-password/set', { password: PW })).status, 200);
     r = await me('/api/mode', { mode: 'everyday', confirm: true });
     assert.equal(r.status, 403); assert.equal((await r.json()).code, 'password_required');
@@ -229,7 +229,7 @@ test('review round 2: a stored level 4 in a room already in Institution mode is 
     const k = srv2.keys.mint('claude-code'); mintTestMask(srv2, k.key.id);
     const prop = srv2.room.proposeSetup(k.key.name, {}, 4, 'more freedom');
     const me = person(base, await open(base, srv2.launchSecret));
-    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    { const made = await me('/api/recovery-key/create', {}); assert.equal(made.status, 200); assert.equal((await typeBackKey(me, made)).status, 200); }
     assert.equal((await me('/api/home-password/set', { password: 'correct horse battery staple' })).status, 200);
     const r = await me('/api/setup', { approve: true, id: prop.id, confirm: true, doubleConfirm: true });
     assert.equal(r.status, 409); assert.equal((await r.json()).code, 'EXTRA_OFF', 'refused before the password is asked');

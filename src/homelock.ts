@@ -183,6 +183,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     if (path === '/api/unlock' || path === '/api/unlock-recovery') {
       if (!b) { json(res, 400, { error: 'send JSON' }); return; }
       if (home) { json(res, 409, { error: 'Home is already open.', next: '/' }); return; }
+      if (path === '/api/unlock' && !(typeof b.password === 'string' && b.password)) { json(res, 400, { error: 'Type your Home password first.', code: 'EMPTY' }); return; }   // v0.3.4: not a wrong try
       const why = tries.begin();
       if (why) { json(res, 429, { error: why, code: 'BACKOFF', wait: Math.ceil(tries.wait() / 1000) }); return; }
       let keyInfo: OpenedInstallKey;
@@ -204,6 +205,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
       if (path === '/api/unlock-recovery' && remoteGate) log('remote-revoked-on-reset', { tokens: remoteGate.revokeAll() });
       try {
         const h = await openHome(keyInfo);
+        if (path === '/api/unlock-recovery') h.room.markRecoveryConfirmed();   // v0.3.4: the reset proved the key
         log('home-unlocked', { how: path === '/api/unlock' ? 'password' : 'recovery' });
         json(res, 200, { ok: true, next: remoteGate ? '/' : `/?t=${h.launchSecret}` });
       } catch (e) {

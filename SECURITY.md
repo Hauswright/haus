@@ -4,10 +4,11 @@
 
 | Version | Supported |
 | --- | --- |
-| `v0.3.3` | Yes |
-| `v0.3.2` | No: update to v0.3.3 (Institution mode by default: add-ons off and unreachable) |
-| `v0.3.1` | No: update to v0.3.3 (Home protection choice before the first AI connects, from v0.3.2) |
-| `v0.3.0` | No: update to v0.3.3 (outside-review fixes in v0.3.1) |
+| `v0.3.4` | Yes |
+| `v0.3.3` | No: update to v0.3.4 (a recovery key counts only once part of it is typed back) |
+| `v0.3.2` | No: update to v0.3.4 (Institution mode by default: add-ons off and unreachable, from v0.3.3) |
+| `v0.3.1` | No: update to v0.3.4 (Home protection choice before the first AI connects, from v0.3.2) |
+| `v0.3.0` | No: update to v0.3.4 (outside-review fixes in v0.3.1) |
 | `< 0.3.0` | No |
 
 ---
@@ -49,10 +50,10 @@ Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 
 ## Verifying Releases
 
-Every Windows release ships with `SHA256.txt` for `Haus-v0.3.3-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
+Every Windows release ships with `SHA256.txt` for `Haus-v0.3.4-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
 
 ```powershell
-Get-FileHash .\Haus-v0.3.3-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Haus-v0.3.4-win-x64.zip -Algorithm SHA256
 Get-FileHash .\Haus.exe -Algorithm SHA256
 # For signed releases (see docs/SIGNING.md):
 Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate

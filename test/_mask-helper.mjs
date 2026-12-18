@@ -70,3 +70,9 @@ export async function everydayDir(dir) {
   room.flush();
   return dir;
 }
+
+/** v0.3.4: a new recovery key is written only once its last group is typed back. `call` is a person's fetch helper. */
+export async function typeBackKey(call, created) {
+  const j = await created.clone().json();
+  return call('/api/recovery-key/confirm', { lastGroup: j.recoveryKey.split('-').at(-1) });
+}

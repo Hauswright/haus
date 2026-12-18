@@ -220,11 +220,11 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
 await step('Windows (the recovery key offered): 8 steps, step 2 points at "Create recovery key"', async () => {
   // Linux has no DPAPI: the room's protection line is set to what a Windows start without a recovery key reports.
   const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
-  let made = false;
+  let made = false, legacy = false;
   const p = await browser.newPage({ viewport: { width: 1100, height: 860 } }); watch(p);
   await p.route('**/api/room', async (route) => {
     const r = await route.fetch(), j = await r.json();
-    j.protection = { ...(j.protection ?? {}), mode: 'dpapi', hasRecoveryKey: made, recoveryDismissed: false };
+    j.protection = { ...(j.protection ?? {}), mode: 'dpapi', hasRecoveryKey: made, recoveryDismissed: false, ...(legacy ? { recoveryConfirmed: false } : {}) };
     await route.fulfill({ response: r, json: j });
   });
   await p.goto(t.url); await p.waitForSelector('#welcome');
@@ -237,13 +237,25 @@ await step('Windows (the recovery key offered): 8 steps, step 2 points at "Creat
   assert.equal(g.count, 'Setup, step 2 of 8:'); assert.deepEqual(g.ring, ['recovery-offer-create']); assert.equal(g.pointer, 'Save your key');
   assert.ok(await near(p));
   await p.screenshot({ path: `${SHOTS}/9-recovery.png` });
-  // The key is shown once: Back on a mouse does nothing in Home, and leaving the page before "I saved it" is caught next time.
+  // The key is shown once: Back on a mouse does nothing in Home.
   assert.equal(await p.evaluate(() => { const e = new MouseEvent('mouseup', { button: 3, cancelable: true, bubbles: true }); document.body.dispatchEvent(e); return e.defaultPrevented; }), true, 'mouse Back is refused');
-  await p.click('#recovery-offer-create'); await p.waitForSelector('#recovery-offer-key:not(:empty)'); made = true;
-  assert.equal(await p.evaluate(() => localStorage.getItem('haus-recovery-unsaved')), '1');
+  await p.click('#recovery-offer-create'); await p.waitForSelector('#recovery-offer-key:not(:empty)');
+  // v0.3.4: it counts once its last group is typed back; a wrong group says so and the key stays on screen
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'recovery-offer-last', 'the box to type in has the focus');
+  const key = (await p.textContent('#recovery-offer-key')).trim(), last = key.split('-').at(-1);
+  await p.fill('#recovery-offer-last', last === '0000' ? '1111' : '0000'); await p.click('#recovery-offer-done');
+  await p.waitForFunction(() => document.querySelector('#recovery-offer-said')?.textContent.length > 0);
+  assert.match(await p.textContent('#recovery-offer-said'), /not the last group/);
+  { const i = errors.findIndex(e => e.includes('/api/recovery-key/confirm')); if (i >= 0) errors.splice(i, 1); }   // the 400 it was meant to get
+  assert.equal(await p.isVisible('#recovery-offer-key'), true, 'the key stays on screen');
+  made = true;
+  await p.fill('#recovery-offer-last', last.toLowerCase()); await p.click('#recovery-offer-done');
+  await p.waitForSelector('#recovery-offer', { state: 'hidden' });
+  // A key from before v0.3.4 was never typed back: Home says so and points at making a new one
+  legacy = true;
   await p.goto(t.url); await p.waitForSelector('#welcome');
   await p.waitForSelector('#recovery-unsaved:not([hidden])');
-  assert.match(await p.textContent('#recovery-unsaved'), /page closed before you pressed "I saved it"/);
+  assert.match(await p.textContent('#recovery-unsaved'), /can't tell whether your recovery key was ever saved/);
   await p.click('#recovery-unsaved-go');
   assert.equal(await p.isVisible('#security'), true, 'it opens Security, where a new key is made');
   await p.close(); await t.home.close();

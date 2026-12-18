@@ -3,11 +3,11 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, createRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, classifyPlanEffects, type VaultCat, type Held, type Verdict, type EffectClass } from './vault.js';
 import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, parseSafeBigInt, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
 
@@ -139,6 +139,10 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   recoveryDismissed?: boolean;
   /** when the recovery key was last replaced; shown in Home until the person dismisses it (outside review finding 2) */
   recoveryReplacedAt?: number;
+  /** v0.3.4: when the person last typed back the recovery key now on disk (proof it was seen, not that it is kept safe) */
+  recoveryConfirmedAt?: number;
+  /** v0.3.4 (review round 2): SHA-256 of the master.key.recovery that was typed back, so another file does not count */
+  recoveryConfirmedHash?: string;
   /** v0.3.2 (owner, 12-17): when the person said they understand what having no Home password means (or never) */
   noPasswordAckAt?: number;
   /** v0.3.3 (owner, 12-18): how Haus runs here, chosen on the first-run split screen (unset = not chosen yet, and
@@ -183,6 +187,8 @@ export const EXTRAS = [
 export type ExtraId = typeof EXTRAS[number]['id'];
 export const EXTRA_IDS: readonly ExtraId[] = EXTRAS.map(e => e.id);
 /** The highest AI freedom level while 'high-freedom' is off. */
+/** v0.3.4: wrong last groups allowed before a shown recovery key is dropped (review round 1). */
+export const RECOVERY_CONFIRM_TRIES = 3;
 export const INSTITUTION_MAX_LEVEL = CONTROL.actAndTell;
 export const LEVEL_CAPPED = 'Institution mode stops at level 2 ("act and tell me"). The person who runs this Haus can allow levels 3 and 4 on the Security tab, under "How Haus runs".';
 /** The tips the page may show once and retire (v0.2.10). The page names one when its feature was used. */
@@ -363,8 +369,10 @@ export class Room {
   #patinaSecretCache: string | null = null;
   #expCache = new Map<string, { ckptHead: string; len: number; head: string; revoked: boolean; years: string; check: ExperienceChainVerification; dna: ExperiencePatinaDNA }>();
   #maxExpSeq = new Map<string, bigint>();
+  #pendingRecovery: string | null = null;
+  #pendingMisses = 0;   // v0.3.4: a recovery key shown, not yet typed back (memory only)
   /** Honest protection posture currently in effect for this data folder (#52 item 7). */
-  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number; recoveryReplacedAt: number | null; noPasswordAck: boolean; homeChoiceMade: boolean } {
+  protection(): { mode: string; statusLine: string; hasRecoveryKey: boolean; recoveryDismissed: boolean; password: boolean; autoLockMin: number; recoveryReplacedAt: number | null; noPasswordAck: boolean; homeChoiceMade: boolean; recoveryConfirmed: boolean; recoveryPending: boolean } {
     return {
       mode: this.#keyInfo.mode,
       statusLine: this.#keyInfo.statusLine,
@@ -375,6 +383,8 @@ export class Room {
       recoveryReplacedAt: typeof this.#s.recoveryReplacedAt === 'number' ? this.#s.recoveryReplacedAt : null,
       noPasswordAck: typeof this.#s.noPasswordAckAt === 'number',
       homeChoiceMade: this.homeChoiceMade(),
+      recoveryConfirmed: this.recoveryConfirmed(),
+      recoveryPending: this.#pendingRecovery !== null,
     };
   }
   /** v0.3.2 (owner, 12-17): before a first AI connects, the person either sets a Home password or says, in plain words,
@@ -396,15 +406,50 @@ export class Room {
     this.#s.autoLockMin = m; this.#save(); log('home-autolock', { minutes: m }); return null;
   }
   /** Generates master.key.recovery once (never logged or stored plain) and returns the 128-bit recovery key. */
+  /** v0.3.4 (owner's Win10 run, 12-18: a key made but never seen left a password with no way back): a new recovery
+   *  key is only shown at first. It is written to disk, replacing any key there, only once the person types its last
+   *  group back (confirmRecoveryKey). Until then the key already on disk keeps working, and a restart forgets the new one. */
   createRecoveryKey(): string {
-    const key = createRecoveryKeyFile(this.#dir, this.#keyInfo.imk);
-    if (this.#s.recoveryDismissed) {
-      delete this.#s.recoveryDismissed;
-      this.#save();
-    }
-    log('seal-recovery-created', { mode: this.#keyInfo.mode });
+    const key = generateRecoveryKey();
+    this.#pendingRecovery = key; this.#pendingMisses = 0;
+    log('seal-recovery-shown', { mode: this.#keyInfo.mode });
     return key;
   }
+  /** The last group of the key shown, typed back (case and spaces ignored). Writes the key and returns 'replaced' or
+   *  'created'; 'no-key' when no new key is waiting, 'mismatch' when the group is not right (the key keeps waiting). */
+  confirmRecoveryKey(lastGroup: string): 'created' | 'replaced' | 'no-key' | 'mismatch' | 'dropped' {
+    const key = this.#pendingRecovery;
+    if (!key) return 'no-key';
+    const want = Buffer.from(key.split('-').at(-1)!), got = Buffer.from(String(lastGroup).replace(/[^0-9a-z]/gi, '').toUpperCase());
+    if (got.length !== want.length || !timingSafeEqual(got, want)) {
+      // Review round 1 (attack): 4 hex characters are 65,536 guesses, so a key that is typed back wrong too often is
+      // dropped and nothing on disk changes; the person makes a new one.
+      this.#pendingMisses++;
+      log('seal-recovery-confirm-mismatch', { misses: this.#pendingMisses });
+      if (this.#pendingMisses >= RECOVERY_CONFIRM_TRIES) { this.#pendingRecovery = null; this.#pendingMisses = 0; return 'dropped'; }
+      return 'mismatch';
+    }
+    const replacing = hasRecoveryKey(this.#dir);
+    writeRecoveryKeyFile(this.#dir, this.#keyInfo.imk, key);
+    this.#pendingRecovery = null; this.#pendingMisses = 0;
+    delete this.#s.recoveryDismissed;
+    this.#s.recoveryConfirmedAt = Date.now(); this.#s.recoveryConfirmedHash = this.#recoveryFileHash();
+    this.#save();
+    log('seal-recovery-created', { mode: this.#keyInfo.mode, confirmed: true });
+    return replacing ? 'replaced' : 'created';
+  }
+  /** A key shown but not typed back is dropped (the person closed it, or started over). */
+  dropPendingRecoveryKey(): boolean { const had = this.#pendingRecovery !== null; this.#pendingRecovery = null; this.#pendingMisses = 0; return had; }
+  /** Whether the recovery key on disk was typed back by the person (v0.3.4), or proven by a reset with it. A key made
+   *  by v0.3.3 or older counts as not confirmed: Haus can't tell whether it was ever seen. */
+  recoveryConfirmed(): boolean {
+    return hasRecoveryKey(this.#dir) && typeof this.#s.recoveryConfirmedAt === 'number' && this.#s.recoveryConfirmedHash === this.#recoveryFileHash();
+  }
+  #recoveryFileHash(): string {
+    try { return createHash('sha256').update(readFileSync(join(this.#dir, 'master.key.recovery'))).digest('hex'); } catch { return ''; }
+  }
+  /** A reset with the recovery key on the lock screen proves the person has it. */
+  markRecoveryConfirmed(): void { if (hasRecoveryKey(this.#dir)) { this.#s.recoveryConfirmedAt = Date.now(); this.#s.recoveryConfirmedHash = this.#recoveryFileHash(); this.#save(); } }
   /** Records that the person read the plain warning and chose to skip creating a recovery key for now. */
   dismissRecoveryOffer(): void {
     this.#s.recoveryDismissed = true;
@@ -536,6 +581,8 @@ export class Room {
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
           if (j.recoveryDismissed === true) this.#s.recoveryDismissed = true; else delete this.#s.recoveryDismissed;
           if (typeof j.recoveryReplacedAt === 'number' && Number.isFinite(j.recoveryReplacedAt)) this.#s.recoveryReplacedAt = j.recoveryReplacedAt; else delete this.#s.recoveryReplacedAt;
+          if (typeof j.recoveryConfirmedAt === 'number' && Number.isFinite(j.recoveryConfirmedAt)) this.#s.recoveryConfirmedAt = j.recoveryConfirmedAt; else delete this.#s.recoveryConfirmedAt;
+          if (typeof j.recoveryConfirmedHash === 'string') this.#s.recoveryConfirmedHash = j.recoveryConfirmedHash; else delete this.#s.recoveryConfirmedHash;
           if (typeof j.noPasswordAckAt === 'number' && Number.isFinite(j.noPasswordAckAt)) this.#s.noPasswordAckAt = j.noPasswordAckAt; else delete this.#s.noPasswordAckAt;
           if ((MODES as readonly unknown[]).includes(j.mode)) this.#s.mode = j.mode; else delete this.#s.mode;
           if (Array.isArray(j.extrasAllowed)) { const ok = [...new Set(j.extrasAllowed.filter((x: unknown) => (EXTRA_IDS as readonly unknown[]).includes(x)))] as ExtraId[]; if (ok.length) this.#s.extrasAllowed = ok; else delete this.#s.extrasAllowed; } else delete this.#s.extrasAllowed;

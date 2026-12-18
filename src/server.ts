@@ -62,6 +62,8 @@ export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
+/** v0.3.4: setting or changing a Home password needs a recovery key the person typed back. */
+export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last group back (Security tab). It is the only way back if you forget the password. A key made by Haus v0.3.3 or older does not count yet: Haus did not ask you to type it back then.';
 export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
@@ -1235,16 +1237,34 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/recovery-key/create') {
         const j = (b && typeof b === 'object' ? b : null) as { confirmReplace?: unknown } | null;
         if (room.protection().hasRecoveryKey && j?.confirmReplace !== true) {
-          json(res, 409, { error: 'A recovery key already exists. Confirm replacement to continue — your previous recovery key will stop working immediately.' }); return;
+          json(res, 409, { error: 'A recovery key already exists. Confirm replacement to continue: your previous key keeps working until you type the new key\'s last group back.' }); return;
         }
         // With a Home password, making any recovery key asks for it (round-2 review): a missing key file must not let
         // a program holding Home mint one and then reset the password with it on the lock page.
-        const replacing = room.protection().hasRecoveryKey;
         if (!confirmed('recovery-key')) return;
+        // v0.3.4: shown only; nothing on disk changes until the person types the last group back (/confirm below).
         const recoveryKey = room.createRecoveryKey();
+        json(res, 200, { ok: true, recoveryKey, confirmWith: 'lastGroup', protection: room.protection() }); return;
+      }
+      if (req.method === 'POST' && path === '/api/recovery-key/confirm') {
+        const j = (b && typeof b === 'object' ? b : null) as { lastGroup?: unknown } | null;
+        if (typeof j?.lastGroup !== 'string') { json(res, 400, { error: 'Type the last group of your recovery key (lastGroup).' }); return; }
+        const r = room.confirmRecoveryKey(j.lastGroup);
+        if (r === 'no-key') { json(res, 409, { error: 'No new recovery key is waiting. Create one first.', code: 'NO_PENDING_KEY' }); return; }
+        if (r === 'mismatch') { json(res, 400, { error: 'That is not the last group of the key shown. Check what you wrote down and try again.', code: 'RECOVERY_MISMATCH' }); return; }
+        if (r === 'dropped') {
+          const had = room.protection().hasRecoveryKey;
+          json(res, 409, { error: had
+            ? 'That was not the last group, too many times, so this key was thrown away and not saved. The key you had before still works. Make a new one.'
+            : 'That was not the last group, too many times, so this key was thrown away and not saved. You have no recovery key yet: make a new one.', code: 'RECOVERY_DROPPED', protection: room.protection() }); return;
+        }
         // A notice that stays in Home until the person dismisses it (finding 2): the old key stopped working.
-        if (replacing) { room.noteRecoveryReplaced(); log('recovery-key-replaced', {}); }
-        json(res, 200, { ok: true, recoveryKey, protection: room.protection() }); return;
+        if (r === 'replaced') { room.noteRecoveryReplaced(); log('recovery-key-replaced', {}); }
+        json(res, 200, { ok: true, protection: room.protection() }); return;
+      }
+      if (req.method === 'POST' && path === '/api/recovery-key/cancel') {
+        const dropped = room.dropPendingRecoveryKey();
+        json(res, 200, { ok: true, dropped, protection: room.protection() }); return;
       }
       if (req.method === 'POST' && path === '/api/recovery-key/replaced-seen') {
         room.dismissRecoveryReplaced();
@@ -1279,14 +1299,22 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (!ok) { log('home-password-failed', { what, code: 'WRONG_PASSWORD' }); json(res, 401, { error: 'The current password is not right.', code: 'WRONG_PASSWORD' }); }
           return ok;
         };
+        // v0.3.4: a password (new or changed) needs a recovery key the person typed back, so a forgotten password always
+        // has a way back that they have actually seen.
+        const needConfirmedKey = () => {
+          if (room.recoveryConfirmed()) return false;
+          json(res, 409, { error: NEED_CONFIRMED_RECOVERY, code: 'NEED_RECOVERY' }); return true;
+        };
         if (what === 'set') {
           if (pwOn()) { json(res, 409, { error: 'A Home password is already set. Use Change instead.', code: 'ALREADY_SET' }); return; }
+          if (needConfirmedKey()) return;
           try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; } room.clearNoPasswordAck();
           log('home-password-set');
           json(res, 200, { ok: true, protection: room.protection() }); return;
         }
         if (what === 'change') {
           if (!pwOn()) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
+          if (needConfirmedKey()) return;
           if (!checkCurrent()) return;
           try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; } room.clearNoPasswordAck();
           log('home-password-changed');

@@ -14,9 +14,10 @@
   <section class="pane lock-pane" aria-labelledby="lock-title">
     <h1 id="lock-title">Your Home is locked</h1>
     <p class="hint">Type your Home password to open it. While Home is locked, your AI apps are told "Haus is locked" and can't read or post anything.</p>
-    <form id="unlock-form" class="lock-form" autocomplete="off">
+    <form id="unlock-form" class="lock-form" autocomplete="off" novalidate>
       <label for="unlock-password">Home password</label>
       <input type="password" id="unlock-password" autocomplete="current-password" required maxlength="256">
+      <label class="hint show-pw"><input type="checkbox" id="unlock-show"> Show the password as I type</label>
       <p><button type="submit" class="solid" id="unlock-go">Unlock</button></p>
       <p class="said bad" id="unlock-said" role="alert"></p>
     </form>
