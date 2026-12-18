@@ -338,6 +338,10 @@ try {
     await page.waitForSelector('#paused:not([hidden])');
     assert.equal((await ai('/ai/room')).status, 423);
     await page.screenshot({ path: `${SHOTS}/3-paused.png` });
+    // v0.3.5: the Masks tab shows "Paused" without a reload
+    await page.click('#masks-tab');
+    await page.waitForFunction(() => document.querySelector('#masks-roster .mask-card .mask-tags .tag')?.textContent === 'Paused');
+    await page.click('.tab[data-tab=room]');
     await page.click('#pause');
     await page.waitForSelector('#paused', { state: 'hidden' });
     assert.equal((await ai('/ai/room')).status, 200);

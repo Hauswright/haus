@@ -644,7 +644,7 @@ async function listen() {
   const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
-  on('pause', (d) => { setPaused(d.paused); refreshPermissions(); });
+  on('pause', (d) => { setPaused(d.paused); refreshPermissions(); refreshMasks(); });   // v0.3.5: masks show "Paused" while Home is paused
   on('presence', setPresence);
   on('look', (l) => { currentLook = l; setLook(l); });
   on('setup', setSetup);
