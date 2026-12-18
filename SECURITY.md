@@ -50,11 +50,11 @@ Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 
 ## Verifying Releases
 
-Every Windows release ships with `SHA256.txt` for `Haus-v0.3.4-win-x64.zip`, `Haus.exe`, and `haus-mcp.exe`. On Windows PowerShell:
+Every Windows release ships with `SHA256.txt` listing the SHA-256 of `Haus-v0.3.4-setup.exe`, `Haus-v0.3.4-setup.zip` and `Haus-v0.3.4-win-x64.zip`. On Windows PowerShell:
 
 ```powershell
+Get-FileHash .\Haus-v0.3.4-setup.exe -Algorithm SHA256
 Get-FileHash .\Haus-v0.3.4-win-x64.zip -Algorithm SHA256
-Get-FileHash .\Haus.exe -Algorithm SHA256
 # For signed releases (see docs/SIGNING.md):
 Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate
 ```
