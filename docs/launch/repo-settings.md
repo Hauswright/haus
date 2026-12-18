@@ -1,6 +1,6 @@
 # Settings for the new public repo (hauswright/haus), set on move day
 
-**Description:** Local-first, open-source room where you and your AIs (Claude, Gemini, any MCP app) work together, with a record of who did what. Windows installer; self-hostable on Linux.
+**Description:** Free, open-source, local-first tools for small teams, cities and institutions to work with AI (Claude, Gemini, any MCP app), verify the actions and results, and set the AI down until needed. Windows installer; self-hostable on Linux.
 
 **Website:** https://hauswright.com
 

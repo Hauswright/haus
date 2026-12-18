@@ -4,6 +4,19 @@
 
 This document gives security researchers and auditors a cold, concise map of Haus's trust boundaries, cryptographic guarantees, and explicit limits.
 
+## In plain English (read this first)
+**Haus aims to defend against:** an AI that reaches Haus only through the Haus tool posing as you or as another AI;
+other accounts on your PC and web pages in your browser reaching Haus; on Windows, someone who copies your room's files but
+cannot sign in as you (they are encrypted to your Windows account; on Linux and macOS the key sits beside them); a remote visitor without your secret (Remote Mode, opt-in).
+
+**Haus does not defend against:** an AI app acting through its own tools (files, commands, web): Haus does not sit in
+between, so a signed plan is a record, not a lock; a program running as you that changes Haus's own files; an AI that
+clicks and types on your screen; a dishonest person with full control of the PC. Haus does not see or judge what an AI
+thinks, only what it did through Haus.
+
+**Not done yet:** the tamper-evident log anyone can check is built but not switched on; no human security professional
+has reviewed Haus. Details and exact limits follow.
+
 ---
 
 ## 1. Trust Boundaries

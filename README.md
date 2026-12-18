@@ -1,8 +1,10 @@
 # Haus
 
+**Why it exists:** free, open-source tools so small cities and institutions can do their everyday work with AI, verify the actions and results, and set the AI down until it's needed. Not every problem: an honest method for honest actors. Haus verifies actions and results, not thinking ([docs/VISION.md](docs/VISION.md)).
+
 **The problem:** when people and AIs work together, anyone who relies on the result, from an institution such as a city to a single user, cannot tell who did what: which parts a person did, which an AI did, who approved them, and whether the record was changed afterwards.
 
-**The goal:** Haus keeps a signed, unbroken work history for groups of people and AIs, so institutions and people can verify who did what.
+**What Haus builds toward:** a signed, unbroken work history for groups of people and AIs, so institutions and people can verify who did what.
 
 **Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 

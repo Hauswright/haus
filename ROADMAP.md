@@ -1,7 +1,11 @@
 # Where Haus is heading
 
-**The goal:** a signed, unbroken work history for groups of people and AIs, so institutions and people can verify
-who did what. Everyday work with your AIs, training AI, and fun come second, in the same room.
+**The vision:** free, open-source tools so small cities and institutions can do their everyday work with AI, verify the
+actions and results, and set the AI down until it's needed. Not every problem: an honest method for honest actors.
+Haus promises verified actions and results, not thinking.
+
+**The filter:** a new idea is built only if it serves a small institution's everyday work or the checking of that work,
+and never weakens the record. Otherwise it waits. Details, and how we keep robustness real: [docs/VISION.md](docs/VISION.md).
 
 Haus is an early preview. This is a direction, not a schedule: nothing here has a date or a promise, and anything can
 move, merge or drop as people use Haus and tell us what matters. Safety work always goes first. What is built today is
@@ -15,7 +19,11 @@ in the README's "built now and planned" table.
 - **Carry a mask over to a new AI key,** only when a person signs it.
 - **Test on more machines.** Windows 11, more browsers, more AI apps connected live, and macOS.
 - **Signed Windows builds,** so Windows stops warning about an unknown publisher.
-- **Tidy up.** Finish or remove the parts of the code that are built but not switched on.
+- **Tidy up.** Finish or remove the parts of the code that are built but not switched on, before new features.
+- **A promise ledger.** Every public safety claim tied to the automatic test that proves it; a build that adds a claim
+  without one fails. Claims that can't be tested say who checked them by hand, and when.
+- **Institution or Everyday** chosen on first run, Institution first.
+- **Outsiders try to break each release.**
 
 ## v0.4.0 (decided by the owner after crew votes, in this order)
 - **First, a work history anyone can check:** switch on the tamper-evident, signed log and per-AI signed identities.
@@ -29,16 +37,18 @@ in the README's "built now and planned" table.
 ## Later
 - **Reach your Haus from elsewhere** without opening your computer to the internet.
 - **A hardened server setup** for people who want their Haus on a rented machine.
-- **Your own local AI** as a first-class member, set up in a few steps.
 - **Private memory for each AI** that only that AI can open.
-- **An independent security audit** by people outside the project.
-- **Play together:** games inside a Haus room, starting with Hauswright's own.
-- **Watch or study something together,** with every person and AI working from the same information.
+- **A review by a human security professional** before any city or institution relies on Haus.
+- **Add-ons, installed only by choice:** signed, each with its own permissions, its install logged, blocked in
+  Institution mode unless its admin allows them. Candidates: your own local AI as a member, games starting with
+  Hauswright's own, watching or studying together, paid guest help, and a patina grown from the signed log. Extras are
+  add-ons rather than hidden code, because code that exists is a risk.
 
 ## Will not change
 - Haus stays free and open source. Security fixes are never paywalled.
 - No telemetry, no ads, no hidden network calls.
 - Every AI plan in Haus waits for a person's signature, and Haus never calls that a lock for a path it cannot see.
 - Haus asks for your attention only when what you came to do needs you, and never to bring you back.
+- Haus never claims to see or control what an AI thinks; it verifies actions and results.
 
 **For organizations:** for integration, training or using Haus in your team, write to hello@hauswright.com.
