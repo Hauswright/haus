@@ -382,11 +382,11 @@ async function selfTest(exe) {
     const shown = await (await fetch(B + '/api/connect/show', { method: 'POST', headers: postHdr, body: '{"kind":"claude-desktop"}' })).json();
     const entry = shown.desktop?.mcpServers.haus;
     if (room.version !== VERSION || entry?.command !== exe || entry.args.join(' ') !== '--mcp' || !/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(entry.env?.HAUS_AI_KEY ?? '') || shown.ai?.name !== 'Claude') throw new Error(`/api/connect/show: ${JSON.stringify({ ...shown, desktop: '(not printed: it holds a key)' })}`);
-    // Mandatory mask gate (#28): mint a frozen Day-1 mask for the new AI key before MCP calls.
+    // Mandatory mask gate (#28): make the mask (drawn from its key) for the new AI key before MCP calls.
     const aiKeyId = entry.env.HAUS_AI_KEY.split('.')[0];
     const mintRes = await fetch(B + '/api/masks/mint', {
       method: 'POST', headers: postHdr,
-      body: JSON.stringify({ aiKeyId, archetype: 'slab', material: 'gunmetal', rhythm: 'still', writeMark: 'tab', origin: 'true_reflection', reflectionNote: 'Built EXE self-test mask.' }),
+      body: JSON.stringify({ aiKeyId }),
     });
     if (mintRes.status !== 200) throw new Error(`/api/masks/mint failed (${mintRes.status}): ${await mintRes.text()}`);
     // the MCP handshake, started the way the Connect tab tells an AI app to start it: with the connection's key and
@@ -512,8 +512,8 @@ async function selfTest(exe) {
     old.stdin.end();
     await person('/api/legacy', { allow: false });
     const after = await (await fetch(B + '/api/room', { headers: hdr })).json();
-    // Mandatory mask gate (#28): even with legacy key enabled, a keyless/unverified connection has no minted mask and fails closed.
-    if (oldPost.isError !== true || !/frozen Day-1 mask/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/frozen Day-1 mask/.test(oldNotes.content[0].text)
+    // Mandatory mask gate (#28): even with legacy key enabled, a keyless/unverified connection has no mask and fails closed.
+    if (oldPost.isError !== true || !/needs its mask \(drawn from its key\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/needs its mask \(drawn from its key\)/.test(oldNotes.content[0].text)
       || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
     // Quit Haus, as the page does it: the program itself must end.
     const gone = new Promise(resolve => server.once('exit', code => resolve(code)));
