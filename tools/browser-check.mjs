@@ -56,9 +56,9 @@ try {
   // What a person and a screen reader are offered: every control that is shown (hidden ones are out of the tab order too).
   const offered = () => page.evaluate(() => [...document.querySelectorAll('button, a[href], input, select, textarea')].filter(e => e.offsetParent !== null && !e.closest('[hidden]')).map(e => e.id || e.textContent.trim()));
   await step('first run is calm: the room, the way to connect an AI, help; nothing that has nothing in it yet', async () => {
-    // v0.3.0: the Masks and Permissions tabs, Quit Haus in the top bar, the setup guide (#65) and the first-run permissions
+    // v0.3.0: the Masks and Permissions tabs, Quit Haus in the top bar, the setup guide (#65) and (v0.3.3) the mode choice
     // panel are part of the first page by design.
-    const FIRST = ['Room', 'connect-tab', 'masks-tab', 'permissions-tab', 'security-tab', 'Help', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'fr-level', 'first-run-skip', 'first-run-done', 'Open Permissions', 'Connect your AI', 'pick it yourself', 'say', 'send'];
+    const FIRST = ['Room', 'connect-tab', 'masks-tab', 'permissions-tab', 'security-tab', 'Help', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'Connect your AI', 'pick it yourself', 'say', 'send'];
     assert.deepEqual(await offered(), FIRST);
     for (const id of ['board-tab', 'bar', 'here', 'to', 'freedom', 'tip', 'level-chip', 'board-line', 'pause', 'replying']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} is not on the first page`);
     assert.equal(await page.isVisible('#connect-nudge'), true, 'the Connect tab is marked as the place to start');
@@ -102,7 +102,8 @@ try {
     await page.waitForSelector('#here .chip.ai');
     for (const id of ['bar', 'here', 'pause', 'board-tab']) assert.equal(await page.isVisible(`#${id}`), true, `#${id} is here with the first AI`);
     for (const id of ['connect-nudge', 'to', 'board-line', 'freedom', 'level-chip']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} still has nothing in it`);
-    await page.waitForFunction(() => /who is here|Board tab/.test(document.querySelector('#appeared').textContent));
+    // v0.3.3: with the mode chosen in this harness the setup guide is on, and its next step (Write back) is announced in the same polite region
+    await page.waitForFunction(() => /who is here|Board tab|Write back/.test(document.querySelector('#appeared').textContent));
     assert.deepEqual([await page.getAttribute('#appeared', 'role'), await page.getAttribute('#appeared', 'aria-live')], ['status', 'polite']);
     assert.equal(await page.locator('#here .chip.ai svg.face rect, #here .chip.ai img.mask-img').count() > 0, true, 'the chip carries the pattern of its key (its key face, or since v0.3.0 its mask)');
     await page.screenshot({ path: `${SHOTS}/1b-first-ai.png` });

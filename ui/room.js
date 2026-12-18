@@ -1574,6 +1574,7 @@ function drawMode(v = modeNow) {
   const box = $('#mode-choice');
   if (box) {
     box.hidden = m.chosen;
+    if (protectionNow) $('#home-choice').hidden = protectionNow.homeChoiceMade !== false || !m.chosen;
     const rows = $('#mode-diff-extras');
     if (rows && !rows.children.length) rows.replaceChildren(...m.extras.map(x => el('tr', {},
       el('th', { scope: 'row', text: x.id === 'high-freedom' ? 'How freely AIs may act' : x.name }),
@@ -1604,7 +1605,7 @@ async function pickMode(mode, said) {
   said.className = 'said'; said.textContent = '';
   try {
     const r = await api('/api/mode', { mode });
-    drawMode(r.mode); if (r.permissions) { permsNow = r.permissions; drawPermissions(); } if (r.protection) drawProtection(r.protection);
+    drawMode(r.mode); if (r.permissions) { permsNow = r.permissions; drawPermissions(); }
     said.textContent = `Haus runs in ${mode === 'institution' ? 'Institution' : 'Everyday'} mode now.`;
     guide();
   } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
@@ -2167,7 +2168,8 @@ function drawProtection(p, notices) {
     const at = $('#recovery-replaced-at'); if (at && p.recoveryReplacedAt) at.textContent = when(p.recoveryReplacedAt);
   }
   const choice = $('#home-choice');
-  if (choice && p) choice.hidden = p.homeChoiceMade !== false;
+  // One thing at a time on a new Home (v0.3.3): the protection choice comes after the mode is picked.
+  if (choice && p) choice.hidden = p.homeChoiceMade !== false || (!!modeNow && !modeNow.chosen);
   const offer = $('#recovery-offer');
   if (offer && p) {
     // Keep the offer open while its new key is on screen: the create answer already says hasRecoveryKey, and hiding

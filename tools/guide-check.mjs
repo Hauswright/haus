@@ -1,5 +1,5 @@
 // The setup guide (v0.3.0, owner 2026-12-16), walked in a real headless browser the way a new person meets it:
-// first-run permissions, the Home protection choice, a model card, Claude Desktop (two presses), the mask, the AI's hello, the person's reply.
+// the Institution / Everyday choice (v0.3.3), the Home protection choice, a model card, Claude Desktop (two presses), the mask, the AI's hello, the person's reply.
 // At each step: the guide names the step and its number, a ring and an arrow sit on the one thing to press (or on
 // the tab it lives on), and the step moves on only when the person did it. Then: the guide retires and does not come
 // back after a reload; "Show the setup guide" brings it back; a Home that has already talked never shows it; reduced
@@ -68,10 +68,10 @@ const near = (page) => page.evaluate(() => {
 const side = (page) => page.evaluate(() => ['left', 'right'].find(k => document.querySelector('#guide-pointer').classList.contains(k)) ?? '');
 
 const s = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
-const page = await browser.newPage({ viewport: { width: 1100, height: 800 } }); watch(page);
-await step('1 of 7 on a new Home: choose your permissions, pointed at in the first-run card', async () => {
+const page = await browser.newPage({ viewport: { width: 1100, height: 860 } }); watch(page);   // v0.3.3: larger type; "What to expect" opens when the guide fits 95% of the screen
+await step('1 of 7 on a new Home: choose Institution or Everyday, pointed at on the split screen', async () => {
   await page.goto(s.url); await page.waitForSelector('#welcome');
-  let g = await until(page, 'Choose your permissions');
+  let g = await until(page, 'Choose how you will use Haus');
   assert.ok(await page.evaluate(() => document.querySelector('#guide').getBoundingClientRect().top >= 0), 'first look: the guide is on screen, not scrolled past');
   if (g.go) { await page.click('#guide-go'); await page.waitForTimeout(900); g = await G(page); }
   assert.equal(g.count, 'Setup, step 1 of 7:');
@@ -79,13 +79,18 @@ await step('1 of 7 on a new Home: choose your permissions, pointed at in the fir
   assert.match(await page.textContent('#guide-expect'), /Setup is 7 steps\./);
   assert.match(await page.textContent('#help'), /Take it at your pace\s*Working with several AIs at once can feel intense\./, 'the pace note leads Help and data (owner, 2026-12-16)');
   assert.match(await page.textContent('#guide-important'), /^Important: an AI app that controls your screen/, 'the screen-control warning sits under the guide buttons (owner, 2026-12-16)');
-  assert.equal(g.pointer, 'Choose here'); assert.ok(g.ring.some(r => /row/.test(r)), JSON.stringify(g.ring));
+  assert.equal(g.pointer, 'Pick one'); assert.deepEqual(g.ring, ['mode-pick-institution']);
+  // the split screen: two choices side by side at this width, and the differences listed under them
+  const cards = await page.evaluate(() => [...document.querySelectorAll('.mode-card')].map(c => { const r = c.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.left)]; }));
+  assert.equal(cards.length, 2); assert.equal(cards[0][0], cards[1][0], 'side by side'); assert.ok(cards[1][1] > cards[0][1]);
+  assert.ok(await page.locator('#mode-diff tbody tr').count() >= 9, 'the differences, extras included');
+  assert.match(await page.textContent('#mode-diff'), /Claude API in the room[\s\S]*Off\. Haus answers no Claude API request\./);
   assert.ok(await near(page), 'the pointer is beside its ring');
   assert.equal(await page.locator('#guide-dots li').count(), 7);
-  await page.screenshot({ path: `${SHOTS}/1-permissions.png` });
+  await page.screenshot({ path: `${SHOTS}/1-mode.png`, fullPage: true });
 });
 await step('2: choose how Home is protected (owner, 2026-12-17); no AI connects before', async () => {
-  await page.click('#first-run-skip');
+  await page.click('#mode-pick-institution');
   let g = await until(page, 'Choose how Home is protected');
   assert.equal(g.count, 'Setup, step 2 of 7:'); assert.deepEqual(g.ring, ['home-choice-password']); assert.equal(g.pointer, 'Choose here');
   assert.ok(await near(page));
@@ -179,8 +184,8 @@ await step('a finished guide stays gone after a reload; Help brings it back; Hid
 });
 await step('hidden half-way: "Hide the guide" retires it, and it stays hidden after a reload', async () => {
   const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
-  const p = await browser.newPage({ viewport: { width: 1100, height: 800 } }); watch(p);
-  await p.goto(t.url); await p.waitForSelector('#welcome'); await until(p, 'Choose your permissions');
+  const p = await browser.newPage({ viewport: { width: 1100, height: 860 } }); watch(p);
+  await p.goto(t.url); await p.waitForSelector('#welcome'); await until(p, 'Choose how you will use Haus');
   await p.click('#guide-hide'); await p.waitForTimeout(200);
   assert.equal((await G(p)).shown, false); assert.equal((await G(p)).ring.length, 0);
   assert.ok(t.home.room.tips().includes('guide'));
@@ -192,10 +197,10 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
   const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
   const ctx = await browser.newContext({ viewport: { width: 380, height: 760 }, reducedMotion: 'reduce' });
   const p = await ctx.newPage(); watch(p);
-  await p.goto(t.url); await p.waitForSelector('#welcome'); await until(p, 'Choose your permissions');
+  await p.goto(t.url); await p.waitForSelector('#welcome'); await until(p, 'Choose how you will use Haus');
   const anim = await p.evaluate(() => [getComputedStyle(document.querySelector('.guide-target')).animationName, getComputedStyle(document.querySelector('#guide-pointer')).animationName]);
   assert.deepEqual(anim, ['none', 'none']);
-  await p.click('#first-run-skip'); await until(p, 'Choose how Home is protected');
+  await p.click('#mode-pick-institution'); await until(p, 'Choose how Home is protected');
   await p.check('#home-choice-check'); await p.click('#home-choice-none'); await until(p, 'Read an AI\'s card');
   const box = await p.evaluate(() => { const r = document.querySelector('#guide-pointer').getBoundingClientRect(); return [r.left, r.right, innerWidth]; });
   assert.ok(box[0] >= 0 && box[1] <= box[2], `pointer on screen: ${box}`);
@@ -203,7 +208,7 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
   for (const [w, h] of [[1280, 600], [1024, 600], [1366, 768]]) {     // short laptop screens: the guide's buttons are on the first screen
     const q = await browser.newPage({ viewport: { width: w, height: h } }); watch(q);
     const u = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
-    await q.goto(u.url); await q.waitForSelector('#welcome'); await until(q, 'Choose your permissions'); await q.waitForTimeout(300);
+    await q.goto(u.url); await q.waitForSelector('#welcome'); await until(q, 'Choose how you will use Haus'); await q.waitForTimeout(300);
     const bottom = await q.evaluate(() => document.querySelector('#guide-hide').getBoundingClientRect().bottom);
     assert.ok(bottom <= h, `${w}x${h}: "Hide the guide" bottom ${bottom} is on screen`);
     await q.close(); await u.home.close();
@@ -214,17 +219,17 @@ await step('Windows (the recovery key offered): 8 steps, step 2 points at "Creat
   // Linux has no DPAPI: the room's protection line is set to what a Windows start without a recovery key reports.
   const t = await open(mkdtempSync(join(tmpdir(), 'haus-guide-')));
   let made = false;
-  const p = await browser.newPage({ viewport: { width: 1100, height: 800 } }); watch(p);
+  const p = await browser.newPage({ viewport: { width: 1100, height: 860 } }); watch(p);
   await p.route('**/api/room', async (route) => {
     const r = await route.fetch(), j = await r.json();
     j.protection = { ...(j.protection ?? {}), mode: 'dpapi', hasRecoveryKey: made, recoveryDismissed: false };
     await route.fulfill({ response: r, json: j });
   });
   await p.goto(t.url); await p.waitForSelector('#welcome');
-  let g = await until(p, 'Choose your permissions'); assert.equal(g.count, 'Setup, step 1 of 8:');
+  let g = await until(p, 'Choose how you will use Haus'); assert.equal(g.count, 'Setup, step 1 of 8:');
   assert.match(await p.textContent('#guide-expect'), /Setup is 8 steps\./);
   await p.click('#guide-expect summary'); await p.click('#guide-expect summary');   // closed and opened again by the person: it stays as they left it
-  await p.click('#first-run-skip');
+  await p.click('#mode-pick-institution');
   g = await until(p, 'Save a recovery key');
   assert.equal(await p.evaluate(() => document.querySelector('#guide-expect').open), true, 'a fold the person set stays as they set it');
   assert.equal(g.count, 'Setup, step 2 of 8:'); assert.deepEqual(g.ring, ['recovery-offer-create']); assert.equal(g.pointer, 'Save your key');
