@@ -1006,8 +1006,8 @@ export class Room {
     this.#save();
     // A line for the AIs when the mode changes, or when the first choice took something away from them.
     if ((was !== undefined && was !== m) || tightened) this.#sys('control', m === 'institution'
-      ? 'The person runs Haus in Institution mode: extras are off (Claude API in the room, web AIs through Remote Mode, AI freedom levels 3 and 4, AIs naming themselves), and AI freedom stops at level 2.'
-      : 'The person runs Haus in Everyday mode: extras can be turned on, each by the person. Every plan still waits for their signature.');
+      ? 'The person runs Haus in Institution mode: add-ons are off (Claude API in the room, web AIs through Remote Mode, AI freedom levels 3 and 4, AIs naming themselves), and AI freedom stops at level 2.'
+      : 'The person runs Haus in Everyday mode: add-ons can be turned on, each by the person. Every plan still waits for their signature.');
   }
   /** Allow or take back one extra while in Institution mode. */
   allowExtra(id: ExtraId, on: boolean): void {

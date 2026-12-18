@@ -5,7 +5,7 @@
 | Version | Supported |
 | --- | --- |
 | `v0.3.3` | Yes |
-| `v0.3.2` | No: update to v0.3.3 (Institution mode by default: extras off and unreachable) |
+| `v0.3.2` | No: update to v0.3.3 (Institution mode by default: add-ons off and unreachable) |
 | `v0.3.1` | No: update to v0.3.3 (Home protection choice before the first AI connects, from v0.3.2) |
 | `v0.3.0` | No: update to v0.3.3 (outside-review fixes in v0.3.1) |
 | `< 0.3.0` | No |

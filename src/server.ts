@@ -62,7 +62,7 @@ export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
-export const EXTRA_OFF = 'Not found: this is an extra, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
+export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
 export const EXTRA_ROUTES: Readonly<Record<string, readonly string[]>> = {

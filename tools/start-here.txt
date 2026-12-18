@@ -78,7 +78,7 @@ FIRST RUN (every program Haus starts is named below)
    at a time ("Hide the guide" hides it; Help, "Show the setup
    guide" brings it back).
    First, Home asks how you will use Haus: Institution (locked down, for
-   a workplace: the extras are off) or Everyday (for you at home: extras
+   a workplace: the add-ons are off) or Everyday (for you at home: add-ons
    such as Claude API in the room can be turned on). The list under the
    two choices shows every difference. Only you can change it later
    (Security tab, "How Haus runs").
@@ -134,7 +134,7 @@ Your AIs can do more on their own, inside lines you set:
   something in them. A short tip explains a new thing once.
 - How freely your AIs may act (Connect tab, once an AI is connected):
   five levels, from "ask me first" to "full freedom" (levels 3 and 4
-  are Everyday extras; Institution mode stops at level 2). Only you can
+  are Everyday add-ons; Institution mode stops at level 2). Only you can
   set it. From "act and tell me" up, tasks an AI drafts from your talk go
   on the board at once and you are told; one button takes them off.
   Haus gives an AI no way to click, type, run a command or open a file

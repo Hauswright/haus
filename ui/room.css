@@ -434,3 +434,13 @@ dialog.stepup h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 .mode-extras li { padding: .45rem 0; border-top: 1px solid var(--line); }
 .mode-extras label { cursor: pointer; }
 .extra-off[hidden] { display: none; }
+.mode-card.mode-rec { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+.mode-badge { margin: 0 0 -.2rem; align-self: flex-start; font-size: .8rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--bg); background: var(--accent); border-radius: 999px; padding: .1rem .6rem; flex: none !important; }
+.mode-card p.mode-for { flex: none; }
+.mode-points { margin: 0; padding-left: 1.2rem; flex: 1; line-height: 1.5; }
+.mode-points li { margin: .3rem 0; }
+.mode-points ul { padding-left: 1.1rem; margin: .2rem 0; }
+.mode-card p.mode-note { flex: none; color: var(--muted); font-size: .92rem; }
+.mode-card button.ghost { align-self: flex-start; padding: .6rem 1.1rem; font-size: 1rem; }
+.mode-more { margin-top: .9rem; }
+.mode-more summary { cursor: pointer; font-weight: 600; color: var(--accent); }

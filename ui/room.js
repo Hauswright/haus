@@ -86,7 +86,7 @@ async function api(path, body) {
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
   'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
   'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never',
-  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an extra in Institution mode' };
+  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an add-on in Institution mode' };
 window.hausAskPassword = (what) => askPassword(what);
 function askPassword(what) {
   return new Promise((resolve) => {
@@ -1587,13 +1587,13 @@ function drawMode(v = modeNow) {
   $('#self-name-off').hidden = on('self-name');
   $('#self-name').disabled = !on('self-name');
   $('#mode-now').replaceChildren(el('strong', { text: `${inst ? 'Institution' : 'Everyday'} mode${m.chosen ? '' : ' (not chosen yet)'}.` }), document.createTextNode(inst
-    ? ' Extras are off unless you allowed one below. Their requests get "not found" before any of their code runs, and AI freedom stops at level 2.'
-    : ' The extras can be used. Each needs a step from you before it does anything (your Claude API key, Remote Mode, raising the level, or a tick).'));
+    ? ' Add-ons are off unless you allowed one below. Their requests get "not found" before any of their code runs, and AI freedom stops at level 2.'
+    : ' The add-ons can be used. Each needs a step from you before it does anything (your Claude API key, Remote Mode, raising the level, or a tick).'));
   const sw = $('#mode-switch');
   sw.textContent = inst ? 'Switch to Everyday mode' : 'Switch to Institution mode';
-  $('#mode-switch-note').textContent = inst ? (protectionNow?.password ? 'Asks for your Home password. Logged.' : 'Logged in the Permissions log.') : 'Turns every extra off at once, including any you allowed one by one before. Logged.';
+  $('#mode-switch-note').textContent = inst ? (protectionNow?.password ? 'Asks for your Home password. Logged.' : 'Logged in the Permissions log.') : 'Turns every add-on off at once, including any you allowed one by one before. Logged.';
   $('#mode-extras-part').hidden = !inst;
-  $('#mode-extras-say').textContent = 'Allow one extra while staying in Institution mode (only the extras that exist in this build are listed):';
+  $('#mode-extras-say').textContent = 'Allow one add-on while staying in Institution mode (only the add-ons this version has are listed):';
   $('#mode-extras').replaceChildren(...m.extras.map(x => {
     const ck = el('input', { type: 'checkbox', id: `extra-${x.id}` });
     ck.checked = x.allowed;
