@@ -85,7 +85,8 @@ async function api(path, body) {
 // into the request that asked for it, never into the page's storage.
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
   'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
-  'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never' };
+  'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never',
+  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an extra in Institution mode' };
 window.hausAskPassword = (what) => askPassword(what);
 function askPassword(what) {
   return new Promise((resolve) => {
@@ -608,7 +609,7 @@ function fill(j) {
   drawHere();
   $('#data-dir').textContent = j.dataDir ?? '';
   const du = $('#data-dir-upd'); if (du) du.textContent = j.dataDir ?? '';
-  drawLevels(); drawAuto(); drawFriction(); drawFirstRun(); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); { const n = $('#pw-remote-note'); if (n) n.hidden = !j.remote; } calm(); loaded = true; guide();
+  drawLevels(); drawAuto(); drawFriction(); drawMode(j.mode); drawPermissions(); drawClaudeApi(j.claudeApi); drawMasks(); drawProtection(j.protection, j.sealNotices); { const n = $('#pw-remote-note'); if (n) n.hidden = !j.remote; } calm(); loaded = true; guide();
   // First look: with the setup guide on, the top of the page (the guide) is what the person sees first.
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, $('#guide').hidden ? document.documentElement.scrollHeight : 0); }
 }
@@ -669,6 +670,7 @@ async function listen() {
   on('tips', (t) => { tips = t.tips ?? []; calm(); });
   on('ais', (a) => { drawAis(a); refreshPermissions(); refreshMasks(); });
   on('claudeApi', (c) => { drawClaudeApi(c); refreshMasks(); });
+  on('mode', (m) => { drawMode(m); drawLevels(); guide(); });
   on('claudeStream', drawClaudeStream);
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
@@ -760,7 +762,7 @@ async function setLevel(level, opts = {}) {
   try {
     const r = await api('/api/control', { level, ...opts });
     control = r.control;
-    if (r.permissions) { permsNow = r.permissions; drawFirstRun(true); drawPermissions(); }
+    if (r.permissions) { permsNow = r.permissions; drawPermissions(); }
     said.className = 'said'; said.textContent = `Set: ${CONTROL[control]}.`;
   } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
   armLevel = null; armStep = 0; drawLevels(); calm();
@@ -770,6 +772,8 @@ function drawLevels() {
   box.replaceChildren(el('legend', { class: 'sr', text: 'How freely your AIs may act' }), ...CONTROL.map((w, n) => {
     const pick = el('input', { type: 'radio', name: 'level', value: String(n), id: `level-${n}` });
     pick.checked = armLevel !== null ? n === armLevel : n === control;
+    const capped = modeNow && n > modeNow.maxLevel;   // v0.3.3: off in Institution mode unless the owner allowed it
+    if (capped) pick.disabled = true;
     pick.addEventListener('change', () => {
       if (n <= control) { setLevel(n, { source: 'connect' }); return; }
       armLevel = n; armStep = n >= 3 ? 1 : 2; drawLevels();
@@ -788,7 +792,7 @@ function drawLevels() {
           el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { armLevel = null; armStep = 0; drawLevels(); } } }));
       }
     }
-    return el('p', { class: `level${n === control ? ' now' : ''}` }, pick, el('label', { for: `level-${n}` }, el('strong', { text: w }), el('span', { class: 'hint', text: ` ${LEVEL_MEANS[n]}` })), confirmUi);
+    return el('p', { class: `level${n === control ? ' now' : ''}` }, pick, el('label', { for: `level-${n}` }, el('strong', { text: w }), el('span', { class: 'hint', text: ` ${LEVEL_MEANS[n]}${capped ? ' Off in Institution mode (Security tab, "How Haus runs").' : ''}` })), confirmUi);
   }));
   if (had !== null) box.querySelector(`input[value="${armLevel !== null ? armLevel : had}"]`)?.focus();
 }
@@ -1554,65 +1558,66 @@ let permsRefreshTimer = 0;
 function refreshPermissions() {
   clearTimeout(permsRefreshTimer);
   permsRefreshTimer = setTimeout(async () => {
-    try { permsNow = await api('/api/permissions'); drawFirstRun(); drawPermissions(); } catch { /* offline */ }
+    try { permsNow = await api('/api/permissions'); drawPermissions(); } catch { /* offline */ }
   }, 150);
 }
-async function finishFirstRun(action) {
-  try { const r = await api('/api/first-run', { action }); permsNow = r.permissions; drawFirstRun(true); drawPermissions(); } catch { /* ignore */ }
+// ---- v0.3.3 (owner, 2026-12-18): Institution or Everyday, chosen on the first-run split screen ----
+// The split screen replaces the v0.2.12 first-launch permissions card: picking a mode also finishes the first run.
+// Everyday, and allowing one extra in Institution mode, ask for the Home password when one is set (api() asks).
+let modeNow = null;
+const EXTRA_ROW = { 'claude-api': ['Off. Haus answers no Claude API request.', 'You can turn it on'], 'remote-ai': ['Off. Web AIs can\'t sign in.', 'You can turn it on (when Haus runs with --remote)'],
+  'high-freedom': ['Levels 0 to 2', 'Levels 0 to 4'], 'self-name': ['Off. Each AI keeps the name you gave it.', 'You can turn it on'] };
+function drawMode(v = modeNow) {
+  if (v) modeNow = v;
+  const m = modeNow;
+  if (!m) return;
+  const box = $('#mode-choice');
+  if (box) {
+    box.hidden = m.chosen;
+    const rows = $('#mode-diff-extras');
+    if (rows && !rows.children.length) rows.replaceChildren(...m.extras.map(x => el('tr', {},
+      el('th', { scope: 'row', text: x.id === 'high-freedom' ? 'How freely AIs may act' : x.name }),
+      el('td', { text: EXTRA_ROW[x.id]?.[0] ?? 'Off' }), el('td', { text: EXTRA_ROW[x.id]?.[1] ?? 'You can turn it on' }))));
+  }
+  const inst = m.mode === 'institution';
+  const on = (id) => m.extras.find(x => x.id === id)?.on !== false;
+  $('#claude-api-off').hidden = on('claude-api');
+  for (const n of document.querySelectorAll('#claude-api-key-form input, #claude-api-key-form button, #claude-api-key-form select')) n.disabled = !on('claude-api');
+  $('#self-name-off').hidden = on('self-name');
+  $('#self-name').disabled = !on('self-name');
+  $('#mode-now').replaceChildren(el('strong', { text: `${inst ? 'Institution' : 'Everyday'} mode${m.chosen ? '' : ' (not chosen yet)'}.` }), document.createTextNode(inst
+    ? ' Extras are off unless you allowed one below. Their requests get "not found" before any of their code runs, and AI freedom stops at level 2.'
+    : ' Extras can be turned on where each one lives. Each stays off until you turn it on.'));
+  const sw = $('#mode-switch');
+  sw.textContent = inst ? 'Switch to Everyday mode' : 'Switch to Institution mode';
+  $('#mode-switch-note').textContent = inst ? (protectionNow?.password ? 'Asks for your Home password. Logged.' : 'Logged in the Permissions log.') : 'Turns every extra off at once. Logged.';
+  $('#mode-extras-part').hidden = !inst;
+  $('#mode-extras-say').textContent = 'Allow one extra while staying in Institution mode (only the extras that exist in this build are listed):';
+  $('#mode-extras').replaceChildren(...m.extras.map(x => {
+    const ck = el('input', { type: 'checkbox', id: `extra-${x.id}` });
+    ck.checked = x.allowed;
+    ck.addEventListener('change', () => setExtra(x.id, ck.checked, ck));
+    return el('li', {}, el('label', {}, ck, el('strong', { text: ` ${x.name}` })), el('span', { class: 'hint', text: ` ${x.what}` }));
+  }));
 }
-function drawFirstRun(force = false) {
-  const box = $('#first-run');
-  if (!box) return;
-  if (!permsNow || permsNow.firstRun?.state !== 'pending') { box.hidden = true; box.replaceChildren(); return; }
-  // Do not wipe an in-progress confirmation step while an AI checks in (M4).
-  if (!force && $('#fr-level-confirm')?.children.length > 0) return;
-  const cur = permsNow.current;
-  const note = el('span', { class: 'said', role: 'status' });
-  const levelSel = el('select', { id: 'fr-level', 'aria-label': 'Starting AI freedom level' }, ...CONTROL.map((w, n) => el('option', { value: String(n), text: `Level ${n}: ${w}${n >= 3 ? ' (high risk)' : ''}` })));
-  levelSel.value = String(cur.control);
-  const levelArea = el('div', { id: 'fr-level-confirm' });
-  levelSel.addEventListener('change', () => {
-    const n = Number(levelSel.value);
-    levelArea.replaceChildren();
-    if (n === cur.control) return;
-    if (n < cur.control) { setLevel(n, { source: 'first_run' }); return; }
-    if (n >= 3) {
-      const ck = el('input', { type: 'checkbox', id: 'fr-level-step1' });
-      const go = el('button', { type: 'button', class: 'solid confirm small', id: 'fr-level-step2', disabled: true, text: `Confirm level ${n}`, on: { click: () => setLevel(n, { confirm: true, doubleConfirm: true, source: 'first_run' }) } });
-      ck.addEventListener('change', () => { go.disabled = !ck.checked; });
-      levelArea.append(el('div', { class: 'confirm-box high' },
-        el('span', { text: `High risk: ${LEVEL_MEANS[n]}` }),
-        el('label', {}, ck, el('span', { text: ' Step 1 of 2: I understand this grants broader AI freedom' })), go,
-        el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { levelSel.value = String(cur.control); levelArea.replaceChildren(); } } })));
-    } else {
-      levelArea.append(el('div', { class: 'confirm-box' },
-        el('span', { text: LEVEL_MEANS[n] }),
-        el('button', { type: 'button', class: 'solid small', id: 'fr-level-go', text: `Confirm level ${n}`, on: { click: () => setLevel(n, { confirm: true, source: 'first_run' }) } }),
-        el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { levelSel.value = String(cur.control); levelArea.replaceChildren(); } } })));
-    }
-  });
-  box.replaceChildren(
-    el('h2', { text: 'First-launch permissions: everything starts OFF' }),
-    el('p', { class: 'hint', text: 'Haus starts with every permission turned off: AIs ask before acting (level 0), no AI is connected, auto-sign is off, no files outside Haus\'s own folder are shared, and nothing leaves this computer. You can skip this and keep everything off, or turn on only what you want below.' }),
-    el('div', { class: 'perm-row' },
-      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'AI freedom level: ' }), el('span', { class: 'hint', text: `currently level ${cur.control} (${cur.controlWord})` })),
-      levelSel),
-    levelArea,
-    el('div', { class: 'perm-row' },
-      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Files outside Haus\'s data folder: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Haus only reads and writes its own folder unless you explicitly approve an external config write.' }))),
-    el('div', { class: 'perm-row' },
-      el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', text: 'Outside or network access, and the old shared key: ' }), el('span', { class: 'tag state-off', text: 'OFF' }), el('span', { class: 'hint', text: ' Local computer only; only individually keyed AIs you connect can join.' }))),
-    el('div', { class: 'perm-row' },
-      el('div', { class: 'perm-meta' },
-        el('span', { class: 'perm-name', text: 'Exact files and how to stop: ' }),
-        el('span', { class: 'hint', text: `Saves only in ${$('#data-dir')?.textContent || 'your Haus data folder'} (the full list of files is under Help). Never auto-starts with Windows. ${window.__hausWindow ? 'Closing the Haus window stops Haus completely, the same as "Quit Haus" in the top bar.' : 'Closing this tab leaves Haus running for your AIs — click "Quit Haus" in the top bar anytime to stop completely.'}` }))),
-    el('div', { class: 'row' },
-      el('button', { type: 'button', class: 'solid', id: 'first-run-skip', text: 'Skip — keep everything OFF', on: { click: () => finishFirstRun('skip') } }),
-      el('button', { type: 'button', class: 'ghost', id: 'first-run-done', text: 'Done with setup', on: { click: () => finishFirstRun('complete') } }),
-      el('button', { type: 'button', class: 'ghost', text: 'Open Permissions', on: { click: () => show('permissions') } }),
-      note));
-  box.hidden = false;
+async function pickMode(mode, said) {
+  said.className = 'said'; said.textContent = '';
+  try {
+    const r = await api('/api/mode', { mode });
+    drawMode(r.mode); if (r.permissions) { permsNow = r.permissions; drawPermissions(); } if (r.protection) drawProtection(r.protection);
+    said.textContent = `Haus runs in ${mode === 'institution' ? 'Institution' : 'Everyday'} mode now.`;
+    guide();
+  } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
 }
+async function setExtra(id, on, ck) {
+  const said = $('#mode-part-said');
+  said.className = 'said'; said.textContent = '';
+  try { const r = await api('/api/extras', { id, on }); drawMode(r.mode); if (r.permissions) { permsNow = r.permissions; drawPermissions(); } }
+  catch (e) { ck.checked = !on; said.className = 'said bad'; said.textContent = e.message; }
+}
+$('#mode-pick-institution')?.addEventListener('click', () => pickMode('institution', $('#mode-said')));
+$('#mode-pick-everyday')?.addEventListener('click', () => pickMode('everyday', $('#mode-said')));
+$('#mode-switch')?.addEventListener('click', () => pickMode(modeNow?.mode === 'institution' ? 'everyday' : 'institution', $('#mode-part-said')));
 async function undoPerm(target, keyId) {
   const said = $('#perm-said');
   said.className = 'said'; said.textContent = '';
@@ -1623,7 +1628,7 @@ async function undoPerm(target, keyId) {
     if (r.selfName !== undefined) selfName = r.selfName;
     if (r.paused !== undefined) setPaused(r.paused);
     if (r.ais) drawAis(r.ais);
-    drawLevels(); drawFirstRun(); drawPermissions(); calm();
+    drawLevels(); drawPermissions(); calm();
     said.textContent = 'Undone.';
   } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
 }
@@ -2355,7 +2360,7 @@ $('#locked-add-form')?.addEventListener('submit', async (ev) => {
 
 // ---- the setup guide (owner, 2026-12-16): one next step at a time, pointed at, until the first AI is here ----
 // Calm-page rule (v0.2.10 "A"): one thing asks for attention at a time. The guide reads only what the page already
-// knows (the first-run state, the recovery offer, which cards were read, connections, masks, messages); it sends
+// knows (the mode choice, the recovery offer, which cards were read, connections, masks, messages); it sends
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
 // on its own. "Show the setup guide" (Help) brings it back on this page.
 const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
@@ -2378,10 +2383,10 @@ const AGAIN = {
 };
 // Each step: is it part of this setup, is it done, which tab it lives on, what to point at there, and what to say.
 const GUIDE = [
-  { id: 'permissions', label: 'Choose your permissions', tab: 'room',
-    on: () => true, done: () => !permsNow || permsNow.firstRun?.state !== 'pending',
-    target: () => firstShown(['#first-run .row']),
-    say: () => 'Turn on only what you want, or keep everything off: press "Skip — keep everything OFF" or "Done with setup".', point: 'Choose here', place: ['left', 'above', 'below'] },
+  { id: 'mode', label: 'Choose how you will use Haus', tab: 'room',
+    on: () => true, done: () => !modeNow || modeNow.chosen,
+    target: () => firstShown(['#mode-pick-institution']),
+    say: () => 'Institution (locked down, for a workplace) or Everyday (for you at home). The list under the two choices shows every difference. You can change it later on the Security tab.', point: 'Pick one', place: ['above', 'right', 'below'] },
   { id: 'recovery', label: 'Save a recovery key', tab: 'room',
     on: () => protectionNow?.mode === 'dpapi', done: () => $('#recovery-offer').hidden,
     target: () => firstShown(['#recovery-offer-done', '#recovery-offer-create']),
@@ -2533,7 +2538,7 @@ function covers(left, top, w, h, target) {
 $('#guide-expect > summary').addEventListener('click', () => { expectTouched = true; });   // a click, Enter or Space on it
 $('#guide-go').addEventListener('click', () => {
   const to = $('#guide-go').dataset.to;
-  if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#first-run:not([hidden]) h2') ?? $('#recovery-offer:not([hidden]) p') ?? $('#say'); if (h && !h.matches('textarea, input, button')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
+  if (to) { show(to); guide(); const h = $(`#${to} h1`) ?? $('#mode-choice:not([hidden]) h2') ?? $('#recovery-offer:not([hidden]) p') ?? $('#say'); if (h && !h.matches('textarea, input, button')) h.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true }); return; }
   const t = guideTarget; if (!t) return;
   t.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   // Next to a confirmation, focus lands on the warning box, never on the confirm button: the warning is read first.

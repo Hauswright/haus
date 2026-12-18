@@ -1,5 +1,6 @@
 // v0.3.2 (owner, 2026-12-17: "can we force an acknowledgement needed to choose on setup?"): no AI connects until the
 // person has either set a Home password or said, in plain words, that they understand what having none means.
+import { everydayDir } from './_mask-helper.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -21,6 +22,7 @@ test('no AI connects until the person chooses: a Home password, or "I understand
   const dir = mkdtempSync(join(tmpdir(), 'haus-choice-'));
   const port = 4620, base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ port, dir });
+  srv.room.setMode('everyday');   // v0.3.3: Claude API (one of the ways below) is an extra
   try {
     const me = person(base, await open(base, srv.launchSecret));
     for (const c of ['claude', 'gemini', 'other']) srv.room.ackModel(c);
@@ -70,6 +72,7 @@ test('a Home password is the other choice; turning it off asks again', async () 
 test('Remote Mode sign-in and a Claude API key given at start wait for the choice too; setting a password clears an old "I understand"', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-choice-more-'));
   const port = 4622, base = `http://127.0.0.1:${port}`, PW = 'correct horse battery staple';
+  await everydayDir(dir);   // v0.3.3: Claude API is an extra
   const srv = await startServer({ port, dir, anthropicApiKey: 'sk-ant-test-0000000000', remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-home-choice-test-0' } });
   try {
     srv.room.ackModel('claude');
@@ -87,6 +90,7 @@ test('Remote Mode sign-in and a Claude API key given at start wait for the choic
   // turning on through Home, in a local Home
   const dir2 = mkdtempSync(join(tmpdir(), 'haus-choice-api-'));
   const port2 = 4623, base2 = `http://127.0.0.1:${port2}`;
+  await everydayDir(dir2);
   const srv2 = await startServer({ port: port2, dir: dir2, anthropicApiKey: 'sk-ant-test-0000000000' });
   try {
     srv2.room.ackModel('claude');

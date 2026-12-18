@@ -1,6 +1,7 @@
 // Home password (#68): the key scheme (seal.ts), the lock gate (homelock.ts) and the AI "locked" answer (hello.ts).
 // Revert-to-fail: without the gate, a folder with a password would open Home at start (openInstallKey refuses);
 // without the zero-key guard, a late write after a lock would seal room.json with a key of zeros.
+import { everydayDir } from './_mask-helper.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -219,6 +220,7 @@ test('#68 gate without a password opens Home at once; Lock now says to set a pas
 test('#68 Remote Mode with a password: through the tunnel everything is locked; the lock page answers only here', async () => {
   const dir = fresh('remote');
   const port = 4690, base = `http://127.0.0.1:${port}`;
+  await everydayDir(dir);   // v0.3.3: web AIs through Remote Mode are an extra
   { const k = openInstallKey(dir); createRecoveryKeyFile(dir, k.imk); setHomePassword(dir, k.imk, PW); k.imk.fill(0); }
   const launches = [];
   const gate = await openHomeGate({ port, dir, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'a'.repeat(40) }, onLaunch: (s) => launches.push(s) });

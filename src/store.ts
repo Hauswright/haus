@@ -111,9 +111,9 @@ export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, st
 export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string }
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
-export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke';
+export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke' | 'mode' | 'extra';
 export interface PermissionEvent { id: string; at: number; perm: PermKind; action: 'grant' | 'revoke' | 'change' | 'skip' | 'undo'; from: string; to: string;
-  risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks'; detail?: string }
+  risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none' | 'password'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks' | 'security'; detail?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
 /** Owner-minted frozen AI mask persisted in room.json (v0.2.15). Immutable once minted; revocation leaves a tombstone. */
 export interface StoredMask { mask: FrozenMask; aiName: string; mintedAt: number; revokedAt?: number; experienceCheckpoint?: ExperienceCheckpoint; experience?: ExperienceLink[]; expression?: AiExpression }
@@ -141,6 +141,9 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   recoveryReplacedAt?: number;
   /** v0.3.2 (owner, 12-17): when the person said they understand what having no Home password means (or never) */
   noPasswordAckAt?: number;
+  /** v0.3.3 (owner, 12-18): how Haus runs here, chosen on the first-run split screen (unset = not chosen yet, and
+   *  Institution rules apply), and the extras the owner allowed one by one while in Institution mode */
+  mode?: HausMode; extrasAllowed?: ExtraId[];
   /** Home password (#68): lock Home after this many minutes with no activity from the person (0 = never). */
   autoLockMin?: number;
   /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts) */
@@ -166,6 +169,22 @@ export interface SetupProposal { id: string; by: string; look: Record<string, un
 // 4 (owner, 2026-12-13): the AIs act without asking, except on the vault (vault.ts). Only the person sets a level.
 export const CONTROL_WORDS = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
+/** v0.3.3 (owner, 12-18): two ways to run Haus. Institution (the default): the extras below are off, their routes
+ *  answer "not found" before any of their code runs, and AI freedom stops at level 2. Everyday: the extras can be
+ *  turned on, each still off until the owner turns it on. Only extras that exist in this build are listed here. */
+export type HausMode = 'institution' | 'everyday';
+export const MODES: readonly HausMode[] = ['institution', 'everyday'];
+export const EXTRAS = [
+  { id: 'claude-api', name: 'Claude API in the room', what: 'Haus itself sends the room\'s messages to Anthropic with an API key you paste, and Claude answers in the room.' },
+  { id: 'remote-ai', name: 'Web AIs through Remote Mode', what: 'AIs on the web sign in to your Home over the internet (only when Haus was started with --remote). Your own Remote Mode sign-in works in both modes.' },
+  { id: 'high-freedom', name: 'AI freedom levels 3 and 4', what: '"Free in my space" and "full freedom". Institution mode stops at level 2, "act and tell me". Every plan still waits for your signature at every level.' },
+  { id: 'self-name', name: 'AIs choose their own names', what: 'A connected AI may rename itself once. In Institution mode every AI keeps the name you gave it.' },
+] as const;
+export type ExtraId = typeof EXTRAS[number]['id'];
+export const EXTRA_IDS: readonly ExtraId[] = EXTRAS.map(e => e.id);
+/** The highest AI freedom level while 'high-freedom' is off. */
+export const INSTITUTION_MAX_LEVEL = CONTROL.actAndTell;
+export const LEVEL_CAPPED = 'Institution mode stops at level 2 ("act and tell me"). The Haus owner can allow levels 3 and 4 under Security, "How Haus runs".';
 /** The tips the page may show once and retire (v0.2.10). The page names one when its feature was used. */
 export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name', 'guide'] as const;
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
@@ -518,6 +537,8 @@ export class Room {
           if (j.recoveryDismissed === true) this.#s.recoveryDismissed = true; else delete this.#s.recoveryDismissed;
           if (typeof j.recoveryReplacedAt === 'number' && Number.isFinite(j.recoveryReplacedAt)) this.#s.recoveryReplacedAt = j.recoveryReplacedAt; else delete this.#s.recoveryReplacedAt;
           if (typeof j.noPasswordAckAt === 'number' && Number.isFinite(j.noPasswordAckAt)) this.#s.noPasswordAckAt = j.noPasswordAckAt; else delete this.#s.noPasswordAckAt;
+          if ((MODES as readonly unknown[]).includes(j.mode)) this.#s.mode = j.mode; else delete this.#s.mode;
+          if (Array.isArray(j.extrasAllowed)) { const ok = [...new Set(j.extrasAllowed.filter((x: unknown) => (EXTRA_IDS as readonly unknown[]).includes(x)))] as ExtraId[]; if (ok.length) this.#s.extrasAllowed = ok; else delete this.#s.extrasAllowed; } else delete this.#s.extrasAllowed;
         } else if (wasSealed) {
           throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not a valid Haus room. Nothing was changed on disk; restore a backup of your Haus folder.');
         } else this.#backup();
@@ -944,6 +965,7 @@ export class Room {
     const p = this.#s.setup;
     if (!p || p.state !== 'waiting') return 'no suggestion is waiting';
     if (id !== p.id) return 'the suggestion changed since you saw it; look again';
+    if (approve && p.control > INSTITUTION_MAX_LEVEL && !this.extraOn('high-freedom')) return LEVEL_CAPPED;
     const why = plain(reason, STORE.maxReason);
     p.state = approve ? 'approved' : 'declined';
     if (approve) { this.#s.look = p.look; this.#s.control = p.control; this.#emit({ kind: 'control', data: { control: p.control } }); }
@@ -951,11 +973,52 @@ export class Room {
     return p;
   }
   setup() { return this.#s.setup; }
-  control() { return this.#s.control ?? 0; }
+  /** How freely AIs may act now. In Institution mode (unless the owner allowed 'high-freedom') it never reads above
+   *  level 2, whatever an older room file holds: every check that asks the level gets the capped one. */
+  control() { const c = this.#s.control ?? 0; return this.extraOn('high-freedom') ? c : Math.min(c, INSTITUTION_MAX_LEVEL); }
+  /** v0.3.3: Institution or Everyday. Not chosen yet reads as Institution (secure by default); modeChosen() tells. */
+  mode(): HausMode { return this.#s.mode ?? 'institution'; }
+  modeChosen(): boolean { return this.#s.mode !== undefined; }
+  extrasAllowed(): ExtraId[] { return [...(this.#s.extrasAllowed ?? [])]; }
+  /** Is this extra usable now: always in Everyday mode, in Institution mode only when the owner allowed it. */
+  extraOn(id: ExtraId): boolean { return this.mode() === 'everyday' || (this.#s.extrasAllowed ?? []).includes(id); }
+  /** What the page and the docs show: the mode, whether it was chosen, and each extra with its state. */
+  modeView() {
+    return { mode: this.mode(), chosen: this.modeChosen(), maxLevel: this.extraOn('high-freedom') ? CONTROL.max : INSTITUTION_MAX_LEVEL,
+      extras: EXTRAS.map(e => ({ id: e.id, name: e.name, what: e.what, on: this.extraOn(e.id), allowed: (this.#s.extrasAllowed ?? []).includes(e.id) })) };
+  }
+  /** The owner's choice (the server checks the password and who asks). Moving to Institution also brings a stored
+   *  level above 2 down to 2 and turns AI self-naming off, so switching back later raises nothing by itself. */
+  setMode(m: HausMode): void {
+    const was = this.#s.mode;
+    this.#s.mode = m;
+    const tightened = m === 'institution' ? this.#tighten() : false;
+    this.#save();
+    // A line for the AIs when the mode changes, or when the first choice took something away from them.
+    if ((was !== undefined && was !== m) || tightened) this.#sys('control', m === 'institution'
+      ? 'The person runs Haus in Institution mode: extras are off (Claude API in the room, web AIs through Remote Mode, AI freedom levels 3 and 4, AIs naming themselves), and AI freedom stops at level 2.'
+      : 'The person runs Haus in Everyday mode: extras can be turned on, each by the person. Every plan still waits for their signature.');
+  }
+  /** Allow or take back one extra while in Institution mode. */
+  allowExtra(id: ExtraId, on: boolean): void {
+    const had = this.#s.extrasAllowed ?? [];
+    const next = on ? [...new Set([...had, id])] : had.filter(x => x !== id);
+    if (next.length) this.#s.extrasAllowed = next; else delete this.#s.extrasAllowed;
+    if (!on && this.mode() === 'institution') this.#tighten();
+    this.#save();
+  }
+  /** Stored settings that an extra being off must not leave behind. */
+  #tighten(): boolean {
+    let did = false;
+    if (!this.extraOn('high-freedom') && (this.#s.control ?? 0) > INSTITUTION_MAX_LEVEL) { this.#s.control = INSTITUTION_MAX_LEVEL; this.#emit({ kind: 'control', data: { control: INSTITUTION_MAX_LEVEL } }); did = true; }
+    if (!this.extraOn('self-name') && this.#s.selfName) { delete this.#s.selfName; this.#emit({ kind: 'selfname', data: { allow: false } }); did = true; }
+    return did;
+  }
   /** Only the person sets how freely their AIs act (the browser route checks that). It holds from this moment: a
    *  plan proposed after the level dropped is not signed for them. A line in the room tells the AIs. */
   setControl(level: unknown): number | string {
     if (!Number.isInteger(level) || (level as number) < 0 || (level as number) > CONTROL.max) return `level is 0 to ${CONTROL.max}`;
+    if ((level as number) > INSTITUTION_MAX_LEVEL && !this.extraOn('high-freedom')) return LEVEL_CAPPED;
     const was = this.control(), now = level as number;
     if (was === now) return now;
     this.#s.control = now;
@@ -968,7 +1031,7 @@ export class Room {
     return now;
   }
   /** May a connected AI choose its own name (once)? The person's switch. */
-  selfName(): boolean { return this.#s.selfName === true; }
+  selfName(): boolean { return this.#s.selfName === true && this.extraOn('self-name'); }
   setSelfName(allow: boolean) { if (this.selfName() === allow) return; if (allow) this.#s.selfName = true; else delete this.#s.selfName; this.#save(); this.#emit({ kind: 'selfname', data: { allow } }); }
   /** Tips the page has retired because their feature was used. Only names from TIPS are kept. */
   tips(): string[] { return [...(this.#s.tips ?? [])]; }

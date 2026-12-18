@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../dist/server.js';
+import { everydayDir } from './_mask-helper.mjs';
 import { deriveSeal } from '../dist/masks.js';
 
 const PORT = 4349;
@@ -29,6 +30,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
   const dir = mkdtempSync(join(tmpdir(), 'haus-masks-mint-'));
   const claudeKey1 = 'sk-ant-test-valid-key-1111111111abcdef';
   const claudeKey2 = 'sk-ant-test-valid-key-2222222222fedcba';
+  await everydayDir(dir);   // v0.3.3: Claude API is an extra
   let home = await startServer({
     port: PORT,
     dir,
@@ -66,7 +68,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // Restart BEFORE minting -> ownerKeyId MUST remain identical!
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' } });
-    home.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+    home.room.ackNoPassword(); home.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
     const cookiePre = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const mePre = (method, path, body) => req(method, path, { headers: { Cookie: cookiePre, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await mePre('GET', '/api/masks')).json.ownerKeyId, initial.json.ownerKeyId, 'ownerKeyId persists across restart before first mint');
@@ -139,7 +141,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     // 7. Persistence across restart + key revocation strip
     await home.close();
     home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey2, enabled: true, model: 'claude-haiku-5-5' } });
-    home.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+    home.room.ackNoPassword(); home.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
     const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const me2 = (method, path, body) => req(method, path, { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await me2('GET', '/api/masks')).json.targets.find(t => t.aiKeyId === agKeyId).mask.archetype, 'astrolabe');

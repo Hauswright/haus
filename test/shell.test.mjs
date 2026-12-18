@@ -99,7 +99,8 @@ test('"Closing this window stops Haus": a close asks Haus to quit the way the bu
   // ...and an AI app's Haus tool never starts Haus itself (v0.3.0, F9), so a closed window means Haus is off.
   assert.doesNotMatch(read('src/mcp.ts'), /startServer|child_process|spawn\(/);
   // ...and Home says the same thing inside the window, not the browser-tab sentence.
-  assert.match(read('ui/room.js'), /window\.__hausWindow \? 'Closing the Haus window stops Haus completely/);
+  // v0.3.3: the first-run permissions card (which said it too) became the mode choice; "What to expect" says it.
+  assert.match(read('ui/room.html'), /<span class="in-window" hidden>Closing this window stops it, the same as "Quit Haus"/);
   assert.match(RS, /initialization_script\("window\.__hausWindow = true;"\)/);
 });
 

@@ -40,7 +40,7 @@ test('Issue #33 (B4/B5 + N1 + B17 + N2/N3): fresh-IP owner passes global flood, 
   const publicHost = 'haus.example.test';
   const publicUrl = `https://${publicHost}`;
   const h = await startServer({ port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1'] } });
-  h.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+  h.room.ackNoPassword(); h.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   const secret = h.remote.adminSecret;
   try {
     // B4: 70 bad logins from 70 distinct IPs

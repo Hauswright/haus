@@ -45,6 +45,9 @@ export function mintAllTestMasks(srv) {
 export function autoMintKeys(srv) {
   mintAllTestMasks(srv);
   srv.room.ackNoPassword();   // v0.3.2: the person has made their Home protection choice (no password, understood)
+  // v0.3.3: these fixtures test the features themselves, extras included, so they run in Everyday mode. Institution
+  // mode (the default) has its own tests: test/institution-mode.test.mjs.
+  if (!srv.room.modeChosen()) srv.room.setMode('everyday');
   const origMint = srv.keys.mint.bind(srv.keys);
   srv.keys.mint = (...args) => {
     const r = origMint(...args);
@@ -55,4 +58,15 @@ export function autoMintKeys(srv) {
     return r;
   };
   return srv;
+}
+
+/** v0.3.3: a data folder whose room already runs in Everyday mode, for tests that start Haus with a Claude API key
+ *  (Institution mode, the default, lets go of a key at start). */
+export async function everydayDir(dir) {
+  const { Room } = await import('../dist/store.js');
+  const { openInstallKey } = await import('../dist/seal.js');
+  const room = new Room(dir, openInstallKey(dir));
+  room.setMode('everyday');
+  room.flush();
+  return dir;
 }

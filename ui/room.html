@@ -48,7 +48,38 @@
   <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Drafted tasks go on the board at once (undoable). Every AI plan in Haus still waits for your signature — Haus never signs a plan for you.</span>
     <button type="button" class="solid small" id="freedom-off">Back to ask me first</button> <button type="button" class="ghost small" id="freedom-log" hidden></button></p>
   <main id="room" class="pane">
-    <section class="way first-run" id="first-run" aria-label="First-launch permissions setup" hidden></section>
+    <section class="mode-choice" id="mode-choice" aria-labelledby="mode-choice-h" hidden>
+      <h2 id="mode-choice-h">How will you use Haus?</h2>
+      <p class="mode-lede">Pick one. You can change it later on the Security tab. Until you pick, Haus runs in Institution mode.</p>
+      <div class="mode-split">
+        <article class="mode-card" id="mode-card-institution">
+          <h3>Institution</h3>
+          <p>For a city office, a school, a bank, or any team with rules to keep. Locked down: the extras are off, and only the Haus owner can turn one on.</p>
+          <button type="button" class="solid" id="mode-pick-institution">Use Institution mode</button>
+        </article>
+        <article class="mode-card" id="mode-card-everyday">
+          <h3>Everyday</h3>
+          <p>For you and your own AIs at home. The extras are there for you to turn on when you want them. Each one stays off until you do.</p>
+          <button type="button" class="solid" id="mode-pick-everyday">Use Everyday mode</button>
+        </article>
+      </div>
+      <table class="mode-diff" id="mode-diff">
+        <caption>The differences</caption>
+        <thead><tr><th scope="col">What</th><th scope="col">Institution</th><th scope="col">Everyday</th></tr></thead>
+        <tbody id="mode-diff-rows">
+          <tr><th scope="row">Every plan an AI puts in Haus waits for your signature</th><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Haus keeps your room on this computer, encrypted</th><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Haus itself sends your room's messages to an AI company</th><td>Never</td><td>Only if you turn on Claude API in the room</td></tr>
+          <tr><th scope="row">Each AI needs its own key and mask</th><td>Yes</td><td>Yes</td></tr>
+        </tbody>
+        <tbody id="mode-diff-extras"></tbody>
+        <tbody>
+          <tr><th scope="row">Who can change the mode, or turn on one extra</th><td colspan="2">Only you, in Home. With a Home password set, Haus asks for it first. Every change is written in the Permissions log.</td></tr>
+        </tbody>
+      </table>
+      <p class="hint" id="mode-later"><strong>Coming later, not in this build:</strong> games and play in the room, watching a video together, visiting another Haus, and cosmetic packs. When they are built they will be Everyday extras, off in Institution mode.</p>
+      <p class="said bad" id="mode-said" role="alert"></p>
+    </section>
     <div class="bar" id="bar" hidden>
       <p id="presence" class="presence" role="status">No AI has checked in since Haus started.</p>
       <button type="button" class="tab board-line" id="board-line" hidden></button>
@@ -165,6 +196,7 @@
     </section>
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
+      <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an extra, and it is off in Institution mode: Haus answers no Claude API request and holds no key. The Haus owner can allow it on the Security tab, under "How Haus runs".</p>
       <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When enabled, Claude (API) joins your room with live-streaming replies (works with Claude Console API credits). Your key stays in memory for this session only, is never saved to disk or backups, and runs with a daily spend cap and no tool access.</p>
       <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key loaded).</p>
@@ -232,6 +264,7 @@
       <p class="said bad" id="ais-said" role="alert"></p>
       <p class="check"><label><input type="checkbox" id="self-name"> Let my AIs name themselves</label> <span class="hint">Each AI may then pick the name it goes by here, once. You can rename it afterwards; it can't change the name again.</span></p>
       <div id="self-name-confirm" hidden></div>
+      <p class="hint extra-off" id="self-name-off" hidden>Off in Institution mode: each AI keeps the name you gave it. The Haus owner can allow it on the Security tab, under "How Haus runs".</p>
       <div id="old-key"></div>
     </section>
     <section class="way" id="levels" hidden>
@@ -282,6 +315,16 @@
   <main id="security" class="pane" hidden data-jump>
     <h1>Security</h1>
     <p class="hint">Everything that guards your room in one place. Each part is optional except where it says so.</p>
+    <section class="way" id="mode-part">
+      <h2>How Haus runs</h2>
+      <p class="mode-now" id="mode-now" role="status"></p>
+      <p><button type="button" class="ghost small" id="mode-switch"></button> <span class="hint" id="mode-switch-note"></span></p>
+      <div id="mode-extras-part">
+        <p class="hint" id="mode-extras-say"></p>
+        <ul class="mode-extras" id="mode-extras"></ul>
+      </div>
+      <p class="said" id="mode-part-said" role="status"></p>
+    </section>
     <section class="way" id="recovery-part">
       <h2>Recovery key</h2>
       <p class="hint">Your way back into this Haus folder if Windows is reinstalled, the folder is copied to another PC, or you forget your Home password. Shown once; save it somewhere safe.</p>

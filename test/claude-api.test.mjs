@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { startServer } from '../dist/server.js';
-import { autoMintKeys, mintAllTestMasks } from './_mask-helper.mjs';
+import { autoMintKeys, mintAllTestMasks, everydayDir } from './_mask-helper.mjs';
 import {
   buildRoomPrompt,
   CLAUDE_API_MODELS,
@@ -36,6 +36,7 @@ let nextPort = 4471;
 async function setupServer(opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-claude-api-'));
   const port = nextPort++;
+  await everydayDir(dir);
   const srv = autoMintKeys(await startServer({ port, dir, ...opts }));
   const base = `http://127.0.0.1:${port}`;
   const cookie = await openCookie(base, srv.launchSecret);

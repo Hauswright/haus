@@ -1,4 +1,5 @@
 // Stage 1a Launch-Blocker Revert-to-Fail Tests: Mandatory Mask Gate + Credential Binding.
+import { everydayDir } from './_mask-helper.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -28,7 +29,7 @@ test('mask-gate: unminted AI gets 403 on all /ai/* routes, minted AI A cannot co
   const port = nextPort++;
   const room = new Room(join(dir, 'room.json'));
   const srv = await startServer({ port, dir, room, token: 'legacy-tok-test', quiet: true });
-  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+  srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   const base = `http://127.0.0.1:${port}`;
 
   try {
@@ -132,7 +133,7 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
     quiet: true,
     remote: { publicUrl, adminSecret, dataDir: dir },
   });
-  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+  srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
 
   try {
     const r0 = await rawReq(port, {
@@ -225,7 +226,7 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
     const tamperedJson = JSON.parse(readStoredText(dir, 'room.json', 'room').replace('"loom"', '"sundial"'));
     writeStoredJson(dir, 'room.json', tamperedJson);
     const srv2 = await startServer({ port: nextPort++, dir, quiet: true, remote: { publicUrl, adminSecret, dataDir: dir } });
-    srv2.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+    srv2.room.ackNoPassword(); srv2.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
     try {
       const persistedKey = srv2.keys.byId(a.keyId)?.key;
       assert.ok(persistedKey, 'RemoteA key should persist across reload');
@@ -259,13 +260,14 @@ test('mask-gate Door 3 (Claude API lane): POST /api/claude/ask returns 403 mask_
       },
     };
   };
+  await everydayDir(dir);   // v0.3.3: Claude API is an extra
   const srv = await startServer({
     port,
     dir,
     quiet: true,
     claudeApi: { apiKey: 'sk-ant-api03-test-key-for-mask-gate-1234567890', enabled: true, send: mockSend },
   });
-  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+  srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   const base = `http://127.0.0.1:${port}`;
   try {
     const r0 = await rawReq(port, { path: `/?t=${srv.launchSecret}` });

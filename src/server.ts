@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, type Message, type Task } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { openInstallKey, SealedStoreError, setHomePassword, turnOffHomePassword, unlockWithPassword, hasHomePassword, type OpenedInstallKey } from './seal.js';
 import { PasswordTries } from './tries.js';
@@ -61,6 +61,21 @@ export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (
 /** The model card behind each kind of connection, when a Connect action does not name one (round 11, Low e). */
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
+/** v0.3.3: what an extra that is off answers (Institution mode). */
+export const EXTRA_OFF = 'Not found: this is an extra, and it is off in Institution mode. The Haus owner can change that in Home (Security tab, "How Haus runs").';
+/** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
+ *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
+export const EXTRA_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  'claude-api': ['/api/claude', '/api/claude/config', '/api/claude/ask'],
+  'remote-ai': ['/oauth/register', '/oauth/authorize', '/oauth/token', '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'],
+  'self-name': ['/ai/name'],
+};
+export function extraFor(path: string, _remote = false): 'claude-api' | 'remote-ai' | 'self-name' | null {
+  if (path === '/api/claude' || path.startsWith('/api/claude/')) return 'claude-api';
+  if (path.startsWith('/oauth/') || path === '/mcp' || path.startsWith('/mcp/') || path.startsWith('/.well-known/oauth-')) return 'remote-ai';
+  if (path === '/ai/name' || path.startsWith('/ai/name/')) return 'self-name';
+  return null;
+}
 export const PAUSED = 'AI access to this Home is paused by the person. Nothing was read or changed. Tell them, and wait until they resume it in Haus.';
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
 // Path served -> asset name (the repo-relative file; inside Haus.exe the same names are embedded assets)
@@ -192,6 +207,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
   room.setIds(n => keys.refOf(n));                               // the key behind a name: what the room keeps is tied to it (round 11, H1)
   room.bindKeys();
+  // v0.3.3 (owner, 12-18): Institution or Everyday. An extra that is off has no way in: its routes answer "not found"
+  // before any of its code runs (extraFor, at the top of handle), and Haus lets go of what it holds for it.
+  const apiOn = () => room.extraOn('claude-api') && claudeApi.enabled();
+  const applyMode = () => { if (!room.extraOn('claude-api') && (claudeApi.configured() || claudeApi.enabled())) { claudeApi.clearKey(); log('extra-off-claude-api-key-dropped', {}); } };
+  applyMode();
   const waiters = new Set<{ me: string; slot: string; from: WaitFrom; message(m: Message): void; stop(): void; drop(): void; quiet(): void }>();
   const statuses = new Map<string, { text: string; until: number }>();   // AI name -> what it says it is doing, until when (this run only)
   const statusOf = (ai: string) => { const s = statuses.get(ai); if (s && s.until <= Date.now()) { statuses.delete(ai); return undefined; } return s; };
@@ -249,7 +269,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     current: {
       control: room.control(), controlWord: CONTROL_WORDS[room.control()] ?? String(room.control()),
       autoDrafts: room.control() >= CONTROL.actAndTell, autoSign: false,   // Haus signs no plan at any level since v0.3.0 (A1); kept so older readers of this view see the truth
-      selfName: room.selfName(), legacyKey: keys.legacyAllowed(), paused: room.paused(),
+      selfName: room.selfName(), legacyKey: keys.legacyAllowed(), paused: room.paused(), mode: room.mode(), modeChosen: room.modeChosen(),
       connectedAis: keys.list().map(k => ({ id: k.id, name: k.name, kind: k.kind, at: k.at, ...(k.cap !== undefined ? { cap: k.cap } : {}) })),
       fileScope: [] as string[], outsideAccess: false,
       claudeDesktopTargets: (opts.claudeConfigs ?? claudeDesktopConfigs()).map(tidy),
@@ -439,14 +459,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // leading @ don't matter), or nobody. Unknown names are refused with the names that exist.
   const named = (n: unknown): { name: string } | string => {
     const s = plain(n, 160).replace(/\s+/g, ' ').trim().replace(/^@/, '');
-    if (s && claudeApi.enabled() && fold(s) === fold(CLAUDE_API_NAME)) return { name: CLAUDE_API_NAME };
+    if (s && apiOn() && fold(s) === fold(CLAUDE_API_NAME)) return { name: CLAUDE_API_NAME };
     const k = s ? keys.byName(s) : undefined;
-    const allNames = [...keys.names(), ...(claudeApi.enabled() ? [CLAUDE_API_NAME] : [])];
+    const allNames = [...keys.names(), ...(apiOn() ? [CLAUDE_API_NAME] : [])];
     return k ? { name: k.name } : `no connected AI reads as "${s.slice(0, 40)}". ${allNames.length ? `Connected: ${allNames.join(', ')}` : 'No AI is connected yet'}.`;
   };
   const runClaudeReply = async () => {
     // v0.3.2: Claude API (even one turned on at start) answers only once the person has chosen how Home is protected.
     if (!room.homeChoiceMade()) return { ok: false as const, status: 409, code: 'HOME_CHOICE' as const, retryable: false as const, error: HOME_CHOICE, claudeApi: claudeApi.status() };
+    // v0.3.3: and only while it is on (Institution mode turns it off).
+    if (!room.extraOn('claude-api')) return { ok: false as const, status: 404, code: 'EXTRA_OFF' as const, retryable: false as const, error: EXTRA_OFF, claudeApi: claudeApi.status() };
     // Mandatory mask gate (Door 3 — Claude API lane): require active, unrevoked frozen mask bound to current API key fingerprint.
     const apiFpGate = claudeApi.keyFingerprint();
     const apiMask = apiFpGate ? room.masks()[apiFpGate] : undefined;
@@ -513,6 +535,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (remote && isLocalHost && (!peerLoopback || hasForwarded)) { res.writeHead(421, base).end('wrong host'); return; }
     const url = new URL(req.url ?? '/', `${remote && host === remote.publicHost ? (remote.secureCookie ? 'https' : 'http') : 'http'}://${host}`);
     const path = url.pathname;
+    // An extra that is off (Institution mode): not found, before anything else about the request is looked at.
+    const off = extraFor(path, !!remote);
+    if (off && !room.extraOn(off)) { json(res, 404, { error: EXTRA_OFF, code: 'EXTRA_OFF', extra: off }, NO_STORE); return; }
 
     // Open Home again (outside review finding 1): Haus.exe's second start and the app window ask here, proving they can
     // read this person's Haus folder (the ai-token file, as the hello check does). This computer only; never a web
@@ -1126,7 +1151,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
-          permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(),
+          permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(), mode: room.modeView(),
           protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(),
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
@@ -1153,6 +1178,40 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!j || j.noPassword !== true || j.understood !== true) { json(res, 400, { error: 'say noPassword: true and understood: true, or set a Home password instead' }); return; }
         if (!pwOn()) room.ackNoPassword();
         json(res, 200, { ok: true, protection: room.protection() }); return;
+      }
+      // v0.3.3 (owner, 12-18): how Haus runs here. The person's alone (no /ai/* or /mcp route reaches it). Anything
+      // that loosens (Everyday, or one extra allowed in Institution mode) asks for the Home password when one is set;
+      // every change is logged in the Permissions log and haus.log. Tightening never asks.
+      if (req.method === 'GET' && path === '/api/mode') { json(res, 200, room.modeView()); return; }
+      if (req.method === 'POST' && path === '/api/mode') {
+        const j = (b && typeof b === 'object' ? b : null) as { mode?: unknown } | null;
+        if (!j || !(MODES as readonly unknown[]).includes(j.mode)) { json(res, 400, { error: 'say mode: "institution" or "everyday"' }); return; }
+        const want = j.mode as HausMode, was = room.mode(), wasChosen = room.modeChosen();
+        if (want === 'everyday' && was !== 'everyday' && !confirmed('mode-everyday')) return;
+        room.setMode(want);
+        applyMode();
+        if (room.firstRun().state === 'pending') room.finishFirstRun('done');
+        if (was !== want || !wasChosen) {
+          room.logPermission({ perm: 'mode', action: want === 'everyday' ? 'grant' : wasChosen ? 'revoke' : 'change', from: wasChosen ? was : 'not chosen (Institution rules)', to: want,
+            risk: want === 'everyday' ? 'high' : 'normal', confirmed: want === 'everyday' && pwOn() ? 'password' : 'single', source: wasChosen ? 'security' : 'first_run' });
+        }
+        log('mode-set', { mode: want, was: wasChosen ? was : 'unset' });
+        tell('mode', room.modeView()); tell('claudeApi', claudeApi.status()); tell('ais', ais());
+        json(res, 200, { mode: room.modeView(), permissions: permissionsView(), protection: room.protection() }); return;
+      }
+      if (req.method === 'POST' && path === '/api/extras') {
+        const j = (b && typeof b === 'object' ? b : null) as { id?: unknown; on?: unknown } | null;
+        if (!j || !(EXTRA_IDS as readonly unknown[]).includes(j.id) || typeof j.on !== 'boolean') { json(res, 400, { error: `say id: one of ${EXTRA_IDS.join(', ')}, and on: true or false` }); return; }
+        if (room.mode() === 'everyday') { json(res, 409, { error: 'In Everyday mode every extra is available already. Switch to Institution mode to allow extras one by one.' }); return; }
+        const id = j.id as ExtraId, had = room.extrasAllowed().includes(id);
+        if (j.on && !had && !confirmed('extra')) return;
+        room.allowExtra(id, j.on);
+        applyMode();
+        if (had !== j.on) room.logPermission({ perm: 'extra', action: j.on ? 'grant' : 'revoke', from: had ? 'allowed' : 'off', to: j.on ? 'allowed' : 'off',
+          risk: j.on ? 'high' : 'normal', confirmed: j.on && pwOn() ? 'password' : 'single', source: 'security', detail: id });
+        log('extra-set', { id, on: j.on });
+        tell('mode', room.modeView()); tell('claudeApi', claudeApi.status());
+        json(res, 200, { mode: room.modeView(), permissions: permissionsView() }); return;
       }
       // Human-only install recovery key (#52 item 2 & M7): never reachable by AI routes, never logged or stored plain.
       if (req.method === 'POST' && path === '/api/recovery-key/create') {
@@ -1511,7 +1570,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;
         const posted = !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs, outside: j.outside, ...(remote ? { via: 'remote' as const } : {}) });
         answer(res, posted);
-        if (typeof posted !== 'string' && claudeApi.enabled() && !room.paused() && !claudeApi.inFlight() && (!to || typeof to !== 'string' && fold(to.name) === fold(CLAUDE_API_NAME))) {
+        if (typeof posted !== 'string' && apiOn() && !room.paused() && !claudeApi.inFlight() && (!to || typeof to !== 'string' && fold(to.name) === fold(CLAUDE_API_NAME))) {
           void runClaudeReply();
         }
         return;
@@ -1576,6 +1635,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/control') {
         const j = b as { level?: unknown; confirm?: unknown; doubleConfirm?: unknown; source?: unknown } | undefined;
         const was = room.control();
+        if (j && Number.isInteger(j.level) && (j.level as number) > INSTITUTION_MAX_LEVEL && (j.level as number) <= CONTROL.max && !room.extraOn('high-freedom')) {
+          json(res, 403, { error: LEVEL_CAPPED, code: 'EXTRA_OFF', extra: 'high-freedom' }); return;
+        }
         if (j && Number.isInteger(j.level) && (j.level as number) > was && (j.level as number) <= CONTROL.max) {
           const lvl = j.level as number;
           if (lvl >= 3 && (j.confirm !== true || j.doubleConfirm !== true)) {
@@ -1617,6 +1679,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { allow?: unknown; confirm?: unknown; source?: unknown } | undefined;
         if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
         const was = room.selfName();
+        if (j.allow && !room.extraOn('self-name')) { json(res, 403, { error: 'Institution mode keeps every AI on the name you gave it. The Haus owner can allow AIs to name themselves under Security, "How Haus runs".', code: 'EXTRA_OFF', extra: 'self-name' }); return; }
         if (j.allow && !was && j.confirm !== true) { json(res, 400, { error: 'Letting AIs name themselves requires confirmation (confirm: true).', needsConfirm: true }); return; }
         if (j.allow && !was && !confirmed('self-name')) return;
         room.setSelfName(j.allow); log(j.allow ? 'self-names-allowed' : 'self-names-off');

@@ -243,6 +243,7 @@ test('Remote admin secret: rejects short/weak secret, rate-limits brute force, r
 
   let persisted = '';
   const h = await startServer({ port, dir, remote: { publicUrl, onSecretRotated: (s) => { persisted = s; } } });
+  h.room.setMode('everyday');   // v0.3.3: web AIs through Remote Mode are an extra
   try {
     const initialSecret = h.remote.adminSecret;
     assert.ok(initialSecret.length >= 32, 'auto-generated admin secret must be high-entropy >= 32 chars');

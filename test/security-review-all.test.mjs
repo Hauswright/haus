@@ -409,7 +409,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
   const dir = mkdtempSync(join(tmpdir(), 'haus-sig-naming-'));
   const port = nextPort++;
   const srv = await startServer({ port, dir });
-  srv.room.ackNoPassword();   // v0.3.2: the person's Home protection choice, made
+  srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const home = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = String(home.headers['set-cookie']).split(';')[0];
