@@ -66,3 +66,39 @@ test('a Home password is the other choice; turning it off asks again', async () 
     assert.equal((await (await me('/api/room')).json()).protection.homeChoiceMade, true);
   } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('Remote Mode sign-in and a Claude API key given at start wait for the choice too; setting a password clears an old "I understand"', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-choice-more-'));
+  const port = 4622, base = `http://127.0.0.1:${port}`, PW = 'correct horse battery staple';
+  const srv = await startServer({ port, dir, anthropicApiKey: 'sk-ant-test-0000000000', remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-home-choice-test-0' } });
+  try {
+    srv.room.ackModel('claude');
+    // a remote AI's code exchange (a new connection) waits; nothing is checked before the choice
+    const tok = await fetch(`${base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=authorization_code&code=x&client_id=y&redirect_uri=https%3A%2F%2Fa.example%2Fcb&code_verifier=z' });
+    assert.equal(tok.status, 409);
+    assert.match(String((await tok.json()).error_description), /First choose how your Home is protected/);
+    const src = (await import('node:fs')).readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+    assert.match(src, /path === '\/oauth\/authorize'[^]{0,900}!room\.homeChoiceMade\(\)/, 'the consent page waits for the choice too');
+    // Claude API with a key from the start: turning it on, and asking it, wait
+    assert.equal(srv.claudeApi.configured(), true);
+    assert.match(src, /path === '\/api\/claude\/ask'[^]{0,600}!room\.homeChoiceMade\(\)/);
+    assert.match(src, /const runClaudeReply = async \(\) => \{[^]{0,300}!room\.homeChoiceMade\(\)/);
+  } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
+  // turning on through Home, in a local Home
+  const dir2 = mkdtempSync(join(tmpdir(), 'haus-choice-api-'));
+  const port2 = 4623, base2 = `http://127.0.0.1:${port2}`;
+  const srv2 = await startServer({ port: port2, dir: dir2, anthropicApiKey: 'sk-ant-test-0000000000' });
+  try {
+    srv2.room.ackModel('claude');
+    const me = person(base2, await open(base2, srv2.launchSecret));
+    let r = await me('/api/claude/config', { enabled: true });
+    assert.equal(r.status, 409); assert.equal((await r.json()).code, 'HOME_CHOICE');
+    assert.equal((await me('/api/claude/ask', { prompt: 'hello' })).status, 409);
+    // "I understand", then a password: the old "I understand" is gone, so a password turned off another way asks again
+    assert.equal((await me('/api/home-choice', { noPassword: true, understood: true })).status, 200);
+    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    assert.equal((await me('/api/home-password/set', { password: PW })).status, 200);
+    assert.equal(srv2.room.protection().noPasswordAck, false);
+    assert.equal((await me('/api/claude/config', { enabled: true, password: PW })).status, 200, 'with the choice made it turns on');
+  } finally { await srv2.close(); rmSync(dir2, { recursive: true, force: true }); }
+});

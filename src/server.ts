@@ -445,6 +445,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     return k ? { name: k.name } : `no connected AI reads as "${s.slice(0, 40)}". ${allNames.length ? `Connected: ${allNames.join(', ')}` : 'No AI is connected yet'}.`;
   };
   const runClaudeReply = async () => {
+    // v0.3.2: Claude API (even one turned on at start) answers only once the person has chosen how Home is protected.
+    if (!room.homeChoiceMade()) return { ok: false as const, status: 409, code: 'HOME_CHOICE' as const, retryable: false as const, error: HOME_CHOICE, claudeApi: claudeApi.status() };
     // Mandatory mask gate (Door 3 — Claude API lane): require active, unrevoked frozen mask bound to current API key fingerprint.
     const apiFpGate = claudeApi.keyFingerprint();
     const apiMask = apiFpGate ? room.masks()[apiFpGate] : undefined;
@@ -578,6 +580,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           json(res, 401, { error: 'sign in to Haus first before connecting a remote AI' }, NO_STORE); return;
         }
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
+        // v0.3.2: no remote AI is let in before the person's Home protection choice either.
+        if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }, NO_STORE); return; }
         if (req.method === 'GET') {
           const p = remote.consentPage(url.searchParams, cur.csrf, keys);
           // CSP3 browsers enforce form-action on 302 redirects after form submit; include the validated OAuth callback origin.
@@ -601,6 +605,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; }
         const params = await readFormOrJson(req);
         if (!params) { json(res, 400, { error: 'invalid_request' }, NO_STORE); return; }
+        // A new connection (a code exchange) waits for the choice; a refresh of one made earlier does not.
+        if (params.grant_type === 'authorization_code' && !room.homeChoiceMade()) { json(res, 409, { error: 'invalid_request', error_description: HOME_CHOICE }, NO_STORE); return; }
         const r = remote.exchangeToken(params, keys, remote.clientIp(req));
         if (r.status === 200) {
           log('oauth-token-issued', {});
@@ -1198,14 +1204,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         };
         if (what === 'set') {
           if (pwOn()) { json(res, 409, { error: 'A Home password is already set. Use Change instead.', code: 'ALREADY_SET' }); return; }
-          try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
+          try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; } room.clearNoPasswordAck();
           log('home-password-set');
           json(res, 200, { ok: true, protection: room.protection() }); return;
         }
         if (what === 'change') {
           if (!pwOn()) { json(res, 409, { error: 'No Home password is set.', code: 'NO_PASSWORD' }); return; }
           if (!checkCurrent()) return;
-          try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; }
+          try { keyInfo = setHomePassword(dir, keyInfo.imk, String(j.password ?? '')); room.setKeyInfo(keyInfo); } catch (e) { pwErr(e); return; } room.clearNoPasswordAck();
           log('home-password-changed');
           json(res, 200, { ok: true, protection: room.protection() }); return;
         }
@@ -1780,7 +1786,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const unread = cardOf('claude', 'claude-desktop');
           if (unread) { json(res, 409, { error: unread }); return; }
         }
-        if (j.apiKey !== undefined && !room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
+        if ((j.apiKey !== undefined || j.enabled === true) && !room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         if (j.apiKey !== undefined && !validateApiKey(j.apiKey)) {
           json(res, 400, { error: 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.' }); return;
         }
@@ -1820,6 +1826,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
         if (!claudeApi.configured()) { json(res, 409, { error: 'Set a Claude API key on the Connect tab first.' }); return; }
         if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on under Connect your AI when you want to use it.' }); return; }
+        if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         if (claudeApi.inFlight()) { json(res, 429, { error: 'Claude API is already answering a message. Wait a moment.' }); return; }
         const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { prompt?: unknown; reply_to?: unknown };
         if (j.prompt !== undefined && j.prompt !== null && typeof j.prompt !== 'string') { json(res, 400, { error: 'prompt must be plain text' }); return; }

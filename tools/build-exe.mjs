@@ -376,8 +376,8 @@ async function selfTest(exe) {
     // the person reads the Claude card first: Connect is refused from an unread card, named or not (round 11, Low e)
     await fetch(B + '/api/models/claude', { method: 'POST', headers: postHdr, body: '{"read":true}' });
     // v0.3.2: no AI connects before the person's Home protection choice; refused first, then made
-    const early = await fetch(B + '/api/connect/show', { method: 'POST', headers: postHdr, body: '{"kind":"claude-desktop"}' });
-    if (early.status !== 409 || (await early.json()).code !== 'HOME_CHOICE') throw new Error(`connect before the Home protection choice answered ${early.status}`);
+    const beforeChoice = await fetch(B + '/api/connect/show', { method: 'POST', headers: postHdr, body: '{"kind":"claude-desktop"}' });
+    if (beforeChoice.status !== 409 || (await beforeChoice.json()).code !== 'HOME_CHOICE') throw new Error(`connect before the Home protection choice answered ${beforeChoice.status}`);
     if ((await fetch(B + '/api/home-choice', { method: 'POST', headers: postHdr, body: '{"noPassword":true,"understood":true}' })).status !== 200) throw new Error('/api/home-choice refused');
     const shown = await (await fetch(B + '/api/connect/show', { method: 'POST', headers: postHdr, body: '{"kind":"claude-desktop"}' })).json();
     const entry = shown.desktop?.mcpServers.haus;
