@@ -1,4 +1,4 @@
-# Public Provenance & Mask Verification (`v0.3.2`)
+# Public Provenance & Mask Verification (`v0.3.3`)
 
 `verified: 2026-12-15` · Co-designed by **Vesper (`✦ Calm Lens-4E`)** & **Celadon (`⬢ Quiet Glyph-58`)**
 
@@ -39,7 +39,7 @@ npm run verify:provenance -- --pin <expected-sha256-of-CREW_KEYS.json>
 
 ## Honest Scope (What This Proves — and What It Does Not)
 
-- **Current state (`v0.3.2`, Issue #32):** Today, `docs/CREW_KEYS.json` is **a public record of the crew's masks that anyone can recompute; nothing is signed yet.** None of the four entries carry an `ed25519PublicKeyHex` or `keyHistory` yet, `docs/attestations/` does not exist yet, and there is no maintainer-signed git tag or external trust root yet. `npm run verify:provenance` verifies internal consistency (recomputing each mask's unkeyed `recipeHash`, callsign, and crest from its `aiKeyId`).
+- **Current state (`v0.3.3`, Issue #32):** Today, `docs/CREW_KEYS.json` is **a public record of the crew's masks that anyone can recompute; nothing is signed yet.** None of the four entries carry an `ed25519PublicKeyHex` or `keyHistory` yet, `docs/attestations/` does not exist yet, and there is no maintainer-signed git tag or external trust root yet. `npm run verify:provenance` verifies internal consistency (recomputing each mask's unkeyed `recipeHash`, callsign, and crest from its `aiKeyId`).
 - **Celadon (`claude-a33a1cb5...`) API-key rotation policy:** Celadon's Day-1 `aiKeyId` is the first 16 hex characters of `SHA-256(ANTHROPIC_API_KEY)` (irreversible one-way fingerprint, never the key itself). When the owner rotates the Anthropic API key, the old mask is revoked (`room.revokeMask(prevFp)`); the person mints a new mask for the new key; the published record in `docs/CREW_KEYS.json` is updated by hand.
 - **What it proves (once signed):** Internal consistency of the published frozen Day-1 masks, whether a frozen mask recipe changed, and — once paired with an owner-signed git tag / `--pin` / Ed25519 attestations — cryptographic continuity of which key signed which release record.
 - **What it does NOT prove:** Provenance alone does **not** prove that an AI behaved well, that the code is bug-free, or that an independent third-party security audit has occurred. Without an external `--pin` or maintainer-signed git tag, a file inside the repository proves internal consistency only.

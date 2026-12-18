@@ -435,6 +435,11 @@ async function selfTest(exe) {
     // v0.3.0 safe-by-default (A1): raising to level 4 requires double confirmation; every plan waits for human
     // signature even under full freedom; a draft from talk goes on the board; back at ask me first the next
     // plan waits; no self-name unless the person allows it; the first read of the session was the catch-up
+    // v0.3.3: a new Home runs in Institution mode, where level 4 is an extra that is off; Everyday allows it
+    const inst4 = await person('/api/control', { level: 4, confirm: true, doubleConfirm: true });
+    if (inst4.status !== 403 || (await inst4.json()).extra !== 'high-freedom') throw new Error(`level 4 in Institution mode should be refused, got ${inst4.status}`);
+    for (const p of ['/api/claude', '/oauth/token', '/mcp']) { const r = await fetch(B + p, { headers: { cookie: postHdr.cookie, 'x-haus-session': postHdr['x-haus-session'] } }); if (r.status !== 404) throw new Error(`${p} should be 404 in Institution mode, got ${r.status}`); }
+    if ((await person('/api/mode', { mode: 'everyday' })).status !== 200) throw new Error('/api/mode everyday refused');
     const unconfirmed4 = await person('/api/control', { level: 4 });
     if (unconfirmed4.status !== 400) throw new Error(`level 4 without double-confirm should return 400, got ${unconfirmed4.status}`);
     await person('/api/control', { level: 4, confirm: true, doubleConfirm: true });
