@@ -32,13 +32,13 @@ Microsoft **Azure Artifact Signing** (formerly *Azure Trusted Signing*) is the l
 5. **Sign and re-zip your release in one command:**
    ```powershell
    .\tools\sign-win.ps1 `
-     -ZipPath .\Haus-v0.3.3-win-x64.zip `
+     -ZipPath .\Haus-v0.3.4-win-x64.zip `
      -Endpoint "https://eus.codesigning.azure.net" `
      -AccountName "<your-artifact-signing-account>" `
      -CertProfileName "<your-public-trust-profile>"
    ```
 
-The script unzips `Haus-v0.3.3-win-x64.zip`, Authenticode-signs both `Haus.exe` and `haus-mcp.exe` with Microsoft's RFC 3161 timestamp server, verifies both signatures (`signtool verify /pa`), writes a fresh `SHA256.txt`, and outputs `Haus-v0.3.3-win-x64-signed.zip`.
+The script unzips `Haus-v0.3.4-win-x64.zip`, Authenticode-signs both `Haus.exe` and `haus-mcp.exe` with Microsoft's RFC 3161 timestamp server, verifies both signatures (`signtool verify /pa`), writes a fresh `SHA256.txt`, and outputs `Haus-v0.3.4-win-x64-signed.zip`.
 
 ---
 
