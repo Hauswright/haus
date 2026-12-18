@@ -51,7 +51,7 @@ export const LEGACY_OFF = 'This connection uses the old shared key, which the pe
 /** What an AI on the old shared secret is called: the name it gives (letters, digits, spaces, . _ - only), marked. */
 export const legacyName = (said: unknown) => `${plain(said, 80).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 26).trim() || 'AI'} (unverified)`;
 export const MAX_BODY = 65536;
-export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect your AI" tab. Until then your name is the one Haus gave your connection.';
+export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect your AI" tab (in Institution mode, first allow it on the Security tab). Until then your name is the one Haus gave your connection.';
 /** How long a message is in a catch-up before it is cut (the whole of it is one read away). */
 export const CATCHUP_LINE = 120;
 /** The AI app behind each kind of connection, as an AI is told it (can.ts). */
@@ -62,7 +62,7 @@ export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
-export const EXTRA_OFF = 'Not found: this is an extra, and it is off in Institution mode. The Haus owner can change that in Home (Security tab, "How Haus runs").';
+export const EXTRA_OFF = 'Not found: this is an extra, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
 export const EXTRA_ROUTES: Readonly<Record<string, readonly string[]>> = {
@@ -210,8 +210,18 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // v0.3.3 (owner, 12-18): Institution or Everyday. An extra that is off has no way in: its routes answer "not found"
   // before any of its code runs (extraFor, at the top of handle), and Haus lets go of what it holds for it.
   const apiOn = () => room.extraOn('claude-api') && claudeApi.enabled();
-  const applyMode = () => { if (!room.extraOn('claude-api') && (claudeApi.configured() || claudeApi.enabled())) { claudeApi.clearKey(); log('extra-off-claude-api-key-dropped', {}); } };
-  applyMode();
+  const applyMode = (started = false) => {
+    if (!room.extraOn('claude-api') && (claudeApi.configured() || claudeApi.enabled() || claudeApi.inFlight())) {
+      const running = claudeApi.inFlight();
+      claudeApi.clearKey();   // also stops a reply in flight
+      if (running) tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
+      log('extra-off-claude-api-key-dropped', {});
+    }
+    // Web AIs signed in through Remote Mode: their tokens end when the extra goes off, so turning it on again later
+    // asks each web AI for a fresh sign-in (review round 1).
+    if (!started && remote && !room.extraOn('remote-ai')) { const n = remote.revokeAll(); if (n) log('extra-off-remote-tokens-revoked', { oauthRevoked: n }); }
+  };
+  applyMode(true);
   const waiters = new Set<{ me: string; slot: string; from: WaitFrom; message(m: Message): void; stop(): void; drop(): void; quiet(): void }>();
   const statuses = new Map<string, { text: string; until: number }>();   // AI name -> what it says it is doing, until when (this run only)
   const statusOf = (ai: string) => { const s = statuses.get(ai); if (s && s.until <= Date.now()) { statuses.delete(ai); return undefined; } return s; };
@@ -1192,12 +1202,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         applyMode();
         if (room.firstRun().state === 'pending') room.finishFirstRun('done');
         if (was !== want || !wasChosen) {
+          const loosened = want === 'everyday' && was !== 'everyday';
           room.logPermission({ perm: 'mode', action: want === 'everyday' ? 'grant' : wasChosen ? 'revoke' : 'change', from: wasChosen ? was : 'not chosen (Institution rules)', to: want,
-            risk: want === 'everyday' ? 'high' : 'normal', confirmed: want === 'everyday' && pwOn() ? 'password' : 'single', source: wasChosen ? 'security' : 'first_run' });
+            risk: want === 'everyday' ? 'high' : 'normal', confirmed: loosened && pwOn() ? 'password' : loosened ? 'single' : 'none', source: wasChosen ? 'security' : 'first_run' });
         }
         log('mode-set', { mode: want, was: wasChosen ? was : 'unset' });
-        tell('mode', room.modeView()); tell('claudeApi', claudeApi.status()); tell('ais', ais());
-        json(res, 200, { mode: room.modeView(), permissions: permissionsView(), protection: room.protection() }); return;
+        tell('mode', room.modeView()); tell('control', { control: room.control() }); tell('selfname', { allow: room.selfName() }); tell('claudeApi', claudeApi.status()); tell('ais', ais());
+        json(res, 200, { mode: room.modeView(), control: room.control(), permissions: permissionsView(), protection: room.protection() }); return;
       }
       if (req.method === 'POST' && path === '/api/extras') {
         const j = (b && typeof b === 'object' ? b : null) as { id?: unknown; on?: unknown } | null;
@@ -1208,10 +1219,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         room.allowExtra(id, j.on);
         applyMode();
         if (had !== j.on) room.logPermission({ perm: 'extra', action: j.on ? 'grant' : 'revoke', from: had ? 'allowed' : 'off', to: j.on ? 'allowed' : 'off',
-          risk: j.on ? 'high' : 'normal', confirmed: j.on && pwOn() ? 'password' : 'single', source: 'security', detail: id });
+          risk: j.on ? 'high' : 'normal', confirmed: j.on && pwOn() ? 'password' : j.on ? 'single' : 'none', source: 'security', detail: id });
         log('extra-set', { id, on: j.on });
-        tell('mode', room.modeView()); tell('claudeApi', claudeApi.status());
-        json(res, 200, { mode: room.modeView(), permissions: permissionsView() }); return;
+        tell('mode', room.modeView()); tell('control', { control: room.control() }); tell('selfname', { allow: room.selfName() }); tell('claudeApi', claudeApi.status());
+        json(res, 200, { mode: room.modeView(), control: room.control(), permissions: permissionsView() }); return;
       }
       // Human-only install recovery key (#52 item 2 & M7): never reachable by AI routes, never logged or stored plain.
       if (req.method === 'POST' && path === '/api/recovery-key/create') {

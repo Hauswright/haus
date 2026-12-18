@@ -184,7 +184,7 @@ export type ExtraId = typeof EXTRAS[number]['id'];
 export const EXTRA_IDS: readonly ExtraId[] = EXTRAS.map(e => e.id);
 /** The highest AI freedom level while 'high-freedom' is off. */
 export const INSTITUTION_MAX_LEVEL = CONTROL.actAndTell;
-export const LEVEL_CAPPED = 'Institution mode stops at level 2 ("act and tell me"). The Haus owner can allow levels 3 and 4 under Security, "How Haus runs".';
+export const LEVEL_CAPPED = 'Institution mode stops at level 2 ("act and tell me"). The person who runs this Haus can allow levels 3 and 4 on the Security tab, under "How Haus runs".';
 /** The tips the page may show once and retire (v0.2.10). The page names one when its feature was used. */
 export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name', 'guide'] as const;
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
@@ -564,6 +564,14 @@ export class Room {
     // N2 & M6: migrate an existing v0.2 plain patina-secret at startup using the already-opened keyInfo.
     if (existsSync(join(dir, 'patina-secret'))) {
       this.#patinaSecretCache = patinaSecretFor(dir, this.#keyInfo, (notice) => this.#sealNotices.push(notice));
+    }
+    // v0.3.3: a Home from before the mode choice runs under Institution rules until the person picks. What an extra
+    // left stored (a level above 2, self-naming on) is taken down now, on disk too, so picking Everyday later raises
+    // nothing by itself: the person raises again with the usual confirmations (review round 1).
+    if (this.#s.mode === undefined && this.#tighten()) {
+      this.#save();
+      log('mode-unset-tightened', { control: this.#s.control ?? 0 });
+      this.#sys('control', 'Haus now asks the person how it runs (Institution or Everyday). Until they pick, Institution rules apply: AI freedom is at level 2 ("act and tell me") at most, and AIs keep the names they have.');
     }
   }
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
@@ -992,6 +1000,8 @@ export class Room {
   setMode(m: HausMode): void {
     const was = this.#s.mode;
     this.#s.mode = m;
+    // Institution starts from nothing allowed: extras allowed one by one before are taken back too.
+    if (m === 'institution') delete this.#s.extrasAllowed;
     const tightened = m === 'institution' ? this.#tighten() : false;
     this.#save();
     // A line for the AIs when the mode changes, or when the first choice took something away from them.
@@ -1032,7 +1042,7 @@ export class Room {
   }
   /** May a connected AI choose its own name (once)? The person's switch. */
   selfName(): boolean { return this.#s.selfName === true && this.extraOn('self-name'); }
-  setSelfName(allow: boolean) { if (this.selfName() === allow) return; if (allow) this.#s.selfName = true; else delete this.#s.selfName; this.#save(); this.#emit({ kind: 'selfname', data: { allow } }); }
+  setSelfName(allow: boolean) { if ((this.#s.selfName === true) === allow) return; if (allow) this.#s.selfName = true; else delete this.#s.selfName; this.#save(); this.#emit({ kind: 'selfname', data: { allow } }); }
   /** Tips the page has retired because their feature was used. Only names from TIPS are kept. */
   tips(): string[] { return [...(this.#s.tips ?? [])]; }
   tipDone(tip: unknown): string[] | string {

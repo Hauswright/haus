@@ -171,3 +171,26 @@ test('a Home from before v0.3.3 (no mode chosen) runs under Institution rules un
     } finally { await srv2.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('review round 1: an upgraded Home at level 4 with self-naming on is lowered when it starts, so picking Everyday raises nothing by itself; Institution takes back allowed extras; turning web AIs off ends their sign-ins', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-inst-r1-'));
+  const port = 4645, base = `http://127.0.0.1:${port}`;
+  const srv = await startServer({ port, dir, quiet: true });
+  srv.room.setMode('everyday'); srv.room.setControl(4); srv.room.setSelfName(true);
+  await srv.close();
+  const { readStoredText, writeStoredJson } = await import('./_seal-helper.mjs');
+  const stored = JSON.parse(readStoredText(dir, 'room.json', 'room')); delete stored.mode; writeStoredJson(dir, 'room.json', stored);
+  const srv2 = await startServer({ port, dir, quiet: true, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-institution-test-01', trustedProxies: ['127.0.0.1'] } });
+  try {
+    assert.equal(srv2.room.export().control, 2, 'lowered on disk, not only on read');
+    assert.ok(srv2.room.messages(0, 50).some(m => m.sys && /Until they pick, Institution rules apply/.test(m.text)), 'the AIs are told');
+    srv2.room.setMode('everyday');
+    assert.equal(srv2.room.control(), 2, 'Everyday did not bring level 4 back');
+    assert.equal(srv2.room.selfName(), false, 'nor self-naming');
+    // Institution takes back what was allowed one by one
+    srv2.room.setMode('institution'); srv2.room.allowExtra('self-name', true); assert.equal(srv2.room.extraOn('self-name'), true);
+    srv2.room.setMode('everyday'); srv2.room.setMode('institution');
+    assert.equal(srv2.room.extraOn('self-name'), false, 'allowed extras are taken back by Institution');
+    assert.deepEqual(srv2.room.extrasAllowed(), []);
+  } finally { await srv2.close(); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -54,12 +54,12 @@
       <div class="mode-split">
         <article class="mode-card" id="mode-card-institution">
           <h3>Institution</h3>
-          <p>For a city office, a school, a bank, or any team with rules to keep. Locked down: the extras are off, and only the Haus owner can turn one on.</p>
+          <p>For a city office, a school, a bank, or any team with rules to keep. Locked down: the extras are off, and only you, the person who runs this Haus, can allow one.</p>
           <button type="button" class="solid" id="mode-pick-institution">Use Institution mode</button>
         </article>
         <article class="mode-card" id="mode-card-everyday">
           <h3>Everyday</h3>
-          <p>For you and your own AIs at home. The extras are there for you to turn on when you want them. Each one stays off until you do.</p>
+          <p>For you and your own AIs at home. The extras are there to use. Each needs a step from you before it does anything: your Claude API key, Remote Mode, raising the level, or a tick.</p>
           <button type="button" class="solid" id="mode-pick-everyday">Use Everyday mode</button>
         </article>
       </div>
@@ -69,12 +69,12 @@
         <tbody id="mode-diff-rows">
           <tr><th scope="row">Every plan an AI puts in Haus waits for your signature</th><td>Yes</td><td>Yes</td></tr>
           <tr><th scope="row">Haus keeps your room on this computer, encrypted</th><td>Yes</td><td>Yes</td></tr>
-          <tr><th scope="row">Haus itself sends your room's messages to an AI company</th><td>Never</td><td>Only if you turn on Claude API in the room</td></tr>
+          <tr><th scope="row">Haus itself sends your room's messages to an AI company</th><td>No, unless you allow Claude API in the room (Security tab)</td><td>Only if you turn on Claude API in the room</td></tr>
           <tr><th scope="row">Each AI needs its own key and mask</th><td>Yes</td><td>Yes</td></tr>
         </tbody>
         <tbody id="mode-diff-extras"></tbody>
         <tbody>
-          <tr><th scope="row">Who can change the mode, or turn on one extra</th><td colspan="2">Only you, in Home. With a Home password set, Haus asks for it first. Every change is written in the Permissions log.</td></tr>
+          <tr><th scope="row">Who can change the mode, or turn on one extra</th><td colspan="2">Only you, in Home. Loosening (Everyday, or allowing one extra) asks for your Home password when one is set; tightening never asks. Every change is written in the Permissions log.</td></tr>
         </tbody>
       </table>
       <p class="hint" id="mode-later"><strong>Coming later, not in this build:</strong> games and play in the room, watching a video together, visiting another Haus, and cosmetic packs. When they are built they will be Everyday extras, off in Institution mode.</p>
@@ -196,7 +196,7 @@
     </section>
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
-      <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an extra, and it is off in Institution mode: Haus answers no Claude API request and holds no key. The Haus owner can allow it on the Security tab, under "How Haus runs".</p>
+      <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an extra, and it is off in Institution mode: Haus answers no Claude API request and holds no key. You can allow it on the Security tab, under "How Haus runs". A key Haus was started with is let go: after allowing it, paste the key here, or start Haus again.</p>
       <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When enabled, Claude (API) joins your room with live-streaming replies (works with Claude Console API credits). Your key stays in memory for this session only, is never saved to disk or backups, and runs with a daily spend cap and no tool access.</p>
       <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key loaded).</p>
@@ -264,12 +264,12 @@
       <p class="said bad" id="ais-said" role="alert"></p>
       <p class="check"><label><input type="checkbox" id="self-name"> Let my AIs name themselves</label> <span class="hint">Each AI may then pick the name it goes by here, once. You can rename it afterwards; it can't change the name again.</span></p>
       <div id="self-name-confirm" hidden></div>
-      <p class="hint extra-off" id="self-name-off" hidden>Off in Institution mode: each AI keeps the name you gave it. The Haus owner can allow it on the Security tab, under "How Haus runs".</p>
+      <p class="hint extra-off" id="self-name-off" hidden>Off in Institution mode: each AI keeps the name you gave it. You can allow it on the Security tab, under "How Haus runs".</p>
       <div id="old-key"></div>
     </section>
     <section class="way" id="levels" hidden>
       <h2>3. How freely your AIs may act</h2>
-      <p class="callout sev-high"><span class="sev-badge">High impact</span> <strong>Only you can raise this:</strong> No AI can raise this setting. Level 0 (<em>ask me first</em>) is the safest default; Levels 3–4 require double confirmation, while lowering freedom takes one tap.</p>
+      <p class="callout sev-high"><span class="sev-badge">High impact</span> <strong>Only you can raise this:</strong> No AI can raise this setting. Level 0 (<em>ask me first</em>) is the safest default; Levels 3–4 require double confirmation (they are Everyday extras: Institution mode stops at level 2), while lowering freedom takes one tap.</p>
       <p class="hint">Haus gives an AI no way to click, type, run a command or open a file on your computer. The AI apps you connect can, with their own tools, and Haus cannot see or stop that. The level you set here and the plans you sign are rules Haus asks each AI to follow; what an AI app is able to do on your computer is decided by that app's own permission settings. Leave its own "ask before acting" prompts on.</p>
       <fieldset class="levels" id="level-set"><legend class="sr">How freely your AIs may act</legend></fieldset>
       <p class="said" id="level-said" role="status"></p>
@@ -442,7 +442,7 @@
     </section>
     <section class="way">
       <h2>How freely your AIs act, and the vault</h2>
-      <p>On the Connect tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q>. From <q>act and tell me</q> up, tasks an AI drafts from your talk go on the board at once and you are told; you can take them off again on their card.</p>
+      <p>On the Connect tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q> (levels 3 and 4 are Everyday extras; Institution mode stops at <q>act and tell me</q>). From <q>act and tell me</q> up, tasks an AI drafts from your talk go on the board at once and you are told; you can take them off again on their card.</p>
       <p>Every AI plan in Haus waits for your signature at every level, including full freedom — Haus never auto-signs a plan for you. Your signature is a record in Haus; it does not stop an AI app from acting through its own tools. If you upgraded from an older Haus room that holds plans Haus signed in an earlier version, they stay listed under <q>Signed or added for you</q> below and can still be taken back in one press.</p>
       <p>The vault flags plans or drafts that touch security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data. Haus highlights what an AI flags as such and what its own reading of the words finds. This reads words, not intent: it can't know what an AI means to do, only what the plan says.</p>
       <p>Every card that asks for your yes is built the same way: who asks, one line on what your yes does, what is likely to follow, the exact text behind <q>Details</q>, and the AI's own words, marked as such. The first three are worked out by Haus and never written by an AI.</p>
@@ -454,7 +454,7 @@
       <h2>Drafts from your talk, and AI names</h2>
       <p>After you have talked something through in the room, an AI can turn that talk into drafted tasks (and a plan), each with the messages it comes from. You get one card: add all, tick some, or dismiss.</p>
       <p>On its first look at the room in a session, Haus tells each AI plainly what it can do here: its name and where the name came from, the level it acts under and what that allows, what needs your tap, its tools and the caps. When you change the level or its name, its next look says so.</p>
-      <p>If you let your AIs name themselves (Connect tab), each may pick its own name once. Haus refuses a name that reads as you, as Haus, or as another AI's name now or before. Only you can rename an AI afterwards. The old name stays visible next to the new one for 30 days, and in that connection's line for good.</p>
+      <p>If you let your AIs name themselves (Connect tab; an Everyday extra, off in Institution mode), each may pick its own name once. Haus refuses a name that reads as you, as Haus, or as another AI's name now or before. Only you can rename an AI afterwards. The old name stays visible next to the new one for 30 days, and in that connection's line for good.</p>
     </section>
     <section class="way">
       <h2>The board and AI notes</h2>

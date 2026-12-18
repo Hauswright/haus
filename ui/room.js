@@ -1565,7 +1565,7 @@ function refreshPermissions() {
 // The split screen replaces the v0.2.12 first-launch permissions card: picking a mode also finishes the first run.
 // Everyday, and allowing one extra in Institution mode, ask for the Home password when one is set (api() asks).
 let modeNow = null;
-const EXTRA_ROW = { 'claude-api': ['Off. Haus answers no Claude API request.', 'You can turn it on'], 'remote-ai': ['Off. Web AIs can\'t sign in.', 'You can turn it on (when Haus runs with --remote)'],
+const EXTRA_ROW = { 'claude-api': ['Off. Haus answers no Claude API request.', 'You can turn it on with your key'], 'remote-ai': ['Off. Web AIs can\'t sign in.', 'You can use it (needs Remote Mode, set up by whoever installed Haus)'],
   'high-freedom': ['Levels 0 to 2', 'Levels 0 to 4'], 'self-name': ['Off. Each AI keeps the name you gave it.', 'You can turn it on'] };
 function drawMode(v = modeNow) {
   if (v) modeNow = v;
@@ -1588,10 +1588,10 @@ function drawMode(v = modeNow) {
   $('#self-name').disabled = !on('self-name');
   $('#mode-now').replaceChildren(el('strong', { text: `${inst ? 'Institution' : 'Everyday'} mode${m.chosen ? '' : ' (not chosen yet)'}.` }), document.createTextNode(inst
     ? ' Extras are off unless you allowed one below. Their requests get "not found" before any of their code runs, and AI freedom stops at level 2.'
-    : ' Extras can be turned on where each one lives. Each stays off until you turn it on.'));
+    : ' The extras can be used. Each needs a step from you before it does anything (your Claude API key, Remote Mode, raising the level, or a tick).'));
   const sw = $('#mode-switch');
   sw.textContent = inst ? 'Switch to Everyday mode' : 'Switch to Institution mode';
-  $('#mode-switch-note').textContent = inst ? (protectionNow?.password ? 'Asks for your Home password. Logged.' : 'Logged in the Permissions log.') : 'Turns every extra off at once. Logged.';
+  $('#mode-switch-note').textContent = inst ? (protectionNow?.password ? 'Asks for your Home password. Logged.' : 'Logged in the Permissions log.') : 'Turns every extra off at once, including any you allowed one by one before. Logged.';
   $('#mode-extras-part').hidden = !inst;
   $('#mode-extras-say').textContent = 'Allow one extra while staying in Institution mode (only the extras that exist in this build are listed):';
   $('#mode-extras').replaceChildren(...m.extras.map(x => {
@@ -1605,7 +1605,7 @@ async function pickMode(mode, said) {
   said.className = 'said'; said.textContent = '';
   try {
     const r = await api('/api/mode', { mode });
-    drawMode(r.mode); if (r.permissions) { permsNow = r.permissions; drawPermissions(); }
+    drawMode(r.mode); if (typeof r.control === 'number') { control = r.control; drawLevels(); } if (r.permissions) { permsNow = r.permissions; drawPermissions(); }
     said.textContent = `Haus runs in ${mode === 'institution' ? 'Institution' : 'Everyday'} mode now.`;
     guide();
   } catch (e) { said.className = 'said bad'; said.textContent = e.message; }

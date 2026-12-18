@@ -124,6 +124,8 @@ await step('3: read a card; the guide points at the Connect tab and "Take me the
 await step('4: connect it; Claude Desktop\'s two presses are each pointed at in turn', async () => {
   await page.click('button[data-ack="claude"]');
   let g = await until(page, 'Connect it');
+  // the step scrolls its target into view first; the label is placed once it is there (review round 1: read too early)
+  for (let i = 0; i < 20 && !g.pointer; i++) { await page.waitForTimeout(100); g = await G(page); }
   assert.deepEqual(g.ring, ['add-desktop']); assert.equal(g.pointer, 'Connect here');
   await page.waitForTimeout(800); assert.ok(await page.evaluate(() => { const r = document.querySelector('#add-desktop').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'brought into view');
   await page.screenshot({ path: `${SHOTS}/3-connect.png` });
