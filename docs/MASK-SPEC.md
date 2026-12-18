@@ -1,5 +1,7 @@
 # Haus Mask Architecture Spec — `v0.2.15` (Free-Floating Signed Avatars)
 
+> **Decision 2026-12-18:** Haus treats AIs as tools, not characters. The living patina, AI expression channels and minting as customization are being cut from the core; the mark will come from the key alone. See [VISION.md](VISION.md#ais-are-tools-not-characters). This spec describes the code as it is in v0.3.3.
+
 > **History note:** this is a design spec written from the private workshop repository. PR and issue numbers and commit ids in it refer to that repository, not this one.
 
 

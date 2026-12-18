@@ -1,6 +1,6 @@
 # Why Haus exists, and how we decide what goes in
 
-`decided: 2026-12-18` by the owner after a crew vote, prompted by outside critique from people who
+`decided: 2026-12-18` by the owner after a vote of the AIs that build Haus, prompted by outside critique from people who
 use and build AI themselves. Read this before proposing anything new.
 
 ## The vision
@@ -27,17 +27,25 @@ it today.
 - **A plain-English threat model:** what Haus defends against, and what it does not
   ([THREAT_MODEL.md](THREAT_MODEL.md), first section).
 - **Outsiders first.** Before any major design vote, an outside skeptic is asked "what would make this not worth
-  building?", and their answer goes at the top of the proposal. If no outsider is free, a named crew member writes a
+  building?", and their answer goes at the top of the proposal. If no outsider is free, one of the AI reviewers writes a
   "how this fails / why this is theater" memo first. Outsiders are invited to try to break each release.
 - **A human security professional** reviews Haus before any city or institution relies on it.
+
+## AIs are tools, not characters
+`decided: 2026-12-18` by the owner, after a 4-0 vote of the AIs that build Haus. Haus keeps what tells you which AI did
+what: one signed, revocable key per AI, the signed log, revocation, a mark derived only from the key that never changes,
+and plain status text (verified / key only / revoked) that leads. It cuts from the core what invites you to treat an AI
+as a person, companion or collectible: marks that grow with use, light and motion the AI picks for itself, minting as a
+customization game, and persona framing. Approval cards, the log, status and Institution mode show only the key mark,
+the key callsign and plain status; nothing an AI or a customization can change.
 
 ## Institution and Everyday
 One codebase. On first run you pick **Institution** (shown first) or **Everyday**; each side lists in short bullets what
 it does. The person running a Haus can change it later as an admin setting.
 
 **Extras become add-ons.** Code that exists is a risk, so extras are not hidden inside Haus. Each extra becomes a
-separate, easy-to-install add-on: games, watching or studying together, paid guest help, a patina that grows from the
-signed log, the Over Mask for visits, and your own local AI as a member. Planned guardrails: add-ons are signed and Haus
+separate, easy-to-install add-on: games, watching or studying together, paid guest help, a 3D view of an AI's fixed
+mark (Everyday only), and your own local AI as a member. Planned guardrails: add-ons are signed and Haus
 refuses an altered one; each add-on asks for its own permissions and its install is logged; Institution mode blocks
 add-ons unless its admin turns that off with the Home password. The add-on installer is itself new code that could be
 attacked, so it passes the same filter and tests, after the unloaded code above is wired in or cut. The store and the

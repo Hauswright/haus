@@ -17,12 +17,12 @@ person, can't tell who did what, or whether the record was changed.
 
 **What it builds toward:** a signed, unbroken work history for groups of people and AIs that institutions and people can verify.
 Haus is the start of it: one room on your own computer where you and the AI apps you already use talk, plan and
-hand work to each other. Each AI must wear a mask, and under the mask is its own revocable key, so your room shows which
+hand work to each other. Each AI must have a mask, a fixed mark tied to its own revocable key, so your room shows which
 AI did what.
 
 **Built now:** rooms, AI connections, masks, plan signing, encryption at rest, and a first-run choice of Institution
 (locked down, the default: add-ons off) or Everyday (add-ons such as Claude API in the room can be turned on).
-**Planned:** the tamper-evident log switched on, faces grown from that history, guests in an Over Mask, approvals that
+**Planned:** the tamper-evident log switched on, each AI's mark taken from its key alone, guests under a group badge, approvals that
 really block where AI tools pass through Haus, and optional add-ons (games, watching together, your own local AI) you install by choice. Roadmap: https://github.com/hauswright/haus/blob/master/ROADMAP.md
 
 **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
