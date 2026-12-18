@@ -77,7 +77,12 @@ FIRST RUN (every program Haus starts is named below)
    A setup guide at the top of Home points at each next step below, one
    at a time ("Hide the guide" hides it; Help, "Show the setup
    guide" brings it back).
-   Before any AI connects, Home asks you to choose: set a Home password
+   First, Home asks how you will use Haus: Institution (locked down, for
+   a workplace: the extras are off) or Everyday (for you at home: extras
+   such as Claude API in the room can be turned on). The list under the
+   two choices shows every difference. Only you can change it later
+   (Security tab, "How Haus runs").
+   Then, before any AI connects, Home asks you to choose: set a Home password
    (Security tab), or tick "I understand" and continue without one.
    Without a password, programs running as you on this computer can act
    as you in Home.
