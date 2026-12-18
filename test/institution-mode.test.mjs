@@ -111,9 +111,14 @@ test('only the person changes the mode; Everyday or one extra asks for the Home 
   const srv = await startServer({ port, dir, quiet: true });
   try {
     const me = person(base, await open(base, srv.launchSecret));
-    // the first choice, with no password yet: Everyday needs nothing more; it finishes the first run
+    // add-ons can't be allowed before a mode is picked
     assert.equal(srv.room.firstRun().state, 'pending');
-    let r = await me('/api/mode', { mode: 'everyday' });
+    let r = await me('/api/extras', { id: 'claude-api', on: true, confirm: true });
+    assert.equal(r.status, 409); assert.equal(srv.room.extraOn('claude-api'), false);
+    // the first choice, with no password yet: Everyday needs a deliberate yes (confirm: true); it finishes the first run
+    r = await me('/api/mode', { mode: 'everyday' });
+    assert.equal(r.status, 400); assert.equal((await r.json()).needsConfirm, true); assert.equal(srv.room.modeChosen(), false);
+    r = await me('/api/mode', { mode: 'everyday', confirm: true });
     assert.equal(r.status, 200); assert.equal((await r.json()).mode.mode, 'everyday');
     assert.equal(srv.room.firstRun().state, 'done', 'picking a mode finishes the first run');
     assert.equal(srv.room.permissionsLog(5)[0].perm, 'mode');
@@ -135,13 +140,13 @@ test('only the person changes the mode; Everyday or one extra asks for the Home 
     // now set a Home password: Everyday, and allowing one extra, ask for it
     assert.equal((await me('/api/recovery-key/create', {})).status, 200);
     assert.equal((await me('/api/home-password/set', { password: PW })).status, 200);
-    r = await me('/api/mode', { mode: 'everyday' });
+    r = await me('/api/mode', { mode: 'everyday', confirm: true });
     assert.equal(r.status, 403); assert.equal((await r.json()).code, 'password_required');
-    r = await me('/api/mode', { mode: 'everyday', password: 'not my password at all' });
+    r = await me('/api/mode', { mode: 'everyday', confirm: true, password: 'not my password at all' });
     assert.equal(r.status, 401); assert.equal(srv.room.mode(), 'institution', 'a wrong password changes nothing');
-    r = await me('/api/extras', { id: 'claude-api', on: true });
+    r = await me('/api/extras', { id: 'claude-api', on: true, confirm: true });
     assert.equal(r.status, 403); assert.equal((await r.json()).code, 'password_required');
-    r = await me('/api/extras', { id: 'claude-api', on: true, password: PW });
+    r = await me('/api/extras', { id: 'claude-api', on: true, confirm: true, password: PW });
     assert.equal(r.status, 200);
     assert.equal(srv.room.extraOn('claude-api'), true); assert.equal(srv.room.extraOn('high-freedom'), false, 'only that one');
     assert.equal((await me('/api/claude')).status, 200, 'its routes answer now');
@@ -149,7 +154,7 @@ test('only the person changes the mode; Everyday or one extra asks for the Home 
     // taking it back needs no password, and its routes are gone again
     r = await me('/api/extras', { id: 'claude-api', on: false });
     assert.equal(r.status, 200); assert.equal((await me('/api/claude')).status, 404);
-    r = await me('/api/mode', { mode: 'everyday', password: PW });
+    r = await me('/api/mode', { mode: 'everyday', confirm: true, password: PW });
     assert.equal(r.status, 200); assert.equal(srv.room.mode(), 'everyday');
     const perms = srv.room.permissionsLog(20).filter(e => e.perm === 'mode' || e.perm === 'extra').map(e => `${e.perm}:${e.action}:${e.to}`);
     assert.deepEqual(perms, ['mode:grant:everyday', 'extra:revoke:off', 'extra:grant:allowed', 'mode:revoke:institution', 'mode:grant:everyday'], 'newest first');

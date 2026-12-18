@@ -1587,7 +1587,7 @@ function drawMode(v = modeNow) {
   $('#self-name-off').hidden = on('self-name');
   $('#self-name').disabled = !on('self-name');
   $('#mode-now').replaceChildren(el('strong', { text: `${inst ? 'Institution' : 'Everyday'} mode${m.chosen ? '' : ' (not chosen yet)'}.` }), document.createTextNode(inst
-    ? ' Add-ons are off unless you allowed one below. Their requests get "not found" before any of their code runs, and AI freedom stops at level 2.'
+    ? ' Add-ons are off unless you allowed one below. Haus turns their requests away, and AI freedom stops at level 2.'
     : ' The add-ons can be used. Each needs a step from you before it does anything (your Claude API key, Remote Mode, raising the level, or a tick).'));
   const sw = $('#mode-switch');
   sw.textContent = inst ? 'Switch to Everyday mode' : 'Switch to Institution mode';
@@ -1604,7 +1604,7 @@ function drawMode(v = modeNow) {
 async function pickMode(mode, said) {
   said.className = 'said'; said.textContent = '';
   try {
-    const r = await api('/api/mode', { mode });
+    const r = await api('/api/mode', { mode, confirm: true });
     drawMode(r.mode); if (typeof r.control === 'number') { control = r.control; drawLevels(); } if (r.permissions) { permsNow = r.permissions; drawPermissions(); }
     const done = `Haus runs in ${mode === 'institution' ? 'Institution' : 'Everyday'} mode now.`;
     said.textContent = done; announce(done);   // the split screen hides itself: the screen reader still hears it
@@ -1615,7 +1615,7 @@ async function pickMode(mode, said) {
 async function setExtra(id, on, ck) {
   const said = $('#mode-part-said');
   said.className = 'said'; said.textContent = '';
-  try { const r = await api('/api/extras', { id, on }); drawMode(r.mode); if (r.permissions) { permsNow = r.permissions; drawPermissions(); } }
+  try { const r = await api('/api/extras', { id, on, confirm: true }); drawMode(r.mode); if (r.permissions) { permsNow = r.permissions; drawPermissions(); } }
   catch (e) { ck.checked = !on; said.className = 'said bad'; said.textContent = e.message; }
 }
 $('#mode-pick-institution')?.addEventListener('click', () => pickMode('institution', $('#mode-said')));

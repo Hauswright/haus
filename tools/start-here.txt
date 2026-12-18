@@ -3,7 +3,7 @@ Haus {VERSION}  -  start here
 
 Haus is a room on your own computer where you and your own AI talk and work.
 Haus itself sends nothing off this computer unless you turn on Remote Mode
-or, in Everyday mode, give Haus a Claude API key. Any AI you connect sends what it reads in Home to
+or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any AI you connect sends what it reads in Home to
 its own company.
 
 IMPORTANT: An AI that can see and control your screen (an app that clicks
@@ -134,7 +134,8 @@ Your AIs can do more on their own, inside lines you set:
   something in them. A short tip explains a new thing once.
 - How freely your AIs may act (Connect tab, once an AI is connected):
   five levels, from "ask me first" to "full freedom" (levels 3 and 4
-  are Everyday add-ons; Institution mode stops at level 2). Only you can
+  are Everyday add-ons; Institution mode stops at level 2 unless you allow
+  them on the Security tab). Only you can
   set it. From "act and tell me" up, tasks an AI drafts from your talk go
   on the board at once and you are told; one button takes them off.
   Haus gives an AI no way to click, type, run a command or open a file

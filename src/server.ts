@@ -223,7 +223,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     // asks each web AI for a fresh sign-in (review round 1).
     if (!started && remote && !room.extraOn('remote-ai')) { const n = remote.revokeAll(); if (n) log('extra-off-remote-tokens-revoked', { oauthRevoked: n }); }
   };
-  applyMode(true);
   const waiters = new Set<{ me: string; slot: string; from: WaitFrom; message(m: Message): void; stop(): void; drop(): void; quiet(): void }>();
   const statuses = new Map<string, { text: string; until: number }>();   // AI name -> what it says it is doing, until when (this run only)
   const statusOf = (ai: string) => { const s = statuses.get(ai); if (s && s.until <= Date.now()) { statuses.delete(ai); return undefined; } return s; };
@@ -434,6 +433,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       try { s.write(line); } catch { streams.delete(s); try { s.end(); } catch { /* ignore */ } }
     }
   };
+  applyMode(true);   // after tell exists (review round 3)
   room.on(e => {
     // A waiting AI hears the person, and another AI that calls it by name.
     if (e.kind === 'message') for (const w of [...waiters]) if (hears(w.me, e.data, w.from)) w.message(e.data);
@@ -1196,9 +1196,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // every change is logged in the Permissions log and haus.log. Tightening never asks.
       if (req.method === 'GET' && path === '/api/mode') { json(res, 200, room.modeView()); return; }
       if (req.method === 'POST' && path === '/api/mode') {
-        const j = (b && typeof b === 'object' ? b : null) as { mode?: unknown } | null;
+        const j = (b && typeof b === 'object' ? b : null) as { mode?: unknown; confirm?: unknown } | null;
         if (!j || !(MODES as readonly unknown[]).includes(j.mode)) { json(res, 400, { error: 'say mode: "institution" or "everyday"' }); return; }
         const want = j.mode as HausMode, was = room.mode(), wasChosen = room.modeChosen();
+        // Loosening takes a deliberate yes (confirm: true), and the Home password when one is set (review round 3).
+        if (want === 'everyday' && was !== 'everyday' && j.confirm !== true) { json(res, 400, { error: 'Switching to Everyday mode requires confirmation (confirm: true).', needsConfirm: true }); return; }
         if (want === 'everyday' && was !== 'everyday' && !confirmed('mode-everyday')) return;
         room.setMode(want);
         applyMode();
@@ -1213,10 +1215,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { mode: room.modeView(), control: room.control(), permissions: permissionsView(), protection: room.protection() }); return;
       }
       if (req.method === 'POST' && path === '/api/extras') {
-        const j = (b && typeof b === 'object' ? b : null) as { id?: unknown; on?: unknown } | null;
+        const j = (b && typeof b === 'object' ? b : null) as { id?: unknown; on?: unknown; confirm?: unknown } | null;
         if (!j || !(EXTRA_IDS as readonly unknown[]).includes(j.id) || typeof j.on !== 'boolean') { json(res, 400, { error: `say id: one of ${EXTRA_IDS.join(', ')}, and on: true or false` }); return; }
+        // Add-ons are allowed one by one only after the person has picked how Haus runs (review round 3).
+        if (!room.modeChosen()) { json(res, 409, { error: 'Pick how Haus runs first (Institution or Everyday), then allow add-ons one by one.' }); return; }
         if (room.mode() === 'everyday') { json(res, 409, { error: 'In Everyday mode every extra is available already. Switch to Institution mode to allow extras one by one.' }); return; }
         const id = j.id as ExtraId, had = room.extrasAllowed().includes(id);
+        if (j.on && !had && j.confirm !== true) { json(res, 400, { error: 'Allowing an add-on requires confirmation (confirm: true).', needsConfirm: true }); return; }
         if (j.on && !had && !confirmed('extra')) return;
         room.allowExtra(id, j.on);
         applyMode();
