@@ -152,3 +152,20 @@ test('review round 1: a shown key is thrown away after 3 wrong groups, and nothi
     assert.equal(c.dropped, false, 'cancel says nothing was waiting');
   } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('review round 2: "typed back" belongs to the key file that was typed back; another file in its place does not count', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-rk6-')); everydayDir(dir);
+  const port = 4725, base = `http://127.0.0.1:${port}`;
+  const srv = await startServer({ port, dir, quiet: true });
+  try {
+    const me = caller(base, await launch(base, srv.launchSecret));
+    const k = (await (await me('/api/recovery-key/create', {})).json()).recoveryKey;
+    assert.equal((await me('/api/recovery-key/confirm', { lastGroup: lastOf(k) })).status, 200);
+    assert.equal(srv.room.recoveryConfirmed(), true);
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(join(dir, 'master.key.recovery'), Buffer.alloc(200, 7));
+    assert.equal(srv.room.recoveryConfirmed(), false, 'a file swapped in by another program is not the one typed back');
+    const r = await me('/api/home-password/set', { password: PW });
+    assert.equal(r.status, 409); assert.equal((await r.json()).code, 'NEED_RECOVERY');
+  } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
+});

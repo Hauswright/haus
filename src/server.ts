@@ -63,7 +63,7 @@ export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', '
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
 /** v0.3.4: setting or changing a Home password needs a recovery key the person typed back. */
-export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last group back (Security tab). It is the only way back if you forget the password.';
+export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last group back (Security tab). It is the only way back if you forget the password. A key made by Haus v0.3.3 or older does not count yet: Haus did not ask you to type it back then.';
 export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
@@ -1252,7 +1252,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const r = room.confirmRecoveryKey(j.lastGroup);
         if (r === 'no-key') { json(res, 409, { error: 'No new recovery key is waiting. Create one first.', code: 'NO_PENDING_KEY' }); return; }
         if (r === 'mismatch') { json(res, 400, { error: 'That is not the last group of the key shown. Check what you wrote down and try again.', code: 'RECOVERY_MISMATCH' }); return; }
-        if (r === 'dropped') { json(res, 409, { error: 'That was not the last group, too many times, so this key was thrown away. Nothing changed: the key you had before still works. Make a new one.', code: 'RECOVERY_DROPPED', protection: room.protection() }); return; }
+        if (r === 'dropped') {
+          const had = room.protection().hasRecoveryKey;
+          json(res, 409, { error: had
+            ? 'That was not the last group, too many times, so this key was thrown away and not saved. The key you had before still works. Make a new one.'
+            : 'That was not the last group, too many times, so this key was thrown away and not saved. You have no recovery key yet: make a new one.', code: 'RECOVERY_DROPPED', protection: room.protection() }); return;
+        }
         // A notice that stays in Home until the person dismisses it (finding 2): the old key stopped working.
         if (r === 'replaced') { room.noteRecoveryReplaced(); log('recovery-key-replaced', {}); }
         json(res, 200, { ok: true, protection: room.protection() }); return;

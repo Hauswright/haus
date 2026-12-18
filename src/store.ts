@@ -7,7 +7,7 @@ import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migra
 import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, classifyPlanEffects, type VaultCat, type Held, type Verdict, type EffectClass } from './vault.js';
 import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, ORIGINS, EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, freezeMask, verifyFrozenMask, enforceRoomCollision, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, deriveExperiencePatinaDNA, validateAiExpression, normalizeAiExpression, parseSafeBigInt, type FrozenMask, type Archetype, type Material, type Rhythm, type WriteMark, type MaskOrigin, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification, type ExperiencePatinaDNA, type AiExpression } from './masks.js';
 
@@ -141,6 +141,8 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   recoveryReplacedAt?: number;
   /** v0.3.4: when the person last typed back the recovery key now on disk (proof it was seen, not that it is kept safe) */
   recoveryConfirmedAt?: number;
+  /** v0.3.4 (review round 2): SHA-256 of the master.key.recovery that was typed back, so another file does not count */
+  recoveryConfirmedHash?: string;
   /** v0.3.2 (owner, 12-17): when the person said they understand what having no Home password means (or never) */
   noPasswordAckAt?: number;
   /** v0.3.3 (owner, 12-18): how Haus runs here, chosen on the first-run split screen (unset = not chosen yet, and
@@ -431,7 +433,7 @@ export class Room {
     writeRecoveryKeyFile(this.#dir, this.#keyInfo.imk, key);
     this.#pendingRecovery = null; this.#pendingMisses = 0;
     delete this.#s.recoveryDismissed;
-    this.#s.recoveryConfirmedAt = Date.now();
+    this.#s.recoveryConfirmedAt = Date.now(); this.#s.recoveryConfirmedHash = this.#recoveryFileHash();
     this.#save();
     log('seal-recovery-created', { mode: this.#keyInfo.mode, confirmed: true });
     return replacing ? 'replaced' : 'created';
@@ -440,9 +442,14 @@ export class Room {
   dropPendingRecoveryKey(): boolean { const had = this.#pendingRecovery !== null; this.#pendingRecovery = null; this.#pendingMisses = 0; return had; }
   /** Whether the recovery key on disk was typed back by the person (v0.3.4), or proven by a reset with it. A key made
    *  by v0.3.3 or older counts as not confirmed: Haus can't tell whether it was ever seen. */
-  recoveryConfirmed(): boolean { return hasRecoveryKey(this.#dir) && typeof this.#s.recoveryConfirmedAt === 'number'; }
+  recoveryConfirmed(): boolean {
+    return hasRecoveryKey(this.#dir) && typeof this.#s.recoveryConfirmedAt === 'number' && this.#s.recoveryConfirmedHash === this.#recoveryFileHash();
+  }
+  #recoveryFileHash(): string {
+    try { return createHash('sha256').update(readFileSync(join(this.#dir, 'master.key.recovery'))).digest('hex'); } catch { return ''; }
+  }
   /** A reset with the recovery key on the lock screen proves the person has it. */
-  markRecoveryConfirmed(): void { if (hasRecoveryKey(this.#dir)) { this.#s.recoveryConfirmedAt = Date.now(); this.#save(); } }
+  markRecoveryConfirmed(): void { if (hasRecoveryKey(this.#dir)) { this.#s.recoveryConfirmedAt = Date.now(); this.#s.recoveryConfirmedHash = this.#recoveryFileHash(); this.#save(); } }
   /** Records that the person read the plain warning and chose to skip creating a recovery key for now. */
   dismissRecoveryOffer(): void {
     this.#s.recoveryDismissed = true;
@@ -575,6 +582,7 @@ export class Room {
           if (j.recoveryDismissed === true) this.#s.recoveryDismissed = true; else delete this.#s.recoveryDismissed;
           if (typeof j.recoveryReplacedAt === 'number' && Number.isFinite(j.recoveryReplacedAt)) this.#s.recoveryReplacedAt = j.recoveryReplacedAt; else delete this.#s.recoveryReplacedAt;
           if (typeof j.recoveryConfirmedAt === 'number' && Number.isFinite(j.recoveryConfirmedAt)) this.#s.recoveryConfirmedAt = j.recoveryConfirmedAt; else delete this.#s.recoveryConfirmedAt;
+          if (typeof j.recoveryConfirmedHash === 'string') this.#s.recoveryConfirmedHash = j.recoveryConfirmedHash; else delete this.#s.recoveryConfirmedHash;
           if (typeof j.noPasswordAckAt === 'number' && Number.isFinite(j.noPasswordAckAt)) this.#s.noPasswordAckAt = j.noPasswordAckAt; else delete this.#s.noPasswordAckAt;
           if ((MODES as readonly unknown[]).includes(j.mode)) this.#s.mode = j.mode; else delete this.#s.mode;
           if (Array.isArray(j.extrasAllowed)) { const ok = [...new Set(j.extrasAllowed.filter((x: unknown) => (EXTRA_IDS as readonly unknown[]).includes(x)))] as ExtraId[]; if (ok.length) this.#s.extrasAllowed = ok; else delete this.#s.extrasAllowed; } else delete this.#s.extrasAllowed;
