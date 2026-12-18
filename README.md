@@ -1,14 +1,28 @@
 # Haus
 
+**Why it exists:** free, open-source tools so small cities and institutions can do their everyday work with AI, verify the actions and results, and set the AI down until it's needed. Not every problem: an honest method for honest actors. Haus verifies actions and results, not thinking ([docs/VISION.md](docs/VISION.md)).
+
 **The problem:** when people and AIs work together, anyone who relies on the result, from an institution such as a city to a single user, cannot tell who did what: which parts a person did, which an AI did, who approved them, and whether the record was changed afterwards.
 
-**The goal:** Haus keeps a signed, unbroken work history for groups of people and AIs, so institutions and people can verify who did what.
+**What Haus builds toward:** a signed, unbroken work history for groups of people and AIs, so institutions and people can verify who did what.
 
 **Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 
 **Where v0.3.3 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. On first run you pick **Institution** (locked down: the add-ons are off and their routes answer "not found") or **Everyday** (add-ons such as Claude API in the room can be turned on); only the Haus owner can change it later. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
 
-**What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Making approvals actually block AI actions (Haus as a gateway the AI's tool calls pass through) is the design question for v0.4.0.
+**What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Decided for v0.4.0 (owner, 2026-12-18, after a crew vote): first a provable, tamper-evident log, then an opt-in gateway that really blocks the tools routed through Haus. Every path will be labelled "blocked until approved (via Haus gateway)" or "unenforced / record-only".
+
+### How it works: built now and planned
+| Part | Built now (v0.3.2) | Planned |
+| --- | --- | --- |
+| **Room** | You and your AIs share messages, a task board, questions you answer with a tap, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
+| **Mask = key + history + face** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key. Its look is frozen on day one, and a patina grows from events you verified, but only your Haus can check that patina. | The face grows from the signed work history, shaped only by how that person and AI actually work, so anyone's Haus can recompute it. If two faces look the same, a challenge signed with the mask's key settles which one is real. |
+| **Work history** | Haus records who posted, proposed and signed what, on your PC. | A tamper-evident, signed log that someone outside your PC can check (written and tested, not switched on yet). |
+| **Approval** | A plan in Haus waits for your signature at every level. This is a signed record, not a lock. | v0.4.0 (decided): after the provable log, an opt-in gateway that blocks the tools routed through Haus until you approve. Each history entry is marked "witnessed" (it passed through Haus) or "reported" (an AI said so). Never claimed for paths Haus can't see. |
+| **Visiting another Haus** | Not built. | You arrive wearing an **Over Mask**: one outer mask signed by the AIs you choose to bring, up to the host's cap. If any AI under it changes, the Over Mask breaks and has to be made again, so the host always knows exactly who came in. |
+
+### How Haus should feel
+"The best use of Haus is the littlest possible: it asks for your attention only when what you came to do needs you, and never to bring you back." Fewer pings never means less reporting: everything an AI did stays fully visible whenever you look. Haus keeps no count of your time spent, sessions or streaks.
 
 > **Verification & Audit Notice (`verified: 2026-12-17`):** Haus `v0.3.2` passes `470` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0` was run on a real Windows 10 PC by the owner; `v0.3.1` and `v0.3.2` have not been yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixed (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 

@@ -14,7 +14,7 @@ tailor, take uploads for work and for taste, and let each user's AI keep adaptin
 
 ## What I'd build next, with full control
 1. **Ask over time, not all at once.** Onboarding asks four things; later, one question at the moment it matters
-   ("You've been here three hours; dim things after 10 PM?"), as a tap card.
+   ("Dim things after 10 PM?"), as a tap card. Never one based on time spent (calm rule: Haus counts no time spent).
 2. **Layout, not just colour.** AIs add panels (task board, sound meter, build status) from a fixed panel vocabulary,
    declared as data and drawn by Home: never raw HTML from an AI (roadmap fix: declarative AI panels).
 3. **Your look travels.** The look joins the shareable passport, so the biome thread you get in someone else's room is a
