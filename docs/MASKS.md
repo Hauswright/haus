@@ -1,6 +1,6 @@
 # Haus Masks — Visual Identity, Emotive Light & Living Patina
 
-> **Decision 2026-12-18:** Haus treats AIs as tools, not characters. The living patina, AI expression channels and minting as customization are being cut from the core; the mark will come from the key alone. See [VISION.md](VISION.md#ais-are-tools-not-characters). This spec describes the code as it is in v0.3.4.
+> **v0.3.5 (2026-12-18, workshop #86: AIs are tools, not characters):** every mask is now drawn from the AI key, the Home key and the status only (`keyMark`, `renderKeyMark`). The AI owns no light any more: emotive light, expression, Living Patina and minting a chosen look were cut. This page describes the earlier design and is kept as history.
 
 > **Core Haus Principle:** Never trade security for optimization, and never trade security for aesthetics. Elegant, minimal, event-driven design gives us **both** ironclad safety and joyful, feather-light craft.
 

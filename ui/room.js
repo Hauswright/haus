@@ -1762,11 +1762,11 @@ function drawMasks() {
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
       head(stage,
         [el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }), kindTag],
-        `Mask made ${when(t.mintedAt)}. ${signedWorkLine(t.signedWork)}`),
+        `Mask made ${when(t.mintedAt)}. ${t.revoked ? 'Key revoked; its signed-work count is no longer shown.' : signedWorkLine(t.signedWork)}`),
       t.pickedLook
         ? el('details', { class: 'mask-history' },
             el('summary', { text: 'Look picked when its mask was made (history only)' }),
-            el('p', { class: 'hint', text: `${prettyWord(t.pickedLook.archetype)} · ${prettyWord(t.pickedLook.material)}${t.pickedLook.note ? ` · “${t.pickedLook.note}”` : ''}. Since v0.3.5 every mask is drawn from its key, so this look is kept as a record and not shown.` }))
+            el('p', { class: 'hint', text: `${prettyWord(t.pickedLook.archetype)} · ${prettyWord(t.pickedLook.material)}. Since v0.3.5 every mask is drawn from its key, so this look is kept as a record and not shown.` }))
         : null);
   }));
   if (mintTargetId) {
@@ -1797,7 +1797,7 @@ async function openMintStep(target) {
     el('div', { class: 'mask-forge-layout' },
       el('div', { class: 'mask-preview-box' }, stage),
       el('div', {},
-        el('p', { text: `Haus draws this mask from ${target.name}'s key and your Home's key, and nothing else. It never changes, and the callsign ${target.callsign} always stays beside it, so you can tell which key acted.` }),
+        el('p', { text: `Haus draws this mask from ${target.name}'s key and your Home's key, and nothing else. Its shape never changes (only its status marks do: the write mark, paused, revoked), and the callsign ${target.callsign} always stays beside it, so you can tell which key acted.` }),
         el('p', { class: 'hint', text: `Until it has a mask, ${target.name} can't read or write in the room. To get a new mask later, revoke its key and connect it again.` }),
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
   forge.hidden = false;

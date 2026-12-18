@@ -190,6 +190,8 @@ export const EXTRAS = [
 export type ExtraId = typeof EXTRAS[number]['id'];
 export const EXTRA_IDS: readonly ExtraId[] = EXTRAS.map(e => e.id);
 /** The highest AI freedom level while 'high-freedom' is off. */
+/** v0.3.5: a stored recipe counts as drawn from the key only if it is exactly the one `keyMark` draws. */
+const isKeyMark = (m: FrozenMask, owner: string, kid: string): boolean => { const k = keyMark(owner, kid); return typeof k !== 'string' && k.recipeHash === m.recipeHash; };
 /** v0.3.4: wrong last groups allowed before a shown recovery key is dropped (review round 1). */
 export const RECOVERY_CONFIRM_TRIES = 3;
 export const INSTITUTION_MAX_LEVEL = CONTROL.actAndTell;
@@ -566,7 +568,7 @@ export class Room {
                 ...(Number.isFinite(rec.revokedAt) ? { revokedAt: rec.revokedAt } : {}),
                 ...(validCkpt ? { experienceCheckpoint: validCkpt } : {}),
                 ...(exp?.length ? { experience: exp } : {}),
-                ...(rec.keyMark === true ? { keyMark: true as const } : {}),
+                ...(rec.keyMark === true && isKeyMark(rec.mask, expectedOwner, kid) ? { keyMark: true as const } : {}),
               };
             }
             this.#s.masks = loadedMasks;

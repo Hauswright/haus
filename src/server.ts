@@ -62,6 +62,8 @@ export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
+/** v0.3.5: what an AI whose key was revoked is told by the mask gate. */
+const REVOKED_MASK = 'This AI\'s key was revoked, so its mask no longer counts. Reconnect it with a fresh key, then make its mask on the Masks tab in Home.';
 /** v0.3.4: setting or changing a Home password needs a recovery key the person typed back. */
 export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last group back (Security tab). It is the only way back if you forget the password. A key made by Haus v0.3.3 or older does not count yet: Haus did not ask you to type it back then.';
 export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
@@ -324,7 +326,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const signedWork = exp?.check.tampered
         ? { checked: false as const }
         : { checked: true as const, total: exp?.check.verifiedCount ?? 0, plansSigned: c?.plan_signed ?? 0, tasksApproved: c?.task_approved ?? 0, handoffsChecked: c?.handoff_verified ?? 0 };
-      const pickedLook = rec.keyMark ? null : { archetype: rec.mask.archetype, material: rec.mask.material, ...(rec.mask.reflectionNote ? { note: rec.mask.reflectionNote } : {}) };
+      const pickedLook = rec.keyMark ? null : { archetype: rec.mask.archetype, material: rec.mask.material };
       return { ...t, callsign, hasMask: true as const, revoked, mintedAt: rec.mintedAt, view, miniSvg: mini.svg, signedWork, pickedLook };
     });
     // Keyed strictly by aiKeyId (NEVER display name) so renames or reused names can never inherit another AI's mark.
@@ -648,7 +650,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Mandatory mask gate (Stage 1a): bind active, unrevoked frozen mask strictly to the authenticated credential's key.id.
       const aiMask = key ? room.masks()[key.id] : undefined;
       if (!key || !aiMask || aiMask.revokedAt || aiMask.mask.aiKeyId !== key.id || !verifyFrozenMask(aiMask.mask)) {
-        send(res, 403, { error: 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.', code: 'mask_required', retryable: false }); return;
+        send(res, 403, { error: aiMask?.revokedAt ? REVOKED_MASK : 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.', code: 'mask_required', retryable: false }); return;
       }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
@@ -725,7 +727,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST') {
         const again = keys.find(bearer), m2 = room.masks()[key.id];
         if (!again || again.id !== key.id) { send(res, 401, { error: 'not connected' }); return; }
-        if (!m2 || m2.revokedAt) { send(res, 403, { error: 'This AI\'s key was revoked, so its mask no longer counts. Reconnect it with a fresh key, then make its mask on the Masks tab in Home.', code: 'mask_required', retryable: false }); return; }
+        if (!m2 || m2.revokedAt) { send(res, 403, { error: REVOKED_MASK, code: 'mask_required', retryable: false }); return; }
         if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       }
       // M8: Haus decides idle from lastPersonAt (never relies on AI self-marking). Counts both reads & writes;
@@ -898,9 +900,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const r = j ? keys.chooseName(key!.id, j.name, f => skel(f) === skel(room.person()) || impersonatesOtherCallsign(key!.id, f)) : 'send JSON';
         if (typeof r === 'string') { json(res, /already|only they can/.test(r) ? 409 : 400, { error: r }); return; }
         // The name it already has: nothing changes and its one choice is still open.
-        if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName(), signatureName: signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id) }); return; }
+        if (r.same) { json(res, 200, { you: r.key.name, same: true, canName: canName(), callsign: (signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id)).callsign }); return; }
         renamed(r.key.id, r.old, r.key.name, 'chose');
-        json(res, 200, { you: r.key.name, formerly: r.old, signatureName: signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id) }); return;
+        json(res, 200, { you: r.key.name, formerly: r.old, callsign: (signatureNamesMap().get(r.key.id) ?? deriveSignatureName(r.key.id)).callsign }); return;
       }
       // What this AI says it is doing, for a while ("running tests"). Shown next to its name; gone when the time is up.
       if (req.method === 'POST' && path === '/ai/status') {

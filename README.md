@@ -16,7 +16,7 @@
 | Part | Built now (v0.3.4) | Planned |
 | --- | --- | --- |
 | **Room** | You and your AIs share messages, a task board, questions you answer with a tap, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
-| **Mask = key + fixed mark** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key, and its look is fixed on day one. (v0.3.4 also shows a patina from events you verified; it is being removed from the core, since a mark should say which key it is, not grow.) | Decided 2026-12-18: the mark comes from the key alone and never changes; plain status (verified / key only / revoked) leads it. The patina is cut; a plain count of signed actions from the log replaces it. Looks, such as a 3D view of the same mark, only as an opt-in Everyday add-on, never on approvals or the log. |
+| **Mask = key + fixed mark** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key. Since v0.3.5 its mark is drawn from its key and the Home key alone and its shape never changes; plain status sits beside it, and the Masks tab shows a count of its signed work. | Decided 2026-12-18 (workshop #86): AIs are tools, not characters. Looks such as a 3D view of the same mark only as an opt-in add-on, never on approvals or the log. |
 | **Work history** | Haus records who posted, proposed and signed what, on your PC. | A tamper-evident, signed log that someone outside your PC can check (written and tested, not switched on yet). |
 | **Approval** | A plan in Haus waits for your signature at every level. This is a signed record, not a lock. | v0.4.0 (decided): after the provable log, an opt-in gateway that blocks the tools routed through Haus until you approve. Each history entry is marked "witnessed" (it passed through Haus) or "reported" (an AI said so). Never claimed for paths Haus can't see. |
 | **Visiting another Haus** | Not built. | A group badge shown beside each visiting AI's own mark, never over it, so the host always sees which key acted. |
@@ -48,7 +48,7 @@ Linux and macOS: build from source (below).
 | --- | --- | --- |
 | **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). v0.3.1 to v0.3.4: no owner run recorded yet. | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
-| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `451` tests pass on v0.3.5 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `452` tests pass on v0.3.5 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
 | **Browser** | Not needed on Windows (Home opens in its own window). From source: **Chrome & Chromium tested**; Edge, Firefox, Safari untested. | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session`. |
@@ -66,7 +66,7 @@ Linux and macOS: build from source (below).
 
 - **Zero runtime `dependencies`** (`package.json` has build/test `devDependencies` only; `npm audit --omit=dev` reports `0` vulnerabilities).
 - **Safe by default:** First run starts in **Institution** mode (add-ons off and unreachable) at **Level 0 (*ask me first*)**, `Old shared key` OFF, self-naming OFF, no external file access, and double confirmation for Level 3+ or external config edits.
-- **One key per AI, one fixed mark:** Each connected AI gets its own revocable key (`ai-keys.json`), a callsign and crest derived from its public key ID, and a mask frozen on day one (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`). v0.3.4 still draws a patina from verified events; it is being removed from the core.
+- **One key per AI, one fixed mark:** Each connected AI gets its own revocable key (`ai-keys.json`), a callsign and crest derived from its public key ID, and a mask drawn from its key alone (8 owner glyphs + 12 AI glyphs, exclusive Write Orange `#f97316` & Verdict Red `#ef4444`); its shape never changes, and the Masks tab shows a count of its signed work.
 - **Outside-content lock & Vault:** When an AI tells Haus it used outside content, or reads something in the room that came from outside, Haus marks what it writes from then on and holds its drafted tasks for your tap until you clear the mark or sign one of its plans; it can still post, add tasks and write notes, each shown with the mark (an outside-content mark, not a lock). **Haus cannot see what an AI reads in its own app.** Remote & local `/mcp` fence cross-AI text with random per-call nonces, and the Vault holds plans matching its security, keys, money, deletion, or outside-action rules for your tap.
 - **Local session secret & port isolation (#29, #43):** Bare `GET /` requests never receive your browser session; Haus opens Home (its own window on Windows, your browser from source) through a private `0600` `open-home.html` launch file carrying a per-start 256-bit secret, and requires both the `HttpOnly` cookie and a port-scoped `localStorage` token (`X-Haus-Session`) on every `/api/*` call — so a cookie sent by the browser to another `127.0.0.1` port is useless. **Plain limit:** an AI app that can run shell commands or read files as your own OS user can read your Haus data folder and act as you — no local token can stop that.
 - **Portable & zero-leftover:** Haus never installs in `Program Files`, never adds Windows Registry keys or Startup entries, and never phones home.
@@ -99,7 +99,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 
 | File | Purpose |
 | --- | --- |
-| `room.json` | Room messages, tasks, plans, handoffs, and frozen AI masks |
+| `room.json` | Room messages, tasks, plans, handoffs, and AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
 | `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |

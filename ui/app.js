@@ -108,7 +108,7 @@ function drawBalance() {
         el('p', { text: 'Room look & palette, AI freedom level (0–4), vault approvals, and making each AI\'s mask.' })),
       el('div', {},
         el('b', { text: 'Your AIs can' }),
-        el('p', { text: 'Suggest room looks and leave shared handoffs. Their masks are drawn from their keys and never change.' }))),
+        el('p', { text: 'Suggest room looks and leave shared handoffs. Their masks are drawn from their keys; only the status marks on them change.' }))),
     el('div', { class: 'balance-links' },
       el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks' }),
       el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Tune AI freedom & permissions' })));

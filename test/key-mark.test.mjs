@@ -128,3 +128,18 @@ test('security regression (Opus H1 follow-up): /api/look enforces CSRF in remote
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a stored record marked as drawn from the key counts as one only if its recipe is the one the key draws', async () => {
+  const { readStoredJson, writeStoredJson } = await import('./_seal-helper.mjs');
+  const { freezeMask } = await import('../dist/masks.js');
+  const dir = mkdtempSync(join(tmpdir(), 'haus-keymark-load-'));
+  try {
+    const room = new Room(dir);
+    assert.equal(typeof room.mintMask({ aiKeyId: AI, aiName: 'Helper' }), 'object');
+    const raw = readStoredJson(dir, 'room.json');
+    const owner = raw.masks[AI].mask.ownerKeyId;
+    raw.masks[AI].mask = freezeMask({ ownerKeyId: owner, aiKeyId: AI, archetype: 'jelly', material: 'glass', rhythm: 'breath', writeMark: 'orb', origin: 'co_designed' });
+    writeStoredJson(dir, 'room.json', raw);
+    assert.equal(new Room(dir).masks()[AI].keyMark, undefined, 'a hand-picked recipe is history, whatever the flag says');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
