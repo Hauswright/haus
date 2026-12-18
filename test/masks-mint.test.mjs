@@ -26,7 +26,7 @@ async function req(method, path, { headers = {}, body, port = PORT } = {}) {
   return { status: r.status, headers: Object.fromEntries(r.headers.entries()), text, json };
 }
 
-test('owner mask minting: auth/origin gates, key-only binding, live preview, immutable freeze, collision guard, restart persistence & revocation strip', async () => {
+test('making a mark: auth/origin gates, drawn from the key only, never changes, restart persistence & revocation strip', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-masks-mint-'));
   const claudeKey1 = 'sk-ant-test-valid-key-1111111111abcdef';
   const claudeKey2 = 'sk-ant-test-valid-key-2222222222fedcba';
@@ -73,7 +73,7 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     const mePre = (method, path, body) => req(method, path, { headers: { Cookie: cookiePre, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
     assert.equal((await mePre('GET', '/api/masks')).json.ownerKeyId, initial.json.ownerKeyId, 'ownerKeyId persists across restart before first mint');
 
-    // 3. Live preview works without persisting and rejects >200 char reflectionNote (Opus M7)
+    // 3. v0.3.5: preview shows the key's mark; look fields sent by an old client are ignored, never stored
     const prev = await mePre('POST', '/api/masks/preview', {
       aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed',
       reflectionNote: 'Built with <script>alert(1)</script> safety check',
@@ -82,51 +82,37 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     assert.equal(prev.json.ok, true);
     assert.match(prev.json.view.svg, /^<svg\b/);
     assert.ok(!prev.json.view.svg.includes('<script'), 'SVG never contains raw script tags');
-    assert.equal((await mePre('POST', '/api/masks/preview', {
-      aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed',
-      reflectionNote: 'x'.repeat(201),
-    })).status, 400, 'preview rejects >200 char reflectionNote');
-    assert.equal((await mePre('POST', '/api/masks/mint', {
-      aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed',
-      reflectionNote: 'x'.repeat(201),
-    })).status, 400, 'mint rejects >200 char reflectionNote');
+    const prev2 = await mePre('POST', '/api/masks/preview', { aiKeyId: agKeyId, archetype: 'jelly', material: 'glass' });
+    assert.equal(prev2.json.view.svg, prev.json.view.svg, 'the preview depends on the key only');
+    assert.equal((await mePre('POST', '/api/masks/mint', { aiKeyId: 'nonexistent-key' })).status, 404);
 
-    // 4. Reject invalid/XSS/prototype-pollution inputs cleanly (400)
-    assert.equal((await mePre('POST', '/api/masks/mint', { aiKeyId: agKeyId, archetype: 'constructor', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' })).status, 400);
-    assert.equal((await mePre('POST', '/api/masks/mint', { aiKeyId: agKeyId, archetype: 'astrolabe', material: '__proto__', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' })).status, 400);
-    assert.equal((await mePre('POST', '/api/masks/mint', { aiKeyId: 'nonexistent-key', archetype: 'astrolabe', material: 'obsidian', rhythm: 'breath', writeMark: 'diamond', origin: 'co_designed' })).status, 404);
-
-    // 5. Mint Antigravity's mask -> keyed strictly under byKey[agKeyId]; verified AI posts carry m.key === agKeyId
-    const mintedAg = await mePre('POST', '/api/masks/mint', {
-      aiKeyId: agKeyId, archetype: 'astrolabe', material: 'obsidian', rhythm: 'sweep', writeMark: 'diamond', origin: 'co_designed',
-      reflectionNote: 'Co-forged on day 1',
-    });
+    // 4. Make Antigravity's mark -> keyed strictly under byKey[agKeyId]; verified AI posts carry m.key === agKeyId
+    const mintedAg = await mePre('POST', '/api/masks/mint', { aiKeyId: agKeyId, archetype: 'constructor', material: '__proto__', reflectionNote: 'x'.repeat(500) });
     assert.equal(mintedAg.status, 200);
-    assert.equal(mintedAg.json.minted.mask.archetype, 'astrolabe');
+    assert.equal(mintedAg.json.minted.keyMark, true);
+    assert.equal(mintedAg.json.minted.mask.origin, 'true_reflection');
+    assert.equal(mintedAg.json.minted.mask.note, undefined, 'no note is stored with a key mark');
     assert.ok(mintedAg.json.masks.byKey[agKeyId]?.miniSvg.startsWith('<svg'));
+    assert.match(mintedAg.json.masks.byKey[agKeyId].callsign, /\S/, 'the callsign is always given');
+    const agTarget = mintedAg.json.masks.targets.find(t => t.aiKeyId === agKeyId);
+    assert.equal(agTarget.pickedLook, null, 'a key mark has no picked look');
+    assert.deepEqual(agTarget.signedWork, { checked: true, total: 0, plansSigned: 0, tasksApproved: 0, handoffsChecked: 0 });
+    for (const gone of ['patina', 'expression', 'dna', 'growth', 'catalog', 'occupiedArchetypes']) assert.equal(gone in mintedAg.json.masks, false, `${gone} is not sent`);
+    for (const gone of ['patina', 'expression', 'dna', 'growth', 'originView']) assert.equal(gone in agTarget, false, `${gone} is not sent per AI`);
     const posted = await req('POST', '/ai/messages', { headers: { Authorization: `Bearer ${agBearer}` }, body: { text: 'hello from verified key' } });
     assert.equal(posted.status, 200);
     assert.equal(posted.json.key, agKeyId, 'verified AI message binds strictly to its key id');
-    // Unverified/other key cannot inherit Antigravity's mask even if renamed later
     assert.equal(mintedAg.json.masks.byKey[ai2KeyId], undefined);
 
-    // Re-minting same AI fails with 409 (immutable)
-    assert.equal((await mePre('POST', '/api/masks/mint', {
-      aiKeyId: agKeyId, archetype: 'jelly', material: 'glass', rhythm: 'breath', writeMark: 'orb', origin: 'co_designed',
-    })).status, 409);
+    // A mark never changes: making it again fails with 409
+    assert.equal((await mePre('POST', '/api/masks/mint', { aiKeyId: agKeyId })).status, 409);
 
-    // 6. Room silhouette collision + Claude API fingerprint binding & rotation (Opus M3)
-    const collide = await mePre('POST', '/api/masks/mint', {
-      aiKeyId: claudeKeyId1, archetype: 'astrolabe', material: 'titanium', rhythm: 'breath', writeMark: 'bar', origin: 'co_designed',
-    });
-    assert.equal(collide.status, 409);
-    const mintedClaude = await mePre('POST', '/api/masks/mint', {
-      aiKeyId: claudeKeyId1, archetype: 'jelly', material: 'titanium', rhythm: 'breath', writeMark: 'bar', origin: 'co_designed',
-    });
+    // 5. Claude API fingerprint binding; two AIs share the 8 Home glyphs, never the 12 AI glyphs
+    const mintedClaude = await mePre('POST', '/api/masks/mint', { aiKeyId: claudeKeyId1 });
     assert.equal(mintedClaude.status, 200);
     const sealAg = deriveSeal(mintedAg.json.minted.mask.ownerKeyId, mintedAg.json.minted.mask.aiKeyId);
     const sealCl = deriveSeal(mintedClaude.json.minted.mask.ownerKeyId, mintedClaude.json.minted.mask.aiKeyId);
-    assert.deepEqual(sealCl.owner, sealAg.owner, 'shared 8 owner glyphs across crew');
+    assert.deepEqual(sealCl.owner, sealAg.owner, 'shared 8 Home glyphs');
     assert.notDeepEqual(sealCl.ai, sealAg.ai, 'unique 12 AI glyphs per key');
 
     // Rotate Claude API key -> old fingerprint mask is automatically tombstoned & new fingerprint is distinct & unminted
@@ -144,12 +130,13 @@ test('owner mask minting: auth/origin gates, key-only binding, live preview, imm
     home.room.ackNoPassword(); home.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
     const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const me2 = (method, path, body) => req(method, path, { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
-    assert.equal((await me2('GET', '/api/masks')).json.targets.find(t => t.aiKeyId === agKeyId).mask.archetype, 'astrolabe');
+    const agAfter = (await me2('GET', '/api/masks')).json.targets.find(t => t.aiKeyId === agKeyId);
+    assert.equal(agAfter.hasMask, true);
+    assert.equal(agAfter.view.svg, agTarget.view.svg, 'the mark is the same after a restart');
 
-    assert.equal((await me2('POST', '/api/masks/mint', {
-      aiKeyId: ai2KeyId, archetype: 'kintsugi', material: 'cedar', rhythm: 'still', writeMark: 'wax', origin: 'true_reflection',
-    })).status, 200);
+    assert.equal((await me2('POST', '/api/masks/mint', { aiKeyId: ai2KeyId })).status, 200);
     assert.equal((await me2('POST', '/api/permissions/undo', { target: 'ai_revoke', keyId: ai2KeyId })).status, 200);
+    assert.equal((await me2('POST', '/api/masks/mint', { aiKeyId: ai2KeyId })).status, 404, 'a revoked key is no longer a target');
     assert.ok(home.room.maskFor(ai2KeyId)?.revokedAt > 0, 'revoking AI key tombstones its mask');
 
     // 8. Opus HIGH #2: 70 revoked tombstones do NOT exhaust the 64 active-mask cap

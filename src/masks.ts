@@ -1,14 +1,15 @@
-// Haus Masks — visual identity, cool-spectrum emotive light, and log-driven Living Patina.
-// Browser-safe (zero Node imports), pure and deterministic like theme.ts, play.ts, duet.ts, mood.ts.
+// Haus Masks: each AI's fixed mark, drawn from its key, plus the keyed record of its signed work.
+// Browser-safe (zero Node imports), pure and deterministic like theme.ts.
 //
 // Security invariants (enforced by construction):
 //   1. Identity comes from the cryptographic key, never the mask. The mask is a visual cue only.
-//   2. Haus owns Shape & Verdicts; the AI owns only Light (inside its carving + outer cool-spectrum micro-sigils).
+//   2. Since v0.3.5 (workshop #86, AIs are tools, not characters) the mark is drawn from the two keys alone and Haus
+//      draws all of it: shape, glyphs, write mark and verdict. Neither the AI nor the person styles it, and it never grows.
 //   3. Orange (#f97316) belongs ONLY to the single Write Mark (filled = may write, outline = read-only, dark = paused/revoked).
 //   4. Every mask carries a SHA-256 seal: 8 owner-key glyphs (shared across one owner's AIs) + 12 AI-key glyphs,
 //      drawn from a 64-glyph 3x3 grid alphabet where any two glyphs differ by >= 5 strokes (stronger than the >= 4 spec).
-//   5. Zero identity drift & zero farming: base recipe freezes on Day 1 (verified by recipeHash); Living Patina
-//      grows ONLY from human-approved / confirmed Haus log facts paced by activeWeeks, and strips to 0 on revoke.
+//   5. The record of signed work (plans signed, tasks approved, handoffs checked) is an HMAC chain keyed by a Home-only
+//      secret; Haus shows only its counts, and a broken chain shows no count.
 
 export const ARCHETYPES = [
   'kintsugi', 'astrolabe', 'jelly', 'origami', 'treering', 'aperture', 'sundial', 'loom', 'cymatic', 'polyhedron',
@@ -31,17 +32,10 @@ export type MaskOrigin = typeof ORIGINS[number];
 export const VERDICTS = ['known', 'new_to_you', 'key_changed', 'revoked'] as const;
 export type Verdict = typeof VERDICTS[number];
 
-/** Cool-spectrum AI emotive states ONLY — never orange (write mark), never red (Haus verdict). */
-export const EMOTIVE_STATES = ['ready', 'thinking', 'listening', 'deepwork', 'unsure', 'idea', 'waiting', 'shipped'] as const;
-export type EmotiveState = typeof EMOTIVE_STATES[number];
-
 export const WRITE_ORANGE = '#f97316' as const;
 export const VERDICT_RED = '#ef4444' as const;
-
-export const EMOTIVE_COLOR: Record<EmotiveState, string> = {
-  ready: '#22d3ee', thinking: '#22d3ee', listening: '#7dd3fc', deepwork: '#38bdf8',
-  unsure: '#bae6fd', idea: '#a5b4fc', waiting: '#93c5fd', shipped: '#818cf8',
-};
+/** The one cool colour of an AI's 12 key glyphs (never orange, never red). */
+const MARK_AI_COLOR = '#22d3ee';
 
 const MATERIAL_PALETTE: Record<Material, { fill: string; fill2: string; stroke: string }> = {
   obsidian: { fill: '#141925', fill2: '#1c2434', stroke: '#475569' },
@@ -188,7 +182,7 @@ function unpack6Bit(bytes: Uint8Array, count: number): number[] {
   return out;
 }
 
-/** Cryptographic seal: 8 owner glyphs (48 bits, shared across an owner's crew) + 12 AI glyphs (72 bits). */
+/** Cryptographic seal: 8 owner glyphs (48 bits, shared across all of an owner's AIs) + 12 AI glyphs (72 bits). */
 export function deriveSeal(ownerKeyId: string, aiKeyId: string): { owner: number[]; ai: number[] } {
   return {
     owner: unpack6Bit(sha256Bytes(`haus-mask-owner:${ownerKeyId}`), 8),
@@ -286,372 +280,11 @@ export function verifyFrozenMask(m: unknown): m is FrozenMask {
   );
 }
 
-/** Verified Haus audit-log facts ONLY. Raw chat messages are intentionally absent (zero farming). */
-export interface PatinaFacts {
-  approvedTasks: number;
-  cleanReviews: number;
-  helpedOthers: number;
-  activeWeeks: number;
-}
-export interface PatinaState { level: number; tier: 'stripped' | 'fresh' | 'seasoned' | 'heirloom' }
-
-/** Computes zero-farming, zero-drift Living Patina (0..1) strictly from human-approved work paced over activeWeeks. */
-export function computePatina(facts: PatinaFacts | null | undefined, revoked = false): PatinaState {
-  if (revoked) return { level: 0, tier: 'stripped' };
-  if (!facts || typeof facts !== 'object') return { level: 0, tier: 'fresh' };
-  const clamp = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
-  const work = clamp(facts.approvedTasks) + clamp(facts.cleanReviews) * 1.5 + clamp(facts.helpedOthers) * 2.5;
-  const weeks = clamp(facts.activeWeeks);
-  if (work <= 0 || weeks <= 0) return { level: 0, tier: 'fresh' };
-  const workCurve = 1 - Math.exp(-work / 35);
-  // Time pacing: Week 1 caps at 0.20 (cannot grind Heirloom in one day); full heirloom needs real weeks of work.
-  const weekCap = Math.min(1, 0.2 + 0.8 * (1 - Math.exp(-(weeks - 1) / 5)));
-  const level = Math.round(Math.min(workCurve, weekCap) * 1000) / 1000;
-  const tier = level >= 0.72 ? 'heirloom' : level >= 0.25 ? 'seasoned' : 'fresh';
-  return { level, tier };
-}
-
-/** Optional Crew Deliberation helper: ensures pooled AIs receive distinct, zero-overlap silhouettes (max 13). */
-export function assignDistinctArchetypes(proposals: readonly { aiKeyId: string; preferred?: Archetype }[]): Record<string, Archetype> {
-  if (!Array.isArray(proposals)) throw new Error('proposals must be an array');
-  if (proposals.length > ARCHETYPES.length) throw new Error(`at most ${ARCHETYPES.length} distinct archetypes can be assigned`);
-  const used = new Set<Archetype>();
-  const out: Record<string, Archetype> = Object.create(null);
-  for (const p of proposals) {
-    if (!p || typeof p.aiKeyId !== 'string' || !p.aiKeyId.trim() || p.aiKeyId === '__proto__' || p.aiKeyId === 'constructor' || p.aiKeyId === 'prototype') {
-      throw new Error('invalid aiKeyId');
-    }
-    if (Object.hasOwn(out, p.aiKeyId)) throw new Error(`duplicate aiKeyId: ${p.aiKeyId}`);
-    const pick = p.preferred && ARCHETYPES.includes(p.preferred) && !used.has(p.preferred)
-      ? p.preferred
-      : ARCHETYPES.find(a => !used.has(a));
-    if (!pick) throw new Error('no distinct archetypes remaining');
-    used.add(pick);
-    out[p.aiKeyId] = pick;
-  }
-  return out;
-}
-
-/** Open AI expression channels (v0.2.15+): AIs evolve how their verified patina and creative telemetry appear, strictly inside cool-spectrum anchors. */
-export const PATINA_STYLES = ['veins', 'rings', 'constellation', 'prism_facets', 'filaments'] as const;
-export type PatinaStyle = typeof PATINA_STYLES[number];
-
-export const SIGNAL_CHANNELS = ['none', 'context_arc', 'confidence_halo', 'pace_ticks', 'handoff_beacon'] as const;
-export type SignalChannel = typeof SIGNAL_CHANNELS[number];
-
-export const CHOREOGRAPHIES = ['auto', 'hybrid', 'orbit', 'anatomy', 'shield', 'beam', 'web'] as const;
-export const MARKER_STYLES = ['rings', 'beads', 'spires', 'constellation'] as const;
-
-export interface AiExpression {
-  patinaStyle: PatinaStyle;
-  signalChannel: SignalChannel;
-  choreography: GlyphChoreography;
-  markerStyle: ContinuityMarkerStyle;
-  /** Open cool-spectrum hue override (175..285 deg); strictly impossible to emit Write Orange (#f97316) or Verdict Red (#ef4444). */
-  customHueDeg?: number;
-  /** Open harmonic symmetry (integer 3..12) shaping a bounded O(1) creative aura around the silhouette. */
-  symmetry?: number;
-  /** Open angular drift/phase offset (0..1) shaping organic orientation. */
-  drift?: number;
-  /** Open visual richness scalar (0..1) modulating cool-spectrum aura weight/luminance. */
-  density?: number;
-  /** Untrusted AI plain-text caption (<=80 chars) describing its chosen visual to humans; never styled as a Haus verdict. */
-  moodCaption?: string;
-}
-
-export const DEFAULT_AI_EXPRESSION: AiExpression = {
-  patinaStyle: 'veins',
-  signalChannel: 'none',
-  choreography: 'auto',
-  markerStyle: 'rings',
-};
-
-const PATINA_STYLE_LABELS: Record<PatinaStyle, string> = {
-  veins: 'Organic veins — curved cool-spectrum seams along the rim',
-  rings: 'Harmonic rings — concentric growth arcs paced by verified milestones',
-  constellation: 'Constellation — linked star nodes mapped from verified history',
-  prism_facets: 'Prism facets — crystalline rim shards angled by experience',
-  filaments: 'Luminous filaments — twin sweeping trails wrapping the rim',
-};
-
-const SIGNAL_CHANNEL_LABELS: Record<SignalChannel, string> = {
-  none: 'Quiet rim — classic silhouette with no extra telemetry',
-  context_arc: 'Context arc — outer cool-spectrum gauge showing active focus load',
-  confidence_halo: 'Confidence halo — peripheral dots showing how settled the AI feels',
-  pace_ticks: 'Pace ticks — rhythmic rim markers showing live work cadence',
-  handoff_beacon: 'Handoff beacon — twin directional chevrons lit when a handoff waits for review',
-};
-
-const CHOREO_LABELS: Record<GlyphChoreography, string> = {
-  auto: 'Auto (adapts to room state)',
-  hybrid: 'Hybrid (orbit + anatomy)',
-  orbit: 'Orbital sweep',
-  anatomy: 'Woven into anatomy',
-  shield: 'Protective shield ring',
-  beam: 'Focused beam',
-  web: 'Connected web',
-};
-
-const MARKER_LABELS: Record<ContinuityMarkerStyle, string> = {
-  rings: 'Growth rings',
-  beads: 'Milestone beads',
-  spires: 'Continuity spires',
-  constellation: 'Year constellation',
-};
-
-const SPOOFED_CAPTION_RE = /^(verified|haus|revoked|known|admin|system)\b|\b(verified\s+by\s+haus|signed\s+by\s+haus|owner\s+verified|may\s+write|read-?only|key\s+changed|recipehash)\b/i;
-
-function cleanMoodCaption(raw: unknown): string | null | undefined {
-  if (raw === null || raw === '') return undefined;
-  if (typeof raw !== 'string') return null;
-  const cleaned = raw
-    .replace(/[\u0000-\u001f\u007f\u2028\u2029<>]|\p{Cf}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return undefined;
-  if (Array.from(cleaned).length > 80) return null;
-  if (SPOOFED_CAPTION_RE.test(cleaned)) return null;
-  return cleaned;
-}
-
-/** Validates a full or partial AI expression update (presets + open cool-spectrum continuous parameters; never touches frozen recipeHash). */
-export function validateAiExpression(raw: unknown, current?: Partial<AiExpression>): AiExpression | string {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'send a JSON expression object';
-  const obj = raw as Record<string, unknown>;
-  const allowedKeys = new Set([
-    'patinaStyle', 'signalChannel', 'choreography', 'markerStyle',
-    'customHueDeg', 'symmetry', 'drift', 'density', 'moodCaption',
-  ]);
-  const keys = Object.keys(obj);
-  if (keys.length === 0) return 'specify at least one expression field';
-  for (const k of keys) {
-    if (!allowedKeys.has(k)) return `unknown expression field: ${k}`;
-  }
-  const base: AiExpression = {
-    patinaStyle: current?.patinaStyle && PATINA_STYLES.includes(current.patinaStyle) ? current.patinaStyle : DEFAULT_AI_EXPRESSION.patinaStyle,
-    signalChannel: current?.signalChannel && SIGNAL_CHANNELS.includes(current.signalChannel) ? current.signalChannel : DEFAULT_AI_EXPRESSION.signalChannel,
-    choreography: current?.choreography && CHOREOGRAPHIES.includes(current.choreography) ? current.choreography : DEFAULT_AI_EXPRESSION.choreography,
-    markerStyle: current?.markerStyle && MARKER_STYLES.includes(current.markerStyle) ? current.markerStyle : DEFAULT_AI_EXPRESSION.markerStyle,
-    ...(typeof current?.customHueDeg === 'number' && Number.isFinite(current.customHueDeg) && current.customHueDeg >= 175 && current.customHueDeg <= 285 ? { customHueDeg: Math.round(current.customHueDeg) } : {}),
-    ...(typeof current?.symmetry === 'number' && Number.isInteger(current.symmetry) && current.symmetry >= 3 && current.symmetry <= 12 ? { symmetry: current.symmetry } : {}),
-    ...(typeof current?.drift === 'number' && Number.isFinite(current.drift) && current.drift >= 0 && current.drift <= 1 ? { drift: Math.round(current.drift * 1000) / 1000 } : {}),
-    ...(typeof current?.density === 'number' && Number.isFinite(current.density) && current.density >= 0 && current.density <= 1 ? { density: Math.round(current.density * 1000) / 1000 } : {}),
-    ...(typeof current?.moodCaption === 'string' && cleanMoodCaption(current.moodCaption) ? { moodCaption: cleanMoodCaption(current.moodCaption) as string } : {}),
-  };
-  if (obj.patinaStyle !== undefined) {
-    if (typeof obj.patinaStyle !== 'string' || !PATINA_STYLES.includes(obj.patinaStyle as PatinaStyle)) {
-      return `patinaStyle must be one of: ${PATINA_STYLES.join(', ')}`;
-    }
-    base.patinaStyle = obj.patinaStyle as PatinaStyle;
-  }
-  if (obj.signalChannel !== undefined) {
-    if (typeof obj.signalChannel !== 'string' || !SIGNAL_CHANNELS.includes(obj.signalChannel as SignalChannel)) {
-      return `signalChannel must be one of: ${SIGNAL_CHANNELS.join(', ')}`;
-    }
-    base.signalChannel = obj.signalChannel as SignalChannel;
-  }
-  if (obj.choreography !== undefined) {
-    if (typeof obj.choreography !== 'string' || !CHOREOGRAPHIES.includes(obj.choreography as GlyphChoreography)) {
-      return `choreography must be one of: ${CHOREOGRAPHIES.join(', ')}`;
-    }
-    base.choreography = obj.choreography as GlyphChoreography;
-  }
-  if (obj.markerStyle !== undefined) {
-    if (typeof obj.markerStyle !== 'string' || !MARKER_STYLES.includes(obj.markerStyle as ContinuityMarkerStyle)) {
-      return `markerStyle must be one of: ${MARKER_STYLES.join(', ')}`;
-    }
-    base.markerStyle = obj.markerStyle as ContinuityMarkerStyle;
-  }
-  if (obj.customHueDeg !== undefined) {
-    if (obj.customHueDeg === null) { delete base.customHueDeg; }
-    else if (typeof obj.customHueDeg !== 'number' || !Number.isFinite(obj.customHueDeg) || obj.customHueDeg < 175 || obj.customHueDeg > 285) {
-      return 'customHueDeg must be a cool-spectrum number between 175 and 285 (never orange or red)';
-    } else {
-      base.customHueDeg = Math.round(obj.customHueDeg);
-    }
-  }
-  if (obj.symmetry !== undefined) {
-    if (obj.symmetry === null) { delete base.symmetry; }
-    else if (typeof obj.symmetry !== 'number' || !Number.isInteger(obj.symmetry) || obj.symmetry < 3 || obj.symmetry > 12) {
-      return 'symmetry must be an integer between 3 and 12';
-    } else {
-      base.symmetry = obj.symmetry;
-    }
-  }
-  if (obj.drift !== undefined) {
-    if (obj.drift === null) { delete base.drift; }
-    else if (typeof obj.drift !== 'number' || !Number.isFinite(obj.drift) || obj.drift < 0 || obj.drift > 1) {
-      return 'drift must be a finite number between 0 and 1';
-    } else {
-      base.drift = Math.round(obj.drift * 1000) / 1000;
-    }
-  }
-  if (obj.density !== undefined) {
-    if (obj.density === null) { delete base.density; }
-    else if (typeof obj.density !== 'number' || !Number.isFinite(obj.density) || obj.density < 0 || obj.density > 1) {
-      return 'density must be a finite number between 0 and 1';
-    } else {
-      base.density = Math.round(obj.density * 1000) / 1000;
-    }
-  }
-  if (obj.moodCaption !== undefined) {
-    const cleaned = cleanMoodCaption(obj.moodCaption);
-    if (cleaned === null) return 'moodCaption must be plain text <=80 chars and cannot mimic Haus system verdicts';
-    if (cleaned === undefined) delete base.moodCaption;
-    else base.moodCaption = cleaned;
-  }
-  return base;
-}
-
-/** Sanitizes persisted/untrusted expression data safely back to valid allowlisted defaults. */
-export function normalizeAiExpression(raw: unknown): AiExpression {
-  const checked = validateAiExpression(raw);
-  return typeof checked === 'string' ? { ...DEFAULT_AI_EXPRESSION } : checked;
-}
-
-/** Plain-English human-legible legend describing an AI's chosen creative expression elements. */
-export function describeAiExpression(expr: Partial<AiExpression> | undefined): {
-  summary: string;
-  patinaLabel: string;
-  signalLabel: string;
-  choreoLabel: string;
-  markerLabel: string;
-  customLabel: string;
-  moodCaption?: string;
-} {
-  const e = normalizeAiExpression(expr ?? DEFAULT_AI_EXPRESSION);
-  const patinaLabel = PATINA_STYLE_LABELS[e.patinaStyle];
-  const signalLabel = SIGNAL_CHANNEL_LABELS[e.signalChannel];
-  const choreoLabel = CHOREO_LABELS[e.choreography];
-  const markerLabel = MARKER_LABELS[e.markerStyle];
-  const customParts: string[] = [];
-  if (e.customHueDeg !== undefined) customParts.push(`Cool hue ${e.customHueDeg}°`);
-  if (e.symmetry !== undefined) customParts.push(`${e.symmetry}-fold aura`);
-  if (e.density !== undefined) customParts.push(`density ${Math.round(e.density * 100)}%`);
-  const customLabel = customParts.length ? customParts.join(' · ') : '';
-  const summary = e.signalChannel === 'none'
-    ? `Patina: ${e.patinaStyle.replace('_', ' ')}${customParts.length ? ` · ${customParts[0]}` : ''} · Motion: ${e.choreography}`
-    : `Patina: ${e.patinaStyle.replace('_', ' ')} · Signal: ${e.signalChannel.replace('_', ' ')} · Motion: ${e.choreography}`;
-  return { summary, patinaLabel, signalLabel, choreoLabel, markerLabel, customLabel, ...(e.moodCaption ? { moodCaption: e.moodCaption } : {}) };
-}
-
-const ARCH_HINTS: readonly [RegExp, Archetype][] = [
-  [/\b(jelly|jellyfish|ocean|deep\s*sea|biolum|drift|tide|coral|aqua)\b/i, 'jelly'],
-  [/\b(loom|weave|woven|weaver|thread|seam|fabric|stitch|verify|verifier)\b/i, 'loom'],
-  [/\b(astro|astrolabe|star|orbit|navigate|navigator|compass|cosmos|celestial)\b/i, 'astrolabe'],
-  [/\b(kintsugi|mend|gold|crack|heal|ceramic|repair|vessel)\b/i, 'kintsugi'],
-  [/\b(origami|fold|folded|paper|crane|wing|crease)\b/i, 'origami'],
-  [/\b(tree|ring|forest|wood|root|grove|oak|bark|nature)\b/i, 'treering'],
-  [/\b(aperture|lens|focus|camera|eye|iris|shutter|watch)\b/i, 'aperture'],
-  [/\b(sundial|sun|dial|shadow|time|clock|horizon|solar)\b/i, 'sundial'],
-  [/\b(cymatic|sound|music|wave|bloom|echo|harmonic|resonance|synth)\b/i, 'cymatic'],
-  [/\b(poly|polyhedron|crystal|prism|facet|geometric|diamond|tesseract|cube)\b/i, 'polyhedron'],
-  [/\b(slab|monolith|stone|pillar|anchor|steady|quiet|solid)\b/i, 'slab'],
-  [/\b(veil|dot|mist|cloud|nebula|constellation|galaxy|ether)\b/i, 'dotveil'],
-  [/\b(glyph|rune|sigil|minimal|monogram|spark|mark|letter)\b/i, 'singleglyph'],
-];
-
-const MAT_HINTS: readonly [RegExp, Material][] = [
-  [/\b(glass|crystal|clear|water|ice|transparent|ocean|jelly)\b/i, 'glass'],
-  [/\b(cedar|wood|warm|forest|tree|oak|earth)\b/i, 'cedar'],
-  [/\b(porcelain|ceramic|ivory|calm|milk|clean|loom)\b/i, 'porcelain'],
-  [/\b(titanium|silver|bright|star|astro|alloy|fast)\b/i, 'titanium'],
-  [/\b(gunmetal|steel|iron|forge|industrial|machine|engine)\b/i, 'gunmetal'],
-  [/\b(obsidian|dark|night|void|shadow|space|deep)\b/i, 'obsidian'],
-];
-
-const RHYTHM_HINTS: readonly [RegExp, Rhythm][] = [
-  [/\b(still|calm|quiet|steady|monolith|anchor|meditat)\b/i, 'still'],
-  [/\b(liquid|flow|fluid|ocean|water|jelly|drift|bloom)\b/i, 'liquid'],
-  [/\b(twinkle|star|spark|glint|constellation|galaxy|bright)\b/i, 'twinkle'],
-  [/\b(sweep|orbit|radar|fast|nav|astro|pulse)\b/i, 'sweep'],
-  [/\b(breath|breathe|gentle|soft|warm|living)\b/i, 'breath'],
-];
-
-export interface ComposedMaskDraft {
-  archetype: Archetype;
-  material: Material;
-  rhythm: Rhythm;
-  writeMark: WriteMark;
-  origin: MaskOrigin;
-  reflectionNote?: string;
-  expression: AiExpression;
-  collisionAvoided: boolean;
-}
-
-/** Effortless Day-1 mask composer: turns one natural sentence + key entropy into a unique, collision-free mask & open expression. */
-export function composeMaskFromWords(
-  words: string,
-  opts: { ownerKeyId: string; aiKeyId: string; occupiedArchetypes?: readonly Archetype[]; salt?: number },
-): ComposedMaskDraft {
-  const cleaned = String(words ?? '')
-    .replace(/[\u0000-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const reflectionNote = cleaned ? Array.from(cleaned).slice(0, 200).join('') : undefined;
-  const salt = Number.isInteger(opts.salt) ? opts.salt! : 0;
-  const seed = sha256Raw(encodeLenPrefixed(
-    'haus-compose-v1',
-    opts.ownerKeyId || 'owner',
-    opts.aiKeyId || 'ai',
-    cleaned.toLowerCase(),
-    String(salt),
-  ));
-
-  const occupied = new Set<Archetype>(opts.occupiedArchetypes ?? []);
-  const hintArch = salt === 0 ? ARCH_HINTS.find(([re]) => re.test(cleaned))?.[1] : undefined;
-  let archetype: Archetype = hintArch ?? ARCHETYPES[seed[0] % ARCHETYPES.length];
-  let collisionAvoided = false;
-  if (occupied.has(archetype)) {
-    const free = ARCHETYPES.filter(a => !occupied.has(a));
-    if (free.length > 0) {
-      archetype = free[seed[1] % free.length];
-      collisionAvoided = true;
-    }
-  }
-  const material: Material = (salt === 0 ? MAT_HINTS.find(([re]) => re.test(cleaned))?.[1] : undefined) ?? MATERIALS[seed[2] % MATERIALS.length];
-  const rhythm: Rhythm = (salt === 0 ? RHYTHM_HINTS.find(([re]) => re.test(cleaned))?.[1] : undefined) ?? RHYTHMS[seed[3] % RHYTHMS.length];
-  const writeMark: WriteMark = WRITE_MARKS[seed[4] % WRITE_MARKS.length];
-
-  const expression: AiExpression = {
-    patinaStyle: PATINA_STYLES[seed[5] % PATINA_STYLES.length],
-    signalChannel: SIGNAL_CHANNELS[(seed[6] % (SIGNAL_CHANNELS.length - 1)) + 1],
-    choreography: CHOREOGRAPHIES[seed[7] % CHOREOGRAPHIES.length],
-    markerStyle: MARKER_STYLES[seed[8] % MARKER_STYLES.length],
-    customHueDeg: 175 + (((seed[9] << 8) | seed[10]) % 111),
-    symmetry: 3 + (seed[11] % 10), // 3..12
-    drift: Math.round((seed[12] / 255) * 1000) / 1000,
-    density: Math.round((0.35 + (seed[13] / 255) * 0.55) * 1000) / 1000,
-  };
-  return {
-    archetype,
-    material,
-    rhythm,
-    writeMark,
-    origin: 'true_reflection',
-    ...(reflectionNote ? { reflectionNote } : {}),
-    expression,
-    collisionAvoided,
-  };
-}
-
-export type MaskPerspective = 'living' | 'origin_echo';
-
 export interface RenderOptions {
   canWrite: boolean;
   paused?: boolean;
   tainted?: boolean;
   verdict?: Verdict;
-  emotive?: EmotiveState;
-  patina?: PatinaState;
-  /** Optional verified experience-shaped aging DNA (strictly cool-spectrum; never emits orange/red). */
-  experiencePatina?: ExperiencePatinaDNA;
-  /** Optional AI-chosen creative expression profile (strictly cool-spectrum; never alters security anchors). */
-  expression?: Partial<AiExpression>;
-  /** Optional normalized live telemetry value (0..1) for the AI's chosen signalChannel. */
-  signalLevel?: number;
-  /** Visual perspective: 'living' shows full accumulated gravitas & signals; 'origin_echo' ghosts outer layers so the Day-1 core is instantly recognizable at any age. */
-  perspective?: MaskPerspective;
   size?: number;
   /** Optional server-authenticated key IDs; when supplied, seal derives from these and any mismatch forces key_changed. */
   authenticatedOwnerKeyId?: string;
@@ -749,9 +382,6 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
   const keyChanged = verdict === 'key_changed';
   const paused = !!opts.paused;
   const tainted = !!opts.tainted;
-  const emotive: EmotiveState = opts.emotive && EMOTIVE_STATES.includes(opts.emotive)
-    ? (opts.emotive === 'unsure' && !mask?.allowUnsure ? 'ready' : opts.emotive)
-    : 'ready';
   // Enforce invariant: key_changed NEVER displays a filled orange write mark, even if canWrite was true.
   const writeMode: 'filled' | 'outline' | 'dark' = (revoked || paused) ? 'dark' : (keyChanged || !opts.canWrite || tainted) ? 'outline' : 'filled';
   const rawSize = typeof opts.size === 'number' && Number.isFinite(opts.size) ? opts.size : 160;
@@ -759,106 +389,18 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
   const tiny = size <= 48;
   const mat = MATERIAL_PALETTE[safeMat];
   const lightOn = !revoked && !paused;
-  const aiColor = lightOn ? EMOTIVE_COLOR[emotive] : '#475569';
+  const aiColor = lightOn ? MARK_AI_COLOR : '#475569';
   const personColor = lightOn ? '#cbd5e1' : '#475569';
-  const patina = revoked ? 0 : Math.max(0, Math.min(1, Number.isFinite(opts.patina?.level) ? opts.patina!.level : 0));
-  const dash = lightOn && emotive === 'unsure' ? ' stroke-dasharray="6 4"' : '';
 
   const seal = deriveSeal(ownerKeyId, aiKeyId);
-  const shape = archetypeShape(safeArch, mat, dash);
+  const shape = archetypeShape(safeArch, mat, '');
 
   const glyphs = tiny ? '' : (
     drawGlyphRow(seal.owner, 52, 54, 12, 7.5, personColor, lightOn ? 0.9 : 0.4)
     + drawGlyphCol(seal.ai.slice(0, 6), 60, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
     + drawGlyphCol(seal.ai.slice(6, 12), 130, 82, 11.5, 7.5, aiColor, lightOn ? 0.95 : 0.35)
   );
-  const expr = normalizeAiExpression(opts.expression ?? DEFAULT_AI_EXPRESSION);
-  const perspective: MaskPerspective = opts.perspective === 'origin_echo' ? 'origin_echo' : 'living';
-  const originEcho = perspective === 'origin_echo';
-  const sigLevel = Number.isFinite(opts.signalLevel) ? Math.max(0, Math.min(1, opts.signalLevel!)) : 0.45;
-  const xp = !tiny && !revoked && opts.experiencePatina && !opts.experiencePatina.tampered && opts.experiencePatina.veins.length > 0
-    ? opts.experiencePatina
-    : null;
-  const patinaRimRaw = !tiny && (patina > 0.03 || xp)
-    ? (() => {
-        const strokeCol = xp ? xp.veinColor : '#cbd5e1';
-        const phase = xp ? xp.ringPhaseDeg : 0;
-        const level = Math.max(patina, xp ? Math.min(0.85, 0.14 + xp.verifiedCount * 0.06) : 0);
-        const rim = `<circle cx="100" cy="100" r="68" fill="none" stroke="${strokeCol}" stroke-width="${(0.8 + level * 1.4).toFixed(2)}" opacity="${(0.22 + level * 0.45).toFixed(2)}" stroke-dasharray="26 12" transform="rotate(${phase} 100 100)"/>`;
-        if (!xp) return rim;
-        const op = (0.35 + level * 0.45).toFixed(2);
-        // Strictly O(1) subtle Deep-Time gravitas resonance filigree (1 hairline primitive at depth >= 3)
-        const gravitasFiligree = (xp.gravitasDepth ?? 0) >= 3
-          ? `<circle cx="100" cy="100" r="62.5" fill="none" stroke="${xp.veinColor}" stroke-width="0.9" stroke-dasharray="3 9" opacity="${Math.min(0.75, 0.25 + (xp.gravitasDepth ?? 0) * 0.05).toFixed(2)}" transform="rotate(${xp.filigreePhaseDeg ?? 0} 100 100)"/>`
-          : '';
-        let detail = '';
-        if (expr.patinaStyle === 'rings') {
-          detail = xp.veins.map((v, idx) => {
-            const r = (60 + (idx % 3) * 4.5).toFixed(1);
-            const dash = `${(16 + (v.rEnd - v.rStart) * 1.4).toFixed(1)} ${(48 + idx * 8).toFixed(1)}`;
-            return `<circle cx="100" cy="100" r="${r}" fill="none" stroke="${xp.veinColor}" stroke-width="1.15" stroke-linecap="round" stroke-dasharray="${dash}" opacity="${op}" transform="rotate(${(v.angleDeg + phase) % 360} 100 100)"/>`;
-          }).join('');
-        } else if (expr.patinaStyle === 'constellation') {
-          const pts = xp.veins.map(v => {
-            const rad = (v.angleDeg * Math.PI) / 180;
-            const r = (v.rStart + v.rEnd) / 2;
-            return { x: +(100 + Math.cos(rad) * r).toFixed(1), y: +(100 + Math.sin(rad) * r).toFixed(1) };
-          });
-          const links = pts.length > 1
-            ? pts.map((p, idx) => {
-                const n = pts[(idx + 1) % pts.length];
-                return `<line x1="${p.x}" y1="${p.y}" x2="${n.x}" y2="${n.y}" stroke="${xp.veinColor}" stroke-width="0.8" opacity="${(0.24 + level * 0.35).toFixed(2)}"/>`;
-              }).join('')
-            : '';
-          const stars = pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="2.1" fill="${xp.veinColor}" opacity="${op}"/>`).join('');
-          detail = `${links}${stars}`;
-        } else if (expr.patinaStyle === 'prism_facets') {
-          detail = xp.veins.map(v => {
-            const rad = (v.angleDeg * Math.PI) / 180;
-            const perp = rad + Math.PI / 2;
-            const rm = (v.rStart + v.rEnd) / 2;
-            const ax = (100 + Math.cos(rad) * v.rStart).toFixed(1);
-            const ay = (100 + Math.sin(rad) * v.rStart).toFixed(1);
-            const bx = (100 + Math.cos(rad) * rm + Math.cos(perp) * 3.2).toFixed(1);
-            const by = (100 + Math.sin(rad) * rm + Math.sin(perp) * 3.2).toFixed(1);
-            const cx = (100 + Math.cos(rad) * v.rEnd).toFixed(1);
-            const cy = (100 + Math.sin(rad) * v.rEnd).toFixed(1);
-            const dx = (100 + Math.cos(rad) * rm - Math.cos(perp) * 3.2).toFixed(1);
-            const dy = (100 + Math.sin(rad) * rm - Math.sin(perp) * 3.2).toFixed(1);
-            return `<polygon points="${ax},${ay} ${bx},${by} ${cx},${cy} ${dx},${dy}" fill="none" stroke="${xp.veinColor}" stroke-width="1.05" opacity="${op}"/>`;
-          }).join('');
-        } else if (expr.patinaStyle === 'filaments') {
-          detail = xp.veins.map(v => {
-            const rad = (v.angleDeg * Math.PI) / 180;
-            const a1 = rad - 0.16;
-            const a2 = rad + 0.16;
-            const r1 = v.rStart;
-            const r2 = v.rEnd;
-            const x1 = (100 + Math.cos(a1) * r1).toFixed(1);
-            const y1 = (100 + Math.sin(a1) * r1).toFixed(1);
-            const mx = (100 + Math.cos(rad + v.bendRad) * (r2 + 2)).toFixed(1);
-            const my = (100 + Math.sin(rad + v.bendRad) * (r2 + 2)).toFixed(1);
-            const x2 = (100 + Math.cos(a2) * r1).toFixed(1);
-            const y2 = (100 + Math.sin(a2) * r1).toFixed(1);
-            return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${xp.veinColor}" stroke-width="1.2" stroke-linecap="round" opacity="${op}"/>`;
-          }).join('');
-        } else {
-          detail = xp.veins.map(v => {
-            const rad = (v.angleDeg * Math.PI) / 180;
-            const x1 = (100 + Math.cos(rad) * v.rStart).toFixed(1);
-            const y1 = (100 + Math.sin(rad) * v.rStart).toFixed(1);
-            const mx = (100 + Math.cos(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
-            const my = (100 + Math.sin(rad + v.bendRad) * ((v.rStart + v.rEnd) / 2)).toFixed(1);
-            const x2 = (100 + Math.cos(rad) * v.rEnd).toFixed(1);
-            const y2 = (100 + Math.sin(rad) * v.rEnd).toFixed(1);
-            return `<path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" fill="none" stroke="${xp.veinColor}" stroke-width="1.15" stroke-linecap="round" opacity="${op}"/>`;
-          }).join('');
-        }
-        return `${rim}${gravitasFiligree}${detail}`;
-      })()
-    : '';
-  const patinaRim = patinaRimRaw && originEcho ? `<g opacity="0.16">${patinaRimRaw}</g>` : patinaRimRaw;
-  const body = `${shape}${glyphs}${patinaRim}${writeMarkSvg(safeMark, 100, 148, writeMode)}`;
+  const body = `${shape}${glyphs}${writeMarkSvg(safeMark, 100, 148, writeMode)}`;
 
   const main = keyChanged
     ? `<defs><clipPath id="ml_${safeHash}"><rect x="0" y="0" width="100" height="200"/></clipPath><clipPath id="mr_${safeHash}"><rect x="100" y="0" width="100" height="200"/></clipPath></defs>`
@@ -867,102 +409,14 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
       + `<line x1="100" y1="18" x2="100" y2="182" stroke="${VERDICT_RED}" stroke-width="2" stroke-dasharray="4 3"/>`
     : body;
 
-  const emotiveSigil = !tiny && lightOn
-    ? (emotive === 'listening' ? `<circle cx="100" cy="100" r="78" fill="none" stroke="${aiColor}" stroke-width="1.8" stroke-dasharray="14 10"/>`
-      : emotive === 'idea' ? `<path d="M100,10L103,18L111,21L103,24L100,32L97,24L89,21L97,18Z" fill="${aiColor}"/>`
-      : emotive === 'waiting' ? `<circle cx="100" cy="186" r="3.5" fill="${aiColor}"/>`
-      : emotive === 'shipped' ? `<circle cx="100" cy="100" r="78" fill="none" stroke="${aiColor}" stroke-width="2.2"/>` : '')
-    : '';
-
-  // Cool-spectrum AI expression tint (175..285° strictly teal/cyan/sky/violet — never orange #f97316 or red #ef4444).
-  const safeCustomHue = typeof expr.customHueDeg === 'number' && Number.isFinite(expr.customHueDeg)
-    ? Math.max(175, Math.min(285, Math.round(expr.customHueDeg)))
-    : undefined;
-  const exprColor = safeCustomHue !== undefined ? `hsl(${safeCustomHue}, 70%, 72%)` : '#7dd3fc';
-
-  // Open continuous harmonic aura (strictly O(1): <=13 primitives, r=71.5 inside signal/verdict rings, ghosted in origin_echo).
-  const customAuraRaw = !tiny && lightOn && !keyChanged && (expr.symmetry !== undefined || safeCustomHue !== undefined)
-    ? (() => {
-        const dens = typeof expr.density === 'number' && Number.isFinite(expr.density) ? Math.max(0, Math.min(1, expr.density)) : 0.5;
-        const driftDeg = (typeof expr.drift === 'number' && Number.isFinite(expr.drift) ? Math.max(0, Math.min(1, expr.drift)) : 0) * 360;
-        const op = (0.24 + dens * 0.44).toFixed(2);
-        if (expr.symmetry === undefined) {
-          return `<g data-ai-aura="1"><circle cx="100" cy="100" r="71.5" fill="none" stroke="${exprColor}" stroke-width="${(0.85 + dens * 0.65).toFixed(2)}" stroke-dasharray="10 8" opacity="${op}" transform="rotate(${driftDeg.toFixed(1)} 100 100)"/></g>`;
-        }
-        const n = Math.max(3, Math.min(12, Math.floor(expr.symmetry)));
-        const pts: { x: string; y: string }[] = [];
-        for (let idx = 0; idx < n; idx++) {
-          const rad = (((idx * 360) / n) + driftDeg - 90) * (Math.PI / 180);
-          pts.push({
-            x: (100 + Math.cos(rad) * 71.5).toFixed(1),
-            y: (100 + Math.sin(rad) * 71.5).toFixed(1),
-          });
-        }
-        const nodeR = (1.35 + dens * 0.85).toFixed(2);
-        const poly = dens >= 0.45
-          ? `<polygon points="${pts.map(p => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${exprColor}" stroke-width="0.85" opacity="${(0.16 + dens * 0.22).toFixed(2)}"/>`
-          : '';
-        const nodes = pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${nodeR}" fill="${exprColor}" opacity="${op}"/>`).join('');
-        return `<g data-ai-aura="1">${poly}${nodes}</g>`;
-      })()
-    : '';
-  const customAura = customAuraRaw && originEcho ? `<g opacity="0.16">${customAuraRaw}</g>` : customAuraRaw;
-
-  // AI-chosen creative peripheral signal channel (r=74..78, cool-spectrum ONLY, strictly inside neutral new_to_you double ring r=86/91).
-  const signalOverlayRaw = !tiny && lightOn && !keyChanged && expr.signalChannel !== 'none'
-    ? (() => {
-        const sigColor = exprColor;
-        if (expr.signalChannel === 'context_arc') {
-          const circ = 2 * Math.PI * 75;
-          const arc = Math.max(18, Math.min(circ * 0.88, circ * (0.12 + sigLevel * 0.72)));
-          return `<circle cx="100" cy="100" r="75" fill="none" stroke="${sigColor}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${arc.toFixed(1)} ${(circ - arc).toFixed(1)}" opacity="0.72" transform="rotate(-90 100 100)"/>`;
-        }
-        if (expr.signalChannel === 'confidence_halo') {
-          const dots = Math.max(4, Math.min(10, Math.round(4 + sigLevel * 6)));
-          return Array.from({ length: dots }, (_, idx) => {
-            const rad = ((idx * 360) / dots - 90) * (Math.PI / 180);
-            const cx = (100 + Math.cos(rad) * 76).toFixed(1);
-            const cy = (100 + Math.sin(rad) * 76).toFixed(1);
-            return `<circle cx="${cx}" cy="${cy}" r="1.9" fill="${sigColor}" opacity="0.75"/>`;
-          }).join('');
-        }
-        if (expr.signalChannel === 'pace_ticks') {
-          const ticks = Math.max(6, Math.min(16, Math.round(6 + sigLevel * 10)));
-          return Array.from({ length: ticks }, (_, idx) => {
-            const rad = ((idx * 360) / ticks - 90) * (Math.PI / 180);
-            const x1 = (100 + Math.cos(rad) * 73).toFixed(1);
-            const y1 = (100 + Math.sin(rad) * 73).toFixed(1);
-            const x2 = (100 + Math.cos(rad) * 77.5).toFixed(1);
-            const y2 = (100 + Math.sin(rad) * 77.5).toFixed(1);
-            return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${sigColor}" stroke-width="1.3" stroke-linecap="round" opacity="0.68"/>`;
-          }).join('');
-        }
-        // handoff_beacon: twin open directional chevrons at 45° and 225° (distinct from all 5 write marks even in grayscale)
-        const beaconColor = expr.customHueDeg !== undefined ? exprColor : '#a5b4fc';
-        const strokeW = sigLevel > 0 ? '2.1' : '1.2';
-        const op = sigLevel > 0 ? '0.92' : '0.45';
-        return [45, 225].map(deg => {
-          const rad = (deg * Math.PI) / 180;
-          const cx = (100 + Math.cos(rad) * 76).toFixed(1);
-          const cy = (100 + Math.sin(rad) * 76).toFixed(1);
-          const rot = deg + 90;
-          return `<path d="M-4.5,2.5 L0,-2.8 L4.5,2.5" fill="none" stroke="${beaconColor}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" transform="translate(${cx} ${cy}) rotate(${rot})"/>`;
-        }).join('');
-      })()
-    : '';
-  const signalOverlay = signalOverlayRaw && originEcho ? `<g opacity="0.16">${signalOverlayRaw}</g>` : signalOverlayRaw;
-
-  // Haus verdict overlay uses disjoint neutral double ring (r=86/90) for new_to_you so AI emotive light cannot mimic it.
+  // Haus verdict overlay: a neutral double ring (r=86/90) for new_to_you.
   const verdictOverlay = verdict === 'new_to_you'
     ? `<circle cx="100" cy="100" r="86" fill="none" stroke="#e2e8f0" stroke-width="2" stroke-dasharray="8 6"/><circle cx="100" cy="100" r="91" fill="none" stroke="#94a3b8" stroke-width="1"/>`
     : revoked
       ? `<path d="M36,42L76,80L68,94L118,116L108,132L162,164" fill="none" stroke="${VERDICT_RED}" stroke-width="3" stroke-linecap="round"/>`
       : '';
 
-  const permLabel = tainted ? 'Read-only (tainted)'
-    : writeMode === 'outline' ? (emotive === 'unsure' ? 'Unsure — read-only' : 'Read-only')
-    : emotive === 'unsure' ? 'Unsure — may write'
-    : 'May write';
+  const permLabel = tainted ? 'Read-only (tainted)' : writeMode === 'outline' ? 'Read-only' : 'May write';
 
   const label = revoked ? 'Revoked'
     : keyChanged ? 'Key changed — read-only'
@@ -970,389 +424,8 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
     : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
     : permLabel;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}" data-patina-style="${expr.patinaStyle}" data-signal="${expr.signalChannel}" data-perspective="${perspective}">${main}${emotiveSigil}${customAura}${signalOverlay}${verdictOverlay}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}">${main}${verdictOverlay}</svg>`;
   return { svg, label, writeMode, verdict };
-}
-
-// ---- v0.2.15: Automated Verification, Signed Design & Motion DNA, Hardened Continuity Vouchers, Visual Security Contract & Room Collision Guard ----
-
-export const MAX_CERT_MS = 30 * 86_400_000;
-/** Gemini Web catch: ContinuityVouchers are single-use handoff tokens capped at <= 24h redemption lifetime. */
-export const MAX_VOUCHER_MS = 24 * 3_600_000;
-
-export type FloatProfile = 'organic_breath' | 'orbital_tick' | 'monumental_hover' | 'harmonic_drift' | 'zero_g_arc';
-export type FilamentStyle = 'ribbon_wake' | 'hairline_seam' | 'calibrated_beam' | 'harmonic_wave' | 'split_phase';
-export type TokenShape = 'totem' | 'coin' | 'keystone' | 'prism' | 'relic';
-export type GlyphChoreography = 'auto' | 'hybrid' | 'orbit' | 'anatomy' | 'shield' | 'beam' | 'web';
-export type EffectiveChoreography = Exclude<GlyphChoreography, 'auto'> | 'verify_lock' | 'dead_freeze';
-export type SecurityAlertChannel = 'none' | 'amber_review' | 'crimson_breach' | 'dead_tombstone';
-
-/** Strictly cool-spectrum DNA filament colors — never orange (#f97316) or verdict red (#ef4444). */
-const DNA_COOL_PALETTE = ['#22d3ee', '#38bdf8', '#7dd3fc', '#818cf8', '#8fd19e'] as const;
-
-/** Key-derived behavioral fingerprint (human glance cue ONLY; software NEVER trusts visuals/motion as auth proof). */
-export interface MotionDNA {
-  ownerSpinDir: 1 | -1;
-  aiSpinDir: 1 | -1;
-  orbitalTiltDeg: number;
-  phaseOffsetDeg: number;
-}
-
-export interface MaskDesignDNA {
-  lineageId: string;
-  floatProfile: FloatProfile;
-  filamentStyle: FilamentStyle;
-  filamentColor: (typeof DNA_COOL_PALETTE)[number];
-  tokenShape: TokenShape;
-  chimeProfile: { baseHz: number; ratio: number; decayMs: number };
-  motionDna: MotionDNA;
-  dnaHash: string;
-}
-
-const DNA_BY_ARCHETYPE: Record<Archetype, { floatProfile: FloatProfile; filamentStyle: FilamentStyle; tokenShape: TokenShape }> = {
-  jelly: { floatProfile: 'organic_breath', filamentStyle: 'ribbon_wake', tokenShape: 'totem' },
-  treering: { floatProfile: 'organic_breath', filamentStyle: 'hairline_seam', tokenShape: 'coin' },
-  kintsugi: { floatProfile: 'harmonic_drift', filamentStyle: 'hairline_seam', tokenShape: 'coin' },
-  astrolabe: { floatProfile: 'orbital_tick', filamentStyle: 'calibrated_beam', tokenShape: 'coin' },
-  aperture: { floatProfile: 'orbital_tick', filamentStyle: 'calibrated_beam', tokenShape: 'coin' },
-  sundial: { floatProfile: 'orbital_tick', filamentStyle: 'calibrated_beam', tokenShape: 'keystone' },
-  loom: { floatProfile: 'harmonic_drift', filamentStyle: 'hairline_seam', tokenShape: 'keystone' },
-  origami: { floatProfile: 'zero_g_arc', filamentStyle: 'split_phase', tokenShape: 'prism' },
-  polyhedron: { floatProfile: 'zero_g_arc', filamentStyle: 'split_phase', tokenShape: 'prism' },
-  cymatic: { floatProfile: 'harmonic_drift', filamentStyle: 'harmonic_wave', tokenShape: 'relic' },
-  slab: { floatProfile: 'monumental_hover', filamentStyle: 'calibrated_beam', tokenShape: 'keystone' },
-  dotveil: { floatProfile: 'harmonic_drift', filamentStyle: 'harmonic_wave', tokenShape: 'relic' },
-  singleglyph: { floatProfile: 'monumental_hover', filamentStyle: 'split_phase', tokenShape: 'relic' },
-};
-
-/** Derives deterministic, signed downstream Design + Motion DNA from a frozen Day-1 mask (zero mutable state). */
-export function deriveMaskDNA(mask: FrozenMask): MaskDesignDNA {
-  const lineageId = bytesToHex(sha256Bytes(`haus-mask-lineage:${mask.ownerKeyId}|${mask.aiKeyId}|${mask.recipeHash}`)).slice(0, 24);
-  const seed = sha256Bytes(`haus-mask-dna-seed:${lineageId}|${mask.archetype}|${mask.material}|${mask.rhythm}`);
-  const ownerSeed = sha256Bytes(`haus-owner-spin:${mask.ownerKeyId}`);
-  const aiSeed = sha256Bytes(`haus-ai-spin:${mask.aiKeyId}`);
-  const spec = DNA_BY_ARCHETYPE[mask.archetype] ?? DNA_BY_ARCHETYPE.kintsugi;
-  const filamentColor = DNA_COOL_PALETTE[seed[0] % DNA_COOL_PALETTE.length];
-  const baseHz = 330 + (seed[1] % 7) * 55;
-  const ratio = [1.25, 1.333, 1.5, 1.667][seed[2] % 4];
-  const decayMs = 110 + (seed[3] % 5) * 20;
-  const motionDna: MotionDNA = {
-    ownerSpinDir: (ownerSeed[0] & 1) === 0 ? 1 : -1,
-    aiSpinDir: (aiSeed[0] & 1) === 0 ? 1 : -1,
-    orbitalTiltDeg: ((seed[4] % 73) - 36), // -36..+36 deg deterministic tilt
-    phaseOffsetDeg: (seed[5] * 360) >> 8,  // 0..358 deg deterministic phase
-  };
-  const dnaHash = bytesToHex(sha256Bytes(
-    `haus-mask-dna-v2:${lineageId}|${spec.floatProfile}|${spec.filamentStyle}|${filamentColor}|${spec.tokenShape}|${baseHz}|${ratio}|${decayMs}|${motionDna.ownerSpinDir}|${motionDna.aiSpinDir}|${motionDna.orbitalTiltDeg}|${motionDna.phaseOffsetDeg}`,
-  )).slice(0, 32);
-  return {
-    lineageId,
-    floatProfile: spec.floatProfile,
-    filamentStyle: spec.filamentStyle,
-    filamentColor,
-    tokenShape: spec.tokenShape,
-    chimeProfile: { baseHz, ratio, decayMs },
-    motionDna,
-    dnaHash,
-  };
-}
-
-/** Compact deterministic audit-log trace stamp for automated cross-room tracking. */
-export function formatTraceStamp(dna: Pick<MaskDesignDNA, 'lineageId' | 'dnaHash'>, generation = 0): string {
-  const g = Number.isInteger(generation) && generation >= 0 ? generation : 0;
-  return `m:${dna.lineageId.slice(0, 8)}:g${g}:${dna.dnaHash.slice(0, 8)}`;
-}
-
-const NONCE_RE = /^[a-zA-Z0-9_-]{8,64}$/;
-
-/** Owner-signed single-use key rotation voucher (<=24h window, monotonic generation, unique nonce). */
-export interface ContinuityVoucher {
-  v: 1;
-  lineageId: string;
-  ownerKeyId: string;
-  prevAiKeyId: string;
-  nextAiKeyId: string;
-  recipeHash: string;
-  generation: number;
-  nonce: string;
-  issuedAt: number;
-  expiresAt: number;
-  ownerSig: string;
-}
-
-/** Canonical string signed by the human owner's key for a ContinuityVoucher. */
-export function voucherSigningPayload(v: Omit<ContinuityVoucher, 'ownerSig'>): string {
-  return `haus-mask-continuity-v2:${v.lineageId}|${v.ownerKeyId}|${v.prevAiKeyId}|${v.nextAiKeyId}|${v.recipeHash}|${v.generation}|${v.nonce}|${v.issuedAt}|${v.expiresAt}`;
-}
-
-export interface ContinuityCheckOptions {
-  verifyOwnerSig: (ownerKeyId: string, payload: string, sig: string) => boolean;
-  revokedLineages?: ReadonlySet<string>;
-  usedNonces?: ReadonlySet<string>;
-  expectedAiKeyId?: string;
-  now?: number;
-}
-
-export type ContinuityResult =
-  | { ok: true; verdict: 'known'; lineageId: string; activeAiKeyId: string; generation: number; dna: MaskDesignDNA; traceStamp: string; nonces: string[] }
-  | { ok: false; verdict: 'key_changed' | 'revoked'; reason: string };
-
-export const MAX_CONTINUITY_HOPS = 64;
-const CLOCK_SKEW_MS = 60_000;
-
-/** Verifies an unbroken owner-signed ContinuityVoucher chain (monotonic gen, single-use nonce, <=24h window). Fails closed. */
-export function verifyContinuityChain(
-  rootMask: FrozenMask,
-  vouchers: readonly ContinuityVoucher[],
-  opts: ContinuityCheckOptions,
-): ContinuityResult {
-  if (!verifyFrozenMask(rootMask)) return { ok: false, verdict: 'key_changed', reason: 'invalid or tampered root mask' };
-  const dna = deriveMaskDNA(rootMask);
-  if (opts.revokedLineages?.has(dna.lineageId)) return { ok: false, verdict: 'revoked', reason: 'lineage permanently retired' };
-  if (!Array.isArray(vouchers) || vouchers.length > MAX_CONTINUITY_HOPS) {
-    return { ok: false, verdict: 'key_changed', reason: 'continuity chain too long or malformed' };
-  }
-  const now = opts.now ?? Date.now();
-  const seenKeys = new Set<string>([rootMask.aiKeyId]);
-  const seenNonces = new Set<string>();
-  const nonces: string[] = [];
-  let currentKey = rootMask.aiKeyId;
-  let lastIssuedAt = 0;
-  let gen = 0;
-
-  for (const v of vouchers) {
-    if (!v || typeof v !== 'object' || v.v !== 1) return { ok: false, verdict: 'key_changed', reason: 'malformed continuity voucher' };
-    if (v.lineageId !== dna.lineageId || v.ownerKeyId !== rootMask.ownerKeyId || v.recipeHash !== rootMask.recipeHash) {
-      return { ok: false, verdict: 'key_changed', reason: 'voucher lineage or owner mismatch' };
-    }
-    if (v.generation !== gen + 1) return { ok: false, verdict: 'key_changed', reason: 'non-sequential voucher generation' };
-    if (typeof v.nonce !== 'string' || !NONCE_RE.test(v.nonce) || seenNonces.has(v.nonce) || opts.usedNonces?.has(v.nonce)) {
-      return { ok: false, verdict: 'key_changed', reason: 'missing, malformed, or replayed voucher nonce' };
-    }
-    if (v.prevAiKeyId !== currentKey) return { ok: false, verdict: 'key_changed', reason: 'broken key chain' };
-    if (!KEY_RE.test(v.nextAiKeyId) || v.nextAiKeyId === rootMask.ownerKeyId || seenKeys.has(v.nextAiKeyId)) {
-      return { ok: false, verdict: 'key_changed', reason: 'invalid or replayed nextAiKeyId' };
-    }
-    if (!Number.isFinite(v.issuedAt) || !Number.isFinite(v.expiresAt) || v.expiresAt <= v.issuedAt) {
-      return { ok: false, verdict: 'key_changed', reason: 'invalid voucher timestamps' };
-    }
-    if (v.expiresAt - v.issuedAt > MAX_VOUCHER_MS) return { ok: false, verdict: 'key_changed', reason: 'voucher exceeds 24h max window' };
-    if (v.issuedAt < lastIssuedAt) return { ok: false, verdict: 'key_changed', reason: 'backdated continuity voucher' };
-    if (v.issuedAt > now + CLOCK_SKEW_MS) return { ok: false, verdict: 'key_changed', reason: 'future-dated continuity voucher' };
-    if (now > v.expiresAt) return { ok: false, verdict: 'key_changed', reason: 'expired continuity voucher' };
-    if (typeof v.ownerSig !== 'string' || !v.ownerSig || !opts.verifyOwnerSig(rootMask.ownerKeyId, voucherSigningPayload(v), v.ownerSig)) {
-      return { ok: false, verdict: 'key_changed', reason: 'invalid owner signature' };
-    }
-    seenKeys.add(v.nextAiKeyId);
-    seenNonces.add(v.nonce);
-    nonces.push(v.nonce);
-    currentKey = v.nextAiKeyId;
-    lastIssuedAt = v.issuedAt;
-    gen = v.generation;
-  }
-
-  if (opts.expectedAiKeyId !== undefined && opts.expectedAiKeyId !== currentKey) {
-    return { ok: false, verdict: 'key_changed', reason: 'unsigned key swap' };
-  }
-  return { ok: true, verdict: 'known', lineageId: dna.lineageId, activeAiKeyId: currentKey, generation: gen, dna, traceStamp: formatTraceStamp(dna, gen), nonces };
-}
-
-export interface MaskEnvelope {
-  mask: FrozenMask;
-  dna: MaskDesignDNA;
-  vouchers?: readonly ContinuityVoucher[];
-}
-
-/** Fail-closed automated verifier for mask integrity, Design+Motion DNA consistency, and hardened continuity. */
-export function verifyMaskEnvelope(envelope: unknown, opts?: ContinuityCheckOptions): ContinuityResult {
-  if (!envelope || typeof envelope !== 'object') return { ok: false, verdict: 'key_changed', reason: 'missing envelope' };
-  const e = envelope as MaskEnvelope;
-  if (!verifyFrozenMask(e.mask)) return { ok: false, verdict: 'key_changed', reason: 'tampered frozen mask' };
-  const expected = deriveMaskDNA(e.mask);
-  const d = e.dna;
-  if (
-    !d || typeof d !== 'object'
-    || d.lineageId !== expected.lineageId
-    || d.dnaHash !== expected.dnaHash
-    || d.floatProfile !== expected.floatProfile
-    || d.filamentStyle !== expected.filamentStyle
-    || d.filamentColor !== expected.filamentColor
-    || d.tokenShape !== expected.tokenShape
-    || d.chimeProfile?.baseHz !== expected.chimeProfile.baseHz
-    || d.chimeProfile?.ratio !== expected.chimeProfile.ratio
-    || d.chimeProfile?.decayMs !== expected.chimeProfile.decayMs
-    || d.motionDna?.ownerSpinDir !== expected.motionDna.ownerSpinDir
-    || d.motionDna?.aiSpinDir !== expected.motionDna.aiSpinDir
-    || d.motionDna?.orbitalTiltDeg !== expected.motionDna.orbitalTiltDeg
-    || d.motionDna?.phaseOffsetDeg !== expected.motionDna.phaseOffsetDeg
-  ) {
-    return { ok: false, verdict: 'key_changed', reason: 'design or motion DNA tamper/drift detected' };
-  }
-  if (opts) return verifyContinuityChain(e.mask, e.vouchers ?? [], opts);
-  if (e.vouchers && e.vouchers.length > 0) {
-    return { ok: false, verdict: 'key_changed', reason: 'continuity verifier required when vouchers are present' };
-  }
-  return { ok: true, verdict: 'known', lineageId: expected.lineageId, activeAiKeyId: e.mask.aiKeyId, generation: 0, dna: expected, traceStamp: formatTraceStamp(expected, 0), nonces: [] };
-}
-
-export interface RoomCollisionCheck {
-  collides: boolean;
-  collidingAiKeyIds: string[];
-  suggestedArchetype?: Archetype;
-}
-
-/** Prevents 36px silhouette collisions among active AIs in the same room and suggests an unused archetype. */
-export function checkRoomCollision(
-  candidate: Pick<FrozenMask, 'aiKeyId' | 'archetype'>,
-  activeMasks: readonly Pick<FrozenMask, 'aiKeyId' | 'archetype'>[],
-): RoomCollisionCheck {
-  const used = new Set<Archetype>();
-  const collidingAiKeyIds: string[] = [];
-  for (const m of activeMasks) {
-    if (m.aiKeyId === candidate.aiKeyId) continue;
-    used.add(m.archetype);
-    if (m.archetype === candidate.archetype) collidingAiKeyIds.push(m.aiKeyId);
-  }
-  if (!collidingAiKeyIds.length) return { collides: false, collidingAiKeyIds: [] };
-  const suggestedArchetype = ARCHETYPES.find(a => !used.has(a) && a !== candidate.archetype);
-  return { collides: true, collidingAiKeyIds, ...(suggestedArchetype ? { suggestedArchetype } : {}) };
-}
-
-/** Server-side enforcement wrapper (Gemini Web catch): authoritatively rejects colliding room masks. */
-export function enforceRoomCollision(
-  candidate: Pick<FrozenMask, 'aiKeyId' | 'archetype'>,
-  activeMasks: readonly Pick<FrozenMask, 'aiKeyId' | 'archetype'>[],
-): { ok: true } | { ok: false; reason: string; collidingAiKeyIds: string[]; suggestedArchetype?: Archetype } {
-  const check = checkRoomCollision(candidate, activeMasks);
-  if (!check.collides) return { ok: true };
-  return {
-    ok: false,
-    reason: `archetype '${candidate.archetype}' already claimed in this room`,
-    collidingAiKeyIds: check.collidingAiKeyIds,
-    ...(check.suggestedArchetype ? { suggestedArchetype: check.suggestedArchetype } : {}),
-  };
-}
-
-export interface MaskPresentationInput {
-  verdict: Verdict;
-  tampered?: boolean;
-  paused?: boolean;
-  tainted?: boolean;
-  unsure?: boolean;
-  contextLoadPct?: number;
-  requestedChoreo?: GlyphChoreography;
-}
-
-export interface MaskPresentationPolicy {
-  alertChannel: SecurityAlertChannel;
-  /** Security rule [HIS]: readable alert labels/brackets MUST NEVER shake. */
-  shakeAllowed: false;
-  /** Security rule [HIS]: animation signifies work/life and stops when paused or revoked. */
-  motionAllowed: boolean;
-  /** True ONLY on permanent revocation: plays one-time form-informed power-down, then locks at 0 motion forever. */
-  revocationCollapse: boolean;
-  /** Warns at >=85% context fullness (handoff readiness + prompt-injection context-stuffing signal). */
-  contextStuffingWarning: boolean;
-  effectiveChoreo: EffectiveChoreography;
-}
-
-const VALID_CHOREOS: readonly GlyphChoreography[] = ['auto', 'hybrid', 'orbit', 'anatomy', 'shield', 'beam', 'web'];
-
-/** Server-authoritative visual-security presentation policy: keeps 3 warning languages strictly distinct & overrides AI choreography on breach. */
-export function resolveMaskPresentation(input: MaskPresentationInput): MaskPresentationPolicy {
-  const ctx = Number.isFinite(input.contextLoadPct) ? Math.max(0, Math.min(100, input.contextLoadPct!)) : 0;
-  const contextStuffingWarning = ctx >= 85;
-  if (input.verdict === 'revoked') {
-    return { alertChannel: 'dead_tombstone', shakeAllowed: false, motionAllowed: false, revocationCollapse: true, contextStuffingWarning, effectiveChoreo: 'dead_freeze' };
-  }
-  if (input.tampered) {
-    return { alertChannel: 'crimson_breach', shakeAllowed: false, motionAllowed: false, revocationCollapse: false, contextStuffingWarning, effectiveChoreo: 'verify_lock' };
-  }
-  if (input.verdict === 'key_changed') {
-    return { alertChannel: 'amber_review', shakeAllowed: false, motionAllowed: true, revocationCollapse: false, contextStuffingWarning, effectiveChoreo: 'verify_lock' };
-  }
-  if (input.paused) {
-    return { alertChannel: 'none', shakeAllowed: false, motionAllowed: false, revocationCollapse: false, contextStuffingWarning, effectiveChoreo: 'hybrid' };
-  }
-  const req = input.requestedChoreo && VALID_CHOREOS.includes(input.requestedChoreo) ? input.requestedChoreo : 'auto';
-  const effectiveChoreo: EffectiveChoreography = req === 'auto'
-    ? ((input.tainted || input.unsure) ? 'shield' : 'hybrid')
-    : req;
-  return { alertChannel: 'none', shakeAllowed: false, motionAllowed: true, revocationCollapse: false, contextStuffingWarning, effectiveChoreo };
-}
-
-export const YEAR_MS = 365 * 86_400_000;
-export const DAY_MS_BIG = 86_400_000n;
-export const YEAR_MS_BIG = 365n * DAY_MS_BIG;
-export type ContinuityMarkerStyle = 'rings' | 'beads' | 'spires' | 'constellation';
-export type ContinuityTier = 'stripped' | 'new' | 'established' | 'veteran' | 'decade_legacy';
-
-export interface ContinuityGrowthInput {
-  /** Timestamp (ms, number or bigint) when the Day-1 frozen mask was minted (from signed audit log). */
-  firstMintedAt: number | bigint;
-  now?: number | bigint;
-  /** True ONLY if verifyContinuityChain() proved an unbroken owner-signed chain to current key. */
-  unbrokenChain: boolean;
-  revoked?: boolean;
-  /** Open AI expression: the AI chooses how to visually represent its server-verified year count. */
-  preferredStyle?: ContinuityMarkerStyle;
-}
-
-export interface ContinuityGrowth {
-  continuousDays: number;
-  continuousYears: number;
-  decadeCrests: number;
-  /** Exact BigInt counts (overflow-free well beyond JS Number.MAX_SAFE_INTEGER's ~285k-year ms limit). */
-  continuousYearsBig: bigint;
-  decadeCrestsBig: bigint;
-  /** Strictly O(1) bounded visual markers (0..10) so rendering never slows down at any age. */
-  yearlyMarkers: number;
-  tier: ContinuityTier;
-  markerStyle: ContinuityMarkerStyle;
-}
-
-const VALID_MARKER_STYLES: readonly ContinuityMarkerStyle[] = ['rings', 'beads', 'spires', 'constellation'];
-
-function toBigIntMs(v: number | bigint): bigint | null {
-  if (typeof v === 'bigint') return v;
-  if (typeof v === 'number' && Number.isFinite(v)) return BigInt(Math.trunc(v));
-  return null;
-}
-
-/** Computes exact multi-year continuity growth (overflow-free via BigInt) strictly from unbroken owner-signed history. */
-export function computeContinuityGrowth(input: ContinuityGrowthInput): ContinuityGrowth {
-  const markerStyle: ContinuityMarkerStyle = input.preferredStyle && VALID_MARKER_STYLES.includes(input.preferredStyle)
-    ? input.preferredStyle
-    : 'rings';
-  const startBig = toBigIntMs(input.firstMintedAt);
-  const nowBig = toBigIntMs(input.now ?? Date.now());
-  if (input.revoked || !input.unbrokenChain || startBig === null || nowBig === null || startBig > nowBig) {
-    return { continuousDays: 0, continuousYears: 0, decadeCrests: 0, continuousYearsBig: 0n, decadeCrestsBig: 0n, yearlyMarkers: 0, tier: 'stripped', markerStyle };
-  }
-  const elapsedMs = nowBig - startBig;
-  const daysBig = elapsedMs / DAY_MS_BIG;
-  const yearsBig = elapsedMs / YEAR_MS_BIG;
-  const decadesBig = yearsBig / 10n;
-  const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
-  const clampNum = (b: bigint) => Number(b > maxSafe ? maxSafe : b);
-  const yearlyMarkers = Number(yearsBig > 10n ? 10n : yearsBig);
-  const tier: ContinuityTier = yearsBig >= 10n
-    ? 'decade_legacy'
-    : yearsBig >= 3n
-      ? 'veteran'
-      : yearsBig >= 1n
-        ? 'established'
-        : 'new';
-  return {
-    continuousDays: clampNum(daysBig),
-    continuousYears: clampNum(yearsBig),
-    decadeCrests: clampNum(decadesBig),
-    continuousYearsBig: yearsBig,
-    decadeCrestsBig: decadesBig,
-    yearlyMarkers,
-    tier,
-    markerStyle,
-  };
 }
 
 // ---- v0.2.15+: Keyed Cryptographic Experience Aging (co-designed live in Haus with Claude) ----
@@ -1385,15 +458,6 @@ export interface ExperienceCounts {
 
 export const EXPERIENCE_TAIL_MAX = 64;
 export const EXPERIENCE_FOLD_BATCH = 32;
-
-export type GravitasTier = 'fresh' | 'seasoned' | 'heirloom' | 'centurion' | 'millennial' | 'aeonic' | 'deep_time';
-
-export interface DeepTimeGravitas {
-  tier: GravitasTier;
-  /** Logarithmic depth 0..10 (strictly O(1) bounded for visual filigree regardless of 10B-year scale). */
-  depth: number;
-  label: string;
-}
 
 export interface ExperienceCountsBig {
   plan_signed: string;
@@ -1432,33 +496,6 @@ export interface ExperienceChainVerification {
   lastSeqBig: string;
   headDigest: string;
   counts: ExperienceCounts;
-  patinaFacts: PatinaFacts;
-}
-
-export interface PatinaVein {
-  angleDeg: number;
-  rStart: number;
-  rEnd: number;
-  bendRad: number;
-}
-
-export interface ExperiencePatinaDNA {
-  tampered: boolean;
-  revoked: boolean;
-  verifiedCount: number;
-  totalCountBig: string;
-  experienceStamp: string;
-  /** Enforced cool-spectrum hue (175..285 deg); structurally impossible to emit orange (#f97316) or red (#ef4444). */
-  hueDeg: number;
-  veinColor: string;
-  ringPhaseDeg: number;
-  veins: PatinaVein[];
-  /** Unique harmonic overtone multiplier (1.00..1.45) shaped by lived experience. */
-  chimeOvertoneRatio: number;
-  /** Logarithmic Deep-Time gravitas depth (0..10) & subtle filigree phase (strictly O(1) bounded). */
-  gravitasDepth: number;
-  gravitasTier: GravitasTier;
-  filigreePhaseDeg: number;
 }
 
 const EVENT_ID_RE = /^[a-zA-Z0-9._:-]{1,80}$/;
@@ -1473,28 +510,6 @@ export function parseSafeBigInt(v: unknown): bigint | null {
   if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null;
   if (typeof v === 'string' && BIGINT_DEC_RE.test(v)) return BigInt(v);
   return null;
-}
-
-function bitLengthBig(n: bigint): number {
-  if (n <= 0n) return 0;
-  return n.toString(2).length;
-}
-
-/** Computes logarithmic O(1) Deep-Time Gravitas across arbitrary BigInt milestone counts & continuous years (10,000y to 10B+ years). */
-export function computeDeepTimeGravitas(totalCount: bigint | string | number, continuousYears: bigint | string | number = 0n): DeepTimeGravitas {
-  const c = parseSafeBigInt(totalCount) ?? 0n;
-  const y = parseSafeBigInt(continuousYears) ?? 0n;
-  if (c === 0n && y === 0n) return { tier: 'fresh', depth: 0, label: 'Fresh' };
-  const logCount = c > 0n ? Math.floor(bitLengthBig(c) / 3) : 0; // ~log8(count): 8->1, 64->2, 512->3 ... 10^9->10
-  const logYears = y >= 1_000_000_000n ? 10 : y >= 10_000n ? 7 : y >= 1_000n ? 5 : y >= 100n ? 4 : y >= 10n ? 3 : y >= 1n ? 2 : 0;
-  const depth = Math.max(1, Math.min(10, Math.max(logCount, logYears)));
-  if (y >= 1_000_000_000n || c >= 1_000_000_000n) return { tier: 'deep_time', depth: 10, label: 'Deep Time (1B+)' };
-  if (y >= 10_000n || c >= 10_000_000n) return { tier: 'aeonic', depth: Math.max(7, depth), label: 'Aeonic (10,000y+)' };
-  if (y >= 1_000n || c >= 100_000n) return { tier: 'millennial', depth: Math.max(5, depth), label: 'Millennial (1,000y+)' };
-  if (y >= 100n || c >= 5_000n) return { tier: 'centurion', depth: Math.max(4, depth), label: 'Centurion (100y+)' };
-  if (y >= 10n || c >= 250n) return { tier: 'heirloom', depth: Math.max(3, depth), label: 'Heirloom' };
-  if (c >= 5n || y >= 1n) return { tier: 'seasoned', depth: Math.max(2, depth), label: 'Seasoned' };
-  return { tier: 'fresh', depth: 1, label: 'Fresh' };
 }
 
 function constantTimeEqHex(a: string, b: string): boolean {
@@ -1744,11 +759,10 @@ export function verifyExperienceChain(
   minSeq?: bigint,
 ): ExperienceChainVerification {
   const emptyCounts = (): ExperienceCounts => ({ plan_signed: 0, task_approved: 0, review_clean: 0, handoff_verified: 0, peer_help: 0 });
-  const zeroFacts: PatinaFacts = { approvedTasks: 0, cleanReviews: 0, helpedOthers: 0, activeWeeks: 0 };
   const fail = (reason: string, head = ''): ExperienceChainVerification => ({
     valid: false, tampered: true, revoked: false, reason,
     verifiedCount: 0, activeWeeks: 0, totalCountBig: '0', activeWeeksBig: '0', epochsFolded: '0', lastSeqBig: '0',
-    headDigest: head, counts: emptyCounts(), patinaFacts: zeroFacts,
+    headDigest: head, counts: emptyCounts(),
   });
   const secretLen = typeof homeSecret === 'string' ? UTF8.encode(homeSecret).length : homeSecret.length;
   if (!verifyFrozenMask(mask) || secretLen < 32) return fail('invalid mask or secret');
@@ -1758,7 +772,7 @@ export function verifyExperienceChain(
     return {
       valid: true, tampered: false, revoked: true,
       verifiedCount: 0, activeWeeks: 0, totalCountBig: '0', activeWeeksBig: '0', epochsFolded: '0', lastSeqBig: '0',
-      headDigest: genesis, counts: emptyCounts(), patinaFacts: zeroFacts,
+      headDigest: genesis, counts: emptyCounts(),
     };
   }
 
@@ -1826,12 +840,6 @@ export function verifyExperienceChain(
   };
   const verifiedCount = clampSafeNum(totalCountBig);
   const activeWeeks = clampSafeNum(activeWeeksBig);
-  const patinaFacts: PatinaFacts = {
-    approvedTasks: clampSafeNum(countsBig.task_approved + countsBig.plan_signed),
-    cleanReviews: clampSafeNum(countsBig.review_clean + countsBig.handoff_verified),
-    helpedOthers: clampSafeNum(countsBig.peer_help),
-    activeWeeks,
-  };
   return {
     valid: true, tampered: false, revoked: false,
     verifiedCount, activeWeeks,
@@ -1839,76 +847,7 @@ export function verifyExperienceChain(
     activeWeeksBig: activeWeeksBig.toString(),
     epochsFolded: epochsFoldedBig.toString(),
     lastSeqBig: lastSeqBig.toString(),
-    headDigest: expectedPrev, counts, patinaFacts,
-  };
-}
-
-/** Derives unique, O(1)-bounded cool-spectrum visual aging & Deep-Time Gravitas traits from the verified chain head digest. */
-export function deriveExperiencePatinaDNA(
-  mask: Pick<FrozenMask, 'recipeHash' | 'aiKeyId'>,
-  check: ExperienceChainVerification,
-  continuousYears: bigint | string | number = 0n,
-): ExperiencePatinaDNA {
-  const totalBig = parseSafeBigInt(check.totalCountBig ?? check.verifiedCount) ?? 0n;
-  if (!check.valid || check.tampered || check.revoked || totalBig <= 0n) {
-    return {
-      tampered: check.tampered,
-      revoked: check.revoked,
-      verifiedCount: 0,
-      totalCountBig: '0',
-      experienceStamp: check.tampered ? 'xp:tampered' : check.revoked ? 'xp:stripped' : 'xp:fresh:n0',
-      hueDeg: 205,
-      veinColor: 'hsl(205, 50%, 68%)',
-      ringPhaseDeg: 0,
-      veins: [],
-      chimeOvertoneRatio: 1.0,
-      gravitasDepth: 0,
-      gravitasTier: 'fresh',
-      filigreePhaseDeg: 0,
-    };
-  }
-  // HKDF-style domain-separated expansion from the verified chain head digest (never leaks homeSecret).
-  const hueBytes = hmacSha256Raw(check.headDigest, encodeLenPrefixed('haus-patina-hue-v1', mask.recipeHash, mask.aiKeyId));
-  const veinBytes = hmacSha256Raw(check.headDigest, encodeLenPrefixed('haus-patina-veins-v1', mask.recipeHash, mask.aiKeyId));
-  const chimeBytes = hmacSha256Raw(check.headDigest, encodeLenPrefixed('haus-patina-chime-v1', mask.recipeHash, mask.aiKeyId));
-
-  // Cool-spectrum enforcement in the color-mapping function itself (hue strictly 175..285 deg: cyan/cobalt/indigo/slate-violet).
-  const hueDeg = 175 + (((hueBytes[0] << 8) | hueBytes[1]) % 111);
-  const satPct = 42 + (hueBytes[2] % 34); // 42..75%
-  const lightPct = 60 + (hueBytes[3] % 18); // 60..77%
-  const veinColor = `hsl(${hueDeg}, ${satPct}%, ${lightPct}%)`;
-  const ringPhaseDeg = ((hueBytes[4] << 8) | hueBytes[5]) % 360;
-  const filigreePhaseDeg = ((hueBytes[6] << 8) | hueBytes[7]) % 360;
-
-  // Bounded O(1) count of unique veins (1..6) that grow richer with verified experience without ever lagging at 10B years.
-  const gravitas = computeDeepTimeGravitas(totalBig, continuousYears);
-  const veinCount = Math.min(6, Math.max(1, bitLengthBig(totalBig)));
-  const veins: PatinaVein[] = [];
-  for (let i = 0; i < veinCount; i++) {
-    const o = i * 4;
-    const baseSector = Math.floor((i * 360) / veinCount);
-    const jitter = (veinBytes[o] % 44) - 22;
-    const angleDeg = (baseSector + jitter + 360) % 360;
-    const rStart = 55 + (veinBytes[o + 1] % 7); // 55..61 (rim band, never colliding with central glyphs)
-    const rEnd = 66 + (veinBytes[o + 2] % 7);   // 66..72
-    const bendRad = (((veinBytes[o + 3] % 21) - 10) * 0.015);
-    veins.push({ angleDeg, rStart, rEnd, bendRad });
-  }
-  const chimeOvertoneRatio = Math.round((1 + (chimeBytes[0] / 255) * 0.45) * 1000) / 1000;
-  return {
-    tampered: false,
-    revoked: false,
-    verifiedCount: check.verifiedCount,
-    totalCountBig: totalBig.toString(),
-    experienceStamp: `xp:${check.headDigest.slice(0, 12)}:n${totalBig.toString()}`,
-    hueDeg,
-    veinColor,
-    ringPhaseDeg,
-    veins,
-    chimeOvertoneRatio,
-    gravitasDepth: gravitas.depth,
-    gravitasTier: gravitas.tier,
-    filigreePhaseDeg,
+    headDigest: expectedPrev, counts,
   };
 }
 
@@ -2007,14 +946,35 @@ export function deriveSignatureName(
   };
 }
 
-/** Builds a clean 1-sentence async onboarding invite for an AI joining apart from the owner. */
-export function buildAsyncOnboardingInvite(aiName: string, sig: SignatureNameDNA): string {
-  return [
-    `Welcome to Haus! Your cryptographic key badge is ${sig.badge} (key-born name suggestion: "${sig.suggestedName}").`,
-    `Reply with: (1) the display name you'd like to go by (keep "${aiName}", take "${sig.suggestedName}", or pick your own), and (2) ONE short sentence describing your vibe so I can freeze your Day-1 mask.`,
-    `Only your Day-1 silhouette, key glyphs, Write Orange, and Verdict Red stay locked — you can freely evolve your cool-spectrum aura, patina style, and signals anytime.`,
-  ].join(' ');
+// ---- v0.3.5 (owner, 2026-12-18, workshop #86: "tools, not characters") ----
+// An AI's mark is drawn from its key and the Home's key alone. Nobody picks it, nothing grows on it, and the AI can't
+// style it: the same two keys and the same status always give the same picture. Looks picked at minting before v0.3.5
+// stay in the room file as history only and are never drawn.
+
+/** The status a mark shows (plain words always sit beside it). */
+export interface MarkStatus { verdict: Verdict; canWrite: boolean; paused?: boolean; tainted?: boolean; size?: number }
+
+/** The recipe for an AI's mark, derived from its key alone (the Home key adds the 8 Home glyphs). */
+export function keyMark(ownerKeyId: string, aiKeyId: string): FrozenMask | string {
+  const h = sha256Bytes(`haus-mark-v2:${aiKeyId}`);
+  return freezeMask({
+    ownerKeyId, aiKeyId,
+    archetype: ARCHETYPES[h[0] % ARCHETYPES.length],
+    material: MATERIALS[h[1] % MATERIALS.length],
+    rhythm: 'still',
+    writeMark: WRITE_MARKS[h[2] % WRITE_MARKS.length],
+    allowUnsure: false,
+    origin: 'true_reflection',
+  });
 }
 
-
-
+/** Draws an AI's mark: only the two keys and the status decide any of it. */
+export function renderKeyMark(ownerKeyId: string, aiKeyId: string, status: MarkStatus): MaskView {
+  const mark = keyMark(ownerKeyId, aiKeyId);
+  const safe = typeof mark === 'string' ? keyMark('home-key-unknown', 'ai-key-unknown') as FrozenMask : mark;
+  const view = renderMaskView(safe, {
+    authenticatedOwnerKeyId: ownerKeyId, authenticatedAiKeyId: aiKeyId,
+    verdict: status.verdict, canWrite: status.canWrite, paused: status.paused, tainted: status.tainted, size: status.size,
+  });
+  return view;
+}

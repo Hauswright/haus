@@ -1,33 +1,7 @@
-// Test-only helper: mints a valid frozen Day-1 mask for a test AI key (zero production bypasses).
-import { ARCHETYPES, MATERIALS, RHYTHMS, WRITE_MARKS, freezeMask } from '../dist/masks.js';
-
-let seq = 0;
+// Test-only helper: makes the key-drawn mark for a test AI key (v0.3.5; zero production bypasses).
 
 export function mintTestMask(srv, aiKeyId) {
-  const activeKeyIds = srv.keys.list().map(k => k.id);
-  const activeSet = new Set(activeKeyIds);
-  const occupied = new Set(
-    Object.values(srv.room.masks())
-      .filter(r => !r.revokedAt && activeSet.has(r.mask.aiKeyId))
-      .map(r => r.mask.archetype),
-  );
-  const archetype = ARCHETYPES.find(a => !occupied.has(a));
-  if (!archetype) return null;
-  const material = MATERIALS[seq % MATERIALS.length];
-  const rhythm = RHYTHMS[seq % RHYTHMS.length];
-  const writeMark = WRITE_MARKS[seq % WRITE_MARKS.length];
-  seq++;
-  const res = srv.room.mintMask({
-    aiKeyId,
-    aiName: srv.keys.byId(aiKeyId)?.name ?? 'AI',
-    archetype,
-    material,
-    rhythm,
-    writeMark,
-    origin: 'true_reflection',
-    reflectionNote: `Test fixture mask for ${aiKeyId}.`,
-    activeKeyIds,
-  });
+  const res = srv.room.mintMask({ aiKeyId, aiName: srv.keys.byId(aiKeyId)?.name ?? 'AI' });
   if (typeof res === 'string') throw new Error(`mintTestMask(${aiKeyId}) failed: ${res}`);
   return res;
 }

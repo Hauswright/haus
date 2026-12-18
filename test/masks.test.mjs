@@ -1,14 +1,12 @@
 // Exhaustive tests for Haus Masks (src/masks.ts):
 // 64-glyph Hamming>=5 alphabet, SHA-256 seal derivation, frozen recipe tamper/drift detection,
-// orange write-mark exclusivity, cool-spectrum emotive safety, zero-farming Living Patina,
-// Crew Deliberation zero-overlap assignment, and XSS-proof lightweight SVG rendering.
+// orange write-mark exclusivity, distinct silhouettes, and XSS-proof lightweight SVG rendering.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   GLYPH_BITS, strokeCount, glyphDistance, sha256Bytes, deriveSeal, freezeMask, verifyFrozenMask,
-  computePatina, assignDistinctArchetypes, renderMaskView, EMOTIVE_STATES, EMOTIVE_COLOR,
-  WRITE_ORANGE, VERDICT_RED, ARCHETYPES,
+  renderMaskView, WRITE_ORANGE, VERDICT_RED, ARCHETYPES,
 } from '../dist/masks.js';
 
 test('pure-JS SHA-256 matches Node crypto byte-for-byte (browser-safe seal verification)', () => {
@@ -35,7 +33,7 @@ test('64-glyph 3x3 alphabet: 64 unique glyphs, 4..7 strokes each, pairwise Hammi
   assert.ok(minDist >= 5, `expected minDist >= 5, got ${minDist}`);
 });
 
-test('SHA-256 seal: 8 identical owner glyphs across an owner crew + 12 distinct AI glyphs per key', () => {
+test('SHA-256 seal: 8 identical owner glyphs across all of one owner\'s AIs + 12 distinct AI glyphs per key', () => {
   const s1 = deriveSeal('owner_hauswright_01', 'ai_claude_key01');
   const s2 = deriveSeal('owner_hauswright_01', 'ai_gemini_key02');
   const s3 = deriveSeal('owner_other_099', 'ai_claude_key01');
@@ -69,45 +67,19 @@ test('freezeMask & verifyFrozenMask: enforces closed allowlists, refuses owner==
   assert.equal(verifyFrozenMask({ ...frozen, aiKeyId: 'ai_spoofed_9999' }), false);
 });
 
-test('Living Patina: zero farming (week 1 capped, cannot rush Heirloom), rises on confirmed work, strips to 0 on revoke', () => {
-  const fresh = computePatina({ approvedTasks: 0, cleanReviews: 0, helpedOthers: 0, activeWeeks: 0 });
-  assert.equal(fresh.level, 0);
-  assert.equal(fresh.tier, 'fresh');
-
-  // Attempting to grind 500 tasks in week 1 is capped at 0.20 (cannot fake Seasoned or Heirloom)
-  const grind = computePatina({ approvedTasks: 500, cleanReviews: 200, helpedOthers: 100, activeWeeks: 1 });
-  assert.ok(grind.level <= 0.2, `week-1 grind must be capped <= 0.20, got ${grind.level}`);
-  assert.equal(grind.tier, 'fresh');
-
-  // Real sustained work across weeks earns Seasoned then Heirloom
-  const seasoned = computePatina({ approvedTasks: 12, cleanReviews: 6, helpedOthers: 3, activeWeeks: 4 });
-  assert.equal(seasoned.tier, 'seasoned');
-  const heirloom = computePatina({ approvedTasks: 40, cleanReviews: 25, helpedOthers: 15, activeWeeks: 14 });
-  assert.equal(heirloom.tier, 'heirloom');
-
-  // Revocation strips patina immediately
-  const stripped = computePatina({ approvedTasks: 100, cleanReviews: 50, helpedOthers: 30, activeWeeks: 20 }, true);
-  assert.equal(stripped.level, 0);
-  assert.equal(stripped.tier, 'stripped');
-});
-
-test('Security color boundaries: emotive states never emit orange or red; verdicts & write mark behave strictly', () => {
-  for (const st of EMOTIVE_STATES) {
-    assert.notEqual(EMOTIVE_COLOR[st].toLowerCase(), WRITE_ORANGE);
-    assert.notEqual(EMOTIVE_COLOR[st].toLowerCase(), VERDICT_RED);
-  }
+test('Security color boundaries: verdicts & write mark behave strictly', () => {
   const mask = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_antigravity01', archetype: 'kintsugi', writeMark: 'wax', allowUnsure: true });
   assert.equal(typeof mask, 'object');
 
   // May write: filled orange write mark + plain word label
-  const ready = renderMaskView(mask, { canWrite: true, emotive: 'idea', patina: { level: 0.8, tier: 'heirloom' } });
+  const ready = renderMaskView(mask, { canWrite: true });
   assert.equal(ready.writeMode, 'filled');
   assert.equal(ready.label, 'May write');
   assert.match(ready.svg, new RegExp(`fill="${WRITE_ORANGE}"`));
   assert.ok(!ready.svg.includes('<script'), 'SVG must never contain script tags');
 
   // Tainted / read-only: orange outline only (never filled orange!)
-  const tainted = renderMaskView(mask, { canWrite: true, tainted: true, emotive: 'thinking' });
+  const tainted = renderMaskView(mask, { canWrite: true, tainted: true });
   assert.equal(tainted.writeMode, 'outline');
   assert.equal(tainted.label, 'Read-only (tainted)');
   assert.ok(!tainted.svg.includes(`fill="${WRITE_ORANGE}"`), 'read-only mask must never fill orange');
@@ -119,8 +91,8 @@ test('Security color boundaries: emotive states never emit orange or red; verdic
   assert.match(changed.svg, /translate\(3,7\)/);
   assert.match(changed.label, /Key changed/);
 
-  // Revoked: dark write mark (zero orange anywhere), red crack, zero patina rim
-  const rev = renderMaskView(mask, { canWrite: true, verdict: 'revoked', patina: { level: 0.95, tier: 'heirloom' } });
+  // Revoked: dark write mark (zero orange anywhere), red crack
+  const rev = renderMaskView(mask, { canWrite: true, verdict: 'revoked' });
   assert.equal(rev.writeMode, 'dark');
   assert.equal(rev.label, 'Revoked');
   assert.ok(!rev.svg.includes(WRITE_ORANGE), 'revoked mask must have zero orange');
@@ -131,17 +103,7 @@ test('Security color boundaries: emotive states never emit orange or red; verdic
   assert.ok(tiny.svg.length < 1024, `36px avatar should stay < 1 KB, got ${tiny.svg.length} bytes`);
 });
 
-test('Crew Deliberation helper assigns distinct zero-overlap silhouettes across pooled AIs', () => {
-  const assigned = assignDistinctArchetypes([
-    { aiKeyId: 'ai_1', preferred: 'kintsugi' },
-    { aiKeyId: 'ai_2', preferred: 'kintsugi' }, // collision -> automatically assigned next distinct archetype
-    { aiKeyId: 'ai_3', preferred: 'astrolabe' },
-    { aiKeyId: 'ai_4', preferred: 'jelly' },
-  ]);
-  const vals = Object.values(assigned);
-  assert.equal(new Set(vals).size, 4, 'all 4 pooled AIs must get distinct silhouettes');
-  for (const v of vals) assert.ok(ARCHETYPES.includes(v));
-
+test('all 13 archetypes render distinct silhouettes', () => {
   // M3: All 13 archetypes render 13 genuinely distinct SVG silhouettes
   const silhouettes = new Set(ARCHETYPES.map(a => {
     const m = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_antigravity01', archetype: a });
@@ -149,10 +111,6 @@ test('Crew Deliberation helper assigns distinct zero-overlap silhouettes across 
   }));
   assert.equal(silhouettes.size, ARCHETYPES.length, 'all 13 archetypes must render distinct silhouettes');
 
-  // M4: >13 proposals, duplicate aiKeyId, and __proto__ are rejected cleanly
-  assert.throws(() => assignDistinctArchetypes(Array.from({ length: 14 }, (_, i) => ({ aiKeyId: `ai_${i}` }))));
-  assert.throws(() => assignDistinctArchetypes([{ aiKeyId: 'ai_dup' }, { aiKeyId: 'ai_dup' }]));
-  assert.throws(() => assignDistinctArchetypes([{ aiKeyId: '__proto__' }]));
 });
 
 test('security regression (Opus PR #4 H1/H2/H3/M5): blocks non-canonical XSS masks, prototype palette lookup, key_changed write mark, and array type confusion', () => {
@@ -182,13 +140,6 @@ test('security regression (Opus PR #4 H1/H2/H3/M5): blocks non-canonical XSS mas
   assert.equal(typeof freezeMask({ ownerKeyId: ['samekey1234'], aiKeyId: 'samekey1234' }), 'string');
   assert.equal(typeof freezeMask({ ownerKeyId: 'SameKey1234', aiKeyId: 'samekey1234' }), 'string');
 
-  // M5 & Low: unsure emotive does not claim read-only when canWrite:true; revoked strips dash
-  const unsureWrite = renderMaskView(valid, { canWrite: true, emotive: 'unsure' });
-  assert.equal(unsureWrite.writeMode, 'filled');
-  assert.equal(unsureWrite.label, 'Unsure — may write');
-  const revUnsure = renderMaskView(valid, { canWrite: true, verdict: 'revoked', emotive: 'unsure' });
-  assert.ok(!revUnsure.svg.includes('stroke-dasharray="6 4"'), 'revoked mask must strip emotive dash');
-  assert.deepEqual(computePatina(undefined), { level: 0, tier: 'fresh' });
 
   // Re-check HIGH #1: cleanNote with a space on the 200th char MUST round-trip through verifyFrozenMask === true
   const spaceAt200 = 'a'.repeat(199) + ' ' + 'b'.repeat(20);

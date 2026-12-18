@@ -31,7 +31,7 @@ test('Docs-vs-code: local launch secret (open-home.html) and mandatory mask gate
   assert.match(readme, /open-home\.html/, 'README.md must list open-home.html');
   assert.match(startHere, /open-home\.html/, 'tools/start-here.txt must list open-home.html');
   assert.doesNotMatch(startHere, /type\s+http:\/\/127\.0\.0\.1:4317/i, 'start-here.txt must not tell users to type http://127.0.0.1:4317/ to open Home');
-  assert.match(startHere, /mint.*mask/i, 'start-here.txt must include the mandatory mask minting step');
+  assert.match(startHere, /make \S+ mask on the\s+Masks tab/i, 'start-here.txt must include the mandatory step that makes the mask');
 
   for (const [name, text] of [['README.md', readme], ['tools/start-here.txt', startHere], ['docs/index.html', indexHtml]]) {
     assert.doesNotMatch(text, /masks?\s+(are\s+)?optional/i, `${name} must not claim masks are optional`);

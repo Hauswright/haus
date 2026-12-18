@@ -135,24 +135,18 @@ await step('4: connect it; Claude Desktop\'s two presses are each pointed at in 
   g = await G(page); assert.deepEqual(g.ring, ['desktop-step2']); assert.ok(g.pointer === '' || await near(page), 'label covers nothing, or the ring stands alone');
   await page.screenshot({ path: `${SHOTS}/3b-confirm.png` });
   await page.click('#desktop-step2');
-  g = await until(page, 'Mint its mask');
+  g = await until(page, 'Make its mask');
   assert.equal(g.count, 'Setup, step 5 of 7:'); assert.deepEqual(g.ring, ['masks-tab']);
 });
-await step('5: mint its mask; the pointer follows the forge to "Confirm — freeze mask"', async () => {
+await step('5: make its mask; the pointer follows to "Make this mask"', async () => {
   await page.click('#guide-go'); await page.waitForTimeout(GUIDE_TICK);
-  let g = await G(page); assert.equal(g.pointer, 'Mint here'); assert.ok(g.ring.length === 1 && !/masks/.test(g.ring[0]), JSON.stringify(g.ring));
+  let g = await G(page); assert.equal(g.pointer, 'Make it here'); assert.ok(g.ring.length === 1 && !/masks/.test(g.ring[0]), JSON.stringify(g.ring));
   await page.screenshot({ path: `${SHOTS}/4-mask.png` });
   await page.click('#masks-roster .mask-actions button.solid'); await page.waitForTimeout(GUIDE_TICK);
   g = await G(page); assert.deepEqual(g.ring, ['mint-submit']);
-  await page.click('#mint-submit'); await page.waitForTimeout(GUIDE_TICK);
-  g = await G(page); assert.deepEqual(g.ring, ['mint-confirm-yes']); assert.ok(g.pointer === '' || await near(page), 'label covers nothing, or the ring stands alone');
-  await page.screenshot({ path: `${SHOTS}/4b-freeze.png` });
-  // "Show me" next to a confirmation puts focus on the warning box, never on the confirm button itself
-  await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(GUIDE_TICK);
-  assert.equal((await G(page)).pointer, '', 'no label while the target is off screen');
-  await page.click('#guide-go'); await page.waitForTimeout(900);
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'mint-confirm-box');
-  await page.click('#mint-confirm-yes');
+  await page.waitForSelector('#masks-forge .mask-preview-box img.mask-img');   // the preview is the mark drawn from the key
+  await page.screenshot({ path: `${SHOTS}/4b-make.png` });
+  await page.click('#mint-submit');
   g = await until(page, 'Say hello from your AI app');
   assert.equal(g.count, 'Setup, step 6 of 7:');
   assert.equal(g.pointer, '', 'Haus can\'t see the AI app: nothing on the page to point at'); assert.deepEqual(g.ring, []);

@@ -8,7 +8,7 @@
 
 **Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 
-**Where v0.3.4 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. On first run you pick **Institution** (locked down: the add-ons are off and their routes answer "not found") or **Everyday** (add-ons such as Claude API in the room can be turned on); only the Haus owner can change it later. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
+**Where v0.3.5 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. On first run you pick **Institution** (locked down: the add-ons are off and their routes answer "not found") or **Everyday** (add-ons such as Claude API in the room can be turned on); only the Haus owner can change it later. Not done yet: the room's history is not tamper-evident or checkable by someone outside your PC (the hash-chained log is written and tested but not switched on; see [`docs/unwired.md`](docs/unwired.md)).
 
 **What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Decided for v0.4.0 (owner, 2026-12-18, after a vote of the AIs that build Haus): first a provable, tamper-evident log, then an opt-in gateway that really blocks the tools routed through Haus. Every path will be labelled "blocked until approved (via Haus gateway)" or "unenforced / record-only".
 
@@ -32,7 +32,7 @@
 
 ## Install on Windows 10/11 (3 steps)
 
-1. Download `Haus-v0.3.4-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+1. Download `Haus-v0.3.5-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
 2. Run it. It installs for your Windows user only (no admin prompt), in `%LOCALAPPDATA%\Haus`, with a Start menu entry and an uninstaller under Installed apps. If your PC lacks Microsoft's WebView2, the installer downloads it from Microsoft: the only time the installer goes online.
 3. Open **Haus** from the Start menu. Home opens in its own window and the setup guide walks you through connecting an AI and making its mask. Closing the window quits Haus.
 
@@ -48,7 +48,7 @@ Linux and macOS: build from source (below).
 | --- | --- | --- |
 | **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). v0.3.1 to v0.3.4: no owner run recorded yet. | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
-| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `482` tests pass on v0.3.4 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `451` tests pass on v0.3.5 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
 | **Browser** | Not needed on Windows (Home opens in its own window). From source: **Chrome & Chromium tested**; Edge, Firefox, Safari untested. | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session`. |
@@ -103,7 +103,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
 | `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |
-| `patina-secret` | Local 256-bit HMAC key (`0600`, sealed with `HAUSENC1`) for patina verification |
+| `patina-secret` | Local 256-bit HMAC key (`0600`, sealed with `HAUSENC1`) that checks each AI's record of signed work |
 | `ai-token` | Old shared key (`0600`; disabled by default since v0.2.12) |
 | `master.key.dpapi` *(Windows)* / `master.key` *(Linux/macOS or `--allow-keyfile-fallback`)* | Per-install master key that seals `room.json`, `ai-keys.json`, and `patina-secret`. On Windows, protected by your Windows account (DPAPI): a copied folder does **not** open on another PC, another Windows account, or after an administrator password reset without a recovery key. On Linux/macOS, sits beside the data (a copied folder can be opened). |
 | `master.key.recovery` *(optional)* | Recovery copy of the install key wrapped with a 128-bit recovery key shown once in Home; use `Haus.exe --recover-key` (via `HAUS_RECOVERY_KEY` env or stdin) to reopen a copied folder on another PC/account |

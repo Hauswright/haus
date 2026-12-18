@@ -1,15 +1,14 @@
-// Deep-Time O(1) Aging (10,000y & 10,000,000,000y) + Origin Perspective Shift — benchmark & security proofs.
+// O(1) checkpoints for the signed-work record at very large counts: benchmark & security proofs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, WRITE_ORANGE, VERDICT_RED,
-  freezeMask, renderMaskView, deriveMaskPatinaKey, checkpointMacHex,
+  EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH,
+  freezeMask, deriveMaskPatinaKey, checkpointMacHex,
   appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint,
-  verifyExperienceCheckpoint, deriveExperiencePatinaDNA, computeDeepTimeGravitas,
-  parseSafeBigInt,
+  verifyExperienceCheckpoint, parseSafeBigInt,
 } from '../dist/masks.js';
 import { Room } from '../dist/store.js';
 
@@ -70,7 +69,7 @@ test('O(1) epoch folding across 110 milestones keeps tail bounded, preserves exa
   assert.deepEqual(foldedVer.counts, fullVer.counts);
 });
 
-test('10,000-year AND 10,000,000,000-year (10B years!) checkpoints verify & render in <15ms with strictly O(1) SVG elements', () => {
+test('checkpoints with 36.5 million and 1 trillion signed actions verify in O(1)', () => {
   const mask = makeMask();
   const maskKey = deriveMaskPatinaKey(SECRET, mask);
   const fakeHead = 'e'.repeat(64);
@@ -78,21 +77,17 @@ test('10,000-year AND 10,000,000,000-year (10B years!) checkpoints verify & rend
   const scenarios = [
     {
       label: '10,000 years',
-      years: 10_000n,
       totalCount: '36500000', // 36.5 million verified milestones
       days: '3650000',
       weeks: '521428',
       epochs: '1140625',
-      expectedTier: 'aeonic',
     },
     {
       label: '10,000,000,000 years (10 billion years)',
-      years: 10_000_000_000n,
       totalCount: '1000000000000', // 1 trillion verified milestones
       days: '3650000000000',
       weeks: '521428571428',
       epochs: '31250000000',
-      expectedTier: 'deep_time',
     },
   ];
 
@@ -118,48 +113,10 @@ test('10,000-year AND 10,000,000,000-year (10B years!) checkpoints verify & rend
 
     const t0 = performance.now();
     const ver = verifyExperienceChain(mask, [], SECRET, false, ckpt);
-    const dna = deriveExperiencePatinaDNA(mask, ver, sc.years);
-    const living = renderMaskView(mask, {
-      authenticatedOwnerKeyId: OWNER,
-      authenticatedAiKeyId: AI,
-      verdict: 'known',
-      canWrite: false,
-      patina: { level: 1, tier: 'heirloom' },
-      experiencePatina: dna,
-      expression: { patinaStyle: 'constellation', signalChannel: 'handoff_beacon' },
-      signalLevel: 1,
-      perspective: 'living',
-      size: 140,
-    });
-    const origin = renderMaskView(mask, {
-      authenticatedOwnerKeyId: OWNER,
-      authenticatedAiKeyId: AI,
-      verdict: 'known',
-      canWrite: false,
-      patina: { level: 1, tier: 'heirloom' },
-      experiencePatina: dna,
-      expression: { patinaStyle: 'constellation', signalChannel: 'handoff_beacon' },
-      signalLevel: 1,
-      perspective: 'origin_echo',
-      size: 140,
-    });
     const elapsedMs = performance.now() - t0;
-
     assert.equal(ver.valid, true, `${sc.label} checkpoint must verify`);
     assert.equal(ver.totalCountBig, sc.totalCount);
-    assert.equal(dna.gravitasTier, sc.expectedTier);
-    assert.ok(dna.gravitasDepth >= 7);
-    assert.ok(elapsedMs < 25, `${sc.label} verify+render must be instant O(1) (<25ms), took ${elapsedMs.toFixed(2)}ms`);
-
-    // Strictly O(1) bounded SVG primitives & size (zero lag at 10B years!)
-    const tagCount = (living.svg.match(/<(circle|path|line|polygon|ellipse|rect)\b/g) || []).length;
-    assert.ok(tagCount <= 48, `${sc.label} SVG primitive count must stay O(1) bounded, got ${tagCount}`);
-    assert.ok(living.svg.includes('r="62.5"'), `${sc.label} living view includes Deep-Time gravitas filigree`);
-    assert.ok(living.svg.includes('data-perspective="living"'));
-    assert.ok(origin.svg.includes('data-perspective="origin_echo"'));
-    assert.ok(origin.svg.includes('<g opacity="0.16">'), 'origin_echo ghosts outer patina/signals to reveal Day-1 core');
-    assert.ok(!living.svg.includes(`fill="${WRITE_ORANGE}"`) && !living.svg.includes(VERDICT_RED));
-    assert.ok(!origin.svg.includes(`fill="${WRITE_ORANGE}"`) && !origin.svg.includes(VERDICT_RED));
+    assert.ok(elapsedMs < 25, `${sc.label} verify must be O(1) (<25ms), took ${elapsedMs.toFixed(2)}ms`);
   }
 });
 
@@ -193,7 +150,6 @@ test('security attacks (Claude deep-time audit): forged checkpoint MAC, rollback
   assert.equal(parseSafeBigInt(' 42 '), null);
   assert.equal(parseSafeBigInt('9'.repeat(50000)), null);
   assert.equal(parseSafeBigInt('1000000000000'), 1000000000000n);
-  assert.equal(computeDeepTimeGravitas('1000000000000', '10000000000').tier, 'deep_time');
 
   // 4. Room.recordExperience() automatically folds past EXPERIENCE_TAIL_MAX without ever stopping at 2000 or bloating disk
   const dir = mkdtempSync(join(tmpdir(), 'haus-dt-room-'));
@@ -219,10 +175,9 @@ test('security attacks (Claude deep-time audit): forged checkpoint MAC, rollback
     assert.equal(stored.experienceCheckpoint.lastSeq, '32');
     assert.equal(stored.experience.length, 38, '70 total - 32 folded = 38 remaining in bounded tail');
 
-    const verified = room.verifyMaskExperience(AI, 10_000n);
+    const verified = room.verifyMaskExperience(AI);
     assert.equal(verified.check.valid, true);
     assert.equal(verified.check.totalCountBig, '70');
-    assert.equal(verified.dna.gravitasTier, 'aeonic');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

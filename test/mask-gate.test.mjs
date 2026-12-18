@@ -47,7 +47,7 @@ test('mask-gate: unminted AI gets 403 on all /ai/* routes, minted AI A cannot co
     // 1. Unminted AI A is blocked (403 mask_required) across /ai/*
     for (const [method, path, body] of [
       ['GET', '/ai/messages', null],
-      ['GET', '/ai/expression', null],
+      ['GET', '/ai/ping', null],
       ['POST', '/ai/messages', { text: 'should be blocked' }],
       ['POST', '/ai/tasks', { title: 'blocked task' }],
       ['POST', '/ai/handoffs', { task: 'x', state: 'open', files: [] }],
@@ -81,13 +81,13 @@ test('mask-gate: unminted AI gets 403 on all /ai/* routes, minted AI A cannot co
     assert.equal(mintRes.status, 200, 'minting AI A mask must succeed');
 
     // 3. Minted AI A presenting its own key now succeeds on /ai/*
-    const aOk = await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${kA.key}` } });
+    const aOk = await rawReq(port, { path: '/ai/ping', headers: { authorization: `Bearer ${kA.key}` } });
     assert.equal(aOk.status, 200, 'minted AI A must be allowed');
 
     // 4. Cross-credential attack (Lathe requirement): unminted AI B presenting its own key
     //    (even while spoofing AI A's name in x-haus-ai or passing AI A's aiKeyId in body) MUST get 403!
     const bSpoofGet = await rawReq(port, {
-      path: '/ai/expression',
+      path: '/ai/ping',
       headers: { authorization: `Bearer ${kB.key}`, 'x-haus-ai': 'AlphaAI' },
     });
     assert.equal(bSpoofGet.status, 403, 'minted AI A mask must NEVER cover unminted AI B key (GET)');
@@ -112,7 +112,7 @@ test('mask-gate: unminted AI gets 403 on all /ai/* routes, minted AI A cannot co
     // 6. Revoking AI A's mask immediately re-blocks AI A with 403
     const rev = srv.room.revokeMask(kA.id, 'test revocation');
     assert.equal(typeof rev, 'object');
-    const aRevoked = await rawReq(port, { path: '/ai/expression', headers: { authorization: `Bearer ${kA.key}` } });
+    const aRevoked = await rawReq(port, { path: '/ai/ping', headers: { authorization: `Bearer ${kA.key}` } });
     assert.equal(aRevoked.status, 403, 'revoked mask must immediately block AI A with 403');
   } finally {
     await srv.close();
@@ -223,7 +223,10 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
     // Tampered mask recipeHash on disk (room.json) immediately triggers 403 fail-closed after reload
     await srv.close();
     const { readStoredText, writeStoredJson } = await import('./_seal-helper.mjs');
-    const tamperedJson = JSON.parse(readStoredText(dir, 'room.json', 'room').replace('"loom"', '"sundial"'));
+    const tamperedJson = JSON.parse(readStoredText(dir, 'room.json', 'room'));
+    // v0.3.5: the mark is drawn from the key; any edit to the stored recipe must still fail closed
+    const tm = tamperedJson.masks[a.keyId].mask;
+    tm.material = tm.material === 'titanium' ? 'porcelain' : 'titanium';
     writeStoredJson(dir, 'room.json', tamperedJson);
     const srv2 = await startServer({ port: nextPort++, dir, quiet: true, remote: { publicUrl, adminSecret, dataDir: dir } });
     srv2.room.ackNoPassword(); srv2.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
@@ -231,7 +234,7 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
       const persistedKey = srv2.keys.byId(a.keyId)?.key;
       assert.ok(persistedKey, 'RemoteA key should persist across reload');
       const aiTampered = await rawReq(srv2.port, {
-        path: '/ai/expression',
+        path: '/ai/ping',
         headers: { authorization: `Bearer ${persistedKey}` },
       });
       assert.equal(aiTampered.status, 403, 'tampered frozen mask on disk must fail closed with 403');
