@@ -95,9 +95,19 @@ test('E1 Step 2 item #2 + #7 + M7: recovery key API, replace confirmation gate, 
     const created1 = await (await fetch(`${base}/api/recovery-key/create`, { method: 'POST', headers: postHdr, body: '{}' })).json();
     assert.equal(created1.ok, true);
     assert.match(created1.recoveryKey, /^[0-9A-F]{4}(-[0-9A-F]{4}){7}$/);
+    // v0.3.4: shown only; nothing is written until its last group is typed back
+    assert.equal(hasRecoveryKey(dir), false);
+    assert.equal(created1.protection.recoveryPending, true);
+    const typeBack = (k, g = k.split('-').at(-1)) => fetch(`${base}/api/recovery-key/confirm`, { method: 'POST', headers: postHdr, body: JSON.stringify({ lastGroup: g }) });
+    const wrongGroup = await typeBack(created1.recoveryKey, created1.recoveryKey.split('-')[0] === created1.recoveryKey.split('-').at(-1) ? 'ZZZZ' : created1.recoveryKey.split('-')[0]);
+    assert.equal(wrongGroup.status, 400); assert.equal(hasRecoveryKey(dir), false, 'a wrong group writes nothing');
+    const ok1 = await (await typeBack(created1.recoveryKey, ` ${created1.recoveryKey.split('-').at(-1).toLowerCase()} `)).json();
+    assert.equal(ok1.ok, true, 'case and spaces are ignored');
     assert.equal(hasRecoveryKey(dir), true);
-    assert.equal(created1.protection.hasRecoveryKey, true);
-    assert.equal(created1.protection.recoveryDismissed, false);
+    assert.equal(ok1.protection.hasRecoveryKey, true);
+    assert.equal(ok1.protection.recoveryConfirmed, true);
+    assert.equal(ok1.protection.recoveryDismissed, false);
+    assert.equal((await typeBack(created1.recoveryKey)).status, 409, 'nothing waits once confirmed');
 
     // M7: replacing an existing recovery key WITHOUT confirmReplace: true is refused (409)
     const unconfirmedReplace = await fetch(`${base}/api/recovery-key/create`, { method: 'POST', headers: postHdr, body: '{}' });
@@ -107,6 +117,10 @@ test('E1 Step 2 item #2 + #7 + M7: recovery key API, replace confirmation gate, 
     const created2 = await (await fetch(`${base}/api/recovery-key/create`, { method: 'POST', headers: postHdr, body: JSON.stringify({ confirmReplace: true }) })).json();
     assert.equal(created2.ok, true);
     assert.notEqual(created2.recoveryKey, created1.recoveryKey);
+    const fileBefore = readFileSync(join(dir, 'master.key.recovery'));
+    assert.ok(readFileSync(join(dir, 'master.key.recovery')).equals(fileBefore), 'until typed back, the old key stays');
+    assert.equal((await typeBack(created2.recoveryKey)).status, 200);
+    assert.ok(!readFileSync(join(dir, 'master.key.recovery')).equals(fileBefore), 'typed back: the new key replaces it');
 
     // Post a secret message, close server, delete the install key file, then test old key vs newest key
     srv.room.post('you', false, 'RECOVER_ME_CANARY_9876');

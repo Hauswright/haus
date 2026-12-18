@@ -401,6 +401,8 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .9rem
 .lock-pane h1 { font-size: 1.5rem; margin: 0 0 .4rem; }
 .lock-form { display: flex; flex-direction: column; gap: .35rem; margin: 1rem 0; }
 .lock-form input { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .7rem; }
+.lock-form .show-pw { display: flex; align-items: center; gap: .4rem; margin: .2rem 0 0; }
+.lock-form .show-pw input { padding: 0; margin: 0; }
 .lock-quit { margin-top: 2rem; }
 .jump { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 1rem; position: sticky; top: 0; z-index: 5; padding: .5rem 0; background: var(--bg); border-bottom: 1px solid var(--line); }
 .jump-link { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: .2rem .7rem; font-size: .92rem; color: var(--muted); cursor: pointer; }
@@ -443,3 +445,8 @@ dialog.stepup h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 .mode-card button.ghost { align-self: flex-start; padding: .6rem 1.1rem; font-size: 1rem; }
 .mode-more { margin-top: .9rem; }
 .mode-more summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+
+/* v0.3.4: a new recovery key counts once its last group is typed back. */
+.key-check { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
+.key-check label { flex-basis: 100%; color: var(--muted); font-size: .88rem; }
+.key-check input { width: 7rem; font-family: var(--mono, ui-monospace, monospace); text-transform: uppercase; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .6rem; }

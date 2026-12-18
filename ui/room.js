@@ -2205,11 +2205,29 @@ addEventListener('beforeunload', (e) => { if (keyOnScreen && !window.hausLeaving
 for (const ev of ['mouseup', 'auxclick']) addEventListener(ev, (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
 addEventListener('keydown', (e) => { if ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) || e.key === 'BrowserBack' || e.key === 'BrowserForward') e.preventDefault(); });
 function drawKeyUnsaved() {
-  let unsaved = false; try { unsaved = localStorage.getItem(KEY_UNSAVED) === '1'; } catch { /* private mode */ }
-  const n = $('#recovery-unsaved'); if (n) n.hidden = !(unsaved && protectionNow?.hasRecoveryKey && !keyOnScreen);
+  // v0.3.4: the room says whether the key on disk was typed back (older keys were not), so this no longer depends on
+  // the browser's flag. A key shown but never typed back changed nothing on disk.
+  const n = $('#recovery-unsaved'); if (n) n.hidden = !(protectionNow?.hasRecoveryKey && protectionNow.recoveryConfirmed === false && !keyOnScreen);
 }
 $('#recovery-unsaved-go')?.addEventListener('click', () => { show('security'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
-$('#help-recovery-done')?.addEventListener('click', () => { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); });
+// v0.3.4: a new key is written only once its last group is typed back (/api/recovery-key/confirm).
+async function confirmKey(where) {
+  const said = $(`#${where}-said`), last = $(`#${where}-last`);
+  if (said) said.textContent = '';
+  try {
+    const r = await api('/api/recovery-key/confirm', { lastGroup: last?.value ?? '' });
+    keyShown(where === 'help-recovery' ? 'help' : 'offer', false);
+    const k = $(`#${where}-key`); if (k) k.textContent = '';
+    if (last) last.value = '';
+    if (where === 'help-recovery') { const out = $('#help-recovery-out'); if (out) out.hidden = true; }
+    drawProtection(r.protection);
+    announce('Recovery key saved. Haus will not show it again.');
+    return true;
+  } catch (e) { if (said) said.textContent = e.message; last?.focus(); last?.select(); return false; }
+}
+function endHelpKey() { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); }
+$('#help-recovery-check')?.addEventListener('submit', async (e) => { e.preventDefault(); if (await confirmKey('help-recovery')) $('#help-recovery-create')?.focus(); });
+$('#help-recovery-cancel')?.addEventListener('click', async () => { try { await api('/api/recovery-key/cancel', {}); } catch { /* the key on disk is unchanged either way */ } endHelpKey(); });
 
 $('#recovery-replaced-ok')?.addEventListener('click', async () => {
   try { const r = await api('/api/recovery-key/replaced-seen', {}); drawProtection(r.protection); } catch { /* stays up; try again */ }
@@ -2228,6 +2246,7 @@ $('#recovery-offer-create')?.addEventListener('click', async () => {
     const res = $('#recovery-offer-result'); if (res) res.hidden = false;
     const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = true;
     const btn = $('#recovery-offer-create'); if (btn) btn.hidden = true;
+    $('#recovery-offer-last')?.focus();
     if (r.protection) drawProtection(r.protection);
   } catch (e) { if (said) said.textContent = e.message; }
 });
@@ -2237,9 +2256,9 @@ $('#recovery-offer-copy')?.addEventListener('click', async () => {
   if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
 });
 
-$('#recovery-offer-done')?.addEventListener('click', () => {
-  keyShown('offer', false);
-  const k = $('#recovery-offer-key'); if (k) k.textContent = '';
+$('#recovery-offer-check')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!(await confirmKey('recovery-offer'))) return;
   const offer = $('#recovery-offer'); if (offer) offer.hidden = true;
   $('#say')?.focus();
 });
@@ -2262,6 +2281,7 @@ async function runHelpRecoveryCreate(confirmReplace) {
     const k = $('#help-recovery-key'); if (k) k.textContent = r.recoveryKey;
     keyShown('help', true);
     const out = $('#help-recovery-out'); if (out) out.hidden = false;
+    $('#help-recovery-last')?.focus();
     drawProtection(r.protection);
   } catch (e) { if (said) said.textContent = e.message; }
 }
@@ -2393,7 +2413,7 @@ const GUIDE = [
     say: () => 'Institution (locked down, for a workplace) or Everyday (for you at home). The list under the two choices shows every difference. You can change it later on the Security tab.', point: 'Pick one', place: ['above', 'right', 'below'] },
   { id: 'recovery', label: 'Save a recovery key', tab: 'room',
     on: () => protectionNow?.mode === 'dpapi', done: () => $('#recovery-offer').hidden,
-    target: () => firstShown(['#recovery-offer-done', '#recovery-offer-create']),
+    target: () => firstShown(['#recovery-offer-last', '#recovery-offer-create']),
     say: () => 'Create a recovery key and keep it somewhere safe, or tick the box and skip it for now.', point: 'Save your key', place: ['right', 'left', 'below'] },
   { id: 'protect', label: 'Choose how Home is protected', tab: () => (tabNow() === 'security' ? 'security' : 'room'),
     on: () => true, done: () => protectionNow?.homeChoiceMade !== false,
@@ -2569,8 +2589,9 @@ function drawPassword(p) {
   for (const w of document.querySelectorAll('#home-password .win-only')) w.hidden = p.mode !== 'dpapi';
   const on = p.password === true;
   const set = $('#pw-set'), onBox = $('#pw-on'), need = $('#pw-need-recovery');
-  if (set) set.hidden = on || !p.hasRecoveryKey;
-  if (need) need.hidden = on || !!p.hasRecoveryKey;
+  const keyOk = !!p.hasRecoveryKey && p.recoveryConfirmed !== false;   // v0.3.4: a key typed back
+  if (set) set.hidden = on || !keyOk;
+  if (need) need.hidden = on || keyOk;
   if (onBox) onBox.hidden = !on;
   const why = $('#pw-why'); if (why) why.hidden = on;
   const asks = $('#pw-asks'); if (asks) asks.hidden = !on;

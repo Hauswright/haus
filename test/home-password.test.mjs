@@ -160,6 +160,12 @@ test('#68 gate: starts locked, AIs told "Haus is locked", unlock opens Home, Loc
     const prot = (await room.json()).protection;
     assert.equal(prot.password, true); assert.equal(prot.autoLockMin, 30);
     assert.equal((await post(base, h, '/api/messages', { text: 'kept across a lock' })).status, 200);
+    // v0.3.4: a key made outside the confirm step (here by the library, before: by v0.3.3 or older) was never typed back:
+    // changing the password waits until a key is (Home says so), and a reset with the key counts as typed back
+    const nc = await post(base, h, '/api/home-password/change', { current: PW, password: PW2 });
+    assert.equal(nc.status, 409); assert.equal((await nc.json()).code, 'NEED_RECOVERY');
+    assert.equal(prot.recoveryConfirmed, false);
+    gate.home().room.markRecoveryConfirmed();
     // settings: wrong current password refused; auto-lock choices checked
     assert.equal((await post(base, h, '/api/home-password/change', { current: 'wrong wrong wrong', password: PW2 })).status, 401);
     assert.equal((await post(base, h, '/api/home-password/auto-lock', { minutes: 7 })).status, 400);
@@ -203,7 +209,11 @@ test('#68 gate without a password opens Home at once; Lock now says to set a pas
     assert.equal((await post(base, h, '/api/lock', {})).status, 409);
     const set = await post(base, h, '/api/home-password/set', { password: PW });
     assert.equal(set.status, 409, 'needs a recovery key first');
-    assert.equal((await post(base, h, '/api/recovery-key/create', {})).status, 200);
+    const made = await post(base, h, '/api/recovery-key/create', {});
+    assert.equal(made.status, 200);
+    const shown = (await made.json()).recoveryKey;
+    assert.equal((await post(base, h, '/api/home-password/set', { password: PW })).status, 409, 'a key shown but not typed back is not enough (v0.3.4)');
+    assert.equal((await post(base, h, '/api/recovery-key/confirm', { lastGroup: shown.split('-').at(-1) })).status, 200);
     const set2 = await post(base, h, '/api/home-password/set', { password: PW });
     assert.equal(set2.status, 200);
     assert.equal((await set2.json()).protection.password, true);

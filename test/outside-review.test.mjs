@@ -23,7 +23,7 @@ import { CLAUDE_API_NAME } from '../dist/claude-api.js';
 import { aiToken } from '../dist/store.js';
 import { openHomeGate } from '../dist/homelock.js';
 import { openInstallKey, createRecoveryKeyFile, setHomePassword } from '../dist/seal.js';
-import { mintTestMask } from './_mask-helper.mjs';
+import { mintTestMask, typeBackKey } from './_mask-helper.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (f) => readFileSync(join(ROOT, f), 'utf8');
@@ -96,10 +96,11 @@ test('findings 1 + 2: with a Home password, signing, levels, resume, taint and r
     // No password yet: nothing extra is asked.
     assert.equal((await me('/api/control', { level: 1, confirm: true })).status, 200);
     assert.equal((await me('/api/control', { level: 0 })).status, 200);
-    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    { const made = await me('/api/recovery-key/create', {}); assert.equal(made.status, 200); assert.equal((await typeBackKey(me, made)).status, 200); }
     const replacedNoPw = await me('/api/recovery-key/create', { confirmReplace: true });
     assert.equal(replacedNoPw.status, 200);
-    assert.ok((await replacedNoPw.json()).protection.recoveryReplacedAt > 0, 'finding 2: the replacement stays on screen');
+    assert.equal((await replacedNoPw.clone().json()).protection.recoveryReplacedAt, null, 'v0.3.4: shown only, nothing replaced yet');
+    assert.ok((await (await typeBackKey(me, replacedNoPw)).json()).protection.recoveryReplacedAt > 0, 'finding 2: the replacement stays on screen');
     assert.equal((await (await me('/api/recovery-key/replaced-seen', {})).json()).protection.recoveryReplacedAt, null);
     const PW = 'correct horse battery staple';
     assert.equal((await me('/api/home-password/set', { password: PW })).status, 200);
@@ -116,7 +117,7 @@ test('findings 1 + 2: with a Home password, signing, levels, resume, taint and r
     // The wrong-try wait grows after five; these tests stay under it.
     r = await asks('/api/pause', { paused: false }, 'resume'); assert.equal(r.status, 200);
     r = await asks('/api/recovery-key/create', { confirmReplace: true }, 'recovery key'); assert.equal(r.status, 200);
-    assert.ok((await r.json()).protection.recoveryReplacedAt > 0);
+    assert.ok((await (await typeBackKey(me, r)).json()).protection.recoveryReplacedAt > 0);
     // Taint and signing.
     const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id);
     const aiPost = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${ai.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -144,7 +145,7 @@ test('round-1 review: model limits, idle limit and auto-lock ask too; a model ca
     assert.equal(typeof srv.keys.setCap(first.ai.id, 1, 'claude'), 'object');
     const again = await (await me('/api/connect/show', { kind: 'claude-code', model: 'claude' })).json();
     assert.equal(again.reused, true); assert.equal(again.ai.cap, 1, 'showing the settings again kept the lower limit');
-    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    { const made = await me('/api/recovery-key/create', {}); assert.equal(made.status, 200); assert.equal((await typeBackKey(me, made)).status, 200); }
     const PW = 'correct horse battery staple';
     assert.equal((await me('/api/home-password/set', { password: PW })).status, 200);
     const asked = async (path, body, what) => {

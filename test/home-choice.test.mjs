@@ -1,6 +1,6 @@
 // v0.3.2 (owner, 2026-12-17: "can we force an acknowledgement needed to choose on setup?"): no AI connects until the
 // person has either set a Home password or said, in plain words, that they understand what having none means.
-import { everydayDir } from './_mask-helper.mjs';
+import { everydayDir, typeBackKey } from './_mask-helper.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -54,7 +54,7 @@ test('a Home password is the other choice; turning it off asks again', async () 
   try {
     const me = person(base, await open(base, srv.launchSecret));
     srv.room.ackModel('claude');
-    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    { const made = await me('/api/recovery-key/create', {}); assert.equal(made.status, 200); assert.equal((await typeBackKey(me, made)).status, 200); }
     assert.equal((await me('/api/home-password/set', { password: PW })).status, 200);
     assert.equal((await (await me('/api/room')).json()).protection.homeChoiceMade, true);
     assert.equal((await me('/api/connect/show', { kind: 'claude-code' })).status, 200);
@@ -100,7 +100,7 @@ test('Remote Mode sign-in and a Claude API key given at start wait for the choic
     assert.equal((await me('/api/claude/ask', { prompt: 'hello' })).status, 409);
     // "I understand", then a password: the old "I understand" is gone, so a password turned off another way asks again
     assert.equal((await me('/api/home-choice', { noPassword: true, understood: true })).status, 200);
-    assert.equal((await me('/api/recovery-key/create', {})).status, 200);
+    { const made = await me('/api/recovery-key/create', {}); assert.equal(made.status, 200); assert.equal((await typeBackKey(me, made)).status, 200); }
     assert.equal((await me('/api/home-password/set', { password: PW })).status, 200);
     assert.equal(srv2.room.protection().noPasswordAck, false);
     assert.equal((await me('/api/claude/config', { enabled: true, password: PW })).status, 200, 'with the choice made it turns on');

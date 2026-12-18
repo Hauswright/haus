@@ -341,6 +341,13 @@ export function hasRecoveryKey(dir: string): boolean {
 /** Generates a 128-bit recovery key, writes master.key.recovery atomically, verifies round-trip, and returns the key ONCE (never logged or stored plain). */
 export function createRecoveryKeyFile(dir: string, imk: Buffer): string {
   const recoveryKey = generateRecoveryKey();
+  writeRecoveryKeyFile(dir, imk, recoveryKey);
+  return recoveryKey;
+}
+
+/** Writes master.key.recovery for a key made earlier (v0.3.4: Home keeps a new key in memory until the person types
+ *  its last group back, then writes it here), verified by a round trip. */
+export function writeRecoveryKeyFile(dir: string, imk: Buffer, recoveryKey: string): void {
   const blob = wrapImkWithRecovery(imk, recoveryKey);
   const check = unwrapImkWithRecovery(blob, recoveryKey);
   try {
@@ -349,7 +356,6 @@ export function createRecoveryKeyFile(dir: string, imk: Buffer): string {
     check.fill(0);
   }
   atomicWriteBufferSync(join(dir, RECOVERY_KEY_FILE), blob, 0o600);
-  return recoveryKey;
 }
 
 /** Unwraps master.key.recovery using the user's recovery key and re-wraps the IMK for the current machine/account. */

@@ -21,15 +21,18 @@ post('/api/lock-state').then(({ ok, j }) => {
   if (ok && j.wait > 0) $('#unlock-said').textContent = `Too many wrong tries. Wait ${j.wait} seconds, then try again.`;
 }).catch(() => {});
 $('#unlock-password').focus();
+// v0.3.4 (owner's Win10 run): seeing what you type rules out Caps Lock and the wrong keyboard language.
+$('#unlock-show')?.addEventListener('change', (e) => { $('#unlock-password').type = e.target.checked ? 'text' : 'password'; $('#unlock-password').focus(); });
 
 $('#unlock-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const said = $('#unlock-said'), btn = $('#unlock-go'), pw = $('#unlock-password');
+  if (!pw.value) { said.textContent = 'Type your Home password first.'; pw.focus(); return; }
   said.textContent = 'Checking…'; busy(btn, true);
   try {
     const { ok, j } = await post('/api/unlock', { password: pw.value });
     if (ok && j.next) { said.textContent = 'Opening your Home…'; pw.value = ''; location.replace(j.next); return; }
-    said.textContent = j.error || 'Haus could not unlock.';
+    said.textContent = j.code === 'WRONG_PASSWORD' ? `${j.error} Check Caps Lock and the keyboard language, or tick "Show the password as I type".` : (j.error || 'Haus could not unlock.');
     pw.select();
   } catch { said.textContent = 'Haus did not answer. Is it still running?'; }
   finally { busy(btn, false); }
