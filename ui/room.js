@@ -2223,9 +2223,32 @@ async function confirmKey(where) {
     drawProtection(r.protection);
     announce('Recovery key saved. Haus will not show it again.');
     return true;
-  } catch (e) { if (said) said.textContent = e.message; last?.focus(); last?.select(); return false; }
+  } catch (e) {
+    if (e.data?.code === 'RECOVERY_DROPPED' || e.data?.code === 'NO_PENDING_KEY') {
+      // the shown key is gone (too many wrong groups, or Haus restarted): take it off the screen; nothing changed on disk
+      if (where === 'help-recovery') endHelpKey(); else endOfferKey();
+      if (e.data.protection) drawProtection(e.data.protection);
+    }
+    const s2 = $(`#${where}-said`); if (s2) s2.textContent = e.message;
+    if (!e.data?.code?.startsWith?.('RECOVERY_DROPPED') && e.data?.code !== 'NO_PENDING_KEY') { last?.focus(); last?.select(); }
+    return false;
+  }
 }
-function endHelpKey() { keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); }
+// The first-run offer: take a shown key off the screen and put the choices back (review round 1).
+function endOfferKey() {
+  keyShown('offer', false);
+  const k = $('#recovery-offer-key'); if (k) k.textContent = '';
+  const last = $('#recovery-offer-last'); if (last) last.value = '';
+  const res = $('#recovery-offer-result'); if (res) res.hidden = true;
+  const skipWrap = $('#recovery-offer-skip-wrap'); if (skipWrap) skipWrap.hidden = false;
+  const btn = $('#recovery-offer-create'); if (btn) { btn.hidden = false; btn.focus(); }
+  drawKeyUnsaved();
+}
+$('#recovery-offer-cancel')?.addEventListener('click', async () => {
+  const said = $('#recovery-offer-said'); if (said) said.textContent = '';
+  try { const r = await api('/api/recovery-key/cancel', {}); endOfferKey(); drawProtection(r.protection); } catch (e) { if (said) said.textContent = e.message; }
+});
+function endHelpKey() { const s = $('#help-recovery-said'); if (s) s.textContent = ''; keyShown('help', false); const k = $('#help-recovery-key'); if (k) k.textContent = ''; const out = $('#help-recovery-out'); if (out) out.hidden = true; drawKeyUnsaved(); $('#help-recovery-create')?.focus(); }
 $('#help-recovery-check')?.addEventListener('submit', async (e) => { e.preventDefault(); if (await confirmKey('help-recovery')) $('#help-recovery-create')?.focus(); });
 $('#help-recovery-cancel')?.addEventListener('click', async () => { try { await api('/api/recovery-key/cancel', {}); } catch { /* the key on disk is unchanged either way */ } endHelpKey(); });
 
@@ -2418,7 +2441,7 @@ const GUIDE = [
   { id: 'protect', label: 'Choose how Home is protected', tab: () => (tabNow() === 'security' ? 'security' : 'room'),
     on: () => true, done: () => protectionNow?.homeChoiceMade !== false,
     target: () => tabNow() === 'security' ? firstShown(['#pw-set-new', '#help-recovery-create']) : firstShown(['#home-choice-password']),
-    say: () => 'Set a Home password (Security tab; it asks for a recovery key first), or tick "I understand" and continue without one. Without a password, programs running as you on this computer can act as you in Home.', point: 'Choose here', place: ['right', 'left', 'below'] },
+    say: () => 'Set a Home password (Security tab; first you make a recovery key and type its last group back), or tick "I understand" and continue without one. Without a password, programs running as you on this computer can act as you in Home.', point: 'Choose here', place: ['right', 'left', 'below'] },
   { id: 'card', label: 'Read an AI\'s card', tab: 'connect',
     on: () => true, done: () => connected() || (cardsRead?.length ?? 0) > 0,
     target: () => firstShown(['details.model[open] button[data-ack]', '#model-list details.model > summary']),

@@ -1252,13 +1252,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const r = room.confirmRecoveryKey(j.lastGroup);
         if (r === 'no-key') { json(res, 409, { error: 'No new recovery key is waiting. Create one first.', code: 'NO_PENDING_KEY' }); return; }
         if (r === 'mismatch') { json(res, 400, { error: 'That is not the last group of the key shown. Check what you wrote down and try again.', code: 'RECOVERY_MISMATCH' }); return; }
+        if (r === 'dropped') { json(res, 409, { error: 'That was not the last group, too many times, so this key was thrown away. Nothing changed: the key you had before still works. Make a new one.', code: 'RECOVERY_DROPPED', protection: room.protection() }); return; }
         // A notice that stays in Home until the person dismisses it (finding 2): the old key stopped working.
         if (r === 'replaced') { room.noteRecoveryReplaced(); log('recovery-key-replaced', {}); }
         json(res, 200, { ok: true, protection: room.protection() }); return;
       }
       if (req.method === 'POST' && path === '/api/recovery-key/cancel') {
-        room.dropPendingRecoveryKey();
-        json(res, 200, { ok: true, protection: room.protection() }); return;
+        const dropped = room.dropPendingRecoveryKey();
+        json(res, 200, { ok: true, dropped, protection: room.protection() }); return;
       }
       if (req.method === 'POST' && path === '/api/recovery-key/replaced-seen') {
         room.dismissRecoveryReplaced();

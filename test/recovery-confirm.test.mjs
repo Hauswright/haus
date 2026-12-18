@@ -133,3 +133,22 @@ test('the lock page lets the person see what they type and says when the box is 
   assert.match(js, /Type your Home password first\./);
   assert.match(js, /'text' : 'password'/);
 });
+
+test('review round 1: a shown key is thrown away after 3 wrong groups, and nothing on disk changes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-rk5-')); everydayDir(dir);
+  const port = 4724, base = `http://127.0.0.1:${port}`;
+  const srv = await startServer({ port, dir, quiet: true });
+  try {
+    const me = caller(base, await launch(base, srv.launchSecret));
+    const k = (await (await me('/api/recovery-key/create', {})).json()).recoveryKey;
+    const wrong = lastOf(k) === '0000' ? '1111' : '0000';
+    assert.equal((await me('/api/recovery-key/confirm', { lastGroup: wrong })).status, 400);
+    assert.equal((await me('/api/recovery-key/confirm', { lastGroup: wrong })).status, 400);
+    const r = await me('/api/recovery-key/confirm', { lastGroup: wrong });
+    assert.equal(r.status, 409); assert.equal((await r.json()).code, 'RECOVERY_DROPPED');
+    assert.equal((await me('/api/recovery-key/confirm', { lastGroup: lastOf(k) })).status, 409, 'the right group no longer helps');
+    assert.equal(hasRecoveryKey(dir), false);
+    const c = await (await me('/api/recovery-key/cancel', {})).json();
+    assert.equal(c.dropped, false, 'cancel says nothing was waiting');
+  } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
+});
