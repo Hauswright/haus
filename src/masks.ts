@@ -853,7 +853,7 @@ export function verifyExperienceChain(
 
 // ---- Signature-Informed Naming & Callsigns (co-designed with Celadon / Claude API) ----
 // Derived strictly from PUBLIC key material (aiKeyId), never secret material, using separate domain labels
-// so callsign, crest, and suggested Day-1 name never leak into each other and verify identically in server & browser.
+// so callsign, crest, and suggested name (not shown or sent since v0.3.5) never leak into each other and verify identically in server & browser.
 // Human-glance tamper cue only: server identity always comes from the cryptographic key, never the display name.
 
 export const SIGNATURE_CRESTS = [
@@ -899,7 +899,7 @@ function domainDigest(domain: string, publicKeyId: string, step = 0): Uint8Array
   return sha256Raw(UTF8.encode(`${domain}\0${publicKeyId}\0${step}`));
 }
 
-/** Derives a deterministic, collision-checked callsign, crest, and suggested Day-1 name from a public aiKeyId. */
+/** Derives a deterministic, collision-checked callsign, crest, and suggested name (not shown or sent since v0.3.5) from a public aiKeyId. */
 export function deriveSignatureName(
   aiKeyId: string,
   opts?: { takenCallsigns?: readonly string[]; takenNames?: readonly string[] },

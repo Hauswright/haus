@@ -276,7 +276,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   };
   const ais = () => {
     const sigMap = signatureNamesMap();
-    return { list: keys.list().map(k => ({ ...k, signatureName: sigMap.get(k.id) ?? deriveSignatureName(k.id), usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } };
+    return { list: keys.list().map(k => ({ ...k, signatureName: { callsign: (sigMap.get(k.id) ?? deriveSignatureName(k.id)).callsign }, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } };
   };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
@@ -317,7 +317,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (!rec) return { ...t, callsign, hasMask: false as const };
       const revoked = !!rec.revokedAt;
       const verdict: 'revoked' | 'known' = revoked ? 'revoked' : 'known';
-      const status = { verdict, canWrite: t.canWrite && !revoked };
+      const status = { verdict, canWrite: t.canWrite && !revoked, paused: room.paused() && !revoked };
       const view = renderKeyMark(ownerKeyId, t.aiKeyId, { ...status, size: 76 });
       // above the renderer's tiny cut-off (48): keeps the glyphs, so a 24 px chip reads as a mark (owner's Win10 run, 12-16)
       const mini = renderKeyMark(ownerKeyId, t.aiKeyId, { ...status, size: 52 });
@@ -1282,7 +1282,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const aiKeyId = typeof j.aiKeyId === 'string' ? j.aiKeyId.trim() : '';
         const target = maskTargets().find(t => t.aiKeyId === aiKeyId);
         if (!target) { json(res, 404, { error: 'no connected AI matches that aiKeyId' }); return; }
-        const view = renderKeyMark(room.ownerKeyId(true), target.aiKeyId, { verdict: 'new_to_you', canWrite: target.canWrite, size: 140 });
+        const view = renderKeyMark(room.ownerKeyId(true), target.aiKeyId, { verdict: 'new_to_you', canWrite: target.canWrite, paused: room.paused(), size: 140 });
         json(res, 200, { ok: true, view }); return;
       }
       if (req.method === 'POST' && path === '/api/masks/mint') {

@@ -1687,7 +1687,7 @@ export class Room {
     if (!m || !Object.prototype.hasOwnProperty.call(m, aiKeyId)) return undefined;
     return JSON.parse(JSON.stringify(m[aiKeyId]));
   }
-  /** Owner mints and freezes a mask for one connected AI key. Immutable once minted; room silhouette collision is enforced. */
+  /** The person makes the mask for one connected AI key. Immutable once made; two AIs may share a shape. */
   /** v0.3.5 (owner, 2026-12-18, workshop #86): making an AI's mark is one short step with no choices. Its look comes
    *  from its key alone (`keyMark`); nothing it or anyone picks is stored as its look. Extra fields an older caller
    *  sends (archetype, material, expression...) are ignored. */
@@ -1719,7 +1719,7 @@ export class Room {
     this.#emit({ kind: 'masks', data: this.masks() });
     return JSON.parse(JSON.stringify(rec));
   }
-  /** Revokes an AI's frozen mask tombstone when its key is revoked (strips Living Patina to 0 permanently). */
+  /** Revokes an AI's frozen mask tombstone when its key is revoked (its signed-work count is no longer shown). */
   revokeMask(aiKeyId: string): StoredMask | null {
     const all = this.#s.masks;
     if (!all || !Object.prototype.hasOwnProperty.call(all, aiKeyId)) return null;

@@ -1256,7 +1256,7 @@ function drawAis(a) {
       }
       catch (e) { $('#ais-said').textContent = e.message; drawAis(aisNow); }
     });
-    const sig = k.signatureName ?? deriveSignatureName(k.id);
+    const sig = k.signatureName?.callsign ? k.signatureName : deriveSignatureName(k.id);
     // Rename: yours alone. The line stays open while the list is drawn again (an AI checking in redraws it).
     if (renaming.id === k.id) {
       const input = el('input', { type: 'text', id: 'rename-name', maxlength: '40', autocomplete: 'off', value: renaming.value, 'aria-label': `New name for ${k.name}` });
