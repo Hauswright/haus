@@ -101,6 +101,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | --- | --- |
 | `room.json` | Room messages, tasks, plans, handoffs, and AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
+| `permissions-history.log` | Every permission change (levels, mode, add-ons, AI connects and revokes): when, who, from and to. Added to, never trimmed or rewritten by Haus; each line sealed with `HAUSENC1` and linked to the one before, so a removed or changed line shows when checked. Not signed: anyone holding the install key could rewrite the whole file, and losing the last lines is not detected |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
 | `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |
 | `patina-secret` | Local 256-bit HMAC key (`0600`, sealed with `HAUSENC1`) that checks each AI's record of signed work |

@@ -3,7 +3,7 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, appendSealedLine, readSealedLines, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -113,7 +113,8 @@ export interface Notes { ai: string; text: string; at: number; key?: string; /**
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
 export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke' | 'mode' | 'extra';
 export interface PermissionEvent { id: string; at: number; perm: PermKind; action: 'grant' | 'revoke' | 'change' | 'skip' | 'undo'; from: string; to: string;
-  risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none' | 'password'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks' | 'security'; detail?: string }
+  risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none' | 'password'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks' | 'security'; detail?: string;
+  /** who made the change; left out = the person in Home ("you"). An AI-caused entry names its key id and callsign. */ by?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
 /** An AI's mask record in room.json. Immutable once made; revoking the key leaves a tombstone. Since v0.3.5 `mask` is the
  *  recipe drawn from the AI's key (`keyMark: true`); a record without `keyMark` holds a look picked at minting before
@@ -174,6 +175,8 @@ export interface PostMore { /** from a connection Haus can't tell apart (the old
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
 // 4 (owner, 2026-12-13): the AIs act without asking, except on the vault (vault.ts). Only the person sets a level.
+/** Append-only, sealed, never trimmed (v0.3.6). */
+export const PERMISSIONS_HISTORY_FILE = 'permissions-history.log';
 export const CONTROL_WORDS = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
 /** v0.3.3 (owner, 12-18): two ways to run Haus. Institution (the default): the extras below are off, their routes
@@ -1124,8 +1127,55 @@ export class Room {
     if (list.length > STORE.maxPermLog) list.splice(0, list.length - STORE.maxPermLog);
     this.#s.permissionsLog = list;
     this.#save();
+    this.#appendHistory(entry);
     this.#emit({ kind: 'permissions', data: { firstRun: this.firstRun(), log: this.permissionsLog(100) } });
     return { ...entry };
+  }
+  /** v0.3.6 (owner, 12-19): the in-room list above keeps the last 500 entries. Every entry is also appended, sealed,
+   *  to `permissions-history.log`, which Haus never rewrites or trims, so a level or mode change cannot fall off the end.
+   *  Each line carries its number, the install it belongs to (one room per install) and the hash of the line before it,
+   *  so a removed or reordered line shows when the history is checked. It is not signed: someone holding the install key
+   *  could rewrite the whole file. A failed append is written to haus.log and shown as a notice, never skipped quietly. */
+  #historyHead: { n: number; hash: string } | null = null;
+  #appendHistory(entry: PermissionEvent): void {
+    const file = join(this.#dir, PERMISSIONS_HISTORY_FILE);
+    try {
+      if (!this.#historyHead) this.#historyHead = this.#readHistoryHead(file);
+      // Every change logged today comes through a person-only /api route (no /ai/* or /mcp route reaches one), so it was
+      // made from the Home session: "you". A future entry an AI causes must pass `by` with its key id and callsign.
+      const by = entry.by ?? (this.#s.person ? `you (Home, ${this.#s.person})` : 'you (Home)');
+      const line = { n: this.#historyHead.n + 1, prev: this.#historyHead.hash, install: this.#keyInfo.kid, ...entry, by };
+      const text = JSON.stringify(line);
+      appendSealedLine(file, text, this.#keyInfo.imk, 'permissions-history');
+      this.#historyHead = { n: line.n, hash: createHash('sha256').update(text).digest('hex') };
+    } catch (e) {
+      log('permissions-history-failed', { perm: entry.perm, error: String((e as Error)?.message ?? e).slice(0, 200) });
+      this.#sealNotices.push('A permission change could not be added to the permanent history file (permissions-history.log). It is still in the Permissions log; see haus.log.');
+      this.#historyHead = null;
+    }
+  }
+  #readHistoryHead(file: string): { n: number; hash: string } {
+    const { lines } = readSealedLines(file, this.#keyInfo.imk, 'permissions-history');
+    const last = lines[lines.length - 1];
+    if (!last) return { n: 0, hash: '' };
+    let n = lines.length; try { const j = JSON.parse(last) as { n?: unknown }; if (Number.isSafeInteger(j.n)) n = j.n as number; } catch { /* keep count */ }
+    return { n, hash: createHash('sha256').update(last).digest('hex') };
+  }
+  /** The whole permanent permission history, oldest first, with a check of its numbering and hash links. */
+  permissionsHistory(): { entries: (PermissionEvent & { n: number; prev: string; install: string; by: string })[]; unreadable: number; intact: boolean; problems: string[] } {
+    const { lines, unreadable } = readSealedLines(join(this.#dir, PERMISSIONS_HISTORY_FILE), this.#keyInfo.imk, 'permissions-history');
+    const entries: (PermissionEvent & { n: number; prev: string; install: string; by: string })[] = []; const problems: string[] = [];
+    let prevHash = ''; let prevN = 0;
+    for (const text of lines) {
+      let j: PermissionEvent & { n: number; prev: string; install: string; by: string };
+      try { j = JSON.parse(text); } catch { problems.push('a line is not readable JSON'); continue; }
+      if (j.n !== prevN + 1) problems.push(`line ${j.n} follows line ${prevN}`);
+      if (j.prev !== prevHash) problems.push(`line ${j.n} does not link to the line before it`);
+      prevHash = createHash('sha256').update(text).digest('hex'); prevN = j.n;
+      entries.push(j);
+    }
+    if (unreadable) problems.push(`${unreadable} line(s) could not be opened`);
+    return { entries, unreadable, intact: problems.length === 0, problems };
   }
   /** Permission grant & change log, newest first. */
   permissionsLog(limit = 100): PermissionEvent[] { return (this.#s.permissionsLog ?? []).slice(-limit).reverse().map(e => ({ ...e })); }

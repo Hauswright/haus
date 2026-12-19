@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased (for v0.3.6)
+- **No permission change falls off the end (owner, 2026-12-19):** the Permissions log in `room.json` keeps the last 500 entries. Every entry is now also appended to `permissions-history.log`, which Haus never trims or rewrites: when, what (level, mode, add-on, AI connect or revoke), from and to, how it was confirmed, which install, and who made it ("you (Home)" for the person; an entry an AI causes must name its key and callsign; none does today). Each line is sealed like `room.json` and carries its number and the hash of the line before, so a removed, reordered or changed line shows when the history is checked. **Limits:** not signed (anyone with the install key could rewrite the whole file), cutting off the last lines is not detected, and nothing in Home shows the history yet. A failed append goes to `haus.log` and a notice in Home. Test: `test/permissions-history.test.mjs` (4).
 - **A failed log check is a visible warning (Vigil's v0.3.5 review):** when an AI's record of signed work fails its check, its Masks card now carries a red "Log check failed" tag and reads "Log check failed: count withheld", so a changed or damaged record never looks like a quiet or empty one. Test: `test/key-mark.test.mjs`.
 
 ## v0.3.5 (2026-12-18): AIs are tools, not characters
