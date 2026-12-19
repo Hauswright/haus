@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../dist/server.js';
 import { openHomeGate } from '../dist/homelock.js';
-import { recoverInstallKey, hasRecoveryKey, keyfileWrapper, openInstallKey, createRecoveryKeyFile, setHomePassword } from '../dist/seal.js';
+import { recoverInstallKey, hasRecoveryKey, openInstallKey, createRecoveryKeyFile, setHomePassword } from '../dist/seal.js';
 import { everydayDir } from './_mask-helper.mjs';
 
 const PW = 'correct horse battery staple';
@@ -79,10 +79,13 @@ test('replacing a key: the old one keeps working until the new one is typed back
     assert.equal((await me('/api/recovery-key/confirm', { lastGroup: lastOf(k1) })).status, 200);
     k2 = (await (await me('/api/recovery-key/create', { confirmReplace: true })).json()).recoveryKey;
   } finally { await srv.close(); }
-  // Haus closed before k2 was typed back: the folder opens with k1 (the install key file lost, as on a new PC)
-  unlinkSync(join(dir, 'master.key'));
-  const a = recoverInstallKey(dir, k1, keyfileWrapper); a.imk.fill(0);
-  assert.ok(existsSync(join(dir, 'master.key')));
+  // Haus closed before k2 was typed back: the folder opens with k1 (the install key file lost, as on a new PC).
+  // The install key file is master.key.dpapi on Windows and master.key elsewhere: the server picked the platform's
+  // wrapper, so recovery uses the same default wrapper the next start will read.
+  const keyFile = join(dir, existsSync(join(dir, 'master.key.dpapi')) ? 'master.key.dpapi' : 'master.key');
+  unlinkSync(keyFile);
+  const a = recoverInstallKey(dir, k1); a.imk.fill(0);
+  assert.ok(existsSync(keyFile));
   const base2 = `http://127.0.0.1:${port + 10}`;
   srv = await startServer({ port: port + 10, dir, quiet: true });
   try {
@@ -92,9 +95,9 @@ test('replacing a key: the old one keeps working until the new one is typed back
     assert.equal(r.status, 200, 'case and spaces are ignored');
     assert.ok((await r.json()).protection.recoveryReplacedAt > 0, 'Home says the old key stopped working');
   } finally { await srv.close(); }
-  unlinkSync(join(dir, 'master.key'));
-  assert.throws(() => recoverInstallKey(dir, k1, keyfileWrapper), /WRONG_RECOVERY_KEY|does not match/);
-  const b = recoverInstallKey(dir, k2, keyfileWrapper); b.imk.fill(0);
+  unlinkSync(keyFile);
+  assert.throws(() => recoverInstallKey(dir, k1), /WRONG_RECOVERY_KEY|does not match/);
+  const b = recoverInstallKey(dir, k2); b.imk.fill(0);
   rmSync(dir, { recursive: true, force: true });
 });
 
