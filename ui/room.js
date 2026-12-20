@@ -86,7 +86,7 @@ async function api(path, body) {
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
   'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
   'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never',
-  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an add-on in Institution mode' };
+  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an add-on in Institution mode', 'record-restart': 'start a new work record' };
 window.hausAskPassword = (what) => askPassword(what);
 function askPassword(what) {
   return new Promise((resolve) => {
@@ -2064,6 +2064,10 @@ function recordWords(e) {
     case 'home-paused': return 'paused all AIs';
     case 'home-resumed': return 'let the AIs back in';
     case 'ai-idle-paused': return `paused an AI after ${d.calls} of ${d.limit} idle requests`;
+    case 'ai-renamed': return `renamed ${q(d.from)} to ${q(d.to)}`;
+    case 'ai-named-itself': return `named itself ${q(d.to)} (was ${q(d.from)})`;
+    case 'ai-connected-remote': return `connected ${q(d.name)} through Remote Mode`;
+    case 'record-restarted': return `started a new work record; the old one (${d.oldEntries} entries, ${d.oldCheckOk ? 'its check passed' : 'its check had failed'}) is set aside in the Haus folder`;
     case 'permission': return `${String(d.perm || '').replace(/_/g, ' ')}: from ${d.from} to ${d.to}`;
     default: return e.action;
   }
@@ -2075,14 +2079,25 @@ async function refreshWorkRecord() {
     const r = await api('/api/record');
     check.textContent = r.check.ok ? `Checked: ${r.check.line}` : `Check failed: ${r.check.line}`;
     check.classList.toggle('bad', !r.check.ok);
+    $('#record-key').textContent = r.homeKeyId ? `This Home's key: ${r.homeKeyId.match(/.{1,8}/g).join(' ')}.${r.checkpoint ? ` Newest signed checkpoint: entry ${r.checkpoint.seq}, ${r.checkpoint.hash.slice(0, 16)}.` : ''} Compare these with an export you kept.` : '';
+    $('#record-restart-part').hidden = r.check.ok;
     list.replaceChildren(...r.entries.slice(0, RECORD_SHOWN).map(e => el('li', { class: `rec ${e.how}` },
-      el('span', { class: `rec-how ${e.how}`, text: e.how === 'reported' ? 'Reported' : 'Witnessed', title: e.how === 'reported' ? 'An AI says so; Haus did not see it' : 'Haus saw it happen' }), ' ',
+      el('span', { class: `rec-how ${e.how}`, text: e.how === 'reported' ? 'Reported' : e.how === 'witnessed' ? 'Witnessed' : 'Not marked', title: e.how === 'reported' ? 'An AI says so; Haus did not see it' : e.how === 'witnessed' ? 'Haus saw it happen' : 'This entry does not say' }), ' ',
       el('time', { class: 'hint', text: new Date(e.at).toLocaleString() }), ' ',
       el('strong', { text: e.who }), ' ', el('span', { text: recordWords(e) }))));
     if (!r.entries.length) list.replaceChildren(el('li', { class: 'hint', text: 'Nothing yet.' }));
     else if (r.check.entries > RECORD_SHOWN) list.append(el('li', { class: 'hint', text: `Showing the newest ${RECORD_SHOWN} of ${r.check.entries}. The export holds all of them.` }));
   } catch (e) { check.textContent = `Could not load the work record: ${e.message}`; check.classList.add('bad'); }
 }
+
+$('#record-restart')?.addEventListener('click', () => { $('#record-restart-confirm').hidden = false; $('#record-restart-said').textContent = 'The old record stays in the Haus folder, set aside, and still fails its check there.'; });
+$('#record-restart-no')?.addEventListener('click', () => { $('#record-restart-confirm').hidden = true; $('#record-restart-said').textContent = ''; });
+$('#record-restart-yes')?.addEventListener('click', async () => {
+  const said = $('#record-restart-said');
+  $('#record-restart-confirm').hidden = true;
+  try { const r = await api('/api/record/restart', { confirm: true }); said.textContent = `New record started. Set aside: ${r.moved.join(', ') || 'nothing'}.`; await refreshWorkRecord(); }
+  catch (e) { said.textContent = e.message; }
+});
 
 // ---- E2 Opt-in Human-only Locked store (#52) ----
 let lockedStatusNow = null;

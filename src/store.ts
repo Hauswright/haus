@@ -116,7 +116,7 @@ export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: num
 export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke' | 'mode' | 'extra';
 export interface PermissionEvent { id: string; at: number; perm: PermKind; action: 'grant' | 'revoke' | 'change' | 'skip' | 'undo'; from: string; to: string;
   risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none' | 'password'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks' | 'security'; detail?: string;
-  /** who made the change; left out = the person in Home ("you"). An AI-caused entry names its key id and callsign. */ by?: string }
+  /** who made the change, as the work record names actors; left out = the person in Home ("you"). No caller sets it yet: every change comes from a person-only route. */ by?: string }
 export interface ExternalConfigWrite { file: string; backup?: string; created: boolean; at: number }
 /** An AI's mask record in room.json. Immutable once made; revoking the key leaves a tombstone. Since v0.3.5 `mask` is the
  *  recipe drawn from the AI's key (`keyMark: true`); a record without `keyMark` holds a look picked at minting before
@@ -131,6 +131,7 @@ export type HandoffVerification = typeof HANDOFF_VERIFICATIONS[number];
 export interface HandoffCard { id: string; by: string; ai: boolean; key?: string; to?: string; task: string; state: HandoffState;
   files: string[]; openQuestions: string[]; verification: HandoffVerification; proof?: string; at: number; verifiedAt?: number }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
+  /** v0.4.0: where the work record had got to (worklog.ts Anchor), kept here too so a wiped or rolled-back record shows */ recordHead?: { seq: number; hash: string };
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
   drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
@@ -949,13 +950,14 @@ export class Room {
     if (!Number.isInteger(k) || k < 1 || k > p.steps.length) return `step is 1 to ${p.steps.length}`;
     if (!STEP_STATES.includes(state as StepState)) return `state is one of: ${STEP_STATES.join(', ')}`;
     const progress = p.steps.map((_, i) => p.progress?.[i] ?? 'todo'), notes = p.steps.map((_, i) => p.stepNotes?.[i] ?? '');
+    const changedState = progress[k - 1] !== state;
     progress[k - 1] = state as StepState;
     if (note !== undefined) notes[k - 1] = plain(note, STORE.maxStepNote);
     p.progress = progress; p.progressAt = Date.now();
     if (notes.some(Boolean)) p.stepNotes = notes; else delete p.stepNotes;
     this.#change(who, 'step', p.id, `step ${k} of ${p.steps.length} ${state}`);
     // The AI's own word about work Haus did not see: 'reported'.
-    this.record(this.#aiActor(who, p.key), 'plan-step', { plan: p.id, name: who, step: k, of: p.steps.length, state: String(state) }, 'reported');
+    if (changedState) this.record(this.#aiActor(who, p.key), 'plan-step', { plan: p.id, name: who, step: k, of: p.steps.length, state: String(state) }, 'reported');
     this.#save(); this.#emit({ kind: 'plan', data: p });
     return p;
   }
@@ -1143,7 +1145,10 @@ export class Room {
   // shows as a notice: the action itself still happens, and the gap is said, never skipped quietly.
   #work: WorkRecord | null = null;
   #workRecord(): WorkRecord {
-    if (!this.#work) this.#work = new WorkRecord(join(this.#dir, WORK_RECORD_FILE), () => this.#keyInfo.imk);
+    if (!this.#work) this.#work = new WorkRecord(join(this.#dir, WORK_RECORD_FILE), () => this.#keyInfo.imk, {
+      anchor: () => this.#s.recordHead ?? null,
+      onAppend: (head) => { this.#s.recordHead = head; this.#saveSoon(); },
+    });
     return this.#work;
   }
   /** How the work record names an AI: by its connection (key id), which never changes; the old shared key names nobody. */
@@ -1160,13 +1165,31 @@ export class Room {
   /** The work record, newest first (at most `limit`), with the check of the whole file. */
   workRecord(limit: number = RECORD.view): { entries: Entry[]; check: RecordCheck } {
     const w = this.#workRecord();
-    return { entries: w.entries().slice(-limit).reverse() as Entry[], check: w.check() };
+    const all = w.entries();
+    return { entries: all.slice(Math.max(0, all.length - limit)).reverse() as Entry[], check: w.check() };
   }
-  /** Every entry, oldest first (for the export). */
-  workRecordAll(): { entries: readonly Entry[]; check: RecordCheck; head: { seq: number; hash: string }; homeKey: string | null; homeKeyId: string | null; checkpoint: Checkpoint | null } {
+  /** Every entry as the files hold them now, oldest first (for the export). */
+  workRecordAll(): { entries: readonly Entry[]; check: RecordCheck; homeKey: string | null; homeKeyId: string | null; checkpoint: Checkpoint | null } {
     const w = this.#workRecord();
     let hk: { pubB64: string; id: string } | null = null; try { hk = w.homeKey(); } catch { hk = null; }
-    return { entries: w.entries(), check: w.check(), head: w.head(), homeKey: hk?.pubB64 ?? null, homeKeyId: hk?.id ?? null, checkpoint: w.lastCheckpoint() };
+    const v = w.exportView();
+    return { entries: v.entries, check: v.check, homeKey: hk?.pubB64 ?? null, homeKeyId: hk?.id ?? null, checkpoint: v.checkpoint };
+  }
+  /** The Home key id (to compare with an export kept elsewhere) and the newest signed checkpoint, or nulls. */
+  workRecordKey(): { homeKeyId: string | null; checkpoint: { seq: number; hash: string } | null } {
+    const w = this.#workRecord();
+    let id: string | null = null; try { id = w.homeKey().id; } catch { id = null; }
+    const cp = w.lastCheckpoint();
+    return { homeKeyId: id, checkpoint: cp ? { seq: cp.seq, hash: cp.hash } : null };
+  }
+  /** The person starts a new work record; the old files stay in the folder, set aside. The first new entry says so. */
+  restartWorkRecord(): { moved: string[] } {
+    const w = this.#workRecord();
+    const r = w.restart();
+    delete this.#s.recordHead; this.#save();
+    log('work-record-restarted', { moved: r.moved, oldEntries: r.old.entries, oldOk: r.old.ok });
+    this.record('you', 'record-restarted', { setAside: r.moved, oldEntries: r.old.entries, oldLastSeq: r.old.seq, oldLastHash: r.old.hash, oldCheckOk: r.old.ok }, 'witnessed');
+    return { moved: r.moved };
   }
   permissionsLog(limit = 100): PermissionEvent[] { return (this.#s.permissionsLog ?? []).slice(-limit).reverse().map(e => ({ ...e })); }
   externalWrites(): ExternalConfigWrite[] { return (this.#s.externalWrites ?? []).map(w => ({ ...w })); }
@@ -1299,6 +1322,7 @@ export class Room {
     if (ai && this.taintOf(who) && (patch.title !== undefined || notes !== undefined) && !task.taint) task.taint = `${who} wrote in it after reading tainted text`;
     this.#emit({ kind: 'task', data: task });
     if (ai) {
+      if (task.status === 'done' && was.status !== 'done') this.record(this.#aiActor(who, this.#kid(who)), 'task-done-reported', { task: task.id, name: who, title: task.title }, 'reported');
       this.#change(who, 'task', task.id, [task.status !== was.status ? `status ${task.status}` : '', task.owner !== was.owner ? `owner ${!task.owner ? 'nobody' : task.owner === 'you' ? PERSON : task.owner}` : '',
         patch.title !== undefined ? 'title' : '', notes !== undefined ? (patch.replaceNotes === true ? 'notes rewritten' : 'note added') : ''].filter(Boolean).join(', ') || 'touched');
       this.#save();

@@ -1,6 +1,6 @@
 # Home v0: spec (2026-12-13)
 
-> **Shipping status (`v0.3.5`, Issue #50):** This document is the **v0 library spec**, not a list of features active in `Haus.exe`. In `v0.3.5`, `Haus.exe` loads **`broker.ts`** and **`safe.ts`** (for the `CSP` constant only). The other modules listed below (`policy.ts`, `tokens.ts`, `identity.ts`, `watcher.ts`, `flow.ts`, `passport.ts`, `audit.ts`, `deployer.ts`, `invites.ts`, `messages.ts`) are **tested libraries not yet wired into `Haus.exe`** — see [`docs/unwired.md`](docs/unwired.md).
+> **Shipping status (`v0.3.5`, Issue #50):** This document is the **v0 library spec**, not a list of features active in `Haus.exe`. In `v0.3.5`, `Haus.exe` loads **`broker.ts`** and **`safe.ts`** (for the `CSP` constant only). From v0.4.0 it also loads **`audit.ts`** (through `worklog.ts`: the work record). The other modules listed below (`policy.ts`, `tokens.ts`, `identity.ts`, `watcher.ts`, `flow.ts`, `passport.ts`, `deployer.ts`, `invites.ts`, `messages.ts`) are **tested libraries not yet wired into `Haus.exe`** — see [`docs/unwired.md`](docs/unwired.md).
 
 Step 1 of the Haus room. v0 is the **security core**: the rules
 every later part (server, client, AI harness, voice) must call. Built first so nothing is added on top of an
@@ -32,7 +32,7 @@ unguarded base. No dependencies at run time (Node 22 built-ins only); TypeScript
 `npm test` (457 tests across the full repo; 456 pass on Linux, 1 is Windows-only) · `REVIEWS.md` · an independent reviewer reads the code cold after each step.
 
 ## Planned v0 library defences in plain words (NOT all active in `Haus.exe` `v0.3.5` — see [`docs/unwired.md`](docs/unwired.md))
-> **Note:** Most bullets below describe the **planned v0 security libraries** (`watcher.ts`, `identity.ts`, `tokens.ts`, `audit.ts`, `deployer.ts`, `invites.ts`, `flow.ts`, `policy.ts`) that are unit-tested but **not yet loaded by `Haus.exe`**. For what `Haus.exe` actually enforces today, see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
+> **Note:** Most bullets below describe the **planned v0 security libraries** (`watcher.ts`, `identity.ts`, `tokens.ts`, `deployer.ts`, `invites.ts`, `flow.ts`, `policy.ts`) that are unit-tested but **not yet loaded by `Haus.exe`**; `audit.ts` is loaded from v0.4.0 (the work record; per-entry deletion and admin-device checkpoints are not used there). For what `Haus.exe` actually enforces today, see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 - **Your AI only takes orders from you.** Messages from anyone else, a web page or a voice clip can't make it act;
   at most it shows you a suggestion to tap.
 - **The locked rooms need a person's key.** Who-can-do-what, sign-in, keys, money and data can only change when a

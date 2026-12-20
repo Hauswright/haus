@@ -132,3 +132,99 @@ test('through the app: a plan goes in as proposed (witnessed), signed by you, it
     assert.ok(r.ok, r.problems.join('; '));
   } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---- review round 1 (2026-12-20) ----
+const { copyFileSync, existsSync, unlinkSync, appendFileSync, readdirSync } = await import('node:fs');
+
+test('the check reads the files again when something else wrote to them, also while Haus runs', () => {
+  const dir = fresh();
+  try {
+    const room = new Room(dir);
+    for (let i = 0; i < 3; i++) level(room, i, i + 1);
+    assert.ok(room.workRecord().check.ok);
+    const file = join(dir, WORK_RECORD_FILE);
+    const lines = readFileSync(file, 'utf8').trim().split('\n');
+    writeFileSync(file, lines[0] + '\n');
+    const c = room.workRecord().check;
+    assert.equal(c.ok, false); assert.match(c.line, /missing from the end/);
+    const exp = room.workRecordAll();
+    assert.equal(exp.entries.length, 1, 'the export is the files as they are, not a copy in memory');
+    level(room, 3, 4);
+    assert.equal(room.workRecordAll().checkpoint.seq, 2, 'no checkpoint signed over the cut record');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an older checkpoint put back with the record cut to it, or the whole record deleted, fails', () => {
+  const dir = fresh();
+  try {
+    let room = new Room(dir);
+    const file = join(dir, WORK_RECORD_FILE), head = join(dir, WORK_RECORD_HEAD_FILE);
+    for (let i = 0; i < 3; i++) level(room, i, i + 1);
+    room.flush();
+    copyFileSync(head, head + '.old'); const oldLog = readFileSync(file, 'utf8');
+    for (let i = 3; i < 5; i++) level(room, i, i + 1);
+    room.flush();
+    writeFileSync(file, oldLog); copyFileSync(head + '.old', head);          // rolled back together, room.json not
+    room = new Room(dir);
+    let c = room.workRecord().check;
+    assert.equal(c.ok, false); assert.match(c.line, /room file says the record had reached entry 4/);
+    unlinkSync(file); unlinkSync(head);                                       // wiped
+    room = new Room(dir);
+    c = room.workRecord().check;
+    assert.equal(c.ok, false, c.line); assert.match(c.line, /missing, or the whole record was replaced/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('entries after the last checkpoint fail; a missing Home key is reported, never quietly made again', () => {
+  const dir = fresh();
+  try {
+    let room = new Room(dir);
+    const head = join(dir, WORK_RECORD_HEAD_FILE);
+    level(room, 0, 1); copyFileSync(head, head + '.old'); level(room, 1, 2); room.flush();
+    copyFileSync(head + '.old', head);                                        // only the checkpoint rolled back
+    room = new Room(dir);
+    assert.match(room.workRecord().check.line, /come after the last signed checkpoint/);
+    unlinkSync(join(dir, HOME_KEY_FILE));
+    room = new Room(dir);
+    assert.match(room.workRecord().check.line, /home-key\) could not be opened/);
+    assert.equal(existsSync(join(dir, HOME_KEY_FILE)), false, 'no new key made');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a line cut short by a crash costs only itself; starting a new record sets the old files aside and names them', () => {
+  const dir = fresh();
+  try {
+    let room = new Room(dir);
+    const file = join(dir, WORK_RECORD_FILE);
+    level(room, 0, 1); level(room, 1, 2); room.flush();
+    appendFileSync(file, 'SEFVU0VOQzEtY3V0');                                 // half a line, no newline
+    room = new Room(dir);
+    level(room, 2, 3);
+    room = new Room(dir);
+    const all = inOrder(room);
+    assert.deepEqual(all.map(e => e.detail.to), ['level 1', 'level 2', 'level 3'], 'the entry after the torn line is readable');
+    const c = room.workRecord().check;
+    assert.equal(c.ok, false); assert.equal(c.unreadable, 1);
+    const r = room.restartWorkRecord();
+    assert.equal(r.moved.length, 2);
+    assert.ok(readdirSync(dir).some(f => f.startsWith(WORK_RECORD_FILE + '.set-aside-')), 'old record kept');
+    const v = room.workRecord();
+    assert.ok(v.check.ok, v.check.line);
+    assert.equal(v.entries[0].action, 'record-restarted'); assert.equal(v.entries[0].detail.oldEntries, 3); assert.equal(v.entries[0].detail.oldCheckOk, false);
+    level(room, 3, 0);
+    room = new Room(dir);
+    assert.ok(room.workRecord().check.ok, room.workRecord().check.line);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('details are bounded, nested values too', () => {
+  const dir = fresh();
+  try {
+    const room = new Room(dir);
+    room.record('you', 'test', { nested: { big: 'x'.repeat(50_000) } }, 'witnessed');
+    const e = room.workRecord().entries[0];
+    assert.deepEqual(e.detail, { cut: 'details too long; left out' });
+    room.record('you', 'test', {}, 'maybe');
+    assert.equal(room.workRecord().entries.length, 1, 'an entry without witnessed or reported is refused');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -14,4 +14,5 @@ console.log(`entries: ${r.entries}`);
 console.log(`Home key id: ${r.homeKeyId || '(none)'}`);
 console.log(`signed checkpoint at entry: ${r.checkpointSeq}`);
 if (!r.ok) { console.error('FAIL:'); for (const p of r.problems) console.error('  -', p); process.exit(1); }
-console.log('PASS: every entry links to the one before it, and the last one matches the checkpoint signed with this Home key.');
+console.log(`PASS for Home key id ${r.homeKeyId}: every entry links to the one before it, and the last one matches the checkpoint signed with that key.`);
+console.log('Anyone can make a key and sign a file. Confirm this key id with the person whose Haus it is (Security tab, "Work record"), and compare the entries with an export you kept.');

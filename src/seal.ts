@@ -7,7 +7,7 @@
 // 256-bit subkey via HKDF-SHA256(IMK, "haus-e1-v1", "haus:" + purpose).
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, scryptSync } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync, readSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { winSystemExe } from './connect.js';
 
@@ -18,7 +18,7 @@ export const TAG_BYTES = 16;
 export const KEY_BYTES = 32;
 export const RECOVERY_KEY_FILE = 'master.key.recovery';
 
-export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store', 'imk-password', 'work-record', 'home-key'] as const;
+export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store', 'imk-password', 'work-record', 'work-record-head', 'home-key'] as const;
 export type SealPurpose = (typeof SEAL_PURPOSES)[number];
 
 /** Clamped scrypt allowlist (Lathe #52 item 4 + L6): accept only N=2^17 (what Haus writes) until a setting exists. */
@@ -586,13 +586,22 @@ export function writeSealedText(file: string, text: string, imk: Buffer, purpose
   }
 }
 
+function endsMidLine(file: string): boolean {
+  try {
+    const size = statSync(file).size; if (!size) return false;
+    const fd = openSync(file, 'r'); const b = Buffer.alloc(1);
+    try { readSync(fd, b, 0, 1, size - 1); } finally { closeSync(fd); }
+    return b[0] !== 0x0a;
+  } catch { return false; }
+}
 /** Appends one sealed line (base64 of a HAUSENC1 blob) to an append-only file. The file is never rewritten or
  *  trimmed by Haus; each line opens on its own, so one damaged line never hides the others. */
 export function appendSealedLine(file: string, text: string, imk: Buffer, purpose: SealPurpose): void {
   const key = derivePurposeKey(imk, purpose);
   try {
     const blob = sealBytes(Buffer.from(text, 'utf8'), key, purpose, { kid: deriveKeyId(imk) });
-    appendFileSync(file, blob.toString('base64') + '\n', { mode: 0o600 });
+    // A line cut short (Haus or the PC stopped mid-write) must not swallow the next one: start on a fresh line.
+    appendFileSync(file, (endsMidLine(file) ? '\n' : '') + blob.toString('base64') + '\n', { mode: 0o600 });
   } finally {
     key.fill(0);
   }

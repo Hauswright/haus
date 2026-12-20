@@ -290,7 +290,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (m) { const now = keys.list().find(k => k.id === m[1])?.name; return now ? (was && was !== now ? `${now} (then ${was})` : now) : `${was || 'an AI'} (connection removed)`; }
       return `${was || actor.replace(/^ai-unverified:/, '')} (old shared key, unverified)`;
     };
-    return { check, entries: entries.map(e => ({ seq: e.seq, at: e.at, actor: e.actor, who: nameOf(e.actor, e.detail?.name), action: e.action, how: e.how ?? 'witnessed', detail: e.detail ?? null, removed: !!e.removed })) };
+    return { check, ...room.workRecordKey(), entries: entries.map(e => ({ seq: e.seq, at: e.at, actor: e.actor, who: nameOf(e.actor, e.detail?.name), action: e.action, how: e.how ?? 'unknown', detail: e.detail ?? null, removed: !!e.removed })) };
   };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
@@ -385,6 +385,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const s = statuses.get(old); if (s) { statuses.delete(old); statuses.set(now, s); }
     for (const w of [...waiters]) if (w.slot === id) w.quiet();
     room.renameAi(old, now, how);
+    room.record(how === 'chose' ? `ai:${id}` : 'you', how === 'chose' ? 'ai-named-itself' : 'ai-renamed', { ai: id, from: old, to: now, name: now }, 'witnessed');
     if (lastAi?.who === old) lastAi = { ...lastAi, who: now };
     log(how === 'chose' ? 'ai-chose-name' : 'ai-renamed', { id });
     tell('ais', ais());
@@ -579,7 +580,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const r = remote.exchangeToken(params, keys, remote.clientIp(req));
         if (r.status === 200) {
           log('oauth-token-issued', {});
-          if (r.mintedKey) tell('ais', ais());
+          // A web AI's first sign-in makes its connection: the person approved it on the consent page.
+          if (r.mintedKey) { const k = keys.list().find(x => x.id === r.keyId); room.record('you', 'ai-connected-remote', { ai: k?.id ?? null, name: k?.name ?? null }, 'witnessed'); tell('ais', ais()); }
         }
         json(res, r.status, r.body, NO_STORE); return;
       }
@@ -1011,7 +1013,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Step-up (outside review, 2026-12-17, finding 1): with a Home password set, the acts that give an AI more power
       // or loosen one of the safeguards listed here ask for the password again, every time: signing a plan, raising a level or an
       // AI's or a model's limit, lifting a pause, clearing taint, allowing the old shared key, loosening the idle limit or
-      // auto-lock, self-naming, Claude API spend, making a recovery key. (Other settings are not covered; THREAT_MODEL section 1A says which.) A program that got
+      // auto-lock, self-naming, Claude API spend, making a recovery key, starting a new work record. (Other settings are not covered; THREAT_MODEL section 1A says which.) A program that got
       // hold of the person's session (a same-user AI reading files, say) can't do those without the password.
       // Without a Home password there is nothing to ask for; Security says so (finding 1, still open there).
       const confirmed = (what: string): boolean => {
@@ -1314,6 +1316,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/permissions') { json(res, 200, permissionsView()); return; }
       // The work record (v0.4.0, worklog.ts): person-only like everything under /api (no AI route reaches it).
       if (req.method === 'GET' && path === '/api/record') { json(res, 200, workRecordView(), NO_STORE); return; }
+      // Start a new record (only once the person confirms): the old files are set aside in the folder, never deleted,
+      // and the new record's first entry names them. The way out of a record that failed its check.
+      if (req.method === 'POST' && path === '/api/record/restart') {
+        if ((b as { confirm?: unknown } | undefined)?.confirm !== true) { json(res, 400, { error: 'Starting a new work record needs confirmation (confirm: true).', needsConfirm: true }); return; }
+        if (!confirmed('record-restart')) return;
+        const r = room.restartWorkRecord();
+        json(res, 200, { ...r, ...workRecordView() }); return;
+      }
       if (req.method === 'GET' && path === '/api/record/export') {
         const all = room.workRecordAll();
         const name = `haus-work-record-${new Date().toISOString().slice(0, 10)}.json`;

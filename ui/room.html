@@ -353,9 +353,16 @@
       <p class="hint">What happened in this Haus, in order: plans put up, signed or declined, steps and tasks, handoffs, permission changes, connections. Haus only adds to it, never trims or rewrites it. Each entry links to the one before, and the newest is signed with this Home's own key, so a removed, changed or cut-off entry shows here.</p>
       <p class="hint"><strong>Witnessed</strong>: Haus saw it happen (a request to Haus, your tap, or something Haus did). <strong>Reported</strong>: an AI says it did work that Haus did not see. A record, not a lock: what an AI does outside Haus is here only as far as it reports it.</p>
       <p class="record-check" id="record-check" role="status">Checking…</p>
-      <ol class="record-list" id="record-list" reversed></ol>
+      <p class="hint" id="record-key"></p>
+      <div id="record-restart-part" hidden>
+        <p class="hint">A record that failed its check stays failing: Haus signs no new checkpoint over it. If you know why (a crash, a restored backup), you can start a new record. The old files stay in this folder, set aside, and the new record's first entry names them.</p>
+        <p><button type="button" class="ghost small" id="record-restart">Start a new work record</button>
+          <span id="record-restart-confirm" hidden><button type="button" class="solid small" id="record-restart-yes">Yes, start a new record</button> <button type="button" class="ghost small" id="record-restart-no">Cancel</button></span>
+          <span class="said" id="record-restart-said" role="status"></span></p>
+      </div>
+      <ol class="record-list" id="record-list"></ol>
       <p><a class="ghost small" id="record-export" href="/api/record/export" download="haus-work-record.json">Export the whole record (JSON)</a>
-        <span class="hint">Anyone can check an export on its own with <code>npm run verify:record -- file.json</code>. Keep one somewhere else: only an earlier export shows that a whole file was rewritten here later.</span></p>
+        <span class="hint">Anyone with the Haus source can check an export on its own: <code>npm run verify:record -- file.json</code>. It tells you which Home key signed it; it can't tell you the file is all of that Home's record. Keep an export somewhere off this PC: only an earlier export shows that the whole record was rewritten here later.</span></p>
     </section>
     <section class="way" id="recovery-part">
       <h2>Recovery key</h2>

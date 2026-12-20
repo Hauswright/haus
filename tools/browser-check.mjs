@@ -755,6 +755,17 @@ try {
     await page.screenshot({ path: `${SHOTS}/routing.png`, fullPage: true });
     await page.click('.tab[data-tab=room]');
   });
+  await step('work record (v0.4.0): the Security tab shows the check, the Home key, and the plans decided above as witnessed; AI words as text', async () => {
+    await page.click('.tab[data-tab=security]');
+    await page.waitForFunction(() => /^Checked: /.test(document.querySelector('#record-check').textContent));
+    assert.match(await page.textContent('#record-key'), /This Home's key: [0-9a-f]{8} /);
+    const items = await page.locator('#record-list li').allTextContents();
+    assert.ok(items.some(t => /^Witnessed/.test(t) && /(signed|declined) plan "/.test(t)), `a plan you decided on is in the record: ${items.slice(0, 6).join(' | ')}`);
+    assert.equal(await page.locator('#record-list li b, #record-list li script').count(), 0, 'no markup from an AI title');
+    assert.equal(await page.isVisible('#record-restart'), false, 'no "start a new record" while the check passes');
+    await page.locator('#record-part').screenshot({ path: `${SHOTS}/work-record.png` });
+    await page.click('.tab[data-tab=room]');
+  });
   await step('Quit Haus: one button under Help and data; the page says Haus has quit', async () => {
     await page.click('.tab[data-tab=help]');
     assert.equal(await page.isVisible('#quit'), true);
