@@ -1162,7 +1162,9 @@ export class Room {
   #reportedCount = new Map<string, { since: number; n: number; skipped: number }>();
   record(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): void {
     if (how === 'reported') {
-      const now = Date.now(), c = this.#reportedCount.get(actor);
+      // The old shared key names nobody: whatever name it gives, its reports share one count.
+      const bucket = actor.startsWith('ai-unverified:') ? 'ai-unverified' : actor;
+      const now = Date.now(), c = this.#reportedCount.get(bucket);
       if (c && now - c.since < RECORD_CAP.windowMs) {
         if (c.n >= RECORD_CAP.reported) {
           if (!c.skipped) this.#appendRecord(actor, 'reports-capped', { perHour: RECORD_CAP.reported }, 'witnessed');
@@ -1171,7 +1173,7 @@ export class Room {
         c.n++;
       } else {
         if (c?.skipped) this.#appendRecord(actor, 'reports-left-out', { count: c.skipped, perHour: RECORD_CAP.reported }, 'witnessed');
-        this.#reportedCount.set(actor, { since: now, n: 1, skipped: 0 });
+        this.#reportedCount.set(bucket, { since: now, n: 1, skipped: 0 });
       }
     }
     this.#appendRecord(actor, action, detail, how, about);
@@ -1187,7 +1189,9 @@ export class Room {
   /** The work record, newest first (at most `limit`), with the check of the whole file. */
   workRecord(limit: number = RECORD.view): { entries: Entry[]; check: RecordCheck } {
     const w = this.#workRecord();
-    return { entries: w.tail(limit).slice().reverse() as Entry[], check: w.check() };
+    const check = w.check();
+    // When the files no longer match what Haus holds, the list shows the files, like the export does.
+    return { entries: (check.ok ? w.tail(limit) : w.diskTail(limit)).slice().reverse() as Entry[], check };
   }
   /** Every entry as the files hold them now, oldest first (for the export). */
   workRecordAll(): { entries: readonly Entry[]; check: RecordCheck; homeKey: string | null; homeKeyId: string | null; checkpoint: Checkpoint | null } {

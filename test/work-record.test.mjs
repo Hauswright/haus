@@ -279,3 +279,17 @@ test('an AI\'s own reports are capped per hour; the record says when and how man
     assert.equal(all.at(-1).action, 'home-paused', 'the person\'s entries are never capped');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('round 3: room.json deleted together with the record still fails, because the Home key has signed before; looking never makes a key', () => {
+  const dir = fresh();
+  try {
+    let room = new Room(dir);
+    room.workRecordKey(); room.workRecord();
+    assert.equal(existsSync(join(dir, HOME_KEY_FILE)), false, 'opening the Security tab makes no key');
+    level(room, 0, 1); room.flush();
+    for (const f of ['room.json', WORK_RECORD_FILE, WORK_RECORD_HEAD_FILE]) unlinkSync(join(dir, f));
+    room = new Room(dir);
+    const c = room.workRecord().check;
+    assert.equal(c.ok, false); assert.match(c.line, /signed a record before/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

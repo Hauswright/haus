@@ -58,7 +58,7 @@ export function loadHomeKey(file: string, imk: Buffer, create = true): HomeKey {
 
 /** Where the record had got to, as the room file (room.json, sealed, saved separately) last heard it. A second copy in
  *  another file: wiping or rolling back the record and its checkpoint together then still shows, unless the room file
- *  is rolled back too. It may lag one entry behind after a crash; it is never ahead. */
+ *  is rolled back too. After a crash it may lag behind by the entries of the last two seconds (it is saved with the room); it is never ahead. */
 export interface Anchor { seq: number; hash: string }
 export interface WorkRecordOptions { anchor?: () => Anchor | null; onAppend?: (head: Anchor) => void }
 
@@ -94,6 +94,8 @@ export class WorkRecord {
     this.#mine = { log: sig(this.#file), head: sig(this.#headFile) };
     this.#cached = strip(c);
   }
+  /** The files as they are now (for the list in Home when they changed outside Haus). */
+  diskTail(n: number): readonly Entry[] { const e = this.#read().entries; return e.slice(Math.max(0, e.length - n)); }
   #read(): DiskState {
     let lines: string[], unreadable: number;
     try { ({ lines, unreadable } = readSealedLines(this.#file, this.#imk(), 'work-record')); }
@@ -113,8 +115,10 @@ export class WorkRecord {
     return { entries, damaged: unreadable + bad, cp, headProblem };
   }
   /** The Home key. Made the first time it is needed, and never again once a record or its checkpoint exists. */
-  homeKey(): HomeKey {
-    return this.#home ??= loadHomeKey(this.#homeFile, this.#imk(), this.#mayMakeKey);
+  /** `make`: only signing makes a key (and only for a Home that never had a record); looking at the record never does,
+   *  so a key file on disk means this Home has signed a record before. */
+  homeKey(make = false): HomeKey {
+    return this.#home ??= loadHomeKey(this.#homeFile, this.#imk(), make && this.#mayMakeKey);
   }
   #evaluate(d: DiskState): RecordCheck & { freeze: boolean } {
     const entries = d.entries, last = entries.at(-1)?.seq ?? -1;
@@ -124,7 +128,10 @@ export class WorkRecord {
     if (!chain.ok) problems.push(`the chain breaks at entry ${chain.brokenAt}`);
     let cpOk = false;
     if (d.headProblem) problems.push(d.headProblem);
-    else if (!d.cp) { if (entries.length || d.damaged) problems.push('there is no signed checkpoint for this record'); }
+    else if (!d.cp) {
+      if (entries.length || d.damaged) problems.push('there is no signed checkpoint for this record');
+      else if (existsSync(this.#homeFile)) problems.push('this Home\'s signing key has signed a record before, but the record and its checkpoint are gone');
+    }
     else {
       let pub: KeyObject | null = null;
       try { pub = this.homeKey().pub; } catch (e) { problems.push(`this Home's signing key (home-key) could not be opened (${String((e as Error).message).slice(0, 80)}), so the checkpoint can't be checked`); }
@@ -161,7 +168,7 @@ export class WorkRecord {
     // checkpoint would hide that it was broken. Such a record stays failing until the person starts a new one.
     if (!this.#frozen) {
       try {
-        const cp = checkpoint(this.#log.head(), this.homeKey().priv);
+        const cp = checkpoint(this.#log.head(), this.homeKey(true).priv);
         writeSealedText(this.#headFile, JSON.stringify(cp), this.#imk(), 'work-record-head');
         this.#cp = cp; this.#headBehind = false;
       } catch { this.#headBehind = true; }
@@ -214,7 +221,7 @@ export class WorkRecord {
     if (!keyOk) { this.#home = null; this.#mayMakeKey = true; }
     this.#mine = { log: sig(this.#file), head: sig(this.#headFile) };
     let newKey: string | null = null;
-    if (!keyOk) { try { newKey = this.homeKey().id; } catch { newKey = null; } }
+    if (!keyOk) { try { newKey = this.homeKey(true).id; } catch { newKey = null; } }
     return { moved: moved.map(([, to]) => basename(to)), old, newKey };
   }
   /** The last signed checkpoint, or null. */

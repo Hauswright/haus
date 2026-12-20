@@ -24,7 +24,7 @@ If a module is listed in Section 2, **it is NOT loaded by `Haus.exe`** (this lis
 |---|---|---|
 | `src/policy.ts` | Library-only (unwired) | Control-level / taint policy library; queued post-gate (#46 W1 / task 17) |
 | `src/tokens.ts` | Library-only (unwired) | Scoped open-API token library; queued post-gate (#46 W1) |
-| `src/identity.ts` | Library-only (unwired) | Owner-vouched AI certificates and per-message AI signatures. Not wired in v0.4.0 on purpose: on one PC the person holds every key, so an AI's signature would prove nothing the Home key's checkpoint does not. It earns its place when other people's AIs visit (guest identity, workshop #78). The Home key itself lives in `worklog.ts`. |
+| `src/identity.ts` | Library-only (unwired) | Owner-vouched AI certificates and per-message AI signatures. Not wired in v0.4.0 (owner's choice, 2026-12-19: wait for guests): on one PC the person holds every key, so an AI's signature would prove nothing the Home key's checkpoint does not. It earns its place when other people's AIs visit (guest identity, workshop #78). The Home key itself lives in `worklog.ts`. |
 | `src/watcher.ts` | Library-only (unwired) | Dual-watcher Overseer library. Its plan watcher (a call must match a signed plan) is the likely check for the opt-in gateway (v0.4.0 decision, after the record); decided when the gateway is built. |
 | `src/abuse.ts` | Library-only (unwired) | Multi-user spam/faking guard library; queued for shared rooms (#46 task 19c) |
 | `src/ledger.ts` | Library-only (unwired) | Track-record scoring library; queued post-gate (#46 task 17) |
