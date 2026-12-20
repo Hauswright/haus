@@ -101,7 +101,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | --- | --- |
 | `room.json` | Room messages, tasks, plans, handoffs, and AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
-| `work-record.log` | From v0.4.0, the work record: plans put up, signed, declined or taken back; steps and tasks; handoffs; every permission change; connections. Each entry says who acted and whether Haus saw it (witnessed) or an AI says so (reported). Added to, never trimmed or rewritten by Haus; each line sealed with `HAUSENC1` and linked to the one before. Shown under Security, "Work record", with an export |
+| `work-record.log` | From v0.4.0, the work record: plans put up, signed, declined or taken back; steps and tasks; AI handoffs; every change on the Permissions log (levels, mode, add-ons, connections, masks); AI renames. Each entry says who acted and whether Haus saw it (witnessed) or an AI says so (reported). Added to, never trimmed or rewritten by Haus; each line sealed with `HAUSENC1` and linked to the one before. Shown under Security, "Work record", with an export |
 | `work-record.head` | The work record's newest checkpoint (entry number and hash), signed with `home-key`, sealed. A removed, changed or cut-off entry no longer matches it. Someone holding the install key could still rewrite both files together: only an export you kept elsewhere shows that |
 | `home-key` | This Home's own Ed25519 signing key, made on first use, sealed with `HAUSENC1`; never leaves the folder. Its public half is in every work-record export |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |

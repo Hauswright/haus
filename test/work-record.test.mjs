@@ -228,3 +228,54 @@ test('details are bounded, nested values too', () => {
     assert.equal(room.workRecord().entries.length, 1, 'an entry without witnessed or reported is refused');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---- review round 2 (2026-12-20) ----
+const { utimesSync, statSync } = await import('node:fs');
+
+test('a same-size change with its modified time put back is still seen while Haus runs', () => {
+  const dir = fresh();
+  try {
+    const room = new Room(dir);
+    for (let i = 0; i < 3; i++) level(room, i, i + 1);
+    assert.ok(room.workRecord().check.ok);
+    const file = join(dir, WORK_RECORD_FILE), st = statSync(file);
+    const lines = readFileSync(file, 'utf8').trim().split('\n');
+    const b = Buffer.from(lines[1], 'base64'); b[b.length - 1] ^= 1;
+    writeFileSync(file, [lines[0], b.toString('base64'), lines[2]].join('\n') + '\n');
+    utimesSync(file, st.atime, st.mtime);
+    assert.equal(room.workRecord().check.ok, false);
+    level(room, 3, 4);
+    assert.equal(room.workRecordAll().checkpoint.seq, 2, 'nothing signed over it');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a deleted Home key: a new record sets the old one aside and makes a new key, named in its first entry', () => {
+  const dir = fresh();
+  try {
+    let room = new Room(dir);
+    level(room, 0, 1); room.flush();
+    unlinkSync(join(dir, HOME_KEY_FILE));
+    room = new Room(dir);
+    assert.equal(room.workRecord().check.ok, false);
+    room.restartWorkRecord();
+    const v = room.workRecord();
+    assert.ok(v.check.ok, v.check.line);
+    assert.match(v.entries[0].detail.newHomeKey, /^[0-9a-f]{32}$/);
+    level(room, 1, 2);
+    room = new Room(dir);
+    assert.ok(room.workRecord().check.ok, room.workRecord().check.line);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an AI\'s own reports are capped per hour; the record says when and how many were left out', () => {
+  const dir = fresh();
+  try {
+    const room = new Room(dir);
+    for (let i = 0; i < 130; i++) room.record('ai:k1', 'plan-step', { step: i }, 'reported');
+    room.record('you', 'home-paused', {}, 'witnessed');
+    const all = inOrder(room);
+    assert.equal(all.filter(e => e.action === 'plan-step').length, 120);
+    assert.equal(all.filter(e => e.action === 'reports-capped').length, 1);
+    assert.equal(all.at(-1).action, 'home-paused', 'the person\'s entries are never capped');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

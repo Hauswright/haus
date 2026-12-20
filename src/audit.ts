@@ -54,6 +54,7 @@ export class AuditLog {
     return true;
   }
   entries(): readonly Entry[] { return this.#entries.map(copyOut); }
+  tail(n: number): readonly Entry[] { return this.#entries.slice(Math.max(0, this.#entries.length - n)).map(copyOut); }
   head(): { seq: number; hash: string } { const e = this.#entries.at(-1); return { seq: e?.seq ?? -1, hash: e?.hash ?? GENESIS }; }
 }
 

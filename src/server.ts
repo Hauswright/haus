@@ -1320,6 +1320,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // and the new record's first entry names them. The way out of a record that failed its check.
       if (req.method === 'POST' && path === '/api/record/restart') {
         if ((b as { confirm?: unknown } | undefined)?.confirm !== true) { json(res, 400, { error: 'Starting a new work record needs confirmation (confirm: true).', needsConfirm: true }); return; }
+        if (room.workRecord(1).check.ok) { json(res, 409, { error: 'The work record passes its check, so there is nothing to start over.' }); return; }
         if (!confirmed('record-restart')) return;
         const r = room.restartWorkRecord();
         json(res, 200, { ...r, ...workRecordView() }); return;

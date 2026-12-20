@@ -63,7 +63,8 @@ export interface Anchor { seq: number; hash: string }
 export interface WorkRecordOptions { anchor?: () => Anchor | null; onAppend?: (head: Anchor) => void }
 
 interface DiskState { entries: Entry[]; damaged: number; cp: Checkpoint | null; headProblem: string }
-const sig = (f: string) => { try { const s = statSync(f); return `${s.size}:${s.mtimeMs}`; } catch { return 'none'; } };
+// Size, both times and the file's identity: a write by anything changes ctime, which no program can set back by itself.
+const sig = (f: string) => { try { const s = statSync(f, { bigint: true }); return `${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.ino}`; } catch { return 'none'; } };
 
 export class WorkRecord {
   #file: string; #headFile: string; #homeFile: string; #imk: () => Buffer; #opt: WorkRecordOptions;
@@ -74,6 +75,9 @@ export class WorkRecord {
   #mine = { log: '', head: '' };
   #cached: RecordCheck | null = null;
   #mayMakeKey: boolean;
+  /** Haus itself failed to write the newest checkpoint (a full disk, a file held by antivirus): it tries again with the
+   *  next entry. Not a sign of tampering, so it doesn't stop signing; the check says so meanwhile. */
+  #headBehind = false;
   /** `imk`: the install key as it is now (the Room may swap in a fresh copy of the same key). */
   constructor(file: string, imk: () => Buffer, opt: WorkRecordOptions = {}) {
     this.#file = file; this.#imk = imk; this.#opt = opt;
@@ -86,12 +90,14 @@ export class WorkRecord {
     this.#cp = d.cp;
     this.#disk = d;
     const c = this.#evaluate(d);
-    if (!c.ok) this.#frozen = c.line;
+    if (c.freeze) this.#frozen = c.line;
     this.#mine = { log: sig(this.#file), head: sig(this.#headFile) };
-    this.#cached = c;
+    this.#cached = strip(c);
   }
   #read(): DiskState {
-    const { lines, unreadable } = readSealedLines(this.#file, this.#imk(), 'work-record');
+    let lines: string[], unreadable: number;
+    try { ({ lines, unreadable } = readSealedLines(this.#file, this.#imk(), 'work-record')); }
+    catch (e) { return { entries: [], damaged: 0, cp: null, headProblem: `the work record file could not be read (${String((e as Error)?.message ?? e).slice(0, 80)})` }; }
     const entries: Entry[] = []; let bad = 0;
     for (const l of lines) { try { entries.push(JSON.parse(l) as Entry); } catch { bad++; } }
     let cp: Checkpoint | null = null, headProblem = '';
@@ -110,9 +116,9 @@ export class WorkRecord {
   homeKey(): HomeKey {
     return this.#home ??= loadHomeKey(this.#homeFile, this.#imk(), this.#mayMakeKey);
   }
-  #evaluate(d: DiskState): RecordCheck {
+  #evaluate(d: DiskState): RecordCheck & { freeze: boolean } {
     const entries = d.entries, last = entries.at(-1)?.seq ?? -1;
-    const problems: string[] = [];
+    const problems: string[] = []; let soft = 0;
     if (d.damaged) problems.push(`${d.damaged} line(s) could not be opened (changed, damaged, or cut short when Haus or the PC stopped in the middle of writing)`);
     const chain = verifyChain(entries);
     if (!chain.ok) problems.push(`the chain breaks at entry ${chain.brokenAt}`);
@@ -125,7 +131,8 @@ export class WorkRecord {
       if (pub) {
         if (d.cp.seq > last) problems.push(`the record ends at entry ${last} but its last signed checkpoint is at entry ${d.cp.seq}: entries are missing from the end`);
         else if (!checkCheckpoint(entries, d.cp, pub)) problems.push(`the record does not match its last signed checkpoint (entry ${d.cp.seq})`);
-        else if (d.cp.seq < last) problems.push(`entries ${d.cp.seq + 1} to ${last} come after the last signed checkpoint (entry ${d.cp.seq}): an older checkpoint was put back, or Haus could not write the newest one`);
+        else if (d.cp.seq < last && this.#headBehind) { problems.push(`Haus could not write the newest checkpoint (entries ${d.cp.seq + 1} to ${last} are after it); it tries again with the next entry`); soft++; }
+        else if (d.cp.seq < last) problems.push(`entries ${d.cp.seq + 1} to ${last} come after the last signed checkpoint (entry ${d.cp.seq}): an older checkpoint was put back, or Haus stopped before it could write the newest one`);
         else cpOk = true;
       }
     }
@@ -137,7 +144,7 @@ export class WorkRecord {
     const ok = problems.length === 0;
     const line = ok ? (entries.length ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}; every entry links to the one before it, and the last one matches the checkpoint signed with this Home's key.` : 'No entries yet.')
       : problems.join('; ') + '. Something changed these files outside Haus, or they were damaged.';
-    return { ok, entries: entries.length, unreadable: d.damaged, ...(chain.ok ? {} : { brokenAt: chain.brokenAt }), checkpoint: d.cp ? { seq: d.cp.seq, ok: cpOk } : null, line };
+    return { ok, entries: entries.length, unreadable: d.damaged, ...(chain.ok ? {} : { brokenAt: chain.brokenAt }), checkpoint: d.cp ? { seq: d.cp.seq, ok: cpOk } : null, line, freeze: problems.length > soft };
   }
   /** True when the files are as Haus last left them. */
   #untouched(): boolean { return sig(this.#file) === this.#mine.log && sig(this.#headFile) === this.#mine.head; }
@@ -145,18 +152,19 @@ export class WorkRecord {
   append(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string, at = Date.now()): Entry {
     if (!HOWS.includes(how)) throw new Error('how is witnessed or reported');
     // Something wrote to the files since Haus did: check them now, before signing anything over them.
-    if (!this.#frozen && !this.#untouched()) { const c = this.check(); if (!c.ok) this.#frozen = c.line; }
+    if (!this.#frozen && !this.#untouched()) this.check();   // check() stops signing when it finds a problem with the content
     const e = this.#log.append(actor, action, clip(detail), at, about, how);
     try { appendSealedLine(this.#file, JSON.stringify(e), this.#imk(), 'work-record'); }
-    catch (err) { this.#log = AuditLog.resume(this.#log.entries().slice(0, -1)); this.#cached = null; this.#mine.log = sig(this.#file); throw err; }
+    // A failed write may have left part of a line: the next check reads the file again.
+    catch (err) { this.#log = AuditLog.resume(this.#log.entries().slice(0, -1)); this.#cached = null; this.#mine.log = ''; throw err; }
     // Then the checkpoint moves up to it, signed by the Home key. Never over a record that has failed a check: a new
     // checkpoint would hide that it was broken. Such a record stays failing until the person starts a new one.
     if (!this.#frozen) {
       try {
         const cp = checkpoint(this.#log.head(), this.homeKey().priv);
         writeSealedText(this.#headFile, JSON.stringify(cp), this.#imk(), 'work-record-head');
-        this.#cp = cp;
-      } catch { this.#frozen = 'the newest checkpoint could not be written'; }
+        this.#cp = cp; this.#headBehind = false;
+      } catch { this.#headBehind = true; }
     }
     this.#mine = { log: sig(this.#file), head: sig(this.#headFile) };
     this.#cached = null;
@@ -164,15 +172,17 @@ export class WorkRecord {
     return e;
   }
   entries(): readonly Entry[] { return this.#log.entries(); }
+  /** The newest `n` entries, oldest first (copies of those only). */
+  tail(n: number): readonly Entry[] { return this.#log.tail(n); }
   head(): { seq: number; hash: string } { return this.#log.head(); }
   /** The check, made from the files themselves when anything but Haus wrote to them since; else from what Haus holds. */
   check(): RecordCheck {
     if (this.#cached && this.#untouched()) return this.#cached;
     const d = this.#untouched() ? { entries: this.#log.entries() as Entry[], damaged: this.#disk?.damaged ?? 0, cp: this.#cp, headProblem: this.#disk?.headProblem ?? '' } : this.#reread();
     const c = this.#evaluate(d);
-    if (!c.ok && !this.#frozen) this.#frozen = c.line;
-    this.#cached = c;
-    return c;
+    if (c.freeze && !this.#frozen) this.#frozen = c.line;
+    this.#cached = strip(c);
+    return this.#cached;
   }
   #disk: DiskState | null = null;
   #reread(): DiskState {
@@ -184,25 +194,34 @@ export class WorkRecord {
   /** Every entry as the files hold them now, with the check and the checkpoint (for the export). */
   exportView(): { entries: readonly Entry[]; check: RecordCheck; checkpoint: Checkpoint | null } {
     const d = this.#read();
-    return { entries: d.entries, check: this.#evaluate(d), checkpoint: d.cp };
+    return { entries: d.entries, check: strip(this.#evaluate(d)), checkpoint: d.cp };
   }
   /** Why no new checkpoint is being signed, or ''. */
   frozen(): string { return this.#frozen; }
   /** The person starts a new record (a failed one stays failed otherwise). The old files are moved aside in the same
    *  folder, never deleted; the new record's first entry names them and where the old one had got to. */
-  restart(now = Date.now()): { moved: string[]; old: { entries: number; seq: number; hash: string; ok: boolean; line: string } } {
+  restart(now = Date.now()): { moved: string[]; old: { entries: number; seq: number; hash: string; ok: boolean; line: string }; newKey: string | null } {
     const d = this.#read(); const c = this.#evaluate(d);
-    const tag = `.set-aside-${now}`, moved: string[] = [];
-    for (const f of [this.#file, this.#headFile]) if (existsSync(f)) { renameSync(f, f + tag); moved.push(basename(f) + tag); }
+    const tag = `.set-aside-${now}`, moved: [string, string][] = [];
+    // A Home key that can't be opened is set aside too, and a new one is made: otherwise the new record could never be signed.
+    let keyOk = true; try { this.homeKey(); } catch { keyOk = false; }
+    const files = [this.#headFile, this.#file, ...(keyOk ? [] : [this.#homeFile])];
+    try { for (const f of files) if (existsSync(f)) { renameSync(f, f + tag); moved.push([f, f + tag]); } }
+    catch (e) { for (const [from, to] of moved.reverse()) { try { renameSync(to, from); } catch { /* left as is; the check says so */ } } throw e; }
     const last = d.entries.at(-1);
     const old = { entries: d.entries.length, seq: last?.seq ?? -1, hash: last?.hash ?? '', ok: c.ok, line: c.line };
-    this.#log = AuditLog.resume([]); this.#cp = null; this.#frozen = ''; this.#cached = null; this.#disk = null;
+    this.#log = AuditLog.resume([]); this.#cp = null; this.#frozen = ''; this.#cached = null; this.#disk = null; this.#headBehind = false;
+    if (!keyOk) { this.#home = null; this.#mayMakeKey = true; }
     this.#mine = { log: sig(this.#file), head: sig(this.#headFile) };
-    return { moved, old };
+    let newKey: string | null = null;
+    if (!keyOk) { try { newKey = this.homeKey().id; } catch { newKey = null; } }
+    return { moved: moved.map(([, to]) => basename(to)), old, newKey };
   }
   /** The last signed checkpoint, or null. */
   lastCheckpoint(): Checkpoint | null { return this.#cp ? { ...this.#cp } : null; }
 }
+
+const strip = (c: RecordCheck & { freeze?: boolean }): RecordCheck => { const { freeze: _f, ...rest } = c; return rest; };
 
 // Details are kept small: ids, names, states, and at most a title or a handoff's one-line description. Never a message,
 // a note or a step's text. One entry's details are at most RECORD.maxDetailJson characters of JSON, nested values too.

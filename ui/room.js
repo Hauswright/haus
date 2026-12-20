@@ -2067,7 +2067,9 @@ function recordWords(e) {
     case 'ai-renamed': return `renamed ${q(d.from)} to ${q(d.to)}`;
     case 'ai-named-itself': return `named itself ${q(d.to)} (was ${q(d.from)})`;
     case 'ai-connected-remote': return `connected ${q(d.name)} through Remote Mode`;
-    case 'record-restarted': return `started a new work record; the old one (${d.oldEntries} entries, ${d.oldCheckOk ? 'its check passed' : 'its check had failed'}) is set aside in the Haus folder`;
+    case 'reports-capped': return `sent more than ${d.perHour} reports this hour; Haus counts the rest without recording them`;
+    case 'reports-left-out': return `${d.count} more report${d.count === 1 ? ' was' : 's were'} counted but not recorded (limit ${d.perHour} an hour)`;
+    case 'record-restarted': return `started a new work record; the old one (${d.oldEntries} entries, ${d.oldCheckOk ? 'its check passed' : 'its check had failed'}) is set aside in the Haus folder${d.newHomeKey ? '; its Home key could not be opened, so a new one was made' : ''}`;
     case 'permission': return `${String(d.perm || '').replace(/_/g, ' ')}: from ${d.from} to ${d.to}`;
     default: return e.action;
   }

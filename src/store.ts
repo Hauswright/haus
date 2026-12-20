@@ -6,6 +6,8 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSy
 import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { WorkRecord, WORK_RECORD_FILE, RECORD, type RecordCheck } from './worklog.js';
+/** How many of its own reports an AI may add to the work record in an hour (see Room.record). */
+export const RECORD_CAP = { reported: 120, windowMs: 3_600_000 } as const;
 import type { Entry, How, Checkpoint } from './audit.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -1140,7 +1142,7 @@ export class Room {
     return { ...entry };
   }
   // ---- the work record (v0.4.0, workshop #79 / #50; worklog.ts) ----
-  // Every permission change goes into it (v0.3.6 kept these in permissions-history.log; that file never shipped), and
+  // Every change on the Permissions log goes into it (v0.3.6 kept these in permissions-history.log; that file never shipped), and
   // so do plans, their steps, tasks the person approves, handoffs and connections. A failed write goes to haus.log and
   // shows as a notice: the action itself still happens, and the gap is said, never skipped quietly.
   #work: WorkRecord | null = null;
@@ -1154,7 +1156,27 @@ export class Room {
   /** How the work record names an AI: by its connection (key id), which never changes; the old shared key names nobody. */
   #aiActor(name: string, key?: string): string { return key ? `ai:${key}` : `ai-unverified:${name}`; }
   /** Adds one entry to the work record. `actor`: 'you', 'haus', or an AI as recordActor() names it. */
+  // An AI's own reports (steps, tasks it says are done, handoffs) are capped per AI: RECORD_CAP.reported an hour. Past
+  // that they are counted, and one entry says how many were left out when the hour is up. Haus's own entries and the
+  // person's are never capped.
+  #reportedCount = new Map<string, { since: number; n: number; skipped: number }>();
   record(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): void {
+    if (how === 'reported') {
+      const now = Date.now(), c = this.#reportedCount.get(actor);
+      if (c && now - c.since < RECORD_CAP.windowMs) {
+        if (c.n >= RECORD_CAP.reported) {
+          if (!c.skipped) this.#appendRecord(actor, 'reports-capped', { perHour: RECORD_CAP.reported }, 'witnessed');
+          c.skipped++; return;
+        }
+        c.n++;
+      } else {
+        if (c?.skipped) this.#appendRecord(actor, 'reports-left-out', { count: c.skipped, perHour: RECORD_CAP.reported }, 'witnessed');
+        this.#reportedCount.set(actor, { since: now, n: 1, skipped: 0 });
+      }
+    }
+    this.#appendRecord(actor, action, detail, how, about);
+  }
+  #appendRecord(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): void {
     try { this.#workRecord().append(actor, action, detail, how, about); }
     catch (e) {
       log('work-record-failed', { action, error: String((e as Error)?.message ?? e).slice(0, 200) });
@@ -1165,8 +1187,7 @@ export class Room {
   /** The work record, newest first (at most `limit`), with the check of the whole file. */
   workRecord(limit: number = RECORD.view): { entries: Entry[]; check: RecordCheck } {
     const w = this.#workRecord();
-    const all = w.entries();
-    return { entries: all.slice(Math.max(0, all.length - limit)).reverse() as Entry[], check: w.check() };
+    return { entries: w.tail(limit).slice().reverse() as Entry[], check: w.check() };
   }
   /** Every entry as the files hold them now, oldest first (for the export). */
   workRecordAll(): { entries: readonly Entry[]; check: RecordCheck; homeKey: string | null; homeKeyId: string | null; checkpoint: Checkpoint | null } {
@@ -1187,8 +1208,9 @@ export class Room {
     const w = this.#workRecord();
     const r = w.restart();
     delete this.#s.recordHead; this.#save();
-    log('work-record-restarted', { moved: r.moved, oldEntries: r.old.entries, oldOk: r.old.ok });
-    this.record('you', 'record-restarted', { setAside: r.moved, oldEntries: r.old.entries, oldLastSeq: r.old.seq, oldLastHash: r.old.hash, oldCheckOk: r.old.ok }, 'witnessed');
+    log('work-record-restarted', { moved: r.moved, oldEntries: r.old.entries, oldOk: r.old.ok, newKey: !!r.newKey });
+    this.record('you', 'record-restarted', { setAside: r.moved, oldEntries: r.old.entries, oldLastSeq: r.old.seq, oldLastHash: r.old.hash, oldCheckOk: r.old.ok, ...(r.newKey ? { newHomeKey: r.newKey } : {}) }, 'witnessed');
+    this.#save();   // where the new record has got to is on disk at once, so putting the old one back shows
     return { moved: r.moved };
   }
   permissionsLog(limit = 100): PermissionEvent[] { return (this.#s.permissionsLog ?? []).slice(-limit).reverse().map(e => ({ ...e })); }
@@ -1285,8 +1307,9 @@ export class Room {
         task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24);
       }
       if (patch.suggestDone === true && task.status !== 'done') {
+        const again = task.suggest?.by === who;
         task.suggest = { by: who, at: Date.now() };
-        this.record(this.#aiActor(who, this.#kid(who)), 'task-done-reported', { task: task.id, name: who, title: task.title }, 'reported');
+        if (!again) this.record(this.#aiActor(who, this.#kid(who)), 'task-done-reported', { task: task.id, name: who, title: task.title }, 'reported');
       }
       task.updatedAt = Date.now(); task.updatedBy = who;
       this.#change(who, 'task', task.id, [add ? 'note added' : '', patch.suggestDone === true ? 'suggests it is done' : ''].filter(Boolean).join(', '));
