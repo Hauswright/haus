@@ -14,7 +14,7 @@ between, so a signed plan is a record, not a lock; a program running as you that
 clicks and types on your screen; a dishonest person with full control of the PC. Haus does not see or judge what an AI
 thinks, only what it did through Haus.
 
-**Not done yet:** the tamper-evident log anyone can check is built but not switched on; no human security professional
+**Not done yet:** from v0.4.0 the work record is switched on (hash-linked, checkpoint signed with the Home key, exportable and checkable), but a whole-file rewrite by someone holding the install key shows only against an export kept elsewhere, and AIs do not sign their own entries yet; no human security professional
 has reviewed Haus. Details and exact limits follow.
 
 ---

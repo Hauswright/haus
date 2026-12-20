@@ -435,3 +435,11 @@ dialog.stepup h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 .key-check { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
 .key-check label { flex-basis: 100%; color: var(--muted); font-size: .88rem; }
 .key-check input { width: 7rem; font-family: var(--mono, ui-monospace, monospace); text-transform: uppercase; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .6rem; }
+/* v0.4.0 work record (Security tab). Witnessed: Haus saw it; Reported: an AI's own word (dashed, quieter). Red only when the check fails. */
+.record-check { margin: .4rem 0; }
+.record-check.bad { color: #ff9b9b; font-weight: 600; }
+.record-list { list-style: none; padding: 0; margin: .4rem 0 .8rem; max-height: 26rem; overflow: auto; }
+.record-list li { padding: .3rem 0; border-bottom: 1px solid color-mix(in srgb, var(--muted) 22%, transparent); overflow-wrap: anywhere; }
+.rec-how { display: inline-block; min-width: 6.2rem; text-align: center; padding: .02rem .4rem; border-radius: 4px; font-size: .8rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
+.rec-how.witnessed { color: var(--accent2); border: 1px solid color-mix(in srgb, var(--accent2) 55%, transparent); }
+.rec-how.reported { color: var(--muted); border: 1px dashed color-mix(in srgb, var(--muted) 70%, transparent); }

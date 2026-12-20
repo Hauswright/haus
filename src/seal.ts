@@ -18,7 +18,7 @@ export const TAG_BYTES = 16;
 export const KEY_BYTES = 32;
 export const RECOVERY_KEY_FILE = 'master.key.recovery';
 
-export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store', 'imk-password', 'permissions-history'] as const;
+export const SEAL_PURPOSES = ['room', 'ai-keys', 'patina-secret', 'imk-recovery', 'locked-store', 'imk-password', 'work-record', 'home-key'] as const;
 export type SealPurpose = (typeof SEAL_PURPOSES)[number];
 
 /** Clamped scrypt allowlist (Lathe #52 item 4 + L6): accept only N=2^17 (what Haus writes) until a setting exists. */

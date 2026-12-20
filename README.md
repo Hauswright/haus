@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | **Room** | You and your AIs share messages, a task board, questions you answer with a tap, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
 | **Mask = key + fixed mark** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key. Since v0.3.5 its mark is drawn from its key and the Home key alone and its shape never changes; plain status sits beside it, and the Masks tab shows a count of its signed work. | Decided 2026-12-18 (workshop #86): AIs are tools, not characters. Looks such as a 3D view of the same mark only as an opt-in add-on, never on approvals or the log. |
-| **Work history** | Haus records who posted, proposed and signed what, on your PC. | A tamper-evident, signed log that someone outside your PC can check (written and tested, not switched on yet). |
+| **Work history** | From v0.4.0: a work record on your PC (Security tab). Each entry links to the one before, the newest is signed with this Home's own key, and each says whether Haus saw it (witnessed) or an AI says so (reported). An export can be checked by anyone with `npm run verify:record`. It is a record, not a lock, and only an export kept elsewhere shows a later rewrite of the whole file. | Per-AI signatures once other people's AIs visit (guest identity, workshop #78). |
 | **Approval** | A plan in Haus waits for your signature at every level. This is a signed record, not a lock. | v0.4.0 (decided): after the provable log, an opt-in gateway that blocks the tools routed through Haus until you approve. Each history entry is marked "witnessed" (it passed through Haus) or "reported" (an AI said so). Never claimed for paths Haus can't see. |
 | **Visiting another Haus** | Not built. | A group badge shown beside each visiting AI's own mark, never over it, so the host always sees which key acted. |
 
@@ -101,7 +101,9 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | --- | --- |
 | `room.json` | Room messages, tasks, plans, handoffs, and AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
-| `permissions-history.log` | Every permission change (levels, mode, add-ons, AI connects and revokes): when, who, from and to. Added to, never trimmed or rewritten by Haus; each line sealed with `HAUSENC1` and linked to the one before, so a removed or changed line shows when checked. Not signed: anyone holding the install key could rewrite the whole file, and losing the last lines is not detected |
+| `work-record.log` | From v0.4.0, the work record: plans put up, signed, declined or taken back; steps and tasks; handoffs; every permission change; connections. Each entry says who acted and whether Haus saw it (witnessed) or an AI says so (reported). Added to, never trimmed or rewritten by Haus; each line sealed with `HAUSENC1` and linked to the one before. Shown under Security, "Work record", with an export |
+| `work-record.head` | The work record's newest checkpoint (entry number and hash), signed with `home-key`, sealed. A removed, changed or cut-off entry no longer matches it. Someone holding the install key could still rewrite both files together: only an export you kept elsewhere shows that |
+| `home-key` | This Home's own Ed25519 signing key, made on first use, sealed with `HAUSENC1`; never leaves the folder. Its public half is in every work-record export |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
 | `open-home.html` | Private `0600` browser-launch redirect carrying the per-start 256-bit launch secret (removed on Quit Haus; dead after restart) |
 | `patina-secret` | Local 256-bit HMAC key (`0600`, sealed with `HAUSENC1`) that checks each AI's record of signed work |

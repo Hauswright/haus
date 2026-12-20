@@ -3,8 +3,10 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, appendSealedLine, readSealedLines, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
+import { WorkRecord, WORK_RECORD_FILE, RECORD, type RecordCheck } from './worklog.js';
+import type { Entry, How, Checkpoint } from './audit.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
@@ -175,8 +177,6 @@ export interface PostMore { /** from a connection Haus can't tell apart (the old
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
 // 4 (owner, 2026-12-13): the AIs act without asking, except on the vault (vault.ts). Only the person sets a level.
-/** Append-only, sealed, never trimmed (v0.3.6). */
-export const PERMISSIONS_HISTORY_FILE = 'permissions-history.log';
 export const CONTROL_WORDS = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
 /** v0.3.3 (owner, 12-18): two ways to run Haus. Institution (the default): the extras below are off, their routes
@@ -778,6 +778,7 @@ export class Room {
     if (this.#s.plans.length > STORE.maxPlans) { const old = this.#s.plans.findIndex(Room.#droppable); if (old >= 0) { const [gone] = this.#s.plans.splice(old, 1); for (const k of this.#s.tasks) if (k.plans?.includes(gone.id)) { k.plans = k.plans.filter(i => i !== gone.id); if (!k.plans.length) delete k.plans; } } }
     if (x.task) { x.task.plans = [...(x.task.plans ?? []), p.id].slice(-STORE.maxTaskPlans); this.#emit({ kind: 'task', data: x.task }); }
     this.post(by, true, `Plan for your signature: ${t}`, { plan: p.id });
+    this.record(this.#aiActor(x.who, x.key), 'plan-proposed', { plan: p.id, name: x.who, title: t, steps: st.length }, 'witnessed');
     this.#emit({ kind: 'plan', data: p });
     return p;
   }
@@ -916,6 +917,7 @@ export class Room {
       if (!p.auto.seen) p.auto.seen = p.decidedAt;
       for (const a of this.#s.auto) if (a.kind === 'plan' && a.ref === p.id && !a.seen) a.seen = p.decidedAt;
       if (why) p.reason = why;
+      this.record('you', 'plan-taken-back', { plan: p.id, ai: p.key ?? null, name: p.by, title: p.title }, 'witnessed');
       this.#emit({ kind: 'plan', data: p });
       this.#sys('plan', `The person took back plan ${p.id} by ${p.by} (Haus had signed it for them under full freedom): stop work on it.${why ? ` Why: ${why}` : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
       return p;
@@ -931,6 +933,7 @@ export class Room {
       if (p.taint) this.clearTaint(p.by);
       if (p.key) this.recordExperience(p.key, 'plan_signed', `plan:${p.id}`, p.title);
     }   // round 12 (L1): only a plan the person saw the warning on
+    this.record('you', sign ? 'plan-signed' : 'plan-declined', { plan: p.id, ai: p.key ?? null, name: p.by, title: p.title, ...(p.planHash ? { planHash: p.planHash } : {}) }, 'witnessed');
     this.#emit({ kind: 'plan', data: p });
     this.#sys('plan', `The person ${sign ? 'signed' : 'declined'} plan ${p.id} by ${p.by}.${why ? ` Why: ${why}` : ''}${sign ? ' Its steps can be marked now (haus_plan_step).' : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
     return p;
@@ -951,6 +954,8 @@ export class Room {
     p.progress = progress; p.progressAt = Date.now();
     if (notes.some(Boolean)) p.stepNotes = notes; else delete p.stepNotes;
     this.#change(who, 'step', p.id, `step ${k} of ${p.steps.length} ${state}`);
+    // The AI's own word about work Haus did not see: 'reported'.
+    this.record(this.#aiActor(who, p.key), 'plan-step', { plan: p.id, name: who, step: k, of: p.steps.length, state: String(state) }, 'reported');
     this.#save(); this.#emit({ kind: 'plan', data: p });
     return p;
   }
@@ -1110,7 +1115,7 @@ export class Room {
   }
   /** The AI pause (kill switch): while it is on, the service answers no AI request. Kept across restarts. */
   paused(): boolean { return this.#s.paused === true; }
-  setPaused(on: boolean) { if (this.paused() === on) return; this.#s.paused = on; this.#save(); this.#emit({ kind: 'pause', data: { paused: on } }); }
+  setPaused(on: boolean) { if (this.paused() === on) return; this.#s.paused = on; this.#save(); this.record('you', on ? 'home-paused' : 'home-resumed', {}, 'witnessed'); this.#emit({ kind: 'pause', data: { paused: on } }); }
   /** Safe-by-default first-launch setup state (v0.2.12). Pending on a fresh install until completed or skipped. */
   firstRun(): FirstRunState { return this.#s.firstRun ? { ...this.#s.firstRun } : { state: 'pending' }; }
   finishFirstRun(action: 'done' | 'skipped'): FirstRunState {
@@ -1127,57 +1132,42 @@ export class Room {
     if (list.length > STORE.maxPermLog) list.splice(0, list.length - STORE.maxPermLog);
     this.#s.permissionsLog = list;
     this.#save();
-    this.#appendHistory(entry);
+    const { id: _i, at: _a, by, ...rest } = entry;
+    this.record(by ?? 'you', 'permission', rest, 'witnessed');
     this.#emit({ kind: 'permissions', data: { firstRun: this.firstRun(), log: this.permissionsLog(100) } });
     return { ...entry };
   }
-  /** v0.3.6 (owner, 12-19): the in-room list above keeps the last 500 entries. Every entry is also appended, sealed,
-   *  to `permissions-history.log`, which Haus never rewrites or trims, so a level or mode change cannot fall off the end.
-   *  Each line carries its number, the install it belongs to (one room per install) and the hash of the line before it,
-   *  so a removed or reordered line shows when the history is checked. It is not signed: someone holding the install key
-   *  could rewrite the whole file. A failed append is written to haus.log and shown as a notice, never skipped quietly. */
-  #historyHead: { n: number; hash: string } | null = null;
-  #appendHistory(entry: PermissionEvent): void {
-    const file = join(this.#dir, PERMISSIONS_HISTORY_FILE);
-    try {
-      if (!this.#historyHead) this.#historyHead = this.#readHistoryHead(file);
-      // Every change logged today comes through a person-only /api route (no /ai/* or /mcp route reaches one), so it was
-      // made from the Home session: "you". A future entry an AI causes must pass `by` with its key id and callsign.
-      const by = entry.by ?? (this.#s.person ? `you (Home, ${this.#s.person})` : 'you (Home)');
-      const line = { n: this.#historyHead.n + 1, prev: this.#historyHead.hash, install: this.#keyInfo.kid, ...entry, by };
-      const text = JSON.stringify(line);
-      appendSealedLine(file, text, this.#keyInfo.imk, 'permissions-history');
-      this.#historyHead = { n: line.n, hash: createHash('sha256').update(text).digest('hex') };
-    } catch (e) {
-      log('permissions-history-failed', { perm: entry.perm, error: String((e as Error)?.message ?? e).slice(0, 200) });
-      this.#sealNotices.push('A permission change could not be added to the permanent history file (permissions-history.log). It is still in the Permissions log; see haus.log.');
-      this.#historyHead = null;
+  // ---- the work record (v0.4.0, workshop #79 / #50; worklog.ts) ----
+  // Every permission change goes into it (v0.3.6 kept these in permissions-history.log; that file never shipped), and
+  // so do plans, their steps, tasks the person approves, handoffs and connections. A failed write goes to haus.log and
+  // shows as a notice: the action itself still happens, and the gap is said, never skipped quietly.
+  #work: WorkRecord | null = null;
+  #workRecord(): WorkRecord {
+    if (!this.#work) this.#work = new WorkRecord(join(this.#dir, WORK_RECORD_FILE), () => this.#keyInfo.imk);
+    return this.#work;
+  }
+  /** How the work record names an AI: by its connection (key id), which never changes; the old shared key names nobody. */
+  #aiActor(name: string, key?: string): string { return key ? `ai:${key}` : `ai-unverified:${name}`; }
+  /** Adds one entry to the work record. `actor`: 'you', 'haus', or an AI as recordActor() names it. */
+  record(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): void {
+    try { this.#workRecord().append(actor, action, detail, how, about); }
+    catch (e) {
+      log('work-record-failed', { action, error: String((e as Error)?.message ?? e).slice(0, 200) });
+      const notice = 'Something that happened could not be added to the work record (work-record.log). See haus.log.';
+      if (!this.#sealNotices.includes(notice)) this.#sealNotices.push(notice);
     }
   }
-  #readHistoryHead(file: string): { n: number; hash: string } {
-    const { lines } = readSealedLines(file, this.#keyInfo.imk, 'permissions-history');
-    const last = lines[lines.length - 1];
-    if (!last) return { n: 0, hash: '' };
-    let n = lines.length; try { const j = JSON.parse(last) as { n?: unknown }; if (Number.isSafeInteger(j.n)) n = j.n as number; } catch { /* keep count */ }
-    return { n, hash: createHash('sha256').update(last).digest('hex') };
+  /** The work record, newest first (at most `limit`), with the check of the whole file. */
+  workRecord(limit: number = RECORD.view): { entries: Entry[]; check: RecordCheck } {
+    const w = this.#workRecord();
+    return { entries: w.entries().slice(-limit).reverse() as Entry[], check: w.check() };
   }
-  /** The whole permanent permission history, oldest first, with a check of its numbering and hash links. */
-  permissionsHistory(): { entries: (PermissionEvent & { n: number; prev: string; install: string; by: string })[]; unreadable: number; intact: boolean; problems: string[] } {
-    const { lines, unreadable } = readSealedLines(join(this.#dir, PERMISSIONS_HISTORY_FILE), this.#keyInfo.imk, 'permissions-history');
-    const entries: (PermissionEvent & { n: number; prev: string; install: string; by: string })[] = []; const problems: string[] = [];
-    let prevHash = ''; let prevN = 0;
-    for (const text of lines) {
-      let j: PermissionEvent & { n: number; prev: string; install: string; by: string };
-      try { j = JSON.parse(text); } catch { problems.push('a line is not readable JSON'); continue; }
-      if (j.n !== prevN + 1) problems.push(`line ${j.n} follows line ${prevN}`);
-      if (j.prev !== prevHash) problems.push(`line ${j.n} does not link to the line before it`);
-      prevHash = createHash('sha256').update(text).digest('hex'); prevN = j.n;
-      entries.push(j);
-    }
-    if (unreadable) problems.push(`${unreadable} line(s) could not be opened`);
-    return { entries, unreadable, intact: problems.length === 0, problems };
+  /** Every entry, oldest first (for the export). */
+  workRecordAll(): { entries: readonly Entry[]; check: RecordCheck; head: { seq: number; hash: string }; homeKey: string | null; homeKeyId: string | null; checkpoint: Checkpoint | null } {
+    const w = this.#workRecord();
+    let hk: { pubB64: string; id: string } | null = null; try { hk = w.homeKey(); } catch { hk = null; }
+    return { entries: w.entries(), check: w.check(), head: w.head(), homeKey: hk?.pubB64 ?? null, homeKeyId: hk?.id ?? null, checkpoint: w.lastCheckpoint() };
   }
-  /** Permission grant & change log, newest first. */
   permissionsLog(limit = 100): PermissionEvent[] { return (this.#s.permissionsLog ?? []).slice(-limit).reverse().map(e => ({ ...e })); }
   externalWrites(): ExternalConfigWrite[] { return (this.#s.externalWrites ?? []).map(w => ({ ...w })); }
   recordExternalWrites(writes: ExternalConfigWrite[]) {
@@ -1271,7 +1261,10 @@ export class Room {
         if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be ${next.length} characters; Haus keeps ${STORE.maxTaskNotes}. Write shorter, or post in the room.`;
         task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24);
       }
-      if (patch.suggestDone === true && task.status !== 'done') task.suggest = { by: who, at: Date.now() };
+      if (patch.suggestDone === true && task.status !== 'done') {
+        task.suggest = { by: who, at: Date.now() };
+        this.record(this.#aiActor(who, this.#kid(who)), 'task-done-reported', { task: task.id, name: who, title: task.title }, 'reported');
+      }
       task.updatedAt = Date.now(); task.updatedBy = who;
       this.#change(who, 'task', task.id, [add ? 'note added' : '', patch.suggestDone === true ? 'suggests it is done' : ''].filter(Boolean).join(', '));
       this.#save(); this.#emit({ kind: 'task', data: task });
@@ -1319,6 +1312,7 @@ export class Room {
       if (task.status === 'done' && was.status !== 'done') {
         const aiKey = task.ownerKey ?? (was.suggest?.by ? this.#kid(was.suggest.by) : undefined);
         if (aiKey) this.recordExperience(aiKey, 'task_approved', `task:${task.id}`, task.title);
+        this.record('you', 'task-done', { task: task.id, title: task.title, ai: aiKey ?? null }, 'witnessed');
       }
     }
     return task;
@@ -1511,6 +1505,7 @@ export class Room {
         set.auto = { level, at: Date.now() };
         const what = [made.tasks.length ? `${made.tasks.length} drafted task${made.tasks.length === 1 ? '' : 's'} on the board (${made.tasks.map(t => `task ${t}`).join(', ')})` : '', made.plan ? `the drafted plan up as plan ${made.plan}` : ''].filter(Boolean).join(' and ');
         this.#record({ at: set.auto.at, level, kind: 'drafts', ref: set.id, by: who, ...(key ? { key } : {}), what: `put ${what}` });
+        this.record('haus', 'drafts-accepted', { draft: set.id, ai: key ?? null, name: who, level, tasks: made.tasks.length, plan: made.plan ?? null }, 'witnessed');
         const open = [...set.items.filter(i => i.state === 'draft'), ...(set.plan?.state === 'draft' ? [set.plan] : [])], left = open.length;
         const vaulted = open.every(i => i.vault?.length);
         this.#sys('drafts', `Haus put ${what} for the person, from ${who}'s draft ${set.id} of the talk #${from} to #${to}: accepted by default under "${CONTROL_WORDS[level]}" (level ${level}).${left ? ` ${left} more ${vaulted ? `touch${left === 1 ? 'es' : ''} the vault` : `name${left === 1 ? 's' : ''} something Haus does not add by itself (the vault, a file, a command, a message id)`} and wait${left === 1 ? 's' : ''} for the person's tap.` : ''} The person can take them off again.`, { for: who });
@@ -1557,6 +1552,7 @@ export class Room {
     for (const i of set.items) if (i.state === 'draft') i.state = 'dismissed';
     if (set.plan?.state === 'draft') set.plan.state = 'dismissed';
     set.state = 'decided'; set.decidedAt = Date.now();
+    this.record('you', 'drafts-decided', { draft: set.id, ai: set.key ?? null, name: set.by, tasks: made.tasks.length, plan: made.plan ?? null }, 'witnessed');
     const total = open.length + (takePlan || set.plan?.state === 'dismissed' ? 1 : 0);
     this.#emit({ kind: 'drafts', data: set });
     this.#sys('drafts', made.tasks.length || made.plan
@@ -1916,6 +1912,7 @@ export class Room {
       at: Date.now(),
     };
     list.push(h);
+    if (ai) this.record(this.#aiActor(who, key), 'handoff', { handoff: h.id, name: who, task: h.task, state: h.state, verification: h.verification }, 'reported');
     if (list.length > STORE.maxHandoffs) {
       const dropIdx = list.findIndex(x => x.ai && !!x.verifiedAt);
       list.splice(dropIdx >= 0 ? dropIdx : 0, 1);
@@ -1931,6 +1928,7 @@ export class Room {
     if (!h) return 'no such handoff card';
     if (h.verifiedAt) return 'handoff already verified';
     h.verifiedAt = Date.now();
+    this.record('you', 'handoff-checked', { handoff: h.id, name: h.by, ai: h.key ?? null, task: h.task }, 'witnessed');
     this.#save();
     this.#emit({ kind: 'handoff', data: h });
     if (h.ai && h.key) {
@@ -2011,6 +2009,7 @@ export class Room {
 
     const u: IdleUsage = { ...prev, minutes: Math.max(prev.minutes, idleMinutes) };
     if (u.paused || u.calls >= policy.maxCalls) {
+      if (!prev.paused) this.record('haus', 'ai-idle-paused', { ai: aiKeyId, calls: u.calls, limit: policy.maxCalls }, 'witnessed');
       u.paused = true;
       u.pausedReason = isPersonAway
         ? `no activity from the person for ${idleMinutes} min (limit ${policy.timeoutMinutes} min) and used ${u.calls}/${policy.maxCalls} idle Haus requests`

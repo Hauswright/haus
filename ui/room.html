@@ -348,6 +348,15 @@
       </div>
       <p class="said" id="mode-part-said" role="status"></p>
     </section>
+    <section class="way" id="record-part">
+      <h2>Work record</h2>
+      <p class="hint">What happened in this Haus, in order: plans put up, signed or declined, steps and tasks, handoffs, permission changes, connections. Haus only adds to it, never trims or rewrites it. Each entry links to the one before, and the newest is signed with this Home's own key, so a removed, changed or cut-off entry shows here.</p>
+      <p class="hint"><strong>Witnessed</strong>: Haus saw it happen (a request to Haus, your tap, or something Haus did). <strong>Reported</strong>: an AI says it did work that Haus did not see. A record, not a lock: what an AI does outside Haus is here only as far as it reports it.</p>
+      <p class="record-check" id="record-check" role="status">Checking…</p>
+      <ol class="record-list" id="record-list" reversed></ol>
+      <p><a class="ghost small" id="record-export" href="/api/record/export" download="haus-work-record.json">Export the whole record (JSON)</a>
+        <span class="hint">Anyone can check an export on its own with <code>npm run verify:record -- file.json</code>. Keep one somewhere else: only an earlier export shows that a whole file was rewritten here later.</span></p>
+    </section>
     <section class="way" id="recovery-part">
       <h2>Recovery key</h2>
       <p class="hint">Your way back into this Haus folder if Windows is reinstalled, the folder is copied to another PC, or you forget your Home password. Shown once; save it somewhere safe.</p>

@@ -15,6 +15,7 @@
     "check:session": "npx tsc -p . && node tools/check-local-session-browser.mjs",
     "build:exe": "node tools/build-exe.mjs",
     "verify:provenance": "node tools/verify-provenance.mjs",
+    "verify:record": "node tools/verify-record.mjs",
     "feedback": "node tools/feedback-digest.mjs"
   },
   "engines": {

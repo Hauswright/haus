@@ -908,6 +908,7 @@ function show(name, push = true) {
   if (name === 'masks') { if (masksNow) drawMasks(); else refreshMasks(); }
   if (name === 'permissions') refreshPermissions();
   if (name === 'security' && typeof refreshLockedStore === 'function') void refreshLockedStore();
+  if (name === 'security' && typeof refreshWorkRecord === 'function') void refreshWorkRecord();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
   guide();
@@ -1529,7 +1530,7 @@ $('#routing-save').addEventListener('click', () => {
   void saveRouting(table);
 });
 fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
-for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json']]) {
+for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json'], ['#record-export', 'haus-work-record.json']]) {
   const link = $(id);
   if (link) link.addEventListener('click', async (ev) => {
     if (!localToken) return;
@@ -2042,6 +2043,46 @@ $('#help-recovery-copy')?.addEventListener('click', async () => {
   const k = $('#help-recovery-key')?.textContent || '';
   if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
 });
+
+// ---- v0.4.0: the work record (worklog.ts). Plain words for each entry; every AI word in it is shown as text only. ----
+const RECORD_SHOWN = 40;
+const q = (v) => `"${String(v ?? '')}"`;
+function recordWords(e) {
+  const d = e.detail || {};
+  switch (e.action) {
+    case 'plan-proposed': return `put up plan ${q(d.title)} (${d.steps} step${d.steps === 1 ? '' : 's'}) for your signature`;
+    case 'plan-signed': return `signed plan ${q(d.title)} by ${d.name}`;
+    case 'plan-declined': return `declined plan ${q(d.title)} by ${d.name}`;
+    case 'plan-taken-back': return `took back plan ${q(d.title)} by ${d.name}`;
+    case 'plan-step': return `says step ${d.step} of ${d.of} of plan ${d.plan} is ${d.state}`;
+    case 'task-done-reported': return `says task ${d.task} ${q(d.title)} is done`;
+    case 'task-done': return `marked task ${d.task} ${q(d.title)} done`;
+    case 'handoff': return `handed off ${q(d.task)} (${d.state}; check: ${d.verification})`;
+    case 'handoff-checked': return `checked the handoff ${q(d.task)} from ${d.name}`;
+    case 'drafts-accepted': return `added ${d.tasks} drafted task${d.tasks === 1 ? '' : 's'}${d.plan ? ' and a plan' : ''} from ${d.name} by default (level ${d.level})`;
+    case 'drafts-decided': return `decided on drafts from ${d.name} (${d.tasks} task${d.tasks === 1 ? '' : 's'} accepted${d.plan ? ', and the plan' : ''})`;
+    case 'home-paused': return 'paused all AIs';
+    case 'home-resumed': return 'let the AIs back in';
+    case 'ai-idle-paused': return `paused an AI after ${d.calls} of ${d.limit} idle requests`;
+    case 'permission': return `${String(d.perm || '').replace(/_/g, ' ')}: from ${d.from} to ${d.to}`;
+    default: return e.action;
+  }
+}
+async function refreshWorkRecord() {
+  const check = $('#record-check'), list = $('#record-list');
+  if (!check || !list) return;
+  try {
+    const r = await api('/api/record');
+    check.textContent = r.check.ok ? `Checked: ${r.check.line}` : `Check failed: ${r.check.line}`;
+    check.classList.toggle('bad', !r.check.ok);
+    list.replaceChildren(...r.entries.slice(0, RECORD_SHOWN).map(e => el('li', { class: `rec ${e.how}` },
+      el('span', { class: `rec-how ${e.how}`, text: e.how === 'reported' ? 'Reported' : 'Witnessed', title: e.how === 'reported' ? 'An AI says so; Haus did not see it' : 'Haus saw it happen' }), ' ',
+      el('time', { class: 'hint', text: new Date(e.at).toLocaleString() }), ' ',
+      el('strong', { text: e.who }), ' ', el('span', { text: recordWords(e) }))));
+    if (!r.entries.length) list.replaceChildren(el('li', { class: 'hint', text: 'Nothing yet.' }));
+    else if (r.check.entries > RECORD_SHOWN) list.append(el('li', { class: 'hint', text: `Showing the newest ${RECORD_SHOWN} of ${r.check.entries}. The export holds all of them.` }));
+  } catch (e) { check.textContent = `Could not load the work record: ${e.message}`; check.classList.add('bad'); }
+}
 
 // ---- E2 Opt-in Human-only Locked store (#52) ----
 let lockedStatusNow = null;

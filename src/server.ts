@@ -278,6 +278,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const sigMap = signatureNamesMap();
     return { list: keys.list().map(k => ({ ...k, signatureName: { callsign: (sigMap.get(k.id) ?? deriveSignatureName(k.id)).callsign }, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } };
   };
+  // The work record for Home: newest first, each entry with who acted in plain words (the connection's name now, and
+  // the name it had then when that differs), what, when, and Witnessed or Reported.
+  const workRecordView = () => {
+    const { entries, check } = room.workRecord();
+    const nameOf = (actor: string, then: unknown): string => {
+      if (actor === 'you') return 'You';
+      if (actor === 'haus') return 'Haus';
+      const m = /^ai:(.+)$/.exec(actor);
+      const was = typeof then === 'string' ? then : '';
+      if (m) { const now = keys.list().find(k => k.id === m[1])?.name; return now ? (was && was !== now ? `${now} (then ${was})` : now) : `${was || 'an AI'} (connection removed)`; }
+      return `${was || actor.replace(/^ai-unverified:/, '')} (old shared key, unverified)`;
+    };
+    return { check, entries: entries.map(e => ({ seq: e.seq, at: e.at, actor: e.actor, who: nameOf(e.actor, e.detail?.name), action: e.action, how: e.how ?? 'witnessed', detail: e.detail ?? null, removed: !!e.removed })) };
+  };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
     current: {
@@ -1298,6 +1312,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       // Unified Permissions view & first-launch setup (v0.2.12, browser-only: no AI route reaches these).
       if (req.method === 'GET' && path === '/api/permissions') { json(res, 200, permissionsView()); return; }
+      // The work record (v0.4.0, worklog.ts): person-only like everything under /api (no AI route reaches it).
+      if (req.method === 'GET' && path === '/api/record') { json(res, 200, workRecordView(), NO_STORE); return; }
+      if (req.method === 'GET' && path === '/api/record/export') {
+        const all = room.workRecordAll();
+        const name = `haus-work-record-${new Date().toISOString().slice(0, 10)}.json`;
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end(JSON.stringify({ kind: 'haus-work-record', v: 1, haus: VERSION, exportedAt: new Date().toISOString(), check: all.check, homeKey: all.homeKey, homeKeyId: all.homeKeyId, checkpoint: all.checkpoint, entries: all.entries }, null, 1));
+        log('work-record-exported', { entries: all.entries.length });
+        return;
+      }
       if (req.method === 'POST' && path === '/api/first-run') {
         const j = b as { action?: unknown } | undefined;
         if (!j || (j.action !== 'skip' && j.action !== 'complete')) { json(res, 400, { error: 'say action: "skip" or "complete"' }); return; }
