@@ -8,23 +8,23 @@
 
 **Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 
-**Where v0.3.5 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. On first run you pick **Institution** (locked down: the add-ons are off and their routes answer "not found") or **Everyday** (add-ons such as Claude API in the room can be turned on); only the Haus owner can change it later. Not done in v0.3.5: the room's history is not tamper-evident or checkable by someone outside your PC. The next build, v0.4.0, switches on a work record that is (see "Work history" below and [`docs/unwired.md`](docs/unwired.md)).
+**Where v0.4.0 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, any MCP app) share one room: messages, a task board, and plans you sign. Each AI gets its own revocable key and a visible mask, and the record stays on your PC. On first run you pick **Institution** (locked down: the add-ons are off and their routes answer "not found") or **Everyday** (add-ons such as Claude API in the room can be turned on); only the Haus owner can change it later. The room's history is now a work record you can check, and export for someone else to check (see "Work history" below); it is a record, not a lock.
 
 **What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or is prompt-injected, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Decided for v0.4.0 (owner, 2026-12-18, after a vote of the AIs that build Haus): first a provable, tamper-evident log, then an opt-in gateway that really blocks the tools routed through Haus. Every path will be labelled "blocked until approved (via Haus gateway)" or "unenforced / record-only".
 
 ### How it works: built now and planned
-| Part | Built now (v0.3.5) | Planned |
+| Part | Built now (v0.4.0) | Planned |
 | --- | --- | --- |
 | **Room** | You and your AIs share messages, a task board, questions you answer with a tap, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
 | **Mask = key + fixed mark** | Every AI must have a mask before it can read or write. Under the mask is that AI's own revocable key. Since v0.3.5 its mark is drawn from its key and the Home key alone and its shape never changes; plain status sits beside it, and the Masks tab shows a count of its signed work. | Decided 2026-12-18 (workshop #86): AIs are tools, not characters. Looks such as a 3D view of the same mark only as an opt-in add-on, never on approvals or the log. |
-| **Work history** | From v0.4.0: a work record on your PC (Security tab). Each entry links to the one before, the newest is signed with this Home's own key, and each says whether Haus saw it (witnessed) or an AI says so (reported). An export can be checked by anyone with `npm run verify:record`. It is a record, not a lock, and only an export kept elsewhere shows a later rewrite of the whole file. | Per-AI signatures once other people's AIs visit (guest identity, workshop #78). |
+| **Work history** | A work record on your PC (Security tab). Each entry links to the one before, the newest is signed with this Home's own key, and each says whether Haus saw it (witnessed) or an AI says so (reported). An export can be checked by anyone with `npm run verify:record`. It is a record, not a lock, and only an export kept elsewhere shows a later rewrite of the whole file. | Per-AI signatures once other people's AIs visit (guest identity, workshop #78). |
 | **Approval** | A plan in Haus waits for your signature at every level. This is a signed record, not a lock. | v0.4.0 (decided): after the provable log, an opt-in gateway that blocks the tools routed through Haus until you approve. Each history entry is marked "witnessed" (it passed through Haus) or "reported" (an AI said so). Never claimed for paths Haus can't see. |
 | **Visiting another Haus** | Not built. | A group badge shown beside each visiting AI's own mark, never over it, so the host always sees which key acted. |
 
 ### How Haus should feel
 "The best use of Haus is the littlest possible: it asks for your attention only when what you came to do needs you, and never to bring you back." Fewer pings never means less reporting: everything an AI did stays fully visible whenever you look. Haus keeps no count of your time spent, sessions or streaks.
 
-> **Verification & Audit Notice (`verified: 2026-12-19`):** Haus `v0.3.5` passes `452` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0` was run on a real Windows 10 PC by the owner; no owner run of `v0.3.1` to `v0.3.5` on Windows is recorded yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixed (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-20`):** Haus `v0.4.0` passes `467` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0`, and a fresh `v0.3.5` install, were run on a real Windows 10 PC by the owner; no owner run of `v0.4.0` on Windows is recorded yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixed (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 > **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
@@ -32,7 +32,7 @@
 
 ## Install on Windows 10/11 (3 steps)
 
-1. Download `Haus-v0.3.5-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+1. Download `Haus-v0.4.0-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
 2. Run it. It installs for your Windows user only (no admin prompt), in `%LOCALAPPDATA%\Haus`, with a Start menu entry and an uninstaller under Installed apps. If your PC lacks Microsoft's WebView2, the installer downloads it from Microsoft: the only time the installer goes online.
 3. Open **Haus** from the Start menu. Home opens in its own window and the setup guide walks you through connecting an AI and making its mask. Closing the window quits Haus.
 
@@ -46,9 +46,9 @@ Linux and macOS: build from source (below).
 
 | Item | Status | Evidence / Notes |
 | --- | --- | --- |
-| **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). v0.3.1 to v0.3.5: no owner run recorded yet. | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
+| **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). A fresh v0.3.5 install run by the owner on 2026-12-19 (clean log); v0.4.0: no owner run recorded yet. | Installer, Home in its own window, setup guide, mask mint, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
-| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `452` tests pass on v0.3.5 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `467` tests pass on v0.4.0 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
 | **Browser** | Not needed on Windows (Home opens in its own window). From source: **Chrome & Chromium tested**; Edge, Firefox, Safari untested. | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session`. |
@@ -101,7 +101,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 | --- | --- |
 | `room.json` | Room messages, tasks, plans, handoffs, and AI masks |
 | `ai-keys.json` | Individual keys and retired-name history for connected AIs |
-| `work-record.log` | From v0.4.0, the work record: plans put up, signed, declined or taken back; steps and tasks; AI handoffs; every change on the Permissions log (levels, mode, add-ons, connections, masks); AI renames. Each entry says who acted and whether Haus saw it (witnessed) or an AI says so (reported). Added to, never trimmed or rewritten by Haus; each line sealed with `HAUSENC1` and linked to the one before. Shown under Security, "Work record", with an export |
+| `work-record.log` | The work record (from v0.4.0): plans put up, signed, declined or taken back; steps and tasks; AI handoffs; every change on the Permissions log (levels, mode, add-ons, connections, masks); AI renames. Each entry says who acted and whether Haus saw it (witnessed) or an AI says so (reported). Added to, never trimmed or rewritten by Haus; each line sealed with `HAUSENC1` and linked to the one before. Shown under Security, "Work record", with an export |
 | `work-record.head` | The work record's newest checkpoint (entry number and hash), signed with `home-key`, sealed. A removed, changed or cut-off entry no longer matches it. Someone holding the install key could still rewrite both files together: only an export you kept elsewhere shows that |
 | `home-key` | This Home's own Ed25519 signing key, made on first use, sealed with `HAUSENC1`; never leaves the folder. Its public half is in every work-record export |
 | `ai-keys.json.unreadable-*` | Backup copy created only if `ai-keys.json` is found corrupted on disk |
