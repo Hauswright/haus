@@ -15,6 +15,7 @@ select option { background: var(--surface); color: var(--ink); }
 .shell { max-width: 52rem; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding: 0 1rem; }
 .top { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "brand tools" "tabs tabs"; align-items: center; gap: .6rem 1rem; padding: .8rem 0 .7rem; border-bottom: 1px solid var(--line); }
 .top .brand { grid-area: brand; }
+.top:not(:has(.tabs)) { grid-template-areas: "brand tools"; }   /* the lock page has the brand only: no empty tabs row */
 .top .tabs { grid-area: tabs; }
 .top-tools { grid-area: tools; display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
 .tool { display: inline-flex; align-items: center; min-height: 2rem; line-height: 1.25; background: none; border: 1px solid var(--line); border-radius: var(--radius); padding: .25rem .65rem; cursor: pointer; color: var(--muted); text-decoration: none; font-size: .85rem; }
@@ -44,7 +45,7 @@ select option { background: var(--surface); color: var(--ink); }
 .w-n { flex: none; width: 1.7rem; height: 1.7rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .9rem; color: var(--bg); background: var(--accent); }
 .empty ol { text-align: left; margin: 1rem auto; padding-left: 1.3rem; }
 .empty li { margin: .55rem 0; line-height: 1.55; }
-.empty li button.solid { vertical-align: middle; margin-left: .35rem; padding: .3rem .75rem; font-size: .9rem; }
+.empty li button.solid { vertical-align: middle; margin-left: .35rem; padding: .3rem .75rem; font-size: .9rem; min-height: 0; }
 .empty q { color: var(--ink); }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; padding-bottom: .8rem; }
 .presence { margin: 0; color: var(--muted); font-size: .92rem; }
@@ -177,7 +178,8 @@ input.why { flex: 1; min-width: 9rem; font: inherit; font-size: .9rem; color: in
 /* ---- v0.2.10: calm by default, tips, the level and the vault, draft cards, name history ---- */
 [hidden] { display: none !important; }
 .nudge { color: var(--accent); font-weight: 700; }
-.tab:has(.nudge:not([hidden])) { border-color: var(--accent); color: var(--ink); }
+/* "Start here" on the Connect tab: brighter text and the accent dot only, so it never looks like the open tab (v0.4.0 polish review). */
+.tabs .tab:has(.nudge:not([hidden])) { color: var(--ink); }
 .tip { margin: 0 0 .8rem; padding: .5rem .8rem; border-left: 3px solid var(--accent2); background: var(--surface); border-radius: var(--radius); font-size: .92rem; color: var(--muted); }
 .banner.free { border-color: var(--accent2); border-width: 2px; margin-top: .8rem; }
 .banner.free strong { color: var(--accent2); }
