@@ -47,11 +47,11 @@ export const LIMITS = { streams: 20, waiters: 20, waitersPerAi: 4, aiWritesPerMi
 /** What a waiting AI wakes for (v0.2.10): the person and whatever speaks to it; anyone's new line; only what speaks to it. */
 export const WAIT_FROM = ['person', 'anyone', 'mentions'] as const;
 export type WaitFrom = typeof WAIT_FROM[number];
-export const LEGACY_OFF = 'This connection uses the old shared key, which the person has turned off. Ask them to reconnect you: in Haus, the "Connect your AI" tab.';
+export const LEGACY_OFF = 'This connection uses the old shared key, which the person has turned off. Ask them to reconnect you: in Haus, the "Connect AI" tab.';
 /** What an AI on the old shared secret is called: the name it gives (letters, digits, spaces, . _ - only), marked. */
 export const legacyName = (said: unknown) => `${plain(said, 80).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 26).trim() || 'AI'} (unverified)`;
 export const MAX_BODY = 65536;
-export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect your AI" tab (in Institution mode, first allow it on the Security tab). Until then your name is the one Haus gave your connection.';
+export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect AI" tab (in Institution mode, first allow it on the Security tab). Until then your name is the one Haus gave your connection.';
 /** How long a message is in a catch-up before it is cut (the whole of it is one read away). */
 export const CATCHUP_LINE = 120;
 /** The AI app behind each kind of connection, as an AI is told it (can.ts). */
@@ -60,7 +60,7 @@ export const KIND_APP: Record<string, string> = { 'claude-desktop': 'Claude Desk
 export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (12 characters, 0-9 and a-f). haus_plans lists the plans and their ids';
 /** The model card behind each kind of connection, when a Connect action does not name one (round 11, Low e). */
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
-export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
+export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
 /** v0.3.5: what an AI whose key was revoked is told by the mask gate. */
 const REVOKED_MASK = 'This AI\'s key was revoked, so its mask no longer counts. Reconnect it with a fresh key, then make its mask on the Masks tab in Home.';
@@ -278,6 +278,20 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const sigMap = signatureNamesMap();
     return { list: keys.list().map(k => ({ ...k, signatureName: { callsign: (sigMap.get(k.id) ?? deriveSignatureName(k.id)).callsign }, usedAt: used.get(k.id) ?? 0, readAt: room.seenAt(k.name), waiting: waiting(k.id), status: statusOf(k.name) ?? null })), legacy: { allowed: keys.legacyAllowed(), last: lastLegacy, denied: lastLegacyDenied } };
   };
+  // The work record for Home: newest first, each entry with who acted in plain words (the connection's name now, and
+  // the name it had then when that differs), what, when, and Witnessed or Reported.
+  const workRecordView = () => {
+    const { entries, check } = room.workRecord();
+    const nameOf = (actor: string, then: unknown): string => {
+      if (actor === 'you') return 'You';
+      if (actor === 'haus') return 'Haus';
+      const m = /^ai:(.+)$/.exec(actor);
+      const was = typeof then === 'string' ? then : '';
+      if (m) { const now = keys.list().find(k => k.id === m[1])?.name; return now ? (was && was !== now ? `${now} (then ${was})` : now) : `${was || 'an AI'} (connection removed)`; }
+      return `${was || actor.replace(/^ai-unverified:/, '')} (old shared key, unverified)`;
+    };
+    return { check, ...room.workRecordKey(), entries: entries.map(e => ({ seq: e.seq, at: e.at, actor: e.actor, who: nameOf(e.actor, e.detail?.name), action: e.action, how: e.how ?? 'unknown', detail: e.detail ?? null, removed: !!e.removed })) };
+  };
   const permissionsView = () => ({
     firstRun: room.firstRun(),
     current: {
@@ -371,6 +385,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const s = statuses.get(old); if (s) { statuses.delete(old); statuses.set(now, s); }
     for (const w of [...waiters]) if (w.slot === id) w.quiet();
     room.renameAi(old, now, how);
+    room.record(how === 'chose' ? `ai:${id}` : 'you', how === 'chose' ? 'ai-named-itself' : 'ai-renamed', { ai: id, from: old, to: now, name: now }, 'witnessed');
     if (lastAi?.who === old) lastAi = { ...lastAi, who: now };
     log(how === 'chose' ? 'ai-chose-name' : 'ai-renamed', { id });
     tell('ais', ais());
@@ -565,7 +580,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const r = remote.exchangeToken(params, keys, remote.clientIp(req));
         if (r.status === 200) {
           log('oauth-token-issued', {});
-          if (r.mintedKey) tell('ais', ais());
+          // A web AI's first sign-in makes its connection: the person approved it on the consent page.
+          if (r.mintedKey) { const k = keys.list().find(x => x.id === r.keyId); room.record('you', 'ai-connected-remote', { ai: k?.id ?? null, name: k?.name ?? null }, 'witnessed'); tell('ais', ais()); }
         }
         json(res, r.status, r.body, NO_STORE); return;
       }
@@ -997,7 +1013,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Step-up (outside review, 2026-12-17, finding 1): with a Home password set, the acts that give an AI more power
       // or loosen one of the safeguards listed here ask for the password again, every time: signing a plan, raising a level or an
       // AI's or a model's limit, lifting a pause, clearing taint, allowing the old shared key, loosening the idle limit or
-      // auto-lock, self-naming, Claude API spend, making a recovery key. (Other settings are not covered; THREAT_MODEL section 1A says which.) A program that got
+      // auto-lock, self-naming, Claude API spend, making a recovery key, starting a new work record. (Other settings are not covered; THREAT_MODEL section 1A says which.) A program that got
       // hold of the person's session (a same-user AI reading files, say) can't do those without the password.
       // Without a Home password there is nothing to ask for; Security says so (finding 1, still open there).
       const confirmed = (what: string): boolean => {
@@ -1298,6 +1314,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       // Unified Permissions view & first-launch setup (v0.2.12, browser-only: no AI route reaches these).
       if (req.method === 'GET' && path === '/api/permissions') { json(res, 200, permissionsView()); return; }
+      // The work record (v0.4.0, worklog.ts): person-only like everything under /api (no AI route reaches it).
+      if (req.method === 'GET' && path === '/api/record') { json(res, 200, workRecordView(), NO_STORE); return; }
+      // Start a new record (only once the person confirms): the old files are set aside in the folder, never deleted,
+      // and the new record's first entry names them. The way out of a record that failed its check.
+      if (req.method === 'POST' && path === '/api/record/restart') {
+        if ((b as { confirm?: unknown } | undefined)?.confirm !== true) { json(res, 400, { error: 'Starting a new work record needs confirmation (confirm: true).', needsConfirm: true }); return; }
+        if (room.workRecord(1).check.ok) { json(res, 409, { error: 'The work record passes its check, so there is nothing to start over.' }); return; }
+        if (!confirmed('record-restart')) return;
+        const r = room.restartWorkRecord();
+        json(res, 200, { ...r, ...workRecordView() }); return;
+      }
+      if (req.method === 'GET' && path === '/api/record/export') {
+        const all = room.workRecordAll();
+        const name = `haus-work-record-${new Date().toISOString().slice(0, 10)}.json`;
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end(JSON.stringify({ kind: 'haus-work-record', v: 1, haus: VERSION, exportedAt: new Date().toISOString(), check: all.check, homeKey: all.homeKey, homeKeyId: all.homeKeyId, checkpoint: all.checkpoint, entries: all.entries }, null, 1));
+        log('work-record-exported', { entries: all.entries.length });
+        return;
+      }
       if (req.method === 'POST' && path === '/api/first-run') {
         const j = b as { action?: unknown } | undefined;
         if (!j || (j.action !== 'skip' && j.action !== 'complete')) { json(res, 400, { error: 'say action: "skip" or "complete"' }); return; }
@@ -1762,7 +1797,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/claude/ask') {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
         if (!claudeApi.configured()) { json(res, 409, { error: 'Set a Claude API key on the Connect tab first.' }); return; }
-        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on under Connect your AI when you want to use it.' }); return; }
+        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on under Connect AI when you want to use it.' }); return; }
         if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         if (claudeApi.inFlight()) { json(res, 429, { error: 'Claude API is already answering a message. Wait a moment.' }); return; }
         const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { prompt?: unknown; reply_to?: unknown };
@@ -1935,7 +1970,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   });
 }
 
-/** What the "Connect your AI" panel shows for one connection: the command your own Claude Code / Claude Desktop runs
+/** What the "Connect AI" panel shows for one connection: the command your own Claude Code / Claude Desktop runs
  *  to reach Home, carrying that connection's key as HAUS_AI_KEY. */
 export function connectInfo(exePath?: string, key?: string) {
   // A console twin next to Haus.exe (haus-mcp.exe, the same program) is what AI apps start, when it is there.

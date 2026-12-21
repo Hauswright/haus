@@ -702,7 +702,7 @@ export class ClaudeApi {
     const now = typeof opts === 'number' ? opts : (opts?.now ?? Date.now());
     const onDelta = typeof opts === 'object' && opts?.onDelta ? opts.onDelta : null;
     if (!this.#broker.hasKey('claude')) return { error: 'Set a Claude API key on the Connect tab first.', status: 409 };
-    if (!this.#enabled) return { error: 'Claude API is turned off. Turn it on under Connect your AI when you want to use it.', status: 409 };
+    if (!this.#enabled) return { error: 'Claude API is turned off. Turn it on under Connect AI when you want to use it.', status: 409 };
     if (this.#inFlight) return { error: 'Claude API is already answering a message. Wait a moment.', status: 429 };
 
     const prompt = buildRoomPrompt(allMessages, personName);

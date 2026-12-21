@@ -80,7 +80,7 @@ export type AiKeyInfo = Omit<AiKey, 'key'>;
 export const KEY_ID = /^[a-f0-9]{16}$/;
 export const KEY_FORMAT = /^[a-f0-9]{16}\.[a-f0-9]{64}$/;
 /** What an AI on the old shared secret is told when it asks for more than reading and posting. */
-export const RECONNECT = 'This connection is unverified: it uses the old shared key, so Haus can\'t tell which AI you are. You can read the room and post, not keep notes or work the board. Ask the person to reconnect you: in Haus, the "Connect your AI" tab.';
+export const RECONNECT = 'This connection is unverified: it uses the old shared key, so Haus can\'t tell which AI you are. You can read the room and post, not keep notes or work the board. Ask the person to reconnect you: in Haus, the "Connect AI" tab.';
 
 const isKind = (k: unknown): k is Kind => k === 'other' || (typeof k === 'string' && Object.hasOwn(KINDS, k));
 const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(String(k.key)) && k.key.startsWith(k.id + '.') && typeof k.name === 'string' && !!k.name && k.name.length <= KEYS.maxName && isKind(k.kind);

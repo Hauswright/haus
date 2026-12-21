@@ -86,7 +86,7 @@ async function api(path, body) {
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'clear this AI\'s outside-content mark',
   'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that raises the level',
   'idle-limit': 'loosen the idle limit', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never',
-  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an add-on in Institution mode' };
+  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an add-on in Institution mode', 'record-restart': 'start a new work record' };
 window.hausAskPassword = (what) => askPassword(what);
 function askPassword(what) {
   return new Promise((resolve) => {
@@ -127,7 +127,7 @@ function welcome() {
     el('h1', { text: 'Welcome to your Home.' }),
     el('p', { class: 'w-lede', text: 'One room on this computer where you and your own AIs talk, plan and work. A plan in Haus waits for your signature.' }),
     el('ol', { class: 'w-tiles' },
-      tile('1', 'Bring your AI in', el('p', {}, el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } }))),
+      tile('1', 'Bring your AI in', el('p', {}, el('button', { type: 'button', class: 'solid', text: 'Connect AI', on: { click: () => show('connect') } }))),
       tile('2', 'Let it set up your Home', el('p', {}, el('span', { text: 'In your AI\'s own app, say ' }), el('q', { text: 'Set up my Haus Home for me.' }),
         el('span', { text: ' You see its suggestion here first. Or ' }), el('a', { href: '/setup', text: 'pick it yourself' }), el('span', { text: '.' }))),
       tile('3', 'Talk, then approve', el('p', { text: 'Write here whenever you like. Your AI reads the room when it checks Haus, and asks you to sign a plan before it changes anything.' }))),
@@ -553,7 +553,7 @@ function setPresence(ai) {
   if (ai !== undefined) { lastAi = ai; calm(); }
   const p = $('#presence');
   p.classList.toggle('on', !!lastAi && !paused);
-  p.textContent = lastAi ? `${lastAi.who} last checked in at ${clock(lastAi.at)}.${lastAi.verified === false ? ' It is on the old shared key: connect it again under Connect your AI.' : ''}` : 'No AI has checked in since Haus started.';
+  p.textContent = lastAi ? `${lastAi.who} last checked in at ${clock(lastAi.at)}.${lastAi.verified === false ? ' It is on the old shared key: connect it again under Connect AI.' : ''}` : 'No AI has checked in since Haus started.';
 }
 function setPaused(on) {
   paused = !!on;
@@ -899,6 +899,7 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
+// v0.4.0 polish (owner, 2026-12-21; crew #94): the setup guide's order: connect an AI, make its mask, set what it may do; then Security.
 const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'security', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
@@ -908,6 +909,7 @@ function show(name, push = true) {
   if (name === 'masks') { if (masksNow) drawMasks(); else refreshMasks(); }
   if (name === 'permissions') refreshPermissions();
   if (name === 'security' && typeof refreshLockedStore === 'function') void refreshLockedStore();
+  if (name === 'security' && typeof refreshWorkRecord === 'function') void refreshWorkRecord();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
   if (name === 'room') window.scrollTo(0, document.documentElement.scrollHeight); else window.scrollTo(0, 0);
   guide();
@@ -924,7 +926,8 @@ for (const pane of document.querySelectorAll('main[data-jump]')) {
     nav.append(el('button', { type: 'button', class: 'jump-link', text: h.textContent.replace(/^\d+\.\s*/, '').replace(/\s*\(.*\)\s*$/, ''),
       on: { click: () => { sec.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); h.addEventListener('blur', () => h.removeAttribute('tabindex'), { once: true }); } } }));
   }
-  pane.querySelector('h1')?.after(nav);
+  const h1 = pane.querySelector(':scope > h1'), intro = h1?.nextElementSibling?.classList.contains('lede') ? h1.nextElementSibling : h1;
+  intro?.after(nav);   // title, intro, then the jump links, on every tab (v0.4.0 polish)
 }
 window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
 
@@ -1487,7 +1490,7 @@ function setSetup(p) {
       conclusion: `If you use it: your Home takes the look "${p.look?.name ?? 'custom'}", and all your AIs may act at "${CONTROL[p.control] ?? p.control}" (level ${p.control}).`,
       vault: p.control >= FULL ? LEVEL_MEANS[FULL] : '',
       follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Drafted tasks go on the board at once (undoable). Every AI plan in Haus still waits for your signature at every level.']),
-        'Both are yours to change again at any time: the look under "Change the look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
+        'Both are yours to change again at any time: the look under "Look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
       details: el('ul', { class: 'look-fields' }, el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control} (level ${p.control})` }), ...fields.map(([k, v]) => el('li', { text: `${k}: ${v}` }))),
       label: `Details: the ${fields.length} look values and the level, as ${p.by} sent them`, aiWords: [p.why || 'It gave no reason.'] }),
     el('div', { class: 'row' }, prev, use,
@@ -1529,7 +1532,7 @@ $('#routing-save').addEventListener('click', () => {
   void saveRouting(table);
 });
 fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
-for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json']]) {
+for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json'], ['#record-export', 'haus-work-record.json']]) {
   const link = $(id);
   if (link) link.addEventListener('click', async (ev) => {
     if (!localToken) return;
@@ -1720,7 +1723,7 @@ function refreshMasks() {
 }
 const prettyWord = (s) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const signedWorkLine = (w) => {
-  if (!w?.checked) return 'Its record of signed work failed its check, so no count is shown.';
+  if (!w?.checked) return 'Log check failed: count withheld. Its record of signed work did not pass its check, so it may have been changed or damaged.';
   if (!w.total) return 'No signed work yet.';
   return `${w.total} signed action${w.total === 1 ? '' : 's'}: ${w.plansSigned} plan${w.plansSigned === 1 ? '' : 's'} you signed, ${w.tasksApproved} task${w.tasksApproved === 1 ? '' : 's'} you approved, ${w.handoffsChecked} handoff${w.handoffsChecked === 1 ? '' : 's'} you checked.`;
 };
@@ -1732,10 +1735,10 @@ function drawMasks() {
   const targets = masksNow.targets ?? [];
   ownerLine.textContent = `${masksNow.ownerKeyId} · makes the 8 Home glyphs shared by all your AIs.`;
   if (!targets.length) {
-    roster.replaceChildren(el('div', { class: 'mask-card' },
+    roster.replaceChildren(el('div', { class: 'mask-card none-yet' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
-      el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to make its mask here.' }),
-      el('button', { type: 'button', class: 'solid', text: 'Open Connect your AI', on: { click: () => show('connect') } })));
+      el('p', { class: 'hint', text: 'Connect an AI on the Connect AI tab (or turn on Claude API) to make its mask here.' }),
+      el('button', { type: 'button', class: 'solid', text: 'Open Connect AI', on: { click: () => show('connect') } })));
     if (forge) forge.hidden = true;
     return;
   }
@@ -1761,7 +1764,9 @@ function drawMasks() {
     if (img) stage.append(img);
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
       head(stage,
-        [el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }), kindTag],
+        [el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }), kindTag,
+         // v0.3.6 (Vigil): a failed log check is a visible warning, never a quiet line that looks like an empty record.
+         !t.revoked && t.signedWork && !t.signedWork.checked ? el('span', { class: 'tag risk-high', 'data-log-check': 'failed', text: 'Log check failed' }) : null],
         `Mask made ${when(t.mintedAt)}. ${t.revoked ? 'Key revoked; its signed-work count is no longer shown.' : signedWorkLine(t.signedWork)}`),
       t.pickedLook
         ? el('details', { class: 'mask-history' },
@@ -2041,6 +2046,63 @@ $('#help-recovery-copy')?.addEventListener('click', async () => {
   if (k) { try { await navigator.clipboard.writeText(k); } catch { /* ignore */ } }
 });
 
+// ---- v0.4.0: the work record (worklog.ts). Plain words for each entry; every AI word in it is shown as text only. ----
+const RECORD_SHOWN = 40;
+const q = (v) => `"${String(v ?? '')}"`;
+function recordWords(e) {
+  const d = e.detail || {};
+  switch (e.action) {
+    case 'plan-proposed': return `put up plan ${q(d.title)} (${d.steps} step${d.steps === 1 ? '' : 's'}) for your signature`;
+    case 'plan-signed': return `signed plan ${q(d.title)} by ${d.name}`;
+    case 'plan-declined': return `declined plan ${q(d.title)} by ${d.name}`;
+    case 'plan-taken-back': return `took back plan ${q(d.title)} by ${d.name}`;
+    case 'plan-step': return `says step ${d.step} of ${d.of} of plan ${d.plan} is ${d.state}`;
+    case 'task-done-reported': return `says task ${d.task} ${q(d.title)} is done`;
+    case 'task-done': return `marked task ${d.task} ${q(d.title)} done`;
+    case 'handoff': return `handed off ${q(d.task)} (${d.state}; check: ${d.verification})`;
+    case 'handoff-checked': return `checked the handoff ${q(d.task)} from ${d.name}`;
+    case 'drafts-accepted': return `added ${d.tasks} drafted task${d.tasks === 1 ? '' : 's'}${d.plan ? ' and a plan' : ''} from ${d.name} by default (level ${d.level})`;
+    case 'drafts-decided': return `decided on drafts from ${d.name} (${d.tasks} task${d.tasks === 1 ? '' : 's'} accepted${d.plan ? ', and the plan' : ''})`;
+    case 'home-paused': return 'paused all AIs';
+    case 'home-resumed': return 'let the AIs back in';
+    case 'ai-idle-paused': return `paused an AI after ${d.calls} of ${d.limit} idle requests`;
+    case 'ai-renamed': return `renamed ${q(d.from)} to ${q(d.to)}`;
+    case 'ai-named-itself': return `named itself ${q(d.to)} (was ${q(d.from)})`;
+    case 'ai-connected-remote': return `connected ${q(d.name)} through Remote Mode`;
+    case 'reports-capped': return `sent more than ${d.perHour} reports this hour; Haus counts the rest without recording them`;
+    case 'reports-left-out': return `${d.count} more report${d.count === 1 ? ' was' : 's were'} counted but not recorded (limit ${d.perHour} an hour)`;
+    case 'record-restarted': return `started a new work record; the old one (${d.oldEntries} entries, ${d.oldCheckOk ? 'its check passed' : 'its check had failed'}) is set aside in the Haus folder${d.newHomeKey ? '; its Home key could not be opened, so a new one was made' : ''}`;
+    case 'permission': return `${String(d.perm || '').replace(/_/g, ' ')}: from ${d.from} to ${d.to}`;
+    default: return e.action;
+  }
+}
+async function refreshWorkRecord() {
+  const check = $('#record-check'), list = $('#record-list');
+  if (!check || !list) return;
+  try {
+    const r = await api('/api/record');
+    check.textContent = r.check.ok ? `Checked: ${r.check.line}` : `Check failed: ${r.check.line}`;
+    check.classList.toggle('bad', !r.check.ok);
+    $('#record-key').textContent = r.homeKeyId ? `This Home's key: ${r.homeKeyId.match(/.{1,8}/g).join(' ')}.${r.checkpoint ? ` Newest signed checkpoint: entry ${r.checkpoint.seq}, ${r.checkpoint.hash.slice(0, 16)}.` : ''} Compare these with an export you kept.` : '';
+    $('#record-restart-part').hidden = r.check.ok;
+    list.replaceChildren(...r.entries.slice(0, RECORD_SHOWN).map(e => el('li', { class: `rec ${e.how}` },
+      el('span', { class: `rec-how ${e.how}`, text: e.how === 'reported' ? 'Reported' : e.how === 'witnessed' ? 'Witnessed' : 'Not marked', title: e.how === 'reported' ? 'An AI says so; Haus did not see it' : e.how === 'witnessed' ? 'Haus saw it happen' : 'This entry does not say' }), ' ',
+      el('time', { class: 'hint', text: new Date(e.at).toLocaleString() }), ' ',
+      el('strong', { text: e.who }), ' ', el('span', { text: recordWords(e) }))));
+    if (!r.entries.length) list.replaceChildren(el('li', { class: 'hint', text: 'Nothing yet.' }));
+    else if (r.check.entries > RECORD_SHOWN) list.append(el('li', { class: 'hint', text: `Showing the newest ${RECORD_SHOWN} of ${r.check.entries}. The export holds all of them.` }));
+  } catch (e) { check.textContent = `Could not load the work record: ${e.message}`; check.classList.add('bad'); }
+}
+
+$('#record-restart')?.addEventListener('click', () => { $('#record-restart-confirm').hidden = false; $('#record-restart-said').textContent = 'The old record stays in the Haus folder, set aside, and still fails its check there.'; });
+$('#record-restart-no')?.addEventListener('click', () => { $('#record-restart-confirm').hidden = true; $('#record-restart-said').textContent = ''; });
+$('#record-restart-yes')?.addEventListener('click', async () => {
+  const said = $('#record-restart-said');
+  $('#record-restart-confirm').hidden = true;
+  try { const r = await api('/api/record/restart', { confirm: true }); said.textContent = `New record started. Set aside: ${r.moved.join(', ') || 'nothing'}.`; await refreshWorkRecord(); }
+  catch (e) { said.textContent = e.message; }
+});
+
 // ---- E2 Opt-in Human-only Locked store (#52) ----
 let lockedStatusNow = null;
 async function refreshLockedStore() {
@@ -2138,8 +2200,8 @@ const apiOnly = () => apiOn() && keyList().length === 0;
 const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
 const AGAIN = {
   'claude-desktop': 'If you used "Do it by hand instead", paste the settings it showed into Claude Desktop\'s config first. Then quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
-  'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect your AI tab) once in a terminal. Then start a new Claude Code session.',
-  gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect your AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
+  'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect AI tab) once in a terminal. Then start a new Claude Code session.',
+  gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
 };
 // Each step: is it part of this setup, is it done, which tab it lives on, what to point at there, and what to say.
 const GUIDE = [
@@ -2170,11 +2232,11 @@ const GUIDE = [
   { id: 'hello', label: 'Say hello from your AI app', tab: null,
     on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
     target: () => null,
-    say: () => `${AGAIN[minted()?.kind] ?? 'If you haven\'t yet, add the settings its Show button gave you (Connect your AI tab) to that app\'s MCP settings. Then start that app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
+    say: () => `${AGAIN[minted()?.kind] ?? 'If you haven\'t yet, add the settings its Show button gave you (Connect AI tab) to that app\'s MCP settings. Then start that app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
   { id: 'api-hello', label: 'Write to Claude (API)', tab: 'room', scroll: true,
     on: apiOnly, done: () => aiFirstAt > 0,
     target: () => firstShown(['#say']),
-    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap (you can change it on the Connect your AI tab).', point: 'Write here', place: ['above'] },
+    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap (you can change it on the Connect AI tab).', point: 'Write here', place: ['above'] },
   { id: 'reply', label: 'Write back', tab: 'room', scroll: true,
     on: () => !apiOnly(), done: talked,
     target: () => firstShown(['#say']),

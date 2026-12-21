@@ -47,7 +47,7 @@ export function canText(c: Can): string {
   const t = CAN_TOOLS;
   const tools = c.verified
     ? `Tools (haus_ + word). Read: ${t.read.join(', ')}. Speak: ${t.speak.join('')}. Their decision: ${t.ask.join('')}. Work: ${t.work.join(', ')}. Board: ${t.board.join(', ')}. Handoff: ${t.handoff.join(', ')}. Also: status, propose_setup, friction (what in Haus slowed or confused you; kept on this PC), diagnostics.`
-    : `Tools you can use (haus_ + word): ${CAN_UNVERIFIED.join(', ')}. The board, notes, questions, drafts, status and plan steps open once the person reconnects you (Haus, "Connect your AI").`;
+    : `Tools you can use (haus_ + word): ${CAN_UNVERIFIED.join(', ')}. The board, notes, questions, drafts, status and plan steps open once the person reconnects you (Haus, "Connect AI").`;
   const caps = `Caps: ${c.writes} writes, ${c.reads} reads${c.searches ? `, ${c.searches} searches` : ''} a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`;
   return [`${CAN_HEAD} (Haus ${c.version}, now):`, who, lvl, tap, tools, caps].join('\n');
 }

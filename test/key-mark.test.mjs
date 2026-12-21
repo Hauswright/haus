@@ -143,3 +143,17 @@ test('a stored record marked as drawn from the key counts as one only if its rec
     assert.equal(new Room(dir).masks()[AI].keyMark, undefined, 'a hand-picked recipe is history, whatever the flag says');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// v0.3.6 (Vigil's v0.3.5 review): a record that fails its check must read as a warning, never as an empty record.
+test('a failed log check shows a warning tag and says the count is withheld', () => {
+  const src = readFileSync(new URL('../ui/room.js', import.meta.url), 'utf8');
+  const body = src.match(/const signedWorkLine = \(w\) => \{([\s\S]*?)\n\};/);
+  assert.ok(body, 'signedWorkLine is in ui/room.js');
+  const signedWorkLine = new Function('w', body[1]);
+  const failed = signedWorkLine({ checked: false });
+  assert.match(failed, /^Log check failed: count withheld\./);
+  assert.notEqual(failed, signedWorkLine({ checked: true, total: 0 }), 'a failed check never reads like "no signed work yet"');
+  assert.match(signedWorkLine(undefined), /^Log check failed/, 'a missing result is treated as failed, not as empty');
+  assert.match(src, /!t\.revoked && t\.signedWork && !t\.signedWork\.checked \? el\('span', \{ class: 'tag risk-high', 'data-log-check': 'failed', text: 'Log check failed' \}\)/,
+    'the card carries a red "Log check failed" tag when the check fails');
+});

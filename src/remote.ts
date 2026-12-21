@@ -444,7 +444,7 @@ ${collisionBanner}
     return { access_token: token, refresh_token: refresh, token_type: 'Bearer', expires_in: Math.floor(TOKEN_TTL_MS / 1000) };
   }
 
-  exchangeToken(params: Record<string, string>, keys: AiKeys, clientIp = 'unknown'): { status: number; body: unknown; mintedKey?: boolean } {
+  exchangeToken(params: Record<string, string>, keys: AiKeys, clientIp = 'unknown'): { status: number; body: unknown; mintedKey?: boolean; keyId?: string } {
     if (!this.#allowIpRate(this.#tokenHitsByIp, clientIp, 20)) {
       return { status: 429, body: { error: 'slow_down', error_description: 'too many token requests from this IP' } };
     }
@@ -500,7 +500,7 @@ ${collisionBanner}
       }
     }
     client.keyId = keyId;
-    return { status: 200, body: this.#issueTokenPair(keyId, rec.clientId), mintedKey };
+    return { status: 200, body: this.#issueTokenPair(keyId, rec.clientId), mintedKey, ...(mintedKey ? { keyId } : {}) };
   }
 
   /** Resolves an OAuth Bearer token to its active per-AI key (or undefined if missing/expired/revoked). */

@@ -21,7 +21,7 @@ export const OLD_HAUS = 'An older Haus (before v0.2) is running. Tell the person
 /** Home password (#68): what every AI tool is told while Home is locked. */
 export const HOME_LOCKED = 'Haus is locked. Ask the person to unlock Home; then try again. Nothing was read or changed.';
 export const HOME_LOCKED_CODE = 'home-locked';
-export const REVOKED = 'Haus doesn\'t know this connection\'s key: the person revoked it, or it was made for another Haus. Nothing was sent. Ask the person to reconnect you: in Haus, the "Connect your AI" tab.';
+export const REVOKED = 'Haus doesn\'t know this connection\'s key: the person revoked it, or it was made for another Haus. Nothing was sent. Ask the person to reconnect you: in Haus, the "Connect AI" tab.';
 
 /** 'haus': the proof holds. 'old': something that knows no hello (Haus v0.1 answers 401 here). 'revoked': it says it
  *  has no key by that id (only asked with `keyId`). 'locked': Home has a password and is locked (#68). 'other': a wrong or missing proof. Throws what fetch throws when

@@ -38,7 +38,7 @@
 
 ## 4. Data & Security Line
 
-- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation, planned) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes (signed audit log `src/audit.ts` is planned / library-only in `v0.3.0`; `haus.log` records plain events today — see `docs/unwired.md`). Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
+- **Data stored:** Frozen `MaskRecipe` (~300 B JSON), optional `ContinuityVoucher` chain (~240 B per rotation, planned) + bounded single-use `usedNonces` set, and compact `traceStamp` hashes (from v0.4.0 the work record, `src/audit.ts` through `src/worklog.ts`, records plans, steps, tasks, handoffs and permission changes in a hash-linked file with a checkpoint signed by the Home key, and minting or revoking a mask is an entry in it — see `docs/unwired.md`). Zero external network calls, zero third-party image URLs, zero personal PII inside mask recipes.
 - **Security boundary:** Software never trusts visual similarity, spin direction, audio chimes, or client-supplied DNA. Today `Haus.exe` recomputes `recipeHash` server-side via `verifyFrozenMask()` on the mask gate; runtime `dnaHash` comparison and owner-signed continuity chains are planned (no owner signing key exists yet — see `docs/PROVENANCE.md`).
 
 ## 5. Named Attack Tests (`test/masks-v0215.test.mjs`)

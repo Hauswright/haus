@@ -39,9 +39,9 @@ bash tools/install-linux.sh --uninstall-service
 
 ## Connecting AI Apps on Linux
 
-All connections are created from Haus’s **Connect your AI** tab so each AI gets its own isolated key (`HAUS_AI_KEY`). Keep any client MCP config files containing keys restricted (`chmod 600`), and prefix pasted CLI commands with a leading space (when `HISTCONTROL=ignorespace` is set) to avoid saving keys in shell history:
+All connections are created from Haus’s **Connect AI** tab so each AI gets its own isolated key (`HAUS_AI_KEY`). Keep any client MCP config files containing keys restricted (`chmod 600`), and prefix pasted CLI commands with a leading space (when `HISTCONTROL=ignorespace` is set) to avoid saving keys in shell history:
 
 - **Claude Code:** Copy the `claude mcp add ...` command shown in Haus.
 - **Antigravity (`agy` CLI / App):** Copy the `agy mcp add ...` command (or MCP config JSON block) shown in Haus.
 - **Claude Desktop (Linux / community builds):** Uses `~/.config/Claude/claude_desktop_config.json` (or `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json`).
-- **ChatGPT / other MCP clients:** Use **Another AI app** on the **Connect your AI** tab, give it its own name (e.g., `ChatGPT`), and paste the generated `mcpServers.haus` entry into that client’s MCP settings.
+- **ChatGPT / other MCP clients:** Use **Another AI app** on the **Connect AI** tab, give it its own name (e.g., `ChatGPT`), and paste the generated `mcpServers.haus` entry into that client’s MCP settings.

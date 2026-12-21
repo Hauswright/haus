@@ -2,7 +2,7 @@
 
 Every file in `src/` that is **not** imported from `src/main.ts` (the `Haus.exe` entry point) is tracked here and enforced in both directions by `test/unwired-reachability.test.mjs` in `npm test`.
 
-If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.5`**. No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
+If a module is listed in Section 2, **it is NOT loaded by `Haus.exe`** (this list is for v0.4.0; `v0.3.5` and earlier also left `audit.ts` unloaded). No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
 
 ---
 
@@ -15,16 +15,17 @@ If a module is listed in Section 2, **it is NOT loaded by `Haus.exe` in `v0.3.5`
 
 ---
 
-## 2. Tested Libraries Not Yet Loaded by `Haus.exe` (20 files — Claims Cut / Marked Planned)
+## 2. Tested Libraries Not Yet Loaded by `Haus.exe` (19 files — Claims Cut / Marked Planned)
 
-### Security & Governance Libraries (8 files — queued post-gate in #46 / #50)
+**Wired in v0.4.0 (owner, 2026-12-19):** `src/audit.ts` is loaded through `src/worklog.ts`: the work record (`work-record.log`), hash-chained, with a checkpoint signed by this Home's own Ed25519 key (`home-key`). Tested through the app in `test/work-record.test.mjs`.
+
+### Security & Governance Libraries (7 files)
 | File | Status | Reason / Post-Gate Target |
 |---|---|---|
-| `src/audit.ts` | Library-only (unwired) | Hash-chained audit log + signed checkpoints; queued post-gate with on-disk persistence (`haus.log` records plain events today) |
 | `src/policy.ts` | Library-only (unwired) | Control-level / taint policy library; queued post-gate (#46 W1 / task 17) |
 | `src/tokens.ts` | Library-only (unwired) | Scoped open-API token library; queued post-gate (#46 W1) |
-| `src/identity.ts` | Library-only (unwired) | Owner-vouched <=30d AI cert library; queued post-gate (#46 task 15) |
-| `src/watcher.ts` | Library-only (unwired) | Dual-watcher Overseer library; queued post-gate (#46 task 17) |
+| `src/identity.ts` | Library-only (unwired) | Owner-vouched AI certificates and per-message AI signatures. Not wired in v0.4.0 (owner's choice, 2026-12-19: wait for guests): on one PC the person holds every key, so an AI's signature would prove nothing the Home key's checkpoint does not. It earns its place when other people's AIs visit (guest identity, workshop #78). The Home key itself lives in `worklog.ts`. |
+| `src/watcher.ts` | Library-only (unwired) | Dual-watcher Overseer library. Its plan watcher (a call must match a signed plan) is the likely check for the opt-in gateway (v0.4.0 decision, after the record); decided when the gateway is built. |
 | `src/abuse.ts` | Library-only (unwired) | Multi-user spam/faking guard library; queued for shared rooms (#46 task 19c) |
 | `src/ledger.ts` | Library-only (unwired) | Track-record scoring library; queued post-gate (#46 task 17) |
 | `src/deployer.ts` | Library-only (unwired) | Signed-build deploy gate library; queued post-gate (#46 W1) |

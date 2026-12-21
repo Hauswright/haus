@@ -7,25 +7,38 @@ import { sha256, canonical, randomSecret } from './ids.js';
 // The chain hashes a salted hash of the details, not the details, so deleting them leaves a stub that still checks:
 // who acted, what kind of action, when, and that the details were removed (by whom, when). The salt goes with the
 // details, so a deleted small value can't be guessed back from its hash.
+// `how` (v0.4.0, workshop #79): 'witnessed' = Haus saw it happen itself (a request at its own door, a person's tap,
+// something Haus did); 'reported' = an AI's own account of work Haus did not see (a step marked done, a handoff).
+export type How = 'witnessed' | 'reported';
+export const HOWS: readonly How[] = ['witnessed', 'reported'];
 export interface Entry {
-  seq: number; at: number; actor: string; action: string; about?: string;
+  seq: number; at: number; actor: string; action: string; about?: string; how?: How;
   detail?: Record<string, unknown>; salt?: string; detailHash: string; prev: string; hash: string;
   removed?: { by: string; at: number };
 }
 const GENESIS = '0'.repeat(64);
 const detailHashOf = (salt: string, detail: Record<string, unknown>) => sha256(salt + ':' + canonical(detail));
-const entryHash = (e: { seq: number; at: number; actor: string; action: string; about?: string; detailHash: string; prev: string }) =>
-  sha256(canonical({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, about: e.about ?? null, detailHash: e.detailHash, prev: e.prev }));
+// `how` joins the hash only when set, so entries made without it hash as before.
+const entryHash = (e: { seq: number; at: number; actor: string; action: string; about?: string; how?: How; detailHash: string; prev: string }) =>
+  sha256(canonical({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, about: e.about ?? null, ...(e.how ? { how: e.how } : {}), detailHash: e.detailHash, prev: e.prev }));
 const copyOut = (e: Entry): Entry => ({ ...e, detail: e.detail === undefined ? undefined : structuredClone(e.detail), removed: e.removed && { ...e.removed } });
 
 export class AuditLog {
   #entries: Entry[] = [];
-  append(actor: string, action: string, detail: Record<string, unknown> = {}, at = Date.now(), about?: string): Entry {
+  /** A log carried on from entries read back from disk. They are taken as read, not checked: check them with
+   *  verifyChain. New entries chain onto the last one read, so a break that was there stays visible. */
+  static resume(entries: readonly Entry[]): AuditLog {
+    const log = new AuditLog();
+    log.#entries = entries.map(e => Object.freeze(copyOut(e)));
+    return log;
+  }
+  append(actor: string, action: string, detail: Record<string, unknown> = {}, at = Date.now(), about?: string, how?: How): Entry {
+    if (how !== undefined && !HOWS.includes(how)) throw new Error('how is witnessed or reported');
     const prev = this.#entries.at(-1)?.hash ?? GENESIS;
-    const seq = this.#entries.length;
+    const seq = (this.#entries.at(-1)?.seq ?? -1) + 1;
     const copy = JSON.parse(canonical(detail)) as Record<string, unknown>; // throws on anything that isn't plain JSON
     const salt = randomSecret(16);
-    const base = { seq, at, actor, action, about, detailHash: detailHashOf(salt, copy), prev };
+    const base = { seq, at, actor, action, about, ...(how ? { how } : {}), detailHash: detailHashOf(salt, copy), prev };
     const e: Entry = Object.freeze({ ...base, detail: copy, salt, hash: entryHash(base) });
     this.#entries.push(e);
     return copyOut(e); // the caller gets a copy, never the stored entry
@@ -41,6 +54,7 @@ export class AuditLog {
     return true;
   }
   entries(): readonly Entry[] { return this.#entries.map(copyOut); }
+  tail(n: number): readonly Entry[] { return this.#entries.slice(Math.max(0, this.#entries.length - n)).map(copyOut); }
   head(): { seq: number; hash: string } { const e = this.#entries.at(-1); return { seq: e?.seq ?? -1, hash: e?.hash ?? GENESIS }; }
 }
 

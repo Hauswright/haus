@@ -1,6 +1,6 @@
 {
   "name": "haus-home",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -15,6 +15,7 @@
     "check:session": "npx tsc -p . && node tools/check-local-session-browser.mjs",
     "build:exe": "node tools/build-exe.mjs",
     "verify:provenance": "node tools/verify-provenance.mjs",
+    "verify:record": "npx tsc -p . && node tools/verify-record.mjs",
     "feedback": "node tools/feedback-digest.mjs"
   },
   "engines": {
