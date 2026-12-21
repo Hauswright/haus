@@ -58,7 +58,7 @@ try {
   await step('first run is calm: the room, the way to connect an AI, help; nothing that has nothing in it yet', async () => {
     // v0.3.0: the Masks and Permissions tabs, Quit Haus in the top bar, the setup guide (#65); the v0.3.3 mode choice is not here because this harness picks Everyday before the page opens (guide-check walks it)
     // panel are part of the first page by design.
-    const FIRST = ['Room', 'connect-tab', 'masks-tab', 'permissions-tab', 'security-tab', 'Help', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'Connect your AI', 'pick it yourself', 'say', 'send'];
+    const FIRST = ['Room', 'security-tab', 'connect-tab', 'masks-tab', 'permissions-tab', 'Help', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'Connect your AI', 'pick it yourself', 'say', 'send'];
     assert.deepEqual(await offered(), FIRST);
     for (const id of ['board-tab', 'bar', 'here', 'to', 'freedom', 'tip', 'level-chip', 'board-line', 'pause', 'replying']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} is not on the first page`);
     assert.equal(await page.isVisible('#connect-nudge'), true, 'the Connect tab is marked as the place to start');
@@ -754,6 +754,24 @@ try {
     assert.equal(home.room.routing().table.fix.tier, 'deep');
     await page.screenshot({ path: `${SHOTS}/routing.png`, fullPage: true });
     await page.click('.tab[data-tab=room]');
+  });
+  await step('one layout for every tab (v0.4.0 polish, #94): tabs in setup order, tools apart, the title, intro and page edge never move', async () => {
+    const order = await page.$$eval('.tabs .tab[data-tab]', ts => ts.map(t => t.dataset.tab));
+    assert.deepEqual(order, ['room', 'board', 'security', 'connect', 'masks', 'permissions', 'help']);
+    assert.equal(await page.$$eval('.tabs a, .tabs #top-quit', xs => xs.length), 0, 'Change the look and Quit Haus are not tabs');
+    const seen = new Set();
+    for (const t of order.filter(t => t !== 'room')) {
+      await page.click(`.tab[data-tab=${t}]`, { force: true });
+      if (await page.isHidden(`#${t}`)) continue;            // the Board tab shows only once there are tasks
+      seen.add(await page.evaluate((t) => {
+        const p = document.getElementById(t), h = p.querySelector(':scope > h1'), c = getComputedStyle(h), next = h.nextElementSibling;
+        const jump = p.querySelector(':scope > nav.jump');
+        if (jump && next.classList.contains('lede') && jump.previousElementSibling !== next) return `${t}: jump links before the intro`;
+        return `${c.fontSize} ${Math.round(h.getBoundingClientRect().top + scrollY)} ${Math.round(p.getBoundingClientRect().left)} ${Math.round(p.getBoundingClientRect().width)}`;
+      }, t));
+    }
+    assert.equal(seen.size, 1, `every tab's title, intro and edge match: ${[...seen].join(' | ')}`);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), 'stable');
   });
   await step('work record (v0.4.0): the Security tab shows the check, the Home key, and the plans decided above as witnessed; AI words as text', async () => {
     await page.click('.tab[data-tab=security]');

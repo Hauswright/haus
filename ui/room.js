@@ -899,7 +899,8 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
-const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'security', 'help'];
+// v0.4.0 polish (owner, 2026-12-21): the order setup needs them: protect Home, connect an AI, make its mask, then what it may do.
+const TABS = ['room', 'board', 'security', 'connect', 'masks', 'permissions', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
@@ -925,7 +926,8 @@ for (const pane of document.querySelectorAll('main[data-jump]')) {
     nav.append(el('button', { type: 'button', class: 'jump-link', text: h.textContent.replace(/^\d+\.\s*/, '').replace(/\s*\(.*\)\s*$/, ''),
       on: { click: () => { sec.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); h.addEventListener('blur', () => h.removeAttribute('tabindex'), { once: true }); } } }));
   }
-  pane.querySelector('h1')?.after(nav);
+  const h1 = pane.querySelector(':scope > h1'), intro = h1?.nextElementSibling?.classList.contains('lede') ? h1.nextElementSibling : h1;
+  intro?.after(nav);   // title, intro, then the jump links, on every tab (v0.4.0 polish)
 }
 window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
 
@@ -1733,7 +1735,7 @@ function drawMasks() {
   const targets = masksNow.targets ?? [];
   ownerLine.textContent = `${masksNow.ownerKeyId} · makes the 8 Home glyphs shared by all your AIs.`;
   if (!targets.length) {
-    roster.replaceChildren(el('div', { class: 'mask-card' },
+    roster.replaceChildren(el('div', { class: 'mask-card none-yet' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
       el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to make its mask here.' }),
       el('button', { type: 'button', class: 'solid', text: 'Open Connect your AI', on: { click: () => show('connect') } })));
