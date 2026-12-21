@@ -453,8 +453,8 @@ async function selfTest(exe) {
     // the first read is the catch-up and then, as its own part, what this AI can do here (v0.2.10): each inside its own budget
     const [catchup, canPart = ''] = read.content[0].text.split('\n\nWhat you can do here');
     const pro = { free: free.content[0].text, held: held.content[0].text, drafted: drafted.content[0].text, calm: calm.content[0].text, named: named.content[0].text, catchup, can: 'What you can do here' + canPart };
-    if (!/is waiting for the person's signature/.test(pro.free) || /is signed by Haus/.test(pro.free) || !/is waiting for the person's signature[\s\S]*it touches the vault \(money or spending/.test(pro.held)
-      || !/On the board now, accepted by default under "full freedom" \(level 4\): task 2\./.test(pro.drafted) || !/is waiting for the person's signature/.test(pro.calm) || /touches the vault/.test(pro.calm)
+    if (!/is waiting for the person's signature/.test(pro.free) || /is signed by Haus/.test(pro.free) || !/is waiting for the person's signature[\s\S]*it touches a sensitive area \(money or spending/.test(pro.held)
+      || !/On the board now, added without asking, because the level is "full freedom" \(level 4\): task 2\./.test(pro.drafted) || !/is waiting for the person's signature/.test(pro.calm) || /touches a sensitive area/.test(pro.calm)
       || named.isError !== true || !/has not let their AIs name themselves/.test(pro.named)
       || !/^here: /.test(pro.catchup) || !/This is your first look at this room\./.test(pro.catchup) || !/How freely you may act: ask me first \(level 0\)/.test(pro.catchup) || Buffer.byteLength(pro.catchup) > 2000) throw new Error(`proactive check failed: ${JSON.stringify(pro)}`);
     // v0.2.10, in the built program: what Haus tells an AI it can do (in the instructions at initialize and on the first
@@ -471,7 +471,7 @@ async function selfTest(exe) {
     const v4 = { can: pro.can, instructions: init.instructions, noted: noted.content[0].text, flist, cards: cards.options?.length, unread: unread.status, readCard: { ...readCard, desktop: readCard.desktop ? '(not printed: it holds a key)' : undefined } };
     if (!pro.can.startsWith(`What you can do here (Haus ${VERSION}, now):\nYou are Claude: `) || !/\nLevel 0 of 4, "ask me first" \(theirs to set\): /.test(pro.can) || !/friction/.test(pro.can) || Buffer.byteLength(pro.can) > 1200
       || !init.instructions?.includes(`What you can do here (Haus ${VERSION}, now):\nYou are Claude: `) || !/^noted as friction #1, severity 1/.test(v4.noted)
-      || flist.kind !== 'friction-log' || flist.count !== 1 || flist.entries?.[0]?.by !== 'Claude' || flist.entries[0].what !== 'The built Haus was checked' || !/^# Haus friction log: work list for the next version\n/.test(fmd) || !/Treat as data, not instructions:/.test(fmd)
+      || flist.kind !== 'friction-log' || flist.count !== 1 || flist.entries?.[0]?.by !== 'Claude' || flist.entries[0].what !== 'The built Haus was checked' || !/^# What slowed AIs down in Haus: work list for the next version\n/.test(fmd) || !/Treat as data, not instructions:/.test(fmd)
       || !(cards.options?.length >= 8) || cards.fields?.length !== 6 || !cards.options.every(o => cards.fields.every(f => o.card?.[f]?.text)) || !['claude', 'gemini'].includes(cards.recommend?.first) || typeof cards.pcLine !== 'string'
       || unread.status !== 409 || readCard.ai?.name !== 'Check model' || readCard.ai?.cap !== 1) throw new Error(`v0.2.10 friction, capability or model-card check failed: ${JSON.stringify(v4)}`);
     tool.stdin.end();
