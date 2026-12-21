@@ -1,6 +1,6 @@
 # itch.io page text for Haus (paste into the project's edit page)
 
-**Short description (tagline field):** Work with your AIs, verify the actions and results, then close the AI until you need it. Free, open source, and on your own computer.
+**Short description (tagline field):** Free, open-source tools to work with AI, verify the actions and results, and set the AI down until it's needed. For people, teams, and institutions.
 
 **Tags (itch allows 10):** ai, mcp, local-first, open-source, self-hosted, privacy, productivity, claude, gemini, windows
 
