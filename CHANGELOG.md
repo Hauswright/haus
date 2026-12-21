@@ -1,7 +1,7 @@
 # Changelog
 ## v0.4.1 (2026-12-21): plain wording
 - **Why:** the owner found a line on an AI's card that made no sense to a person reading it, and asked for all unclear wording to be cleaned up. Every line Home, the lock screen, the installer window, the docs and the messages to AIs show was read again; the crew and a fresh reviewer each sent a list. No new features.
-- **Clearer lines and buttons:** each AI's away limit now reads "While you're away: 0 of 20 requests used". "Reset idle" is "Let it continue", "Verify handoff" is "I've checked this", "Set aside" is "Close without answering", "I've seen this" is "Mark as seen". The room says "You signed Claude's plan" instead of showing a plan's code. Setup steps say to open PowerShell, paste the command and press Enter.
+- **Clearer lines and buttons:** each AI's away limit now reads "While you're away: 0 of 20 requests used". "Reset idle" is "Let it continue", "Verify handoff" is "I've checked this", "Set aside" is "Close without answering", "I've seen this" is "Mark as seen". The room says "You signed Claude's plan" instead of showing a plan's code. Setup steps say to open Command Prompt, paste the command and press Enter.
 - **"Look" is now "Appearance" (owner's pick, 2026-12-21).**
 - **Two steps on the Appearance page are removed because they did nothing:** "Bring files to work on" kept no files, and "How much may your AIs change your look?" was never saved or sent to an AI.
 - **Statements that were wrong are corrected:**

@@ -127,8 +127,9 @@ GEMINI AS A SECOND AI (next to Claude, or alone)
 2. In Home, "Connect AI": read Gemini's card, press "I've read
    this", then "Show Gemini's connection", and make Gemini's mask on
    the Masks tab.
-3. Open PowerShell from the Start menu, paste the command it shows
-   (agy mcp add ...) and press Enter. Or copy the settings into the file your Gemini app reads:
+3. Open Command Prompt from the Start menu, paste the command it shows
+   (agy mcp add ...) and press Enter. Or copy the settings into
+   the file your Gemini app reads:
      Antigravity:    %USERPROFILE%\.gemini\config\mcp_config.json
      one workspace:  .agents\mcp_config.json in that folder
      old Gemini CLI: %USERPROFILE%\.gemini\settings.json

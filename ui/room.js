@@ -2200,8 +2200,8 @@ const apiOnly = () => apiOn() && keyList().length === 0;
 const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
 const AGAIN = {
   'claude-desktop': 'If you used "Do it by hand instead", paste the settings it showed into Claude Desktop\'s config first. Then quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
-  'claude-code': 'If you haven\'t yet, press "Show the command" under Claude Code on the Connect AI tab, paste the command into PowerShell and press Enter. Then start Claude Code again.',
-  gemini: 'If you haven\'t yet, press "Show Gemini\'s connection" on the Connect AI tab, paste the command into PowerShell and press Enter, or paste the settings into the file named there. Then start Gemini again.',
+  'claude-code': 'If you haven\'t yet, press "Show the command" under Claude Code on the Connect AI tab, paste the command into Command Prompt and press Enter. Then start Claude Code again.',
+  gemini: 'If you haven\'t yet, press "Show Gemini\'s connection" on the Connect AI tab, paste the command into Command Prompt and press Enter, or paste the settings into the file named there. Then start Gemini again.',
 };
 // Each step: is it part of this setup, is it done, which tab it lives on, what to point at there, and what to say.
 const GUIDE = [
@@ -2224,7 +2224,7 @@ const GUIDE = [
   { id: 'connect', label: 'Connect it', tab: 'connect', scroll: true,
     on: () => true, done: connected,
     target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
-    say: () => `Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code: press "Show the command". Gemini: press "Show Gemini's connection". Paste the command into PowerShell and press Enter (Gemini's steps also say which settings file can take it instead). ${modeNow?.extras?.find(x => x.id === 'claude-api')?.on ? 'Claude API: paste your key under "Claude API (direct in the room)" and press "Use this key until Haus closes". ' : ''}What a Show button shows contains this AI's private key, so put it nowhere else.`, point: 'Connect here', place: ['right', 'left', 'below'] },
+    say: () => `Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code: press "Show the command". Gemini: press "Show Gemini's connection". Paste the command into Command Prompt and press Enter (Gemini's steps also say which settings file can take it instead). ${modeNow?.extras?.find(x => x.id === 'claude-api')?.on ? 'Claude API: paste your key under "Claude API (direct in the room)" and press "Use this key until Haus closes". ' : ''}What a Show button shows contains this AI's private key, so put it nowhere else.`, point: 'Connect here', place: ['right', 'left', 'below'] },
   { id: 'mask', label: 'Make its mask', tab: 'masks', scroll: true,
     on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask && !t.revoked),
     target: () => firstShown(['#mint-submit', '#masks-roster .mask-actions button.solid']),

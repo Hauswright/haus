@@ -34,7 +34,7 @@
     <details class="guide-expect" id="guide-expect"><summary>What to expect</summary>
       <ol>
         <li><strong>You need an AI you already use</strong>: an AI app signed in with your own account (Claude Desktop, Claude Code, Gemini (Antigravity), or another app that supports MCP, the standard way AI apps connect to tools), an open model you run on this computer, or (in Everyday mode) a Claude API key. Using an online AI counts against your own plan or API credits. Haus adds no charge.</li>
-        <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, one step happens in that app: restart it and say hello (Claude Code and Gemini also need one command pasted into PowerShell, or Gemini's settings pasted into a file). Every AI also needs a mask before it can read or write here. A mask is an ID picture that Haus draws from that AI's private key. On Windows, one step is saving a recovery key: Haus has no account, so there is no online reset.</li>
+        <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, one step happens in that app: restart it and say hello (Claude Code and Gemini also need one command pasted into Command Prompt, or Gemini's settings pasted into a file). Every AI also needs a mask before it can read or write here. A mask is an ID picture that Haus draws from that AI's private key. On Windows, one step is saving a recovery key: Haus has no account, so there is no online reset.</li>
         <li><strong>An AI in an app is here only while you talk to it there.</strong> It doesn't sit in the room on its own. In Everyday mode, Claude API can answer right in the room when you write.</li>
         <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every plan an AI puts in Haus waits until you press Sign plan and then confirm, even if you give them more freedom later. Your signature is a record, not a lock. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
         <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any online AI you connect sends what it reads here to its own company. A model you run on this computer reads it on this computer.</li>
@@ -215,7 +215,7 @@
       <h2>Claude Code</h2>
       <ol>
         <li><button type="button" class="ghost show" data-kind="claude-code" data-out="code-cmd" data-part="code">Show the command</button> <span class="said bad" role="alert"></span></li>
-        <li>Open PowerShell from the Start menu (or Terminal on a Mac or Linux), paste the command and press Enter. You only do this once.</li>
+        <li>Open Command Prompt from the Start menu (or Terminal on a Mac or Linux), paste the command and press Enter. You only do this once.</li>
       </ol>
       <pre id="code-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="code-cmd" hidden>Copy</button>
     </section>
@@ -258,7 +258,7 @@
       <ol>
         <li>Open Antigravity (the <code>agy</code> command, or the app) and sign in with your Google account. Haus never sees that sign-in.</li>
         <li><button type="button" class="ghost show" data-kind="gemini" data-out="gemini-cmd" data-part="agy" data-also="gemini-json">Show Gemini's connection</button> <span class="said bad" role="alert"></span></li>
-        <li>Easiest: open PowerShell from the Start menu (or Terminal on a Mac or Linux), paste the command and press Enter, once. <span class="hint">It adds Haus to Antigravity's own MCP settings.</span>
+        <li>Easiest: open Command Prompt from the Start menu (or Terminal on a Mac or Linux), paste the command and press Enter, once. <span class="hint">It adds Haus to Antigravity's own MCP settings.</span>
           <pre id="gemini-cmd" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-cmd" hidden>Copy the command</button></li>
         <li>Or paste the settings by hand into the file your Gemini app reads:
           <pre id="gemini-json" hidden></pre><button type="button" class="ghost copy" data-copy="gemini-json" hidden>Copy the settings</button>
