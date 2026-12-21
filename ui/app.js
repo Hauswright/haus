@@ -280,7 +280,7 @@ function syncTailor(l) { for (const [k, input] of Object.entries(ctl)) if (docum
         return;
       }
       const l = keeper.look;
-      const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. Change it any time from Change the look, or ask any of your AIs.` });
+      const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. Change it any time from Look, or ask any of your AIs.` });
       li.append(p);
     } } }),
     el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks' }),

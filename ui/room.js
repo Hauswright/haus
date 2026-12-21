@@ -127,7 +127,7 @@ function welcome() {
     el('h1', { text: 'Welcome to your Home.' }),
     el('p', { class: 'w-lede', text: 'One room on this computer where you and your own AIs talk, plan and work. A plan in Haus waits for your signature.' }),
     el('ol', { class: 'w-tiles' },
-      tile('1', 'Bring your AI in', el('p', {}, el('button', { type: 'button', class: 'solid', text: 'Connect your AI', on: { click: () => show('connect') } }))),
+      tile('1', 'Bring your AI in', el('p', {}, el('button', { type: 'button', class: 'solid', text: 'Connect AI', on: { click: () => show('connect') } }))),
       tile('2', 'Let it set up your Home', el('p', {}, el('span', { text: 'In your AI\'s own app, say ' }), el('q', { text: 'Set up my Haus Home for me.' }),
         el('span', { text: ' You see its suggestion here first. Or ' }), el('a', { href: '/setup', text: 'pick it yourself' }), el('span', { text: '.' }))),
       tile('3', 'Talk, then approve', el('p', { text: 'Write here whenever you like. Your AI reads the room when it checks Haus, and asks you to sign a plan before it changes anything.' }))),
@@ -553,7 +553,7 @@ function setPresence(ai) {
   if (ai !== undefined) { lastAi = ai; calm(); }
   const p = $('#presence');
   p.classList.toggle('on', !!lastAi && !paused);
-  p.textContent = lastAi ? `${lastAi.who} last checked in at ${clock(lastAi.at)}.${lastAi.verified === false ? ' It is on the old shared key: connect it again under Connect your AI.' : ''}` : 'No AI has checked in since Haus started.';
+  p.textContent = lastAi ? `${lastAi.who} last checked in at ${clock(lastAi.at)}.${lastAi.verified === false ? ' It is on the old shared key: connect it again under Connect AI.' : ''}` : 'No AI has checked in since Haus started.';
 }
 function setPaused(on) {
   paused = !!on;
@@ -1490,7 +1490,7 @@ function setSetup(p) {
       conclusion: `If you use it: your Home takes the look "${p.look?.name ?? 'custom'}", and all your AIs may act at "${CONTROL[p.control] ?? p.control}" (level ${p.control}).`,
       vault: p.control >= FULL ? LEVEL_MEANS[FULL] : '',
       follows: [freer, ...(p.control < FULL ? [LEVEL_MEANS[p.control] ?? ''] : ['Drafted tasks go on the board at once (undoable). Every AI plan in Haus still waits for your signature at every level.']),
-        'Both are yours to change again at any time: the look under "Change the look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
+        'Both are yours to change again at any time: the look under "Look", the level on the Connect tab. Preview shows the look without applying it.'].filter(Boolean),
       details: el('ul', { class: 'look-fields' }, el('li', { text: `How freely it may act: ${CONTROL[p.control] ?? p.control} (level ${p.control})` }), ...fields.map(([k, v]) => el('li', { text: `${k}: ${v}` }))),
       label: `Details: the ${fields.length} look values and the level, as ${p.by} sent them`, aiWords: [p.why || 'It gave no reason.'] }),
     el('div', { class: 'row' }, prev, use,
@@ -1737,8 +1737,8 @@ function drawMasks() {
   if (!targets.length) {
     roster.replaceChildren(el('div', { class: 'mask-card none-yet' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
-      el('p', { class: 'hint', text: 'Connect an AI on the Connect your AI tab (or turn on Claude API) to make its mask here.' }),
-      el('button', { type: 'button', class: 'solid', text: 'Open Connect your AI', on: { click: () => show('connect') } })));
+      el('p', { class: 'hint', text: 'Connect an AI on the Connect AI tab (or turn on Claude API) to make its mask here.' }),
+      el('button', { type: 'button', class: 'solid', text: 'Open Connect AI', on: { click: () => show('connect') } })));
     if (forge) forge.hidden = true;
     return;
   }
@@ -2200,8 +2200,8 @@ const apiOnly = () => apiOn() && keyList().length === 0;
 const talked = () => aiSeenAt() !== Infinity && (personLastAt >= aiSeenAt() || (apiOnly() && aiFirstAt > 0));
 const AGAIN = {
   'claude-desktop': 'If you used "Do it by hand instead", paste the settings it showed into Claude Desktop\'s config first. Then quit Claude Desktop fully (also from its icon in the tray by the clock) and open it again.',
-  'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect your AI tab) once in a terminal. Then start a new Claude Code session.',
-  gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect your AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
+  'claude-code': 'If you haven\'t yet, run the command Claude Code\'s Show button gave you (Connect AI tab) once in a terminal. Then start a new Claude Code session.',
+  gemini: 'If you haven\'t yet, run the command Gemini\'s Show button gave you (Connect AI tab) once in a terminal, or paste its settings into the file named there. Then start Gemini again.',
 };
 // Each step: is it part of this setup, is it done, which tab it lives on, what to point at there, and what to say.
 const GUIDE = [
@@ -2232,11 +2232,11 @@ const GUIDE = [
   { id: 'hello', label: 'Say hello from your AI app', tab: null,
     on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
     target: () => null,
-    say: () => `${AGAIN[minted()?.kind] ?? 'If you haven\'t yet, add the settings its Show button gave you (Connect your AI tab) to that app\'s MCP settings. Then start that app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
+    say: () => `${AGAIN[minted()?.kind] ?? 'If you haven\'t yet, add the settings its Show button gave you (Connect AI tab) to that app\'s MCP settings. Then start that app again.'} In a chat there, say: "Join my Haus room and say hello." If it asks whether it may use the Haus tool, allow it. Haus can't see your AI app: this step is done when your AI checks in here.` },
   { id: 'api-hello', label: 'Write to Claude (API)', tab: 'room', scroll: true,
     on: apiOnly, done: () => aiFirstAt > 0,
     target: () => firstShown(['#say']),
-    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap (you can change it on the Connect your AI tab).', point: 'Write here', place: ['above'] },
+    say: () => 'Write a message in the room: Claude (API) answers here. Each answer uses your API credits, up to the daily cap (you can change it on the Connect AI tab).', point: 'Write here', place: ['above'] },
   { id: 'reply', label: 'Write back', tab: 'room', scroll: true,
     on: () => !apiOnly(), done: talked,
     target: () => firstShown(['#say']),

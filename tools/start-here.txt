@@ -86,7 +86,7 @@ FIRST RUN (every program Haus starts is named below)
    (Security tab), or tick "I understand" and continue without one.
    Without a password, programs running as you on this computer can act
    as you in Home.
-6. In Home, open the "Connect your AI" tab.
+6. In Home, open the "Connect AI" tab.
 7. Read Claude's card (it is open) and press "I've read this". Every
    AI has the same card; the ways to connect one show after it.
 8. Click "Add Haus to Claude Desktop", then make Claude's mask on the
@@ -113,7 +113,7 @@ GEMINI AS A SECOND AI (next to Claude, or alone)
 1. Open Antigravity (the "agy" command, or the app) and sign in with
    your own Google account, the one that has your plan. Haus never
    sees that sign-in.
-2. In Home, "Connect your AI": read Gemini's card, press "I've read
+2. In Home, "Connect AI": read Gemini's card, press "I've read
    this", then "Show Gemini's connection", and make Gemini's mask on
    the Masks tab.
 3. Run the command it shows once in a terminal (agy mcp add ...). Or

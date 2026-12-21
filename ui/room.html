@@ -17,13 +17,13 @@
       <button type="button" class="tab" data-tab="room" aria-pressed="true">Room</button>
       <button type="button" class="tab" data-tab="board" aria-pressed="false" id="board-tab" hidden>Board</button>
       <button type="button" class="tab" data-tab="security" aria-pressed="false" id="security-tab">Security</button>
-      <button type="button" class="tab" data-tab="connect" aria-pressed="false" id="connect-tab">Connect your AI<span class="nudge" id="connect-nudge" hidden> <span aria-hidden="true">&bull;</span><span class="sr"> (start here)</span></span></button>
+      <button type="button" class="tab" data-tab="connect" aria-pressed="false" id="connect-tab">Connect AI<span class="nudge" id="connect-nudge" hidden> <span aria-hidden="true">&bull;</span><span class="sr"> (start here)</span></span></button>
       <button type="button" class="tab" data-tab="masks" aria-pressed="false" id="masks-tab">Masks</button>
       <button type="button" class="tab" data-tab="permissions" aria-pressed="false" id="permissions-tab">Permissions</button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false" title="Help and data">Help</button>
     </nav>
     <div class="top-tools">
-      <a class="tool" href="/setup">Change the look</a>
+      <a class="tool" href="/setup" title="Change the look of your Home">Look</a>
       <button type="button" class="tool" id="top-quit" hidden title="Stop Haus completely on this computer">Quit Haus</button>
     </div>
   </header>
@@ -38,7 +38,7 @@
         <li><strong>An AI in an app is here only while you talk to it there.</strong> It doesn't sit in the room on its own. In Everyday mode, Claude API can answer right in the room when you write.</li>
         <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every plan an AI puts in Haus waits for your two-press approval, even if you give them more freedom later. That is a signed record, not a lock. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
         <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any hosted AI you connect sends what it reads here to its own company; a model you run on this computer gets it here.</li>
-        <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Reset idle" (Connect your AI tab, where both numbers can be changed).</li>
+        <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Reset idle" (Connect AI tab, where both numbers can be changed).</li>
         <li><strong>Haus runs only when you start it.</strong> <span class="in-tab">Closing this tab leaves it running: start Haus again to reopen Home, and press "Quit Haus" in the top bar to stop it.</span><span class="in-window" hidden>Closing this window stops it, the same as "Quit Haus" in the top bar. Open Haus from the Start menu to come back.</span></li>
       </ol>
     </details>
@@ -163,7 +163,7 @@
     <form class="add" id="task-form">
       <label class="sr" for="task-title">A new task</label>
       <input id="task-title" type="text" maxlength="200" autocomplete="off" placeholder="Add a task for the board">
-      <button type="submit" class="ghost" id="task-add">Add task</button>
+      <button type="submit" class="solid" id="task-add">Add task</button>
     </form>
     <p class="said bad" id="task-note" role="alert"></p>
     <div class="board" id="tasks" aria-live="polite"></div>

@@ -107,7 +107,7 @@ await step('2: choose how Home is protected (owner, 2026-12-17); no AI connects 
 await step('3: read a card; the guide points at the Connect tab and "Take me there" opens it', async () => {
   let g = await until(page, 'Read an AI\'s card');
   assert.equal(g.count, 'Setup, step 3 of 7:'); assert.equal(g.pointer, 'Open this tab'); assert.deepEqual(g.ring, ['connect-tab']);
-  assert.match(g.say, /^Open the "Connect your AI" tab above\./);
+  assert.match(g.say, /^Open the "Connect AI" tab above\./);
   assert.equal(g.go, 'Take me there');
   assert.equal(await page.evaluate(() => document.querySelector('#guide-expect').open), false, 'it folds away after step 1');
   await page.screenshot({ path: `${SHOTS}/2-card-tab.png` });

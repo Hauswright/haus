@@ -50,7 +50,7 @@ try {
     await page.goto(pathToFileURL(launchFile).href);
     await page.waitForSelector('#welcome');
     assert.equal(await page.textContent('#ver'), (await import('../dist/version.js')).VERSION);
-    assert.match(await page.textContent('#welcome'), /Connect your AI/);
+    assert.match(await page.textContent('#welcome'), /Connect AI/);
     await page.screenshot({ path: `${SHOTS}/1-welcome.png` });
   });
   // What a person and a screen reader are offered: every control that is shown (hidden ones are out of the tab order too).
@@ -58,7 +58,7 @@ try {
   await step('first run is calm: the room, the way to connect an AI, help; nothing that has nothing in it yet', async () => {
     // v0.3.0: the Masks and Permissions tabs, Quit Haus in the top bar, the setup guide (#65); the v0.3.3 mode choice is not here because this harness picks Everyday before the page opens (guide-check walks it)
     // panel are part of the first page by design.
-    const FIRST = ['Room', 'security-tab', 'connect-tab', 'masks-tab', 'permissions-tab', 'Help', 'Change the look', 'top-quit', 'guide-go', 'guide-hide', 'Connect your AI', 'pick it yourself', 'say', 'send'];
+    const FIRST = ['Room', 'security-tab', 'connect-tab', 'masks-tab', 'permissions-tab', 'Help', 'Look', 'top-quit', 'guide-go', 'guide-hide', 'Connect AI', 'pick it yourself', 'say', 'send'];
     assert.deepEqual(await offered(), FIRST);
     for (const id of ['board-tab', 'bar', 'here', 'to', 'freedom', 'tip', 'level-chip', 'board-line', 'pause', 'replying']) assert.equal(await page.isHidden(`#${id}`), true, `#${id} is not on the first page`);
     assert.equal(await page.isVisible('#connect-nudge'), true, 'the Connect tab is marked as the place to start');
@@ -758,7 +758,7 @@ try {
   await step('one layout for every tab (v0.4.0 polish, #94): tabs in setup order, tools apart, the title, intro and page edge never move', async () => {
     const order = await page.$$eval('.tabs .tab[data-tab]', ts => ts.map(t => t.dataset.tab));
     assert.deepEqual(order, ['room', 'board', 'security', 'connect', 'masks', 'permissions', 'help']);
-    assert.equal(await page.$$eval('.tabs a, .tabs #top-quit', xs => xs.length), 0, 'Change the look and Quit Haus are not tabs');
+    assert.equal(await page.$$eval('.tabs a, .tabs #top-quit', xs => xs.length), 0, 'Look and Quit Haus are not tabs');
     const seen = new Set();
     for (const t of order.filter(t => t !== 'room')) {
       await page.click(`.tab[data-tab=${t}]`, { force: true });

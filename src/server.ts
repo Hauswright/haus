@@ -47,11 +47,11 @@ export const LIMITS = { streams: 20, waiters: 20, waitersPerAi: 4, aiWritesPerMi
 /** What a waiting AI wakes for (v0.2.10): the person and whatever speaks to it; anyone's new line; only what speaks to it. */
 export const WAIT_FROM = ['person', 'anyone', 'mentions'] as const;
 export type WaitFrom = typeof WAIT_FROM[number];
-export const LEGACY_OFF = 'This connection uses the old shared key, which the person has turned off. Ask them to reconnect you: in Haus, the "Connect your AI" tab.';
+export const LEGACY_OFF = 'This connection uses the old shared key, which the person has turned off. Ask them to reconnect you: in Haus, the "Connect AI" tab.';
 /** What an AI on the old shared secret is called: the name it gives (letters, digits, spaces, . _ - only), marked. */
 export const legacyName = (said: unknown) => `${plain(said, 80).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 26).trim() || 'AI'} (unverified)`;
 export const MAX_BODY = 65536;
-export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect your AI" tab (in Institution mode, first allow it on the Security tab). Until then your name is the one Haus gave your connection.';
+export const NO_SELF_NAME = 'The person has not let their AIs name themselves. They can switch that on in Haus, on the "Connect AI" tab (in Institution mode, first allow it on the Security tab). Until then your name is the one Haus gave your connection.';
 /** How long a message is in a catch-up before it is cut (the whole of it is one read away). */
 export const CATCHUP_LINE = 120;
 /** The AI app behind each kind of connection, as an AI is told it (can.ts). */
@@ -60,7 +60,7 @@ export const KIND_APP: Record<string, string> = { 'claude-desktop': 'Claude Desk
 export const PLAN_NOT_FOUND = 'plan not found; plan ids look like 3f9a1c2b7d4e (12 characters, 0-9 and a-f). haus_plans lists the plans and their ids';
 /** The model card behind each kind of connection, when a Connect action does not name one (round 11, Low e). */
 export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', 'claude-code': 'claude', gemini: 'gemini', other: 'other' };
-export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect your AI" tab, then "I\'ve read this" on its card.';
+export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
 /** v0.3.5: what an AI whose key was revoked is told by the mask gate. */
 const REVOKED_MASK = 'This AI\'s key was revoked, so its mask no longer counts. Reconnect it with a fresh key, then make its mask on the Masks tab in Home.';
@@ -1797,7 +1797,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/claude/ask') {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
         if (!claudeApi.configured()) { json(res, 409, { error: 'Set a Claude API key on the Connect tab first.' }); return; }
-        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on under Connect your AI when you want to use it.' }); return; }
+        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on under Connect AI when you want to use it.' }); return; }
         if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         if (claudeApi.inFlight()) { json(res, 429, { error: 'Claude API is already answering a message. Wait a moment.' }); return; }
         const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { prompt?: unknown; reply_to?: unknown };
@@ -1970,7 +1970,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   });
 }
 
-/** What the "Connect your AI" panel shows for one connection: the command your own Claude Code / Claude Desktop runs
+/** What the "Connect AI" panel shows for one connection: the command your own Claude Code / Claude Desktop runs
  *  to reach Home, carrying that connection's key as HAUS_AI_KEY. */
 export function connectInfo(exePath?: string, key?: string) {
   // A console twin next to Haus.exe (haus-mcp.exe, the same program) is what AI apps start, when it is there.
