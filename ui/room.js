@@ -899,8 +899,8 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
-// v0.4.0 polish (owner, 2026-12-21): the order setup needs them: protect Home, connect an AI, make its mask, then what it may do.
-const TABS = ['room', 'board', 'security', 'connect', 'masks', 'permissions', 'help'];
+// v0.4.0 polish (owner, 2026-12-21; crew #94): the setup guide's order: connect an AI, make its mask, set what it may do; then Security.
+const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'security', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
   for (const t of TABS) $(`#${t}`).hidden = t !== name;
