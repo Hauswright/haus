@@ -1,5 +1,6 @@
 # Changelog
 ## v0.4.2 (2026-12-21): "Masks" are now "Key marks"
+- **Includes v0.4.1** (plain wording, below), which was not released on its own.
 - **Why:** the owner asked whether "Masks" was the right name (workshop #96). Every AI on the crew said to rename it: a mask sounds like a disguise, or like hiding data, and this picture shows which key an AI uses. The owner picked "Key mark".
 - **What changed:** the word on every screen, in the setup guide, Help, "Start here", the docs, the site, the itch.io text and the messages AIs get. The tab is "Key marks" and the button is "Make this key mark". The Key marks tab says the old name.
 - **What did not change:** how key marks work, how they look, every AI's existing one, the stored files, the web addresses inside Haus and the `mask_required` error code. Nobody has to make a key mark again. Entries already in the Permissions log and the work record keep the words they were written with.

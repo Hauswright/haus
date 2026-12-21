@@ -5,8 +5,7 @@
 | Version | Supported |
 | --- | --- |
 | `v0.4.2` | Yes |
-| `v0.4.1` | No: update to v0.4.2 ("Masks" are now called "Key marks"; no security fix) |
-| `v0.4.0` | No: update to v0.4.2 (clearer wording, including what a signature does and does not do; no security fix) |
+| `v0.4.0` | No: update to v0.4.2 (clearer wording, including what a signature does and does not do; "Masks" are now called "Key marks"; no security fix) |
 | `v0.3.5` | No: update to v0.4.2 (the work record: hash-linked, signed with the Home key, checkable from an export, from v0.4.0) |
 | `v0.3.4` | No: update to v0.4.2 (each AI's key mark is drawn from its key alone, from v0.3.5) |
 | `v0.3.3` | No: update to v0.4.2 (a recovery key counts only once part of it is typed back, from v0.3.4) |
