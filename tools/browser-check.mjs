@@ -755,7 +755,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/routing.png`, fullPage: true });
     await page.click('.tab[data-tab=room]');
   });
-  await step('one layout for every tab (v0.4.0 polish, #94): tabs in the setup guide's order, tools apart, the title, intro and page edge never move', async () => {
+  await step('one layout for every tab (v0.4.0 polish, #94): tabs in the setup guide order, tools apart, the title, intro and page edge never move', async () => {
     const order = await page.$$eval('.tabs .tab[data-tab]', ts => ts.map(t => t.dataset.tab));
     assert.deepEqual(order, ['room', 'board', 'connect', 'masks', 'permissions', 'security', 'help']);
     assert.equal(await page.$$eval('.tabs a, .tabs #top-quit', xs => xs.length), 0, 'Look and Quit Haus are not tabs');
