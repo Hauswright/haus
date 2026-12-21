@@ -336,7 +336,7 @@ test('security regression: daily spend cap survives model switching and blocks r
     assert.equal((await ctx.person('/api/claude/config', { model: 'claude-fable-5-2' })).status, 200);
     const overCap = await ctx.person('/api/claude/ask', { prompt: 'should hit cap' });
     assert.equal(overCap.status, 429);
-    assert.match((await overCap.json()).error, /cap reached/i);
+    assert.match((await overCap.json()).error, /reached your daily Claude API limit/i);
     assert.equal(calls, 1, 'over-cap call must never hit outbound transport');
   } finally {
     await ctx.cleanup();
@@ -498,10 +498,10 @@ test('security regression: atomic config validation and clearKey without requiri
 test('friendly error messages redact keys on upstream 401, low-balance 400, 429, 529, and network errors', async () => {
   const cases = [
     { name: '401', send: async () => ({ status: 401, body: { error: { message: `bad key ${SECRET_KEY}` } } }), expectStatus: 502, match: /rejected this API key \(401\)/ },
-    { name: '400 low credit', send: async () => ({ status: 400, body: { error: { message: 'Your credit balance is too low to access the Anthropic API.' } } }), expectStatus: 502, match: /no usable credit balance/ },
-    { name: '429', send: async () => ({ status: 429, body: { error: { message: 'rate_limit_error' } } }), expectStatus: 429, match: /rate limit reached/i },
+    { name: '400 low credit', send: async () => ({ status: 400, body: { error: { message: 'Your credit balance is too low to access the Anthropic API.' } } }), expectStatus: 502, match: /no credit left to use/ },
+    { name: '429', send: async () => ({ status: 429, body: { error: { message: 'rate_limit_error' } } }), expectStatus: 429, match: /too many requests/i },
     { name: '529', send: async () => ({ status: 529, body: { error: { message: 'overloaded' } } }), expectStatus: 502, match: /temporarily unavailable \(529\)/ },
-    { name: 'network throw', send: async () => { throw new Error(`ECONNRESET with ${SECRET_KEY}`); }, expectStatus: 502, match: /Could not reach Anthropic API/ },
+    { name: 'network throw', send: async () => { throw new Error(`ECONNRESET with ${SECRET_KEY}`); }, expectStatus: 502, match: /could not reach Anthropic/ },
   ];
   for (const c of cases) {
     const api = new ClaudeApi({ apiKey: SECRET_KEY, enabled: true, send: c.send });
@@ -646,7 +646,7 @@ test('thinking-only max_tokens exhaustion records token usage in meter and retur
   const res = await api.reply([{ id: 1, who: 'you', ai: false, text: 'complex question', at: now }], 'Hauswright', now);
   assert.ok('error' in res, 'thinking-only reply must fail cleanly');
   assert.equal(res.status, 422, 'should return handled 422, not 502');
-  assert.match(res.error, /512 output tokens on internal thinking/i);
+  assert.match(res.error, /used the whole reply limit \(512 tokens\) on thinking/i);
   assert.ok(!res.error.includes(SECRET_KEY));
   const st = api.status(now);
   assert.equal(st.tokens.callsToday, 1, 'thinking-exhausted call must still be metered');

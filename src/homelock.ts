@@ -197,7 +197,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
         if (code === 'BAD_PASSWORD') tries.cancel(); else tries.done(false);
         log('unlock-failed', { how: path === '/api/unlock' ? 'password' : 'recovery', code, tries: tries.wrongTries() });
         const status = code === 'WRONG_PASSWORD' || code === 'WRONG_RECOVERY_KEY' || code === 'BAD_RECOVERY_KEY' ? 401 : code === 'BAD_PASSWORD' ? 400 : 500;
-        json(res, status, { error: e instanceof SealedStoreError ? e.message : 'Haus could not unlock. Its log, haus.log, says more.', code, wait: Math.ceil(tries.wait() / 1000) });
+        json(res, status, { error: e instanceof SealedStoreError ? e.message : 'Haus could not open your Home. Try again. If it keeps happening, start Haus again; the file haus.log in the Haus folder says what went wrong.', code, wait: Math.ceil(tries.wait() / 1000) });
         return;
       }
       tries.done(true);
@@ -223,7 +223,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     if (h) { h.server.emit('request', req, res); return; }
     lockPage(req, res).catch((e: unknown) => {
       log('server-error', { error: String((e as Error)?.message ?? e).slice(0, 120) });
-      try { if (!res.headersSent) json(res, 500, { error: 'Haus hit an error.' }); else res.end(); } catch { /* gone */ }
+      try { if (!res.headersSent) json(res, 500, { error: 'Something went wrong in Haus. Try again.' }); else res.end(); } catch { /* gone */ }
     });
   });
 

@@ -4,13 +4,14 @@
 
 | Version | Supported |
 | --- | --- |
-| `v0.4.0` | Yes |
-| `v0.3.5` | No: update to v0.4.0 (the work record: hash-linked, signed with the Home key, checkable from an export) |
-| `v0.3.4` | No: update to v0.4.0 (each AI's mask is drawn from its key alone, from v0.3.5) |
-| `v0.3.3` | No: update to v0.4.0 (a recovery key counts only once part of it is typed back, from v0.3.4) |
-| `v0.3.2` | No: update to v0.4.0 (Institution mode by default: add-ons off and unreachable, from v0.3.3) |
-| `v0.3.1` | No: update to v0.4.0 (Home protection choice before the first AI connects, from v0.3.2) |
-| `v0.3.0` | No: update to v0.4.0 (outside-review fixes in v0.3.1) |
+| `v0.4.1` | Yes |
+| `v0.4.0` | No: update to v0.4.1 (clearer wording, including what a signature does and does not do; no security fix) |
+| `v0.3.5` | No: update to v0.4.1 (the work record: hash-linked, signed with the Home key, checkable from an export, from v0.4.0) |
+| `v0.3.4` | No: update to v0.4.1 (each AI's mask is drawn from its key alone, from v0.3.5) |
+| `v0.3.3` | No: update to v0.4.1 (a recovery key counts only once part of it is typed back, from v0.3.4) |
+| `v0.3.2` | No: update to v0.4.1 (Institution mode by default: add-ons off and unreachable, from v0.3.3) |
+| `v0.3.1` | No: update to v0.4.1 (Home protection choice before the first AI connects, from v0.3.2) |
+| `v0.3.0` | No: update to v0.4.1 (outside-review fixes in v0.3.1) |
 | `< 0.3.0` | No |
 
 ---
@@ -52,11 +53,11 @@ Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 
 ## Verifying Releases
 
-Every Windows release ships with `SHA256.txt` listing the SHA-256 of `Haus-v0.4.0-setup.exe`, `Haus-v0.4.0-setup.zip` and `Haus-v0.4.0-win-x64.zip`. On Windows PowerShell:
+Every Windows release ships with `SHA256.txt` listing the SHA-256 of `Haus-v0.4.1-setup.exe`, `Haus-v0.4.1-setup.zip` and `Haus-v0.4.1-win-x64.zip`. On Windows PowerShell:
 
 ```powershell
-Get-FileHash .\Haus-v0.4.0-setup.exe -Algorithm SHA256
-Get-FileHash .\Haus-v0.4.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Haus-v0.4.1-setup.exe -Algorithm SHA256
+Get-FileHash .\Haus-v0.4.1-win-x64.zip -Algorithm SHA256
 # For signed releases (see docs/SIGNING.md):
 Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate
 ```

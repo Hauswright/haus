@@ -13,7 +13,7 @@ export const VAULT = ['security', 'permissions', 'money', 'delete', 'outside'] a
 export type VaultCat = typeof VAULT[number];
 export const VAULT_WORDS: Record<VaultCat, string> = {
   security: 'security settings', permissions: 'permissions, keys or connections', money: 'money or spending',
-  delete: 'deleting data', outside: 'something outside Haus\'s own data' };
+  delete: 'deleting data', outside: 'something outside Haus' };
 
 const NET: Record<VaultCat, RegExp> = {
   security: /\b(security|firewalls?|anti-?virus|defender|passwords?|passphrases?|passcodes?|2fa|mfa|two-factor|encrypt\w*|decrypt\w*|certificates?|sandbox\w*|kill switch|ai pause|control level|full freedom|vault|safe mode|uac|gatekeeper|(haus|freedom|control|autonomy|trust|permission) (level|setting)s?|level [0-4]|(change|set|raise|lower|increase|bump|switch|turn|move)\w* (the |my |your |our |haus'?s? )?(haus )?levels?)\b/u,
@@ -28,7 +28,7 @@ const NET: Record<VaultCat, RegExp> = {
 export function vaultCheck(texts: readonly string[], flagged?: unknown): { cats: VaultCat[]; flagged: VaultCat[]; found: VaultCat[]; none: boolean } | string {
   let said: VaultCat[] = [], none = false;
   if (flagged !== undefined && flagged !== null) {
-    if (!Array.isArray(flagged) || flagged.length > VAULT.length || flagged.some(c => !VAULT.includes(c as VaultCat))) return `vault is a list of what the work touches, from: ${VAULT.join(', ')}`;
+    if (!Array.isArray(flagged) || flagged.length > VAULT.length || flagged.some(c => !VAULT.includes(c as VaultCat))) return `vault is a list of the sensitive areas the work touches, from: ${VAULT.join(', ')}`;
     said = [...new Set(flagged as VaultCat[])];
     none = said.length === 0;                                 // an empty list: the AI says it touches nothing of the vault
   }
@@ -73,7 +73,7 @@ const OTHER_WORDS = ('a an the of in on to for from with by at as and or then in
   + 'begin begins part parts kind kinds way ways time times date dates place together apart already never always often sometimes maybe yes ok okay please thanks').split(' ');
 export const KNOWN: ReadonlySet<string> = new Set([...HAUS_VERBS, ...HAUS_THINGS, ...OTHER_WORDS]);
 /** What an AI is told about the rule, in one breath (the tool's answers and descriptions use it). */
-export const ALLOW_SAYS = 'Under full freedom Haus signs for the person only a plan it can read as work inside Haus: every step starts with a Haus action (post, add, update, draft, note, mark, ask, summarise ...) on a Haus thing (the room, the board, a task, notes, a draft, a question), in plain English words, with any subject or title in "double quotes". No message ids, file names, paths, commands or web addresses. Everything else waits for the person\'s tap.';
+export const ALLOW_SAYS = 'Haus never signs a plan for the person: every plan waits for their signature, at every level. Haus also tells the person which lines it can read as work inside Haus. Such a line starts with a Haus action (post, add, update, draft, note, mark, ask, summarise ...) on a Haus thing (the room, the board, a task, notes, a draft, a question), in plain English words, with any subject or title in "double quotes", and names no message id, file, path, command or web address.';
 
 const TYPOGRAPHY = /[“”‘’–—…•]/gu;   // curly quotes, dashes, an ellipsis, a bullet: plain English an AI writes
 const cut = (s: string, n = 24) => s.length > n ? `${s.slice(0, n - 1)}…` : s;
@@ -92,7 +92,7 @@ export function names(raw: string): string[] {
   const path = /(?:^|[\s"'(])(?:~|\.{1,2})?[\\/][\w.*-]+[\\/]|[\w.*~-]+[\\/][\w.*-]+|\b[a-z]:\\|\*\.\w+|\b[\w-]+\.(?!\d)[a-z0-9]{1,5}\b(?!\.\w)/.exec(rest);
   if (path) why.push(`names a file, a path, a script or a site (${cut(path[0].trim())})`);
   const cmd = COMMANDS.exec(low) ?? /(?:^|\s)-{1,2}[a-z][\w-]*|(?:^|\s)\/[a-z]{1,12}(?=$|[\s:])|[`|]|&&|\$[({]|>>|\s>\s|\d>/.exec(low) ?? /\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/.exec(t);
-  if (cmd) why.push(`reads as a command (${cut((cmd[1] ?? cmd[0]).trim())})`);
+  if (cmd) why.push(`looks like a command (${cut((cmd[1] ?? cmd[0]).trim())})`);
   return why;
 }
 /** Why Haus does not read this line as work inside Haus; empty when it does. `title`: the plan's title, which need
@@ -105,10 +105,10 @@ export function notHausWork(raw: string, title = false): string[] {
   const bare = t.replace(/"[^"]*"/g, ' ').toLowerCase();
   const words = (bare.match(/[\p{L}\p{N}][\p{L}\p{N}']*/gu) ?? []).map(w => w.replace(/'s?$/, '')).filter(Boolean);
   const unknown = [...new Set(words.filter(w => !KNOWN.has(w) && !/^\d{1,4}$/.test(w)))];
-  if (unknown.length) why.push(`holds words Haus does not know as its own work: ${unknown.slice(0, 6).map(w => cut(w, 20)).join(', ')}${unknown.length > 6 ? `, and ${unknown.length - 6} more` : ''} (a subject or a title goes in "double quotes")`);
+  if (unknown.length) why.push(`has words Haus does not recognise as work inside Haus: ${unknown.slice(0, 6).map(w => cut(w, 20)).join(', ')}${unknown.length > 6 ? `, and ${unknown.length - 6} more` : ''} (a subject or a title goes in "double quotes")`);
   if (!title) {
     if (!words.length || !HAUS_VERBS.has(words[0])) why.push(`does not start with a Haus action (${words.length ? `"${cut(words[0], 20)}"` : 'nothing outside the quotes'}); those are: post, add, update, draft, note, mark, ask, summarise and the like`);
-    if (!words.some(w => HAUS_THINGS.has(w))) why.push('names no Haus thing: the room, the board, a task, notes, a draft, a plan, a question, the person');
+    if (!words.some(w => HAUS_THINGS.has(w))) why.push('does not say which part of Haus it works on: the room, the board, a task, notes, a draft, a plan, a question, the person');
   }
   return why;
 }
@@ -145,7 +145,7 @@ export const EFFECT_META: Record<EffectClass, { icon: string; label: string }> =
   delete: { icon: '🗑', label: 'Deletes things' },
   outside: { icon: '🌐', label: 'Sends or fetches outside Haus' },
   files: { icon: '📄', label: 'Changes files or runs commands' },
-  in_haus: { icon: '🏠', label: 'Stays inside Haus (room/board only)' },
+  in_haus: { icon: '🏠', label: 'Stays inside Haus (room and board only)' },
   unknown: { icon: '❓', label: "Haus can't tell what this does" },
 };
 

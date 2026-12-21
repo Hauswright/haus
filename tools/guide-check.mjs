@@ -84,7 +84,7 @@ await step('1 of 7 on a new Home: choose Institution or Everyday, pointed at on 
   const cards = await page.evaluate(() => [...document.querySelectorAll('.mode-card')].map(c => { const r = c.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.left)]; }));
   assert.equal(cards.length, 2); assert.equal(cards[0][0], cards[1][0], 'side by side'); assert.ok(cards[1][1] > cards[0][1]);
   assert.ok(await page.locator('#mode-diff tbody tr').count() >= 9, 'the differences, extras included');
-  assert.match(await page.textContent('#mode-diff'), /Claude API in the room[\s\S]*Off\. Haus answers no Claude API request\./);
+  assert.match(await page.textContent('#mode-diff'), /Claude API in the room[\s\S]*Off\. Haus refuses Claude API requests\./);
   assert.ok(await near(page), 'the pointer is beside its ring');
   assert.equal(await page.locator('#guide-dots li').count(), 7);
   await page.screenshot({ path: `${SHOTS}/1-mode.png`, fullPage: true });
@@ -105,7 +105,7 @@ await step('2: choose how Home is protected (owner, 2026-12-17); no AI connects 
   await page.waitForSelector('#home-choice', { state: 'hidden' }); await page.evaluate(() => scrollTo(0, 0));
 });
 await step('3: read a card; the guide points at the Connect tab and "Take me there" opens it', async () => {
-  let g = await until(page, 'Read an AI\'s card');
+  let g = await until(page, 'Read about your AI');
   assert.equal(g.count, 'Setup, step 3 of 7:'); assert.equal(g.pointer, 'Open this tab'); assert.deepEqual(g.ring, ['connect-tab']);
   assert.match(g.say, /^Open the "Connect AI" tab above\./);
   assert.equal(g.go, 'Take me there');
@@ -150,7 +150,7 @@ await step('5: make its mask; the pointer follows to "Make this mask"', async ()
   g = await until(page, 'Say hello from your AI app');
   assert.equal(g.count, 'Setup, step 6 of 7:');
   assert.equal(g.pointer, '', 'Haus can\'t see the AI app: nothing on the page to point at'); assert.deepEqual(g.ring, []);
-  assert.match(g.say, /Then quit Claude Desktop fully .* "Join my Haus room and say hello\." .* this step is done when your AI checks in here\.$/);
+  assert.match(g.say, /Then quit Claude Desktop fully .* "Join my Haus room and say hello\." .* this step is done when your AI connects here\.$/);
   await page.screenshot({ path: `${SHOTS}/5-hello.png` });
 });
 await step('6 to 7: the AI\'s hello moves the guide to "Write back"; writing back finishes it', async () => {
@@ -197,7 +197,7 @@ await step('reduced motion: ring and arrow stand still; narrow phone width keeps
   const anim = await p.evaluate(() => [getComputedStyle(document.querySelector('.guide-target')).animationName, getComputedStyle(document.querySelector('#guide-pointer')).animationName]);
   assert.deepEqual(anim, ['none', 'none']);
   await p.click('#mode-pick-institution'); await until(p, 'Choose how Home is protected');
-  await p.check('#home-choice-check'); await p.click('#home-choice-none'); await until(p, 'Read an AI\'s card');
+  await p.check('#home-choice-check'); await p.click('#home-choice-none'); await until(p, 'Read about your AI');
   const box = await p.evaluate(() => { const r = document.querySelector('#guide-pointer').getBoundingClientRect(); return [r.left, r.right, innerWidth]; });
   assert.ok(box[0] >= 0 && box[1] <= box[2], `pointer on screen: ${box}`);
   await p.screenshot({ path: `${SHOTS}/8-narrow.png` });
@@ -239,7 +239,7 @@ await step('Windows (the recovery key offered): 8 steps, step 2 points at "Creat
   const key = (await p.textContent('#recovery-offer-key')).trim(), last = key.split('-').at(-1);
   await p.fill('#recovery-offer-last', last === '0000' ? '1111' : '0000'); await p.click('#recovery-offer-done');
   await p.waitForFunction(() => document.querySelector('#recovery-offer-said')?.textContent.length > 0);
-  assert.match(await p.textContent('#recovery-offer-said'), /not the last group/);
+  assert.match(await p.textContent('#recovery-offer-said'), /not the last 4 characters/);
   { const i = errors.findIndex(e => e.includes('/api/recovery-key/confirm')); if (i >= 0) errors.splice(i, 1); }   // the 400 it was meant to get
   assert.equal(await p.isVisible('#recovery-offer-key'), true, 'the key stays on screen');
   made = true;

@@ -68,7 +68,7 @@ after(async () => { for (const t of tools.splice(0)) await t.stop(); await home?
 const level = async (n) => assert.equal((await me('/api/control', { level: n, ...(n >= 1 ? { confirm: true } : {}), ...(n >= 3 ? { doubleConfirm: true } : {}) })).json.control, n);
 // The catch-up itself: the first read of a session also ends with what the AI can do here (test/can.test.mjs), which
 // has its own budget and is not part of what these tests measure.
-const catchUp = (text) => text.split('\n\nWhat you can do here')[0].split('\n\nYour level, tools and caps are as Haus last told you')[0];
+const catchUp = (text) => text.split('\n\nWhat you can do here')[0].split('\n\nYour level, tools and limits are as Haus last told you')[0];
 
 // ---- E: the vault, and full freedom ----
 test('E: the vault net reads plain wording in all five kinds and takes the AI\'s own flag; what it lets through is not signed for that alone', () => {
@@ -234,12 +234,12 @@ test('D: from act and tell me up, drafts that touch no vault go on the board at 
     tasks: [{ title: 'Write the release checklist', source: [a], owner: 'me' }, { title: 'Test the level loader', source: [b] }, { title: 'Renew the domain', source: [c] }],
     plan: { title: 'Loader tests', steps: ['Read the loader', 'Write the tests'], source: [b] } })).text;
   const d = home.room.drafts()[0];
-  assert.match(said, new RegExp(`^draft ${d.id}: 3 tasks and a plan drawn from #${a} to #${c}\\.\\nOn the board now, accepted by default under "act and tell me" \\(level 2\\): task 1, task 2\\. The person was told and can take them off again\\.\\nThe plan is up as plan [a-f0-9]{12} and waits for the person's signature\\.\\nWaiting for the person's tap on the card in Haus \\(.*\\): 1 task \\(1 touches the vault\\)\\.`));
+  assert.match(said, new RegExp(`^draft ${d.id}: 3 tasks and a plan from messages #${a} to #${c}\\.\\nOn the board now, added without asking, because the level is "act and tell me" \\(level 2\\): task 1, task 2\\. The person was told and can take them off again\\.\\nThe plan is in the room as plan [a-f0-9]{12} and waits for the person's signature \\(\\d of its lines may be work outside Haus; haus_check_plan says which\\)\\.\\nWaiting for the person's approval on the card in Haus \\(.*\\): 1 task \\(1 touches a sensitive area\\)\\.`));
   assert.match(said, /Work that changes the person's files still needs a plan they sign\./);
   assert.deepEqual(d.items.map(i => [i.state, i.task]), [['accepted', 1], ['accepted', 2], ['draft', undefined]]);
   assert.deepEqual([d.state, d.auto.level, d.plan.state, home.room.plan(d.plan.plan).state], ['waiting', 2, 'accepted', 'waiting'], 'at level 2 the plan still waits for the signature');
   const told = home.room.messages(0).filter(m => m.sys === 'drafts').pop().text;
-  assert.match(told, new RegExp(`^Haus put 2 drafted tasks on the board \\(task 1, task 2\\) and the drafted plan up as plan [a-f0-9]{12} for the person, from Claude's draft ${d.id} of the talk #${a} to #${c}: accepted by default under "act and tell me" \\(level 2\\)\\. 1 more touches the vault and waits for the person's tap\\.`));
+  assert.match(told, new RegExp(`^Haus put 2 drafted tasks on the board \\(task 1, task 2\\) and the drafted plan in the room as plan [a-f0-9]{12} for the person, from Claude's draft ${d.id} of the talk #${a} to #${c}: added without asking, because the level is "act and tell me" \\(level 2\\)\\. 1 more touches a sensitive area and waits for the person's approval\\.`));
   assert.deepEqual(home.room.autoLog().map(x => [x.kind, x.ref, x.level]), [['drafts', d.id, 2]], 'written down');
   // the vault draft: the person's tap puts it on the board
   assert.equal((await me(`/api/drafts/${d.id}`, { accept: 'all' })).json.items[2].state, 'accepted');
@@ -253,7 +253,7 @@ test('D: from act and tell me up, drafts that touch no vault go on the board at 
   await level(4);
   const free = (await claude.use('haus_draft_from_talk', { from: a, to: c, tasks: [{ title: 'Test the level loader', source: [b] }, { title: 'Renew the domain', source: [c] }], plan: { title: 'Notes on the talk', steps: ['Write my notes on the talk'], source: [b] } })).text;
   const d4 = home.room.drafts().pop();
-  assert.match(free, /The plan is up as plan [a-f0-9]{12} and waits for the person's signature\./);
+  assert.match(free, /The plan is in the room as plan [a-f0-9]{12} and waits for the person's signature/);
   assert.deepEqual([home.room.plan(d4.plan.plan).state, home.room.plan(d4.plan.plan).auto, d4.items[1].state, d4.items[1].vault], ['waiting', undefined, 'draft', ['money']]);
   // a drafted plan Haus can't read as work inside Haus is put up as a plan, and waits for the signature there (round 11, M1)
   const outside = (await ai('Claude', '/ai/drafts', { from: a, to: c, plan: { title: 'Loader tests', steps: ['Write the tests'], source: [b] } })).json;
@@ -295,7 +295,7 @@ test('B: the first read of a session is a catch-up with what changed, what waits
   assert.match(up, /Speaks to you:\n\[just now\] \[new, calls you\] #\d+ the person: Claude, when you are back: the save file first\.\n\[just now\] \[new, to you only\] #\d+ the person: for Claude only: thank you/);
   assert.match(up, new RegExp(`Decided on yours:\\n\\[just now\\] question ${q} answered: Yes\\n\\[just now\\] plan ${plan} signed by the person: Tidy the notes`));
   assert.match(up, new RegExp(`Waiting on you: task 2 \\[open\\] Check the save file \\(changed by the person\\); task 1 \\[doing\\] Parser tests; plan ${plan}: 2 of 2 steps left\\.`));
-  assert.match(up, new RegExp(`Waiting on the person, from you: plan ${waitingPlan} \\(their signature; touches the vault: money or spending\\)\\.`));
+  assert.match(up, new RegExp(`Waiting on the person, from you: plan ${waitingPlan} \\(their signature; touches a sensitive area: money or spending\\)\\.`));
   assert.match(up, /Board: 1 open, 1 doing, 0 blocked; 2 yours \(haus_tasks\)\. 1 changed by others since you looked\./);
   assert.match(up, /Your notes \(88 characters, saved just now; haus_notes_read\) begin: Stopped at the parser tests\. Next: the empty-input case\. The person likes short reports\./);
   assert.match(up, /Last lines:\n/);

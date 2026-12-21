@@ -148,7 +148,7 @@ test('3: haus_check_plan gives the whole plan; haus_plans lists them, mine or by
   await fresh();
   const said = (await claude.use('haus_propose_plan', { title: 'Tidy the notes', steps: ['Read them', 'Sort them'] })).text;
   const id = /plan ([a-f0-9]{12})/.exec(said)[1];
-  assert.equal((await claude.use('haus_check_plan', { id })).text, `plan ${id}: waiting for the person's signature (proposed by you just now; 2 steps)\n    Tidy the notes\n    1. Read them\n    2. Sort them\n    Haus's reading: no vault word found, but 2 lines are not work inside Haus as Haus can read it, so it needs the person's tap.\n        step 1: names no Haus thing: the room, the board, a task, notes, a draft, a plan, a question, the person\n        step 2: names no Haus thing: the room, the board, a task, notes, a draft, a plan, a question, the person`,
+  assert.equal((await claude.use('haus_check_plan', { id })).text, `plan ${id}: waiting for the person's signature (proposed by you just now; 2 steps)\n    Tidy the notes\n    1. Read them\n    2. Sort them\n    What Haus found: nothing sensitive, but 2 lines may be work outside Haus. The plan waits for the person's signature.\n        step 1: does not say which part of Haus it works on: the room, the board, a task, notes, a draft, a plan, a question, the person\n        step 2: does not say which part of Haus it works on: the room, the board, a task, notes, a draft, a plan, a question, the person`,
     'a waiting plan says how Haus read it, line by line');
   await me(`/api/plans/${id}`, { sign: false, reason: 'later' });
   assert.equal((await claude.use('haus_check_plan', { id })).text, `plan ${id}: declined by the person just now (proposed by you just now; 2 steps)\n    Tidy the notes\n    1. Read them\n    2. Sort them\n    the person's reason: later`);
@@ -457,8 +457,8 @@ test('13: an AI asks the person a question with options; only the person answers
   // through the tool
   const said = (await claude.use('haus_ask', { question: 'Ship today?', options: ['Yes', 'Tomorrow'], recommended: 1 })).text;
   const id = /question ([a-f0-9]{12})/.exec(said)[1];
-  assert.match(said, /is waiting for the person's tap in Haus \([^)]+\): 1 Yes \(your pick\) \| 2 Tomorrow\. Their answer comes back as a line in the room/);
-  assert.match((await claude.use('haus_read_room', { brief: false })).text, new RegExp(`Your questions waiting for the person's tap:\\n(?:[^\\n]*\\n)*\\[just now\\] question ${id}: Ship today\\? \\(options: 1 Yes \\| 2 Tomorrow\\)`));
+  assert.match(said, /is waiting for the person's answer in Haus \([^)]+\): 1 Yes \(your pick\) \| 2 Tomorrow\. Their answer comes back as a line in the room/);
+  assert.match((await claude.use('haus_read_room', { brief: false })).text, new RegExp(`Your questions waiting for the person's answer:\\n(?:[^\\n]*\\n)*\\[just now\\] question ${id}: Ship today\\? \\(options: 1 Yes \\| 2 Tomorrow\\)`));
   await claude.use('haus_wait_for_message', { seconds: 1 });
   setTimeout(() => me(`/api/asks/${id}`, { option: 2 }), 200);
   assert.match((await claude.use('haus_wait_for_message', { seconds: 10, from: 'mentions' })).text, new RegExp(`^\\[just now\\] \\[new, about yours\\] #\\d+ Haus: The person answered question ${id} from Claude: option 2\\.\\n    yours: Ship today\\?\\n    Answer: Tomorrow\\n`));

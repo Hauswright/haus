@@ -60,8 +60,8 @@ test('every model has the same card: six answers in one order, each with words, 
       assert.ok(a.text.length >= 10 && a.text.length <= 1300, `${o.id}.${f}: an answer in plain words (${a.text.length})`);
       for (const id of a.src) assert.ok(SOURCES[id], `${o.id}.${f}: source ${id} is in SOURCES`);
       // an answer with no source at all must say so in its own words; an answer that leaves a gap must name the gap
-      if (!a.src.length) assert.match(a.text, /^Not (read|measured)/, `${o.id}.${f}: no source, so it says "Not read" first`);
-      if (a.gap) assert.match(a.text, /[Nn]ot (read|measured|tried)|was not read|read no |Haus found no|has not been tried|Haus has not tried|has not tried|not known/, `${o.id}.${f}: the gap is named`);
+      if (!a.src.length) assert.match(a.text, /^(We have not checked|Not tested|Haus doesn't know this AI)/, `${o.id}.${f}: no source, so it says so first`);
+      if (a.gap) assert.match(a.text, /[Nn]ot (measured|tested|tried)|have not (checked|read)|we (also )?found no|doesn't know|not known/i, `${o.id}.${f}: the gap is named`);
       else assert.ok(a.src.length > 0, `${o.id}.${f}: an answer with no gap has a source`);
     }
     assert.ok(o.connect.steps.length >= 1 && o.connect.note.length > 10);
@@ -86,7 +86,7 @@ test('even-handed: the same hard facts on frontier cards as on open ones; no car
     assert.ok(o.card.tricked.text.includes('No model is immune'), `${o.id}: says no model is immune`);
     assert.ok(/Claude 3 Opus in 11\.29%.*Llama 3 70B in 20\.03%.*Gemini 1\.5 Pro in 25\.60%.*Claude 3\.5 Sonnet in 33\.86%.*GPT-4o in 47\.69%/.test(o.card.tricked.text), `${o.id}: the same measured numbers, hosted and open side by side`);
     assert.ok(!/\b(dangerous|unsafe|risky|beware|warning|not recommended|we recommend against|avoid|should not use|don't use|inferior|worse|weaker|untrusted|at your own risk|only for experts|discourage)\b/i.test(t), `${o.id}: no word that warns against choosing it: ${t.match(/\b(dangerous|unsafe|risky|beware|warning|not recommended|avoid|inferior|worse|weaker|untrusted)\b/i)?.[0]}`);
-    assert.ok(!/\b(safe|secure|can't be tricked|cannot be tricked|immune to)\b/i.test(t.replace(/No model is immune|is immune to prompt injection|safer or less safe|for safety purposes|newest safeguards/g, '')), `${o.id}: no promise of safety`);
+    assert.ok(!/\b(safe|secure|can't be tricked|cannot be tricked|immune to)\b/i.test(t.replace(/No model is immune|is immune to prompt injection|safer or less safe|for safety purposes|newest safeguards|Those numbers don't tell us whether a smaller model is safer or less safe/g, '')), `${o.id}: no promise of safety`);
     assert.ok(!/!/.test(t), `${o.id}: no exclamation mark`);
   }
   // the frontier cards carry their own risks in plain words: where the data goes, training, a measured failure rate
@@ -94,9 +94,9 @@ test('even-handed: the same hard facts on frontier cards as on open ones; no car
   assert.match(claude.card.privacy.text, /goes to Anthropic.*trains new models on your chats when a setting.*is on.*five years.*30 days/);
   assert.match(claude.card.tricked.text, /1\.4%.*8\.0%.*"No browser agent is immune to prompt injection\."/);
   assert.match(gemini.card.privacy.text, /goes to Google.*"Google employees and contractors may access, view, review and use Interactions".*"Please don't submit confidential information/);
-  assert.match(gemini.card.tricked.text, /Not measured for today's Gemini/);
+  assert.match(gemini.card.tricked.text, /Not tested: we found no results for today's Gemini/);
   // and the open cards carry their strengths in plain words too: the words stay on the computer; the licence allows work use
-  for (const o of locals) { assert.match(o.card.privacy.text, /your words and the room stay on it/); assert.match(o.card.tricked.text, /^Not measured: Haus found no measurement of /); assert.match(o.card.tricked.text, /A smaller model is not known to be safer or less safe from those numbers\./); }
+  for (const o of locals) { assert.match(o.card.privacy.text, /your words and the room stay on it/); assert.match(o.card.tricked.text, /^Not measured: we found no test results for /); assert.match(o.card.tricked.text, /Those numbers don't tell us whether a smaller model is safer or less safe\./); }
   assert.match(optionById('qwen3-8b').card.licence.text, /^Apache 2\.0: use, change and share it, also for work/);
   assert.match(optionById('llama32-3b').card.licence.text, /Llama 3\.2 Community License.*"Built with Llama".*700 million/);
   assert.match(optionById('deepseek-r1-8b').card.licence.text, /^MIT for the weights/);
@@ -115,11 +115,11 @@ test('the facts as read on 2026-12-13: sizes and IDs from Ollama\'s library, lic
   for (const o of locals) {
     assert.ok(o.card.download.text.includes(`\`${o.local.tag}\``) && o.card.download.text.includes(`read ${MODELS_READ}`), `${o.id}: the size names its tag and the day`);
     assert.ok(o.card.integrity.text.includes(o.local.ollamaId) && /certutil -hashfile <file> SHA256/.test(o.card.integrity.text) && /shasum -a 256/.test(o.card.integrity.text), `${o.id}: how to check the download`);
-    assert.match(o.card.hardware.text, /Haus's own rule of thumb, not a maker's figure/); assert.match(o.card.hardware.text, /able to call tools, which Haus needs/);
+    assert.match(o.card.hardware.text, /our own rule of thumb, not the maker's figure/); assert.match(o.card.hardware.text, /able to call tools, which Haus needs/);
     assert.equal(o.connect.kind, 'other'); assert.ok(o.connect.name);
     assert.match(o.connect.steps.join(' '), /Install LM Studio from lmstudio\.ai yourself \(Haus installs nothing\).*Edit mcp\.json.*~\/\.lmstudio\/mcp\.json.*Ollama runs the model but does not connect tools itself.*Not yet tested\./);
   }
-  assert.match(optionById('openrouter-free').free, /20 requests a minute and 50 a day; 1000 a day once you have bought 10 credits/);
+  assert.match(optionById('openrouter-free').free, /20 requests a minute and 50 a day, or 1000 a day once you have bought 10 credits/);
   assert.match(optionById('openrouter-free').connect.note, /^Planned, not built/);
 });
 
@@ -128,8 +128,8 @@ test('this computer, read with Node\'s own os and fs: memory, processor, system,
   assert.equal(p.os, platform()); assert.equal(p.arch, arch()); assert.equal(p.cores, cpus().length);
   assert.equal(p.ramGb, Math.round(totalmem() / 1024 ** 3 * 10) / 10);
   assert.ok(p.diskFreeGb === null || p.diskFreeGb >= 0); assert.equal(p.gpu, 'unknown');
-  assert.match(pcLine(p), /^This computer: \w+ \(\w+\), [\d.]+ GB of memory, \d+ processor threads, ([\d.]+ GB free where your files are|free disk space unknown)\. Graphics card: unknown \(Haus does not look at it, so speed on this computer is unknown too\)\.$/);
-  assert.equal(pcLine(pc({ ramGb: null, cores: null, diskFreeGb: null })), 'This computer: Windows (x64), memory unknown, processor unknown, free disk space unknown. Graphics card: unknown (Haus does not look at it, so speed on this computer is unknown too).');
+  assert.match(pcLine(p), /^This computer: \w+ \(\w+\), [\d.]+ GB of memory, \d+ processor threads, ([\d.]+ GB of free disk space|free disk space unknown)\. Graphics card: not checked by Haus, so we can't say how fast a model would run here\.$/);
+  assert.equal(pcLine(pc({ ramGb: null, cores: null, diskFreeGb: null })), 'This computer: Windows (x64), memory unknown, processor unknown, free disk space unknown. Graphics card: not checked by Haus, so we can\'t say how fast a model would run here.');
   assert.match(pcLine(pc({ os: 'darwin', osName: 'macOS', arch: 'arm64', appleSilicon: true })), /Graphics card: Apple silicon shares its memory with the graphics chip\.$/);
   // read from the code: nothing is run and nothing is looked up to find these out
   const src = readFileSync(join(ROOT, 'src', 'models.ts'), 'utf8');
@@ -144,35 +144,35 @@ test('whether a model fits this computer: an estimate, said as one, from memory 
   assert.deepEqual([v(q, { ramGb: 8 }), v(q, { ramGb: 9.2 }), v(q, { ramGb: 13.1 }), v(q, { ramGb: 13.2 }), v(q, { ramGb: 64 })], ['no', 'tight', 'tight', 'yes', 'yes']);
   assert.deepEqual([v(big, { ramGb: 16 }), v(big, { ramGb: 18 }), v(big, { ramGb: 32 })], ['no', 'tight', 'yes']);
   assert.deepEqual([v(small, { ramGb: 4 }), v(small, { ramGb: 8 }), v(small, { ramGb: 16 })], ['no', 'tight', 'yes']);
-  assert.equal(v(q, { ramGb: null }), 'unknown'); assert.match(fit(q, pc({ ramGb: null })).why, /^Unknown: Haus could not read this computer's memory\. The estimate is 10 GB to load it, 14 GB to work comfortably\./);
+  assert.equal(v(q, { ramGb: null }), 'unknown'); assert.match(fit(q, pc({ ramGb: null })).why, /^Unknown: Haus could not read this computer's memory\. Our estimate is 10 GB to load the model and 14 GB to work comfortably\./);
   assert.equal(v(q, { ramGb: 64, diskFreeGb: 3 }), 'no'); assert.match(fit(q, pc({ ramGb: 64, diskFreeGb: 3 })).why, /Not enough free disk space for the 5\.2 GB download \(3 GB free\)/);
   assert.match(fit(q, pc({ ramGb: 64, diskFreeGb: null })).why, /Free disk space is unknown\./);
-  for (const o of locals) for (const ram of [4, 8, 16, 32, 64]) { const f = fit(o, pc({ ramGb: ram })); assert.match(f.why, /\(an estimate\)/, `${o.id} at ${ram} GB says it is an estimate`); if (f.verdict === 'yes') assert.match(f.why, /How fast is unknown without knowing the graphics card\./); }
-  assert.match(fit(q, pc({ os: 'darwin', osName: 'macOS', arch: 'x64', ramGb: 32 })).why, /LM Studio does not support Intel Macs; Ollama is the other way to run it\./);
-  // hosted: it hangs on the app, not on this computer's strength
+  for (const o of locals) for (const ram of [4, 8, 16, 32, 64]) { const f = fit(o, pc({ ramGb: ram })); assert.match(f.why, /\(an estimate\)/, `${o.id} at ${ram} GB says it is an estimate`); if (f.verdict === 'yes') assert.match(f.why, /doesn't check the graphics card, so we can't say how fast it would be\./); }
+  assert.match(fit(q, pc({ os: 'darwin', osName: 'macOS', arch: 'x64', ramGb: 32 })).why, /LM Studio does not support Intel Macs, so use Ollama instead\./);
+  // hosted: it depends on the app, not on this computer's strength
   const c = optionById('claude');
   assert.deepEqual([v(c, {}), v(c, { os: 'darwin', osName: 'macOS' }), v(c, { os: 'linux', osName: 'Linux' }), v(c, { os: 'freebsd', osName: 'freebsd' }), v(c, { ramGb: 2 })], ['yes', 'yes', 'tight', 'unknown', 'yes']);
-  assert.equal(v(optionById('gemini'), {}), 'unknown'); assert.match(fit(optionById('gemini'), pc()).why, /^Unknown: Haus did not read which systems Antigravity installs on\./);
+  assert.equal(v(optionById('gemini'), {}), 'unknown'); assert.match(fit(optionById('gemini'), pc()).why, /^We have not checked whether the Antigravity app can be installed on this computer\. The AI itself runs on Google's servers\.$/);
 });
 
 test('one suggestion per computer, a hosted frontier model first; to run one yourself, the largest that fits with room to spare', () => {
   for (const [over, first] of [[{}, 'claude'], [{ os: 'darwin', osName: 'macOS', arch: 'arm64', appleSilicon: true }, 'claude'], [{ os: 'linux', osName: 'Linux' }, 'claude'], [{ os: 'freebsd', osName: 'freebsd' }, 'gemini'], [{ ramGb: 2 }, 'claude'], [{ ramGb: 128 }, 'claude']]) {
     const r = recommend(pc(over));
     assert.equal(r.first, first); assert.equal(optionById(r.first).group, 'frontier', 'the first suggestion is always a hosted frontier model');
-    assert.match(r.why, /This is a suggestion, not a ranking: every model here is yours to pick\.$/);
+    assert.match(r.why, /This is only a suggestion: you can pick any AI here\.$/);
   }
   assert.match(recommend(pc()).why, /Claude has a free plan and runs on any computer its app runs on/);
   assert.deepEqual([4, 8, 12, 16, 24, 32, 64].map(ram => recommend(pc({ ramGb: ram })).local), [null, 'llama32-3b', 'llama32-3b', 'qwen3-8b', 'gpt-oss-20b', 'gpt-oss-20b', 'gpt-oss-20b']);
-  assert.match(recommend(pc({ ramGb: 16 })).localWhy, /^To run one yourself: Qwen3 8B is the largest listed model that fits this computer's 16 GB of memory with room to spare \(an estimate\)\.$/);
-  assert.match(recommend(pc({ ramGb: 8 })).localWhy, /Llama 3\.2 3B should load in this computer's 8 GB of memory, tightly \(an estimate\)/);
-  assert.match(recommend(pc({ ramGb: 4 })).localWhy, /none of the listed models is likely to load here \(an estimate\)\. The hosted models need no memory of yours\./);
-  assert.equal(recommend(pc({ ramGb: null })).local, null); assert.match(recommend(pc({ ramGb: null })).localWhy, /Haus could not read this computer's memory, so it suggests no model to run here/);
+  assert.match(recommend(pc({ ramGb: 16 })).localWhy, /^To run a model on this computer, try Qwen3 8B: it is the largest one listed that should run comfortably in its 16 GB of memory \(an estimate\)\.$/);
+  assert.match(recommend(pc({ ramGb: 8 })).localWhy, /Llama 3\.2 3B should just about load in its 8 GB of memory \(an estimate\)/);
+  assert.match(recommend(pc({ ramGb: 4 })).localWhy, /none of the listed models is likely to run on this computer \(an estimate\)\. Online models don't need your computer's memory\./);
+  assert.equal(recommend(pc({ ramGb: null })).local, null); assert.match(recommend(pc({ ramGb: null })).localWhy, /Haus could not read this computer's memory, so it can't suggest a model to run on it/);
   // on the page: frontier cards and "a model Haus does not list" stand in the open, the open models inside "Advanced"
   const html = readFileSync(join(ROOT, 'ui', 'room.html'), 'utf8'), js = readFileSync(join(ROOT, 'ui', 'models.js'), 'utf8');
-  assert.match(html, /<details id="models-advanced"><summary>Advanced: open models you run yourself, or use on a free hosted tier<\/summary>/);
+  assert.match(html, /<details id="models-advanced"><summary>Advanced: models you run on your own computer, or use online for free<\/summary>/);
   assert.ok(!/<details id="models-advanced" open/.test(html), 'Advanced is closed until the person opens it');
   assert.match(js, /const main = view\.options\.filter\(o => o\.group === 'frontier' \|\| o\.group === 'other'\), more = view\.options\.filter\(o => o\.group !== 'frontier' && o\.group !== 'other'\);/);
-  assert.match(html, /Open-weight models are a full choice here, with every feature of Haus\./);
+  assert.match(html, /These are open models: anyone can download them\. They can use the same Haus features as other AI apps\./);
   assert.equal(ASSETS['/models.js'], 'ui/models.js');
 });
 

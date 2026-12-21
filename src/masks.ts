@@ -416,10 +416,10 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
       ? `<path d="M36,42L76,80L68,94L118,116L108,132L162,164" fill="none" stroke="${VERDICT_RED}" stroke-width="3" stroke-linecap="round"/>`
       : '';
 
-  const permLabel = tainted ? 'Read-only (tainted)' : writeMode === 'outline' ? 'Read-only' : 'May write';
+  const permLabel = tainted ? 'Has read text from outside the room' : writeMode === 'outline' ? 'Read-only' : 'May write';
 
   const label = revoked ? 'Revoked'
-    : keyChanged ? 'Key changed — read-only'
+    : keyChanged ? 'Key changed: read-only'
     : paused ? 'Paused'
     : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
     : permLabel;

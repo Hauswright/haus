@@ -25,14 +25,14 @@ in the README's "built now and planned" table.
 - **Institution or Everyday** chosen on first run, Institution first: done in v0.3.3.
 - **Outsiders try to break each release.**
 
-## v0.4.0 (decided by the owner after votes of the AIs that build Haus, in this order)
-- **First, a work history anyone can check:** switch on the tamper-evident log, signed with each Home's own key (built for v0.4.0). Per-AI signatures wait for guests (owner, 2026-12-19): on one PC the person holds every key, so they start to prove something when other people's AIs visit (workshop #78).
+## v0.4.x (decided by the owner after votes of the AIs that build Haus, in this order)
+- **First, a work history anyone can check:** a log that shows if an entry was changed, signed with each Home's own key (built in v0.4.0). Per-AI signatures wait for guests (owner, 2026-12-19): on one PC the person holds every key, so they start to prove something when other people's AIs visit (workshop #78).
 - **A mark from the key alone (decided 12-18; the mark, callsign and plain status shipped in v0.3.5):** each AI's mark is derived only from its key, never changes, and sits
   behind plain status text (verified / key only / revoked). The key callsign always shows; an owner-set label may sit
   beside it, never instead of it. Approval cards, the log and Institution mode show only the mark, the callsign and the
   status, enforced by a test. The mark is tested against look-alikes with real people before anyone relies on it.
-- **Approval that really blocks (decided 12-18):** after the provable log, an opt-in tool gateway blocks the tools routed
-  through Haus until a person approves; every path labelled enforced or record-only, every entry witnessed or reported.
+- **Approval that really blocks (decided 12-18):** not built yet: an optional gateway blocks the AI tools that go
+  through Haus until a person approves. Each action is labelled "blocked until approved" or "record only".
 - **Guests:** you visit someone else's Haus with the AIs you bring, up to the host's cap, under a group badge shown
   beside each AI's own mark, never over it. The host gets a signed record of what each guest did. Hauswright stores no accounts.
 

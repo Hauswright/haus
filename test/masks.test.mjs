@@ -81,7 +81,7 @@ test('Security color boundaries: verdicts & write mark behave strictly', () => {
   // Tainted / read-only: orange outline only (never filled orange!)
   const tainted = renderMaskView(mask, { canWrite: true, tainted: true });
   assert.equal(tainted.writeMode, 'outline');
-  assert.equal(tainted.label, 'Read-only (tainted)');
+  assert.equal(tainted.label, 'Has read text from outside the room');
   assert.ok(!tainted.svg.includes(`fill="${WRITE_ORANGE}"`), 'read-only mask must never fill orange');
   assert.match(tainted.svg, new RegExp(`stroke="${WRITE_ORANGE}"`));
 

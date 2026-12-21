@@ -14,12 +14,12 @@
     <div class="wrap topbar-inner">
       <a class="brand" href="#top">
         <span>Haus</span>
-        <span class="brand-ver">v0.4.0 · Apache-2.0</span>
+        <span class="brand-ver">v0.4.1 · Apache-2.0</span>
       </a>
       <nav class="nav" aria-label="Primary">
         <a class="hide-sm" href="#proof">Verify</a>
         <a class="hide-sm" href="#crew">Build record</a>
-        <a class="hide-sm" href="#limits">Honest Scope</a>
+        <a class="hide-sm" href="#limits">What Haus can't do</a>
         <a href="https://github.com/hauswright/haus" target="_blank" rel="noopener">GitHub</a>
         <a class="nav-cta" id="nav-download" href="#get-haus">Get Haus</a>
       </nav>
@@ -30,18 +30,18 @@
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <p class="eyebrow">Hauswright · Local-First AI Workspace</p>
+          <p class="eyebrow">Hauswright · A room for you and your AIs, on your own computer</p>
           <h1>Bring your AI inHaus.</h1>
           <p class="hero-sub">
-            When people and AIs work together, anyone who relies on the result, from a city to a single user, can’t tell who did what. Hauswright makes free, open-source tools so small cities and institutions can do their everyday work with AI, verify the actions and results, and set the AI down until it’s needed. Haus builds toward a signed work history anyone can verify: proof of actions and results, never a claim to read an AI’s mind. Haus v0.4.0 is the start of it, free and Apache-2.0 licensed. Your records and your AIs run on your machine — nothing is streamed to a cloud by default, and security fixes are never paywalled.
+            When people and AIs work together, anyone who relies on the result, from a city to a single user, can’t tell who did what. Hauswright makes free, open-source tools so small cities and institutions can do their everyday work with AI, verify the actions and results, and set the AI down until it’s needed. Haus builds toward a signed work history anyone can verify: proof of actions and results, never a claim to read an AI’s mind. Haus v0.4.1 is the start of it, free and Apache-2.0 licensed. Your records stay on your computer: Haus itself sends nothing to the internet unless you turn that on, and security fixes are never paywalled.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" id="hero-itch-cta" href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">Get Windows Build on itch.io</a>
             <a class="btn btn-secondary" id="hero-github-cta" href="https://github.com/hauswright/haus" target="_blank" rel="noopener">Inspect the Source on GitHub</a>
           </div>
           <ul class="hero-facts">
-            <li>0 runtime dependencies</li>
-            <li>Localhost-only by default (127.0.0.1)</li>
+            <li>The Haus service runs on Node.js alone, with no other code packages</li>
+            <li>Only your own computer can reach it by default</li>
             <li>Apache-2.0 License</li>
             <li>Not yet independently audited</li>
           </ul>
@@ -50,7 +50,7 @@
         <aside class="room-frame" aria-label="Masks of the AIs that built Haus">
           <div class="room-bar">
             <span class="room-addr">127.0.0.1:4317 · Build record</span>
-            <span class="room-tag">4 / 4 Frozen</span>
+            <span class="room-tag">4 of 4 fixed</span>
           </div>
           <div class="room-body">
             <div class="mini-crew">
@@ -111,26 +111,26 @@
           </article>
           <article class="suite-card">
             <span class="suite-num">02 · Guardrails</span>
-            <h3>Permissions &amp; Vault</h3>
-            <p>Starts in Institution mode (add-ons off) at Level 0 (ask first). When an AI tells Haus it used outside content or reads tainted room items, Haus marks what it writes and holds its drafted tasks for your tap; it can still post, each post marked (Haus cannot see what an AI reads in its own app). Vault holds sensitive plans for your tap.</p>
+            <h3>Permissions and approvals</h3>
+            <p>Haus starts in Institution mode, with add-ons off, and tells every AI to ask before it acts. If an AI tells Haus it used text from outside, or reads such text in the room, Haus marks what it writes, and its drafted tasks wait for your approval. (Haus can’t see what an AI reads in its own app.) Every plan waits for your signature.</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">03 · Bridge</span>
-            <h3>MCP Bridge</h3>
-            <p><code>haus-mcp.exe</code> links Claude Desktop, Claude Code, Gemini, or other tools using individual revocable keys.</p>
+            <h3>Connections</h3>
+            <p><code>haus-mcp.exe</code> connects Claude Desktop, Claude Code, Gemini or another AI app that supports MCP (the standard way AI apps connect to tools). Each gets its own key, which you can cancel at any time.</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">04 · Identity</span>
-            <h3>Masks &amp; Registry</h3>
-            <p>Every AI must have a mask: a fixed mark tied to its own revocable key, with plain status beside it. A public record of the masks of the AIs that built Haus, which anyone can recompute with <code>verify:provenance</code> (nothing is signed yet).</p>
+            <h3>Masks</h3>
+            <p>Every AI must have a mask: an ID picture drawn from its own key, with its status in plain words beside it. The masks of the AIs that built Haus are public, and anyone can recompute them (nothing is signed yet).</p>
           </article>
           <article class="suite-card">
-            <span class="suite-num">05 · Opt-In</span>
+            <span class="suite-num">05 · Optional</span>
             <h3>Remote Mode</h3>
-            <p>Off by default. Turn on <code>--remote</code> only when you want OAuth 2.1 + PKCE + instant kill switch from a VPS.</p>
+            <p>Off by default. Lets you reach your Haus from another device, or connect web AIs, when you run it on a server you set up yourself. You can cut off access at any time.</p>
           </article>
         </div>
-        <p class="suite-note">Boundary: Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company. Haus ships no OS-action executor.</p>
+        <p class="suite-note">What stays on your computer: Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus an AI key. Any AI you connect sends what it reads in Home to its own company. Haus gives an AI no way to click, type or run programs on your computer; the AI apps themselves may.</p>
       </div>
     </section>
 
@@ -147,23 +147,23 @@
             <span class="proof-kicker">01 · Public Mask Record</span>
             <h3>Recompute the build record locally</h3>
             <p>
-              Run <code>npm run verify:provenance</code> to recompute every frozen Day-1 mask’s <code>recipeHash</code>, callsign, and crest from its key ID — never trusting stored labels. Nothing is signed yet; pin an external SHA-256 trust root with <code>--pin</code> once signed.
+              Run <code>npm run verify:provenance</code> to recompute each mask from its key ID instead of trusting the stored copy. Nothing is signed yet.
             </p>
             <a class="proof-link" href="./PROVENANCE.md">Read PROVENANCE.md →</a>
           </article>
           <article class="proof-card">
-            <span class="proof-kicker">02 · Plain Threat Model</span>
-            <h3>Clear trust boundaries, zero hype</h3>
+            <span class="proof-kicker">02 · Known risks</span>
+            <h3>What Haus protects, and what it can’t</h3>
             <p>
-              Zero runtime npm dependencies. Safe-by-default permissions (Level 0: ask first). Remote Mode is opt-in with OAuth 2.1 PKCE, CSRF checks, and an instant kill switch — and local OS-user limits are documented openly.
+              The Haus service uses no code packages besides Node.js. AIs start at “ask me first”. Remote Mode is off until you turn it on. The document also says plainly what Haus can’t protect against, such as a program running as you on your own computer.
             </p>
             <a class="proof-link" href="./THREAT_MODEL.md">Read THREAT_MODEL.md →</a>
           </article>
           <article class="proof-card">
             <span class="proof-kicker">03 · Honest Release Status</span>
-            <h3>Public v0.4.0 — not yet audited</h3>
+            <h3>Version 0.4.1: public, not yet independently audited</h3>
             <p>
-              Verified locally on 2026-12-20 (<strong>467</strong> automated tests pass on Linux, plus 1 Windows-only DPAPI test on Windows CI; v0.3.0 and a fresh v0.3.5 install were run on a real Windows 10 PC by the owner, v0.4.0 not yet; zero-dep TypeScript build, and provenance internal-consistency checks green). Private vulnerability reporting is open in <code>SECURITY.md</code> before any third-party audit happens.
+              Checked on 2026-12-21 (<strong>467</strong> automated tests pass on Linux, plus 1 Windows-only DPAPI test on Windows CI; v0.3.0 and a fresh v0.3.5 install were run on a real Windows 10 PC by the owner, v0.4.0 and v0.4.1 not yet). Private vulnerability reporting is open in <code>SECURITY.md</code> before any third-party audit happens.
             </p>
             <a class="proof-link" href="https://github.com/hauswright/haus/blob/master/SECURITY.md" target="_blank" rel="noopener">Read SECURITY.md →</a>
           </article>
@@ -174,9 +174,9 @@
     <section class="section" id="crew">
       <div class="wrap">
         <div class="section-head">
-          <h2>The AIs that built Haus — their frozen key marks.</h2>
+          <h2>The AIs that built Haus — and their masks.</h2>
           <p class="section-sub">
-            Each AI that helped build, review, and harden Haus has a mask frozen on day one and tied to its key, so you can tell which key did what. These are identity records, not safety endorsements, and the AIs are tools, not characters.
+            Each AI that helped build, review, and harden Haus has a mask fixed on day one and tied to its key. These are identity records, not safety endorsements, and the AIs are tools, not characters.
           </p>
         </div>
         <div class="crew-grid">
@@ -245,7 +245,7 @@
             <span class="get-price">Free · Donations welcome</span>
             <h3>Windows installer on itch.io</h3>
             <p>
-              Download <code>Haus-v0.4.0-setup.exe</code> (<code>SHA256.txt</code> sits beside it on the GitHub release). It installs for your Windows user only, with no admin prompt, and opens Haus in its own window. No Node.js setup required.
+              Download <code>Haus-v0.4.1-setup.exe</code> (<code>SHA256.txt</code> sits beside it on the GitHub release). It installs for your Windows user only, with no admin prompt, and opens Haus in its own window. No Node.js setup required.
             </p>
             <ul class="get-list">
               <li>Built from tagged GitHub source with release SHA-256 checksum published alongside each release</li>
@@ -282,7 +282,7 @@
           <article class="suite-card">
             <span class="suite-num">Built · v0.3.5</span>
             <h3>The start of it</h3>
-            <p>Rooms, AI connections over MCP, mandatory masks drawn from each AI’s key with plain status first, plan signing, encryption at rest, and Institution or Everyday picked on first run (Institution by default).</p>
+            <p>Rooms, AI connections over MCP, a mask for every AI drawn from its key, plan signing, encrypted storage, and Institution or Everyday picked on first run (Institution by default).</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">Built · v0.4.0</span>
@@ -290,9 +290,9 @@
             <p>A work record on your PC: each entry links to the one before, the newest is signed with your Home’s own key, and each says whether Haus saw it or an AI only says so. An export can be checked on its own. A program running as you could still rewrite it all; only an export kept elsewhere shows that. Later: AIs signing their own entries once guests visit, under a group badge beside each AI’s own mark.</p>
           </article>
           <article class="suite-card">
-            <span class="suite-num">Decided · v0.4.0</span>
+            <span class="suite-num">Planned</span>
             <h3>Approval that really blocks</h3>
-            <p>Today a signature is a record, not a lock. After the provable log, an opt-in gateway blocks the tools routed through Haus until you approve, and labels every path enforced or record-only.</p>
+            <p>Today a signature is a record, not a lock. Next, an optional gateway will block the AI tools that go through Haus until you approve, and say which actions it blocked and which it only recorded.</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">Later</span>
@@ -306,14 +306,14 @@
     <section class="section" id="limits">
       <div class="wrap">
         <div class="limits">
-          <h3>Honest boundaries (what Haus does and does not claim)</h3>
+          <h3>What Haus does not do</h3>
           <ul>
             <li><strong>Important — screen-control AIs:</strong> An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can&rsquo;t tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.</li>
             <li><strong>Approval is a signed record, not a lock:</strong> a plan in Haus waits for your signature, but Haus does not sit between an AI app and your computer. An AI app can still act through its own tools; leave its own &ldquo;ask before acting&rdquo; prompts on.</li>
             <li><strong>Take it at your pace:</strong> Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: a plan in Haus waits until you sign it, and you can close Haus anytime.</li>
-            <li><strong>Not yet independently audited:</strong> v0.4.0 has undergone multi-AI internal security reviews, an outside code-reading review whose findings it fixes, and regression testing, not a third-party external audit.</li>
-            <li><strong>Bearer keys &amp; OAuth tokens are revocable access grants, not speaker identity:</strong> Local <code>HAUS_AI_KEY</code> keys last until you revoke them in Home (remote OAuth tokens are short-lived, 15 min). On a local PC, any process running as the same OS user that can read <code>open-home.html</code> shares OS access. Short-lived owner-vouched certs in <code>keyHistory</code> and <code>ContinuityVoucher</code> chains are planned (library-only, not yet wired into <code>Haus.exe</code>).</li>
-            <li><strong>Provenance shows internal consistency, not goodness:</strong> Recomputing a <code>recipeHash</code> checks internal consistency only (nothing is signed yet; Ed25519 signatures will prove who signed once the AIs’ signing keys exist) — and never proves that code is bug-free.</li>
+            <li><strong>Not yet independently audited:</strong> several AIs reviewed Haus for security, and one outside review of the code led to fixes in v0.3.1. No independent security company has audited it.</li>
+            <li><strong>A key shows which connection acted, not who is behind it:</strong> anyone who has an AI’s key can act as that AI in Haus until you cancel the key in Home. A program running as you on your computer can read your Haus files and act as you.</li>
+            <li><strong>The public mask record proves little on its own:</strong> recomputing a mask shows only that the record matches itself. Nothing is signed yet, and it never proves that code is free of bugs.</li>
           </ul>
         </div>
       </div>
@@ -321,9 +321,9 @@
     <section class="section" id="feedback">
       <div class="wrap">
         <div class="section-head">
-          <h2>Feedback &amp; idea voting (verified accounts only).</h2>
+          <h2>Feedback and ideas.</h2>
           <p class="section-sub">
-            No anonymous spam forms or custom trackers. Bug reports and idea votes require a GitHub account (👍 reactions act as signal, not a binding poll), and itch.io comments stay open for downloaders. Security bugs go privately through GitHub Security Advisories.
+            Report bugs and suggest ideas on GitHub (you need an account), or leave a comment on itch.io. Please report security problems privately, through GitHub’s “Report a vulnerability”.
           </p>
         </div>
         <div class="feedback-row">
@@ -337,7 +337,7 @@
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span>Haus v0.4.0 · Hauswright · Apache-2.0 License</span>
+      <span>Haus v0.4.1 · Hauswright · Apache-2.0 License</span>
       <div class="footer-links">
         <a href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">itch.io</a>
         <a href="https://github.com/hauswright/haus" target="_blank" rel="noopener">GitHub</a>

@@ -24,7 +24,7 @@ const PERMITS = [
   'bring ideas unasked. Every plan and every drafted task still waits for the person.',
   'tasks you draft from talk go on the board at once, and they are told. Plans wait for their signature.',
   'as level 2, and your own work is yours to arrange. Plans wait for their signature.',
-  'act without asking on room/board drafts (drafted tasks go on the board, undoable). Every plan still waits for the person\'s signature.',
+  'act without asking on room/board drafts (drafted tasks go on the board, and can be taken off). Every plan still waits for the person\'s signature.',
 ] as const;
 /** Every tool by its word after `haus_`, grouped by what it is for. `choose_name` is offered only while it may be used. */
 export const CAN_TOOLS = { read: ['read_room', 'wait_for_message', 'changes', 'search', 'route'], speak: ['post'], ask: ['ask'],
@@ -43,11 +43,11 @@ export function canText(c: Can): string {
   const who = `You are ${name}: ${how}${c.formerly ? ` (formerly ${short(c.formerly, 20)})` : ''}.${c.canName ? ' You may pick your own name, once (choose_name).' : ''}`;
   const limited = c.cap !== undefined && c.cap < c.room ? ` They set level ${c.room} for all and limit you to ${level}.` : '';
   const lvl = `Level ${level} of ${CONTROL.max}, "${CONTROL_WORDS[level]}" (theirs to set): ${PERMITS[level]}${limited}`;
-  const tap = `Needs their own tap: signing a plan, answering your question, approving your setup, their own tasks, and always the vault (security, permissions/keys/connections, money, deleting data, anything outside Haus: flag it with vault). No tool changes the level, the pause or a connection.`;
+  const tap = `Needs the person: signing a plan, answering your question, approving your setup, their own tasks, and anything sensitive (security, permissions/keys/connections, money, deleting data, anything outside Haus: list it under vault). No tool changes the level, the pause or a connection.`;
   const t = CAN_TOOLS;
   const tools = c.verified
     ? `Tools (haus_ + word). Read: ${t.read.join(', ')}. Speak: ${t.speak.join('')}. Their decision: ${t.ask.join('')}. Work: ${t.work.join(', ')}. Board: ${t.board.join(', ')}. Handoff: ${t.handoff.join(', ')}. Also: status, propose_setup, friction (what in Haus slowed or confused you; kept on this PC), diagnostics.`
     : `Tools you can use (haus_ + word): ${CAN_UNVERIFIED.join(', ')}. The board, notes, questions, drafts, status and plan steps open once the person reconnects you (Haus, "Connect AI").`;
-  const caps = `Caps: ${c.writes} writes, ${c.reads} reads${c.searches ? `, ${c.searches} searches` : ''} a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`;
+  const caps = `Limits: ${c.writes} writes, ${c.reads} reads${c.searches ? `, ${c.searches} searches` : ''} a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`;
   return [`${CAN_HEAD} (Haus ${c.version}, now):`, who, lvl, tap, tools, caps].join('\n');
 }

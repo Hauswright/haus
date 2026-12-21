@@ -78,9 +78,9 @@ export interface DraftSet { taint?: string; id: string; by: string; from: number
 export interface AutoRecord { at: number; level: number; kind: 'plan' | 'drafts'; ref: string; by: string; what: string; seen?: number; key?: string }
 // The friction log (owner, 2026-12-13: "you'll know best how to use and improve it as we use it together"): what
 // slowed or confused an AI in Haus itself. `what` happened, what it `tried`, what it `wished` Haus did instead, and
-// how much it cost: 1 a small snag, 2 it cost real time, 3 it stopped the work. Kept in the room file on this
+// how much it cost: 1 a small problem, 2 it cost a lot of time, 3 it stopped the work. Kept in the room file on this
 // computer, shown to the person, and theirs to save as the work list for the next version. Nothing sends it anywhere.
-export const FRICTION_WORDS = ['', 'a small snag', 'cost real time', 'stopped the work'] as const;
+export const FRICTION_WORDS = ['', 'a small problem', 'cost a lot of time', 'stopped the work'] as const;
 export interface Friction { id: number; by: string; at: number; version: string; severity: 1 | 2 | 3; what: string; tried: string; wished: string }
 // A model card the person has read (models.ts): when they tapped "I've read this", and the freedom level they chose
 // to limit that model to, if they chose one. Only the person writes these.
@@ -472,7 +472,7 @@ export class Room {
     const out = [...this.#sealNotices];
     const backups = ['room.json.v02-backup', 'ai-keys.json.v02-backup', 'patina-secret.v02-backup'].filter(f => existsSync(join(this.#dir, f)));
     if (backups.length) {
-      out.push(`Plain v0.2 backup copy still on disk (${backups.join(', ')}); Haus will delete it automatically on the next clean start.`);
+      out.push(`An unencrypted backup from v0.2 is still on this computer (${backups.join(', ')}). Haus deletes it the next time it starts without a problem.`);
     }
     return out;
   }
@@ -483,7 +483,7 @@ export class Room {
     const restored = recoverUnreadableSealedFiles(dir, ['room.json', 'ai-keys.json', 'patina-secret'], this.#keyInfo.imk);
     if (restored.length) {
       log('seal-restored-unreadable', { restored });
-      this.#sealNotices.push(`Restored sealed file(s) moved aside by an older Haus build: ${restored.join(', ')}.`);
+      this.#sealNotices.push(`Haus put back encrypted files that an older version of Haus had renamed: ${restored.join(', ')}.`);
     }
     this.#s = { v: 1, messages: [], plans: [], next: 1, tasks: [], nextTask: 1, notes: [], seen: [], asks: [], changes: [], nextChange: 1, drafts: [], auto: [], friction: [], nextFriction: 1, models: {}, handoffs: [] };
     let pendingMigrateText: string | null = null;
@@ -597,11 +597,11 @@ export class Room {
           if ((MODES as readonly unknown[]).includes(j.mode)) this.#s.mode = j.mode; else delete this.#s.mode;
           if (Array.isArray(j.extrasAllowed)) { const ok = [...new Set(j.extrasAllowed.filter((x: unknown) => (EXTRA_IDS as readonly unknown[]).includes(x)))] as ExtraId[]; if (ok.length) this.#s.extrasAllowed = ok; else delete this.#s.extrasAllowed; } else delete this.#s.extrasAllowed;
         } else if (wasSealed) {
-          throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not a valid Haus room. Nothing was changed on disk; restore a backup of your Haus folder.');
+          throw new SealedStoreError('BAD_CONTENT', 'Haus opened room.json, but it does not hold a valid Haus room. Nothing was changed on disk. Put back a backup of your Haus folder.');
         } else this.#backup();
       } catch (e) {
         if (e instanceof SealedStoreError) throw e;
-        if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'room.json decrypted, but its contents are not valid JSON. Nothing was changed on disk; restore a backup of your Haus folder.');
+        if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'Haus opened room.json, but its contents are damaged. Nothing was changed on disk. Put back a backup of your Haus folder.');
         this.#backup();
       }
       // M2/M5: migrate validated plain room.json AFTER state is safely loaded, outside the parse try/catch.
@@ -610,11 +610,11 @@ export class Room {
         try {
           migratePlainFile(this.#file, pendingMigrateText, this.#keyInfo.imk, 'room');
           log('seal-plain-adopted', { file: 'room.json' });
-          this.#sealNotices.push('room.json was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.');
+          this.#sealNotices.push('room.json was not encrypted, so Haus encrypted it. This is normal the first time you update from v0.2, and this notice goes away the next time you start Haus. If you were not updating, someone with access to this folder put an unencrypted copy there.');
         } catch (e: any) {
           const code = String(e?.code ?? e?.message ?? 'unknown');
           log('seal-migrate-failed', { file: 'room.json', code });
-          this.#sealNotices.push(`Could not seal room.json yet (${code}); still running from the plain file (the next save or next start will seal it).`);
+          this.#sealNotices.push(`Haus could not encrypt room.json yet (${code}). It is still using the unencrypted file, and will try to encrypt it at the next save or start.`);
         }
       }
     }
@@ -679,10 +679,10 @@ export class Room {
     }
     if (more.to !== undefined && ai) return 'only the person writes to one AI alone';
     if (more.outside !== undefined && typeof more.outside !== 'boolean') return 'outside is true or false';
-    const tw = more.outside === true ? (ai ? `${by} marked it as drawing on content from outside the room` : 'the person marked it as pasted from outside')
+    const tw = more.outside === true ? (ai ? `${by} marked it as using text from outside the room` : 'the person marked it as pasted from outside')
       : ai && more.unverified === true ? 'came from a connection Haus can\'t tell apart (the old shared key)'
-      : ai ? this.taintOf(by) && `${by} had read tainted text` : undefined;
-    if (ai && more.outside === true) this.taint(by, 'you marked a post of yours as drawing on outside content');
+      : ai ? this.taintOf(by) && `${by} had read text from outside the room` : undefined;
+    if (ai && more.outside === true) this.taint(by, 'this AI marked one of its posts as using text from outside the room');
     const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
       ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}) };
@@ -730,8 +730,8 @@ export class Room {
     let v = verdict(r, level, more.unverified !== true), note = '';
     // Haus signs no further plan for a connection while the person has not looked at what it already signed for it.
     const tainted = this.taintOf(who);
-    if (v === 'auto' && tainted) { v = 'tap'; note = `You have read tainted text (${tainted.why}), so your drafted tasks wait for the person's tap until they sign one of your plans or clear it.`; }
-    if (v === 'auto' && !this.#autoRoom(who, key)) { v = 'tap'; note = `Haus has signed or added ${STORE.maxAutoUnseen} things for you that the person has not looked at yet, so this one waits for their tap.`; }
+    if (v === 'auto' && tainted) { v = 'tap'; note = `You have read text from outside the room (${tainted.why}), so your drafted tasks wait for the person's approval until they sign one of your plans or remove the "from outside" warning.`; }
+    if (v === 'auto' && !this.#autoRoom(who, key)) { v = 'tap'; note = `Haus has signed or added ${STORE.maxAutoUnseen} things for you that the person has not looked at yet, so this one waits for their approval.`; }
     return { t, st, r, who, key, level, v, note, task, reading: plain(more.reading, STORE.maxReading).replace(/\s+/g, ' ') };
   }
   // Why a new plan can't be taken right now (round 11, M3): one connection may have only so many waiting, and Haus
@@ -829,10 +829,10 @@ export class Room {
   }
   /** Handing a task, a plan or notes to an AI: a tainted one written by another taints it (round 12, M1). */
   handedRecord(ai: string, r: { taint?: string; by?: string; ai?: string } | undefined, what: string) {
-    if (r?.taint && (r.by ?? r.ai) !== name(ai)) this.taint(ai, `you were handed ${what}, which ${r.taint}`);
+    if (r?.taint && (r.by ?? r.ai) !== name(ai)) this.taint(ai, `this AI was given ${what} (${r.taint})`);
   }
   /** Handing a message to an AI: a tainted one, not its own, taints it. */
-  handed(ai: string, m: Message) { if (m.taint && !this.wrote(m, ai)) this.taint(ai, `you were handed #${m.id}, which ${m.taint}`); }
+  handed(ai: string, m: Message) { if (m.taint && !this.wrote(m, ai)) this.taint(ai, `this AI was given #${m.id} (${m.taint})`); }
   clearTaint(ai: string): boolean {
     const n = name(ai), had = this.taintOf(n);
     if (!had) return false;
@@ -922,12 +922,12 @@ export class Room {
       if (why) p.reason = why;
       this.record('you', 'plan-taken-back', { plan: p.id, ai: p.key ?? null, name: p.by, title: p.title }, 'witnessed');
       this.#emit({ kind: 'plan', data: p });
-      this.#sys('plan', `The person took back plan ${p.id} by ${p.by} (Haus had signed it for them under full freedom): stop work on it.${why ? ` Why: ${why}` : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
+      this.#sys('plan', `The person took back plan ${p.id} by ${p.by} (an early version of Haus had signed it for them): stop work on it.${why ? ` Why: ${why}` : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
       return p;
     }
     if (p.state !== 'waiting') return `already ${p.state}`;
     if (sign && p.planHash && opts?.planHash !== p.planHash) {
-      return 'plan changed since render — review the updated card before signing (planHash required)';
+      return 'this plan changed after the page showed it. Read the updated card, then sign';
     }
     p.state = sign ? 'signed' : 'declined'; p.decidedAt = Date.now();
     if (why) p.reason = why;
@@ -1029,7 +1029,7 @@ export class Room {
   look() { return this.#s.look; }
   proposeSetup(by: string, look: Record<string, unknown>, control: unknown, why: unknown): SetupProposal | string {
     const c = Number(control);
-    if (!Number.isInteger(c) || c < 0 || c > CONTROL.max) return 'control is 0 (ask first), 1 (suggest), 2 (act and tell), 3 (free in my space) or 4 (full freedom, except the vault)';
+    if (!Number.isInteger(c) || c < 0 || c > CONTROL.max) return 'control is 0 (ask first), 1 (suggest), 2 (act and tell), 3 (free in my space) or 4 (full freedom; plans and anything sensitive still wait for the person)';
     this.#s.setup = { id: randomBytes(6).toString('hex'), by: name(by), look, control: c, why: plain(why, 400), at: Date.now(), state: 'waiting', ...(this.#kid(name(by)) ? { key: this.#kid(name(by)) } : {}) };
     this.#change(this.#s.setup.by, 'setup', this.#s.setup.id, 'suggested a setup');
     this.#save(); return this.#s.setup;
@@ -1101,9 +1101,9 @@ export class Room {
     this.#emit({ kind: 'control', data: { control: now } });
     // Coming down from full freedom changes what happens next, not what was done: plans Haus already signed stay
     // signed. The line says so and names them, so the person can take back the ones they do not want (round 11, Low a).
-    const kept = this.autoSigned(), stay = !kept.length ? ' Haus signed no plan that still stands.'
+    const kept = this.autoSigned(), stay = !kept.length ? ' No plan that Haus signed is still in force.'
       : ` Plans Haus already signed stay signed (${kept.length}: ${kept.slice(-8).map(p => `plan ${p.id}`).join(', ')}${kept.length > 8 ? ', and earlier ones' : ''}); the person can take each back on its card or under Help and data.`;
-    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Drafted tasks that touch nothing of the vault and name no file, command or message go on the board at once. The person can take them off. Every plan still waits for their own signature, and anything touching the vault (security, permissions and keys, money, deleting data, anything outside Haus\'s own data) always waits for their tap.' : was >= CONTROL.fullFreedom ? ` Every plan waits for their own signature, as at every level.${stay}` : ''}`);
+    this.#sys('control', `The person set how freely AIs may act here: ${CONTROL_WORDS[now]} (level ${now}; it was ${was}).${now >= CONTROL.fullFreedom ? ' Drafted tasks go on the board at once if they touch nothing sensitive and name no file, command or message. The person can take them off. Every plan still waits for their own signature. Anything sensitive (security, permissions and keys, money, deleting data, or anything outside Haus) always waits for their approval.' : was >= CONTROL.fullFreedom ? ` Every plan waits for their own signature, as at every level.${stay}` : ''}`);
     return now;
   }
   /** May a connected AI choose its own name (once)? The person's switch. */
@@ -1125,7 +1125,7 @@ export class Room {
   finishFirstRun(action: 'done' | 'skipped'): FirstRunState {
     const prev = this.firstRun().state;
     this.#s.firstRun = { state: action, at: Date.now() };
-    this.logPermission({ perm: 'first_run', action: action === 'skipped' ? 'skip' : 'change', from: prev, to: action === 'skipped' ? 'skipped (all permissions OFF)' : 'completed', risk: 'normal', confirmed: 'single', source: 'first_run' });
+    this.logPermission({ perm: 'first_run', action: action === 'skipped' ? 'skip' : 'change', from: prev, to: action === 'skipped' ? 'skipped (all permissions off)' : 'completed', risk: 'normal', confirmed: 'single', source: 'first_run' });
     return this.firstRun();
   }
   /** Records a permission grant, change, revocation, skip, or undo in the room file. */
@@ -1251,7 +1251,7 @@ export class Room {
     if (ai && owner === 'you' && status !== 'done') { const full = this.#personTasksFull(who); if (full) return full; }
     const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who, titleBy: who, notesBy: [who] };
     this.#setOwner(task, owner);
-    if (ai && this.taintOf(who) && !task.taint) task.taint = `${who} wrote it after reading tainted text`;
+    if (ai && this.taintOf(who) && !task.taint) task.taint = `${who} wrote it after reading text from outside the room`;
     this.#s.tasks.push(task);
     this.#emit({ kind: 'task', data: task });
     if (ai) { this.#change(who, 'task', task.id, `added (${task.status}${task.owner ? `, owner ${task.owner === 'you' ? PERSON : task.owner}` : ''})`); this.#save(); this.#handed(task, who); }
@@ -1346,7 +1346,7 @@ export class Room {
     if (patch.owner !== undefined) this.#setOwner(task, taskOwner(patch.owner));
     else if (patch.takeover === true || (patch.status === 'doing' && !task.owner)) this.#setOwner(task, who);
     task.updatedAt = Date.now(); task.updatedBy = who;
-    if (ai && this.taintOf(who) && (patch.title !== undefined || notes !== undefined) && !task.taint) task.taint = `${who} wrote in it after reading tainted text`;
+    if (ai && this.taintOf(who) && (patch.title !== undefined || notes !== undefined) && !task.taint) task.taint = `${who} wrote in it after reading text from outside the room`;
     this.#emit({ kind: 'task', data: task });
     if (ai) {
       if (task.status === 'done' && was.status !== 'done') this.record(this.#aiActor(who, this.#kid(who)), 'task-done-reported', { task: task.id, name: who, title: task.title }, 'reported');
@@ -1399,7 +1399,7 @@ export class Room {
       if (!gone) return `Haus keeps notes for ${STORE.maxNotebooks} AI names at most`;
       this.#s.notes = this.#s.notes.filter(x => x !== gone);
     }
-    const note: Notes = { ai: n, text: next, at: Date.now(), ...(this.#kid(n) ? { key: this.#kid(n) } : {}), ...(this.taintOf(n) ? { taint: `${n} wrote it after reading tainted text` } : {}) };
+    const note: Notes = { ai: n, text: next, at: Date.now(), ...(this.#kid(n) ? { key: this.#kid(n) } : {}), ...(this.taintOf(n) ? { taint: `${n} wrote it after reading text from outside the room` } : {}) };
     this.#s.notes = this.#s.notes.filter(x => x.ai !== n);
     if (next) this.#s.notes.push(note);
     this.#change(n, 'notes', n, next ? 'saved its handoff notes' : 'cleared its handoff notes');
@@ -1554,12 +1554,12 @@ export class Room {
       const made = this.#acceptDrafts(set, i => !i.vault?.length && !i.held?.length, !plan?.vault?.length);
       if (made.tasks.length || made.plan) {
         set.auto = { level, at: Date.now() };
-        const what = [made.tasks.length ? `${made.tasks.length} drafted task${made.tasks.length === 1 ? '' : 's'} on the board (${made.tasks.map(t => `task ${t}`).join(', ')})` : '', made.plan ? `the drafted plan up as plan ${made.plan}` : ''].filter(Boolean).join(' and ');
+        const what = [made.tasks.length ? `${made.tasks.length} drafted task${made.tasks.length === 1 ? '' : 's'} on the board (${made.tasks.map(t => `task ${t}`).join(', ')})` : '', made.plan ? `the drafted plan in the room as plan ${made.plan}` : ''].filter(Boolean).join(' and ');
         this.#record({ at: set.auto.at, level, kind: 'drafts', ref: set.id, by: who, ...(key ? { key } : {}), what: `put ${what}` });
         this.record('haus', 'drafts-accepted', { draft: set.id, ai: key ?? null, name: who, level, tasks: made.tasks.length, plan: made.plan ?? null }, 'witnessed');
         const open = [...set.items.filter(i => i.state === 'draft'), ...(set.plan?.state === 'draft' ? [set.plan] : [])], left = open.length;
         const vaulted = open.every(i => i.vault?.length);
-        this.#sys('drafts', `Haus put ${what} for the person, from ${who}'s draft ${set.id} of the talk #${from} to #${to}: accepted by default under "${CONTROL_WORDS[level]}" (level ${level}).${left ? ` ${left} more ${vaulted ? `touch${left === 1 ? 'es' : ''} the vault` : `name${left === 1 ? 's' : ''} something Haus does not add by itself (the vault, a file, a command, a message id)`} and wait${left === 1 ? 's' : ''} for the person's tap.` : ''} The person can take them off again.`, { for: who });
+        this.#sys('drafts', `Haus put ${what} for the person, from ${who}'s draft ${set.id} of the talk #${from} to #${to}: added without asking, because the level is "${CONTROL_WORDS[level]}" (level ${level}).${left ? ` ${left} more ${vaulted ? `touch${left === 1 ? 'es' : ''} a sensitive area` : `name${left === 1 ? 's' : ''} something Haus does not add without asking (such as something sensitive, a file, a command or a message number)`} and wait${left === 1 ? 's' : ''} for the person's approval.` : ''} The person can take them off again.`, { for: who });
       }
       this.#settleDrafts(set);
     }
@@ -1616,7 +1616,7 @@ export class Room {
   undoDrafts(id: string): DraftSet | string {
     const set = this.#s.drafts.find(x => x.id === id);
     if (!set) return 'no such draft';
-    if (!set.auto) return 'nothing was added by default from this draft';
+    if (!set.auto) return 'nothing was added without asking from this draft';
     if (set.state === 'undone') return 'already undone';
     const ids = set.items.filter(i => i.state === 'accepted' && i.task !== undefined).map(i => i.task!);
     this.#s.tasks = this.#s.tasks.filter(t => !(ids.includes(t.id) && t.from?.draft === set.id));
@@ -1705,7 +1705,7 @@ export class Room {
     const what = plain(j.what, STORE.maxFrictionText);
     if (!what) return 'say what slowed or confused you (what), and if you can: what you tried (tried) and what you wished Haus did (wished)';
     const sev = j.severity === undefined || j.severity === null ? 2 : j.severity;
-    if (sev !== 1 && sev !== 2 && sev !== 3) return 'severity is 1 (a small snag), 2 (it cost real time) or 3 (it stopped the work)';
+    if (sev !== 1 && sev !== 2 && sev !== 3) return 'severity is 1 (a small problem), 2 (it cost a lot of time) or 3 (it stopped the work)';
     const f: Friction = { id: this.#s.nextFriction++, by: name(by), at: Date.now(), version: plain(version, 20), severity: sev, what, tried: plain(j.tried, STORE.maxFrictionText), wished: plain(j.wished, STORE.maxFrictionText) };
     const log = this.#s.friction;
     if (log.length >= STORE.maxFriction) {
@@ -1732,10 +1732,10 @@ export class Room {
   // ---- model cards the person has read (v0.2.10) ----
   modelAcks(): Record<string, ModelAck> { return JSON.parse(JSON.stringify(this.#s.models)); }
   /** The person tapped "I've read this" on a model's card (the browser route checks that, and that the model is one
-   *  Haus lists). `limit`: the level they limit that model to (0 to 3), null for no limit of its own, undefined to keep. */
+   *  Haus lists). `limit`: the level they limit that model to (0 to 3), null for no separate limit, undefined to keep. */
   ackModel(id: string, limit?: unknown): ModelAck | string {
     if (!/^[a-z0-9-]{1,40}$/.test(id)) return 'no such model';
-    if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || (limit as number) < 0 || (limit as number) >= CONTROL.max)) return `limit is a level from 0 to ${CONTROL.max - 1}, or null for no limit of its own`;
+    if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || (limit as number) < 0 || (limit as number) >= CONTROL.max)) return `limit is a level from 0 to ${CONTROL.max - 1}, or null for no separate limit`;
     const had = this.#s.models[id];
     if (!had && Object.keys(this.#s.models).length >= STORE.maxModelAcks) return 'too many cards read; this should not happen';
     const now: ModelAck = { at: had?.at ?? Date.now(), ...(limit === undefined ? (had?.limit !== undefined ? { limit: had.limit } : {}) : limit === null ? {} : { limit: limit as number }) };
@@ -1946,7 +1946,7 @@ export class Room {
     // Anti-spam quota (Opus M6): one AI may hold at most 10 unverified handoffs at a time.
     if (ai) {
       const pendingByAi = list.filter(x => x.ai && !x.verifiedAt && (key ? x.key === key : x.by === who)).length;
-      if (pendingByAi >= 10) return 'you already have 10 unverified handoff cards waiting; wait for the person to review some first';
+      if (pendingByAi >= 10) return 'you already have 10 handoff cards the person has not checked yet; wait until they check some';
     }
     const h: HandoffCard = {
       id: randomBytes(6).toString('hex'),
@@ -1977,7 +1977,7 @@ export class Room {
     const list = this.#s.handoffs ?? [];
     const h = list.find(x => x.id === id);
     if (!h) return 'no such handoff card';
-    if (h.verifiedAt) return 'handoff already verified';
+    if (h.verifiedAt) return 'this handoff is already checked';
     h.verifiedAt = Date.now();
     this.record('you', 'handoff-checked', { handoff: h.id, name: h.by, ai: h.key ?? null, task: h.task }, 'witnessed');
     this.#save();
@@ -2063,15 +2063,15 @@ export class Room {
       if (!prev.paused) this.record('haus', 'ai-idle-paused', { ai: aiKeyId, calls: u.calls, limit: policy.maxCalls }, 'witnessed');
       u.paused = true;
       u.pausedReason = isPersonAway
-        ? `no activity from the person for ${idleMinutes} min (limit ${policy.timeoutMinutes} min) and used ${u.calls}/${policy.maxCalls} idle Haus requests`
-        : `used ${u.calls}/${policy.maxCalls} idle Haus requests`;
+        ? `you were away for ${idleMinutes} min (counting starts at ${policy.timeoutMinutes} min) and it used ${u.calls} of ${policy.maxCalls} requests`
+        : `it used ${u.calls} of ${policy.maxCalls} requests while you were away`;
       this.#s.idleUsage[aiKeyId] = u;
       this.#save();
       log('idle-paused', { aiKeyId, ai: aiName, calls: u.calls, minutes: u.minutes, maxCalls: policy.maxCalls, timeoutMinutes: policy.timeoutMinutes });
       return {
         ok: false,
         code: 'idle_paused',
-        error: `idle_paused: ${aiName} reached its idle limit (${u.calls}/${policy.maxCalls} Haus requests; ${u.minutes}/${policy.timeoutMinutes} min with no activity from the person). Stop calling and polling Haus until the person acts again or resets your idle limit. Progress updates on a plan the person already signed still run.`,
+        error: `idle_paused: ${aiName} has used its ${policy.maxCalls} requests for the time the person is away (no activity from them for ${u.minutes} min). Stop calling Haus until the person does something in Home or presses "Let it continue". Progress updates on a plan the person already signed still run.`,
         usage: { ...u },
         policy,
       };
@@ -2105,13 +2105,13 @@ export function patinaSecretFor(dir = dataDir(), keyInfo?: OpenedInstallKey, onN
         try {
           migratePlainFile(f, t, imk, 'patina-secret');
           log('seal-plain-adopted', { file: 'patina-secret' });
-          onNotice?.('patina-secret was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.');
+          onNotice?.('patina-secret was not encrypted, so Haus encrypted it. This is normal the first time you update from v0.2, and this notice goes away the next time you start Haus. If you were not updating, someone with access to this folder put an unencrypted copy there.');
         } catch (e: any) { log('seal-migrate-failed', { file: 'patina-secret', code: String(e?.code ?? 'unknown') }); }
       }
       return t;
     }
     if (existing.sealed) {
-      throw new SealedStoreError('BAD_CONTENT', 'patina-secret decrypted, but its contents are not a valid 64-hex secret. Nothing was changed on disk; restore a backup of your Haus folder.');
+      throw new SealedStoreError('BAD_CONTENT', 'Haus opened patina-secret, but its contents are damaged. Nothing was changed on disk. Put back a backup of your Haus folder.');
     }
   }
   const t = randomBytes(32).toString('hex');

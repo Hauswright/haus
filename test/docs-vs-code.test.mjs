@@ -50,7 +50,7 @@ test('Docs-vs-code: Daily cap (UTC + restart) wording matches src/broker.ts acro
     const text = read(...f);
     assert.doesNotMatch(text, /per-run cap/i, `${f.join('/')} must not say "Per-run cap" (broker resets per UTC day and on restart)`);
   }
-  assert.match(read('ui', 'room.html'), /Daily cap \(\$\)/, 'ui/room.html must label cap as Daily cap ($)');
+  assert.match(read('ui', 'room.html'), /Daily spending limit \(\$\)/, 'ui/room.html must label the limit as a daily spending limit');
   assert.match(read('ui', 'room.html'), /Resets each day \(UTC\) and whenever Haus restarts\./, 'ui/room.html must state UTC + restart reset');
 });
 

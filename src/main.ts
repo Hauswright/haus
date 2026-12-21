@@ -182,8 +182,8 @@ async function main() {
   }
   process.once('exit', cleanLaunchFile);
   log('home-open', { version: VERSION, port: PORT, remote: isRemote, locked: gate.locked() });
-  console.log(`Haus ${VERSION}\nYour Home ${gate.locked() ? 'is locked; Haus is running' : 'is open'} at ${remote ? `${remote.publicUrl} (and ${url} — admin passphrase required on both)` : `${url} (this computer only)`}.\nData folder: ${dataDir()}\nTo stop Haus: "Quit Haus" under Help and data in Home.`);
-  if (gate.locked()) console.log('Home has a password: unlock it on the lock page (on this computer).');
+  console.log(`Haus ${VERSION}\nYour Home ${gate.locked() ? 'is locked; Haus is running' : 'is open'} at ${remote ? `${remote.publicUrl} (and ${url} — admin passphrase required on both)` : `${url} (this computer only)`}.\nData folder: ${dataDir()}\nTo stop Haus: press "Quit Haus" at the top of Home.`);
+  if (gate.locked()) console.log('Home has a password: type it on the page that opens (on this computer).');
   if (remote) {
     console.log(secretFile
       ? `Remote admin passphrase stored (0600, never logged): ${secretFile}`

@@ -4,7 +4,7 @@
 //   1 rules: a known kind of work (a news check, a build, a review, a design call ...) goes to the tier the table
 //     names. No model decides that.
 //   2 a light model only for what fits no rule: the AI sorts it with its lightest model, which must say how sure it
-//     is; below CONFIDENT the work goes one tier up.
+//     is; below CONFIDENT the work goes one level up.
 //   3 evidence moves work up, never judgment down: tests that fail, a reviewer's High finding, or the AI saying it is
 //     stuck raise the tier for that task. Nothing lowers it while the task is open.
 // The record then checks the table: a kind that had to move up MOVES_TO_SUGGEST times in a week is offered a higher
@@ -29,7 +29,7 @@ export const WEEK_MS = 7 * 86_400_000;
 export const KIND_WORDS: Record<Kind, string> = {
   question: 'a quick question or lookup', news: 'a news or status check', tidy: 'tidying notes, the board or files',
   fix: 'fixing a bug', build: 'building or changing a feature', review: 'reviewing work or code',
-  design: 'a design or architecture call', security: 'security, permissions or data'
+  design: 'a design decision', security: 'security, permissions or data'
 };
 export const TIER_WORDS: Record<Tier, string> = { light: 'your lightest model', standard: 'your everyday model', deep: 'your strongest model' };
 
@@ -69,7 +69,7 @@ export type Advice =
   | { by: 'learned'; kind: Kind; tier: Tier; effort: Effort; why: string; words: string[] };
 
 /** Layer 1 and 2. Word rules ALWAYS run when text is given: `kind` or `sorted` can raise the tier, never lower it
- *  below the words (Issue #30 / HIGH-1). With no rule match, a light model sorts it; below CONFIDENT goes one tier up. */
+ *  below the words (Issue #30 / HIGH-1). With no rule match, a light model sorts it; below CONFIDENT goes one level up. */
 export function advise(table: Table, j: { kind?: unknown; text?: unknown; sorted?: unknown; confidence?: unknown }, learned: readonly Learned[] = [], ai = ''): Advice | string {
   if (j.kind !== undefined && !KINDS.includes(j.kind as Kind)) return `kind is one of: ${KINDS.join(', ')}`;
   const text = typeof j.text === 'string' ? j.text.slice(0, 2000) : '';
@@ -87,7 +87,7 @@ export function advise(table: Table, j: { kind?: unknown; text?: unknown; sorted
     const k = j.sorted as Kind, r = table[k], sure = c >= CONFIDENT;
     const tier = sure ? r.tier : up(r.tier);
     if (wordRule && rank(tier) <= rank(wordRule.tier)) return wordAdvice();
-    return { by: 'light-model', kind: k, tier, effort: r.effort, why: sure ? `your light model sorted it as ${KIND_WORDS[k]} (sure: ${c}); the table says ${TIER_WORDS[r.tier]}` : `your light model sorted it as ${KIND_WORDS[k]} but was unsure (${c} < ${CONFIDENT}), so one tier up: ${TIER_WORDS[tier]}` };
+    return { by: 'light-model', kind: k, tier, effort: r.effort, why: sure ? `your light model sorted it as ${KIND_WORDS[k]} (sure: ${c}); the table says ${TIER_WORDS[r.tier]}` : `your light model sorted it as ${KIND_WORDS[k]} but was unsure (${c} < ${CONFIDENT}), so one level up: ${TIER_WORDS[tier]}` };
   }
   if (j.kind !== undefined) {
     const k = j.kind as Kind, r = table[k];
@@ -97,7 +97,7 @@ export function advise(table: Table, j: { kind?: unknown; text?: unknown; sorted
   if (wordRule) return wordAdvice();
   const l = text ? fromLearned(learned, text, ai) : undefined;
   if (l) { const r = table[l.kind]; return { by: 'learned', kind: l.kind, ...r, words: l.words, why: `learned in this Home: work with the words ${l.words.slice(0, 4).join(', ')} has been ${KIND_WORDS[l.kind]} and never had to move up: ${TIER_WORDS[r.tier]}, ${r.effort} effort` }; }
-  return { by: 'sort', why: `no rule fits. Sort it with your lightest model into one of: ${KINDS.join(', ')}, with how sure it is (0 to 1), and ask again with sorted and confidence. Below ${CONFIDENT}, the work goes one tier up.` };
+  return { by: 'sort', why: `no rule fits. Sort it with your lightest model into one of: ${KINDS.join(', ')}, with how sure it is (0 to 1), and ask again with sorted and confidence. Below ${CONFIDENT}, the work goes one level up.` };
 }
 
 /** Layer 3: evidence raises the tier, never lowers it. */
