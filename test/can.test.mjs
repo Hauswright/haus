@@ -175,7 +175,7 @@ test('it names every tool the program offers; an unverified connection is told o
   const old = await tool('', 'claude-ai');
   const oldRead = await old.use('haus_read_room');
   assert.equal(oldRead.isError, true);
-  assert.match(oldRead.text, /mask/i);
+  assert.match(oldRead.text, /needs its key mark/i);
   assert.ok(!canText({ ...base }).includes('unverified'), 'a connection with its own key is never called unverified');
 });
 

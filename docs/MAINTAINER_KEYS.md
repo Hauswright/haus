@@ -11,11 +11,11 @@ This sheet documents where each trust root lives, how to rotate it, and what hap
 | Asset | Where It Lives | Who Controls It | Rotation / Revocation Procedure |
 | --- | --- | --- | --- |
 | **GitHub Repo (`hauswright/haus`)** | GitHub (2FA required) | Owner (Hauswright) | Rotate PATs/SSH keys in GitHub Settings; keep `master` PR-only. |
-| **Release Tag & `CREW_KEYS.json` Pin** | The release's git tag (latest: `v0.4.1`) + external post/itch.io description | Owner | Recompute via `npm run verify:provenance`, publish new `--pin` hash. |
+| **Release Tag & `CREW_KEYS.json` Pin** | The release's git tag (latest: `v0.4.2`) + external post/itch.io description | Owner | Recompute via `npm run verify:provenance`, publish new `--pin` hash. |
 | **Windows Code Signing** | Azure Artifact Signing HSM (2FA Microsoft account) | Owner | Revoke compromised certificate profile or rotate RBAC signer role in Azure Portal. |
 | **itch.io Storefront & Payouts** | itch.io creator account (2FA) | Owner | Pause/unpublish project or update payout method in Account Settings. |
 | **Local Haus Data (`%APPDATA%\Haus` / `~/.haus`)** | Owner's local PC only (`0700` dir, `0600` secret files) | Owner | Revoke any AI key from Home → *Connections*; rotate remote passphrase via `--remote` Instant Kill Switch. |
-| **Ephemeral AI Session Keys (`keyHistory`)** | *Planned (none exist yet as of v0.4.1)* — verifier code is ready for future `<= 30 day` Ed25519 certs | None issued yet | Once issued, add `revokedAt` in `docs/CREW_KEYS.json` — `verifyAttestationsJson` fails closed immediately on/after `revokedAt`. |
+| **Ephemeral AI Session Keys (`keyHistory`)** | *Planned (none exist yet as of v0.4.2)* — verifier code is ready for future `<= 30 day` Ed25519 certs | None issued yet | Once issued, add `revokedAt` in `docs/CREW_KEYS.json` — `verifyAttestationsJson` fails closed immediately on/after `revokedAt`. |
 
 ---
 

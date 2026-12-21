@@ -104,12 +104,12 @@ function drawBalance() {
     el('div', { class: 'balance-cols' },
       el('div', {},
         el('b', { text: 'You decide' }),
-        el('p', { text: 'How your Home looks, how freely your AIs may act (level 0 to 4), what you approve, and when to make each AI\'s mask.' })),
+        el('p', { text: 'How your Home looks, how freely your AIs may act (level 0 to 4), what you approve, and when to make each AI\'s key mark.' })),
       el('div', {},
         el('b', { text: 'Your AIs can' }),
         el('p', { text: 'Suggest a look for your Home, which changes only if you approve it, and leave notes about finished work.' }))),
     el('div', { class: 'balance-links' },
-      el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks' }),
+      el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open the Key marks tab' }),
       el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Change what your AIs may do' })));
 }
 
@@ -259,7 +259,7 @@ function syncTailor(l) { for (const [k, input] of Object.entries(ctl)) if (docum
       const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. You can change it any time under Appearance.` });
       li.append(p);
     } } }),
-    el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks' }),
+    el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open the Key marks tab' }),
     el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Open Permissions' })));
 }
 

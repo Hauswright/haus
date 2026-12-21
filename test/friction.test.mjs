@@ -205,7 +205,7 @@ test('mandatory mask gate (#28): an unverified legacy connection is refused haus
   const old = await tool('', { HAUS_AI_KEY: '' });
   const r = await old.use('haus_friction', { what: 'I am told I am unverified and can\'t tell why', severity: 2 });
   assert.equal(r.isError, true);
-  assert.match(r.text, /mask/i);
+  assert.match(r.text, /needs its key mark/i);
 });
 
 test('nothing leaves the PC: recording, listing and saving the log open no connection except to this Home', async () => {

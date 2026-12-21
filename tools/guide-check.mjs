@@ -135,10 +135,10 @@ await step('4: connect it; Claude Desktop\'s two presses are each pointed at in 
   g = await G(page); assert.deepEqual(g.ring, ['desktop-step2']); assert.ok(g.pointer === '' || await near(page), 'label covers nothing, or the ring stands alone');
   await page.screenshot({ path: `${SHOTS}/3b-confirm.png` });
   await page.click('#desktop-step2');
-  g = await until(page, 'Make its mask');
+  g = await until(page, 'Make its key mark');
   assert.equal(g.count, 'Setup, step 5 of 7:'); assert.deepEqual(g.ring, ['masks-tab']);
 });
-await step('5: make its mask; the pointer follows to "Make this mask"', async () => {
+await step('5: make its key mark; the pointer follows to "Make this key mark"', async () => {
   await page.click('#guide-go'); await page.waitForTimeout(GUIDE_TICK);
   let g = await G(page); assert.equal(g.pointer, 'Make it here'); assert.ok(g.ring.length === 1 && !/masks/.test(g.ring[0]), JSON.stringify(g.ring));
   await page.screenshot({ path: `${SHOTS}/4-mask.png` });

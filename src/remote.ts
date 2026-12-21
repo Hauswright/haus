@@ -376,7 +376,7 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     const redirectOrigin = new URL(v.redirectUri).origin;
     const existing = !v.client.keyId && keys ? keys.byName(v.client.name) : undefined;
     const collisionBanner = existing
-      ? `<p style="padding:10px;border:1px solid #b91c1c;background:#fef2f2;color:#991b1b;font-size:13px"><strong>This name is already used:</strong> "${escHtml(existing.name)}" is already an AI in your Haus. To protect its mask, notes and history, Haus won't connect this app as "${escHtml(existing.name)}" unless you check the box below. Or give this app a new name in the box below.</p>`
+      ? `<p style="padding:10px;border:1px solid #b91c1c;background:#fef2f2;color:#991b1b;font-size:13px"><strong>This name is already used:</strong> "${escHtml(existing.name)}" is already an AI in your Haus. To protect its key mark, notes and history, Haus won't connect this app as "${escHtml(existing.name)}" unless you check the box below. Or give this app a new name in the box below.</p>`
       : '';
     const html = `<!doctype html><meta charset="utf-8"><title>Connect to Haus</title>
 <body style="font-family:system-ui;max-width:460px;margin:40px auto;padding:20px">

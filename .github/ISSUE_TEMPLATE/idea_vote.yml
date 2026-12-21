@@ -15,7 +15,7 @@ body:
         - Home (room & onboarding)
         - Permissions & Vault
         - MCP Bridge
-        - Masks & Provenance
+        - Key Marks & Provenance
         - Remote Mode
         - Windows Packaging
     validations:

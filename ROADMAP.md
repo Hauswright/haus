@@ -16,7 +16,7 @@ in the README's "built now and planned" table.
 - **Say exactly what Haus does.** Approval is a signed record, not a lock; every claim in the app and the docs must be literally true.
 - **A calm Home.** The pacing rules: Haus asks for attention only when the work needs you, and never under-reports.
 - **Approvals that resist screen-control AIs** (apps that click and type as you).
-- **Carry a mask over to a new AI key,** only when a person signs it.
+- **Carry a key mark over to a new AI key,** only when a person signs it.
 - **Test on more machines.** Windows 11, more browsers, more AI apps connected live, and macOS.
 - **Signed Windows builds,** so Windows stops warning about an unknown publisher.
 - **Tidy up.** Finish or remove the parts of the code that are built but not switched on, before new features.

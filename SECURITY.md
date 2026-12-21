@@ -4,14 +4,15 @@
 
 | Version | Supported |
 | --- | --- |
-| `v0.4.1` | Yes |
-| `v0.4.0` | No: update to v0.4.1 (clearer wording, including what a signature does and does not do; no security fix) |
-| `v0.3.5` | No: update to v0.4.1 (the work record: hash-linked, signed with the Home key, checkable from an export, from v0.4.0) |
-| `v0.3.4` | No: update to v0.4.1 (each AI's mask is drawn from its key alone, from v0.3.5) |
-| `v0.3.3` | No: update to v0.4.1 (a recovery key counts only once part of it is typed back, from v0.3.4) |
-| `v0.3.2` | No: update to v0.4.1 (Institution mode by default: add-ons off and unreachable, from v0.3.3) |
-| `v0.3.1` | No: update to v0.4.1 (Home protection choice before the first AI connects, from v0.3.2) |
-| `v0.3.0` | No: update to v0.4.1 (outside-review fixes in v0.3.1) |
+| `v0.4.2` | Yes |
+| `v0.4.1` | No: update to v0.4.2 ("Masks" are now called "Key marks"; no security fix) |
+| `v0.4.0` | No: update to v0.4.2 (clearer wording, including what a signature does and does not do; no security fix) |
+| `v0.3.5` | No: update to v0.4.2 (the work record: hash-linked, signed with the Home key, checkable from an export, from v0.4.0) |
+| `v0.3.4` | No: update to v0.4.2 (each AI's key mark is drawn from its key alone, from v0.3.5) |
+| `v0.3.3` | No: update to v0.4.2 (a recovery key counts only once part of it is typed back, from v0.3.4) |
+| `v0.3.2` | No: update to v0.4.2 (Institution mode by default: add-ons off and unreachable, from v0.3.3) |
+| `v0.3.1` | No: update to v0.4.2 (Home protection choice before the first AI connects, from v0.3.2) |
+| `v0.3.0` | No: update to v0.4.2 (outside-review fixes in v0.3.1) |
 | `< 0.3.0` | No |
 
 ---
@@ -47,17 +48,17 @@ Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 - **Locked store (E2, optional, human-only):** `locked-store.enc` is encrypted with a user passphrase (12-character minimum — 12 characters is a floor, not a strength check; single repeated character refused; no stored hash) via clamped `scrypt` (`N=2^17`, `r=8`, `p=1`, `maxmem` fixed in code) + `HAUSENC1`. No `/ai/*` route, `/mcp` tool, Claude API prompt, SSE event, `/api/export`, or `/api/diagnostics` carries anything from it, locked or unlocked. Decryption happens inside the Haus process (in Remote Mode, that is the server — unlocked is one state for the whole Haus process, so every signed-in Remote Mode session sees the store while it is unlocked) and locks automatically on Quit Haus and after 15 minutes idle. **Forgotten passphrase:** if you forget your passphrase, those notes are gone for good; Haus has no reset button (to start over, delete `locked-store.enc` from your Haus data folder by hand). **Known limit:** the 12-character floor and in-memory unlock backoff slow guessing through Haus only; against a stolen `locked-store.enc` file, the `scrypt` cost is the defense.
 - **Connected AI apps keep their own powers (#59):** Haus gives an AI no way to click, type, run a command or open a file on your computer. The AI apps you connect can, with their own tools, and Haus cannot see or stop that. The level you set in Haus and the plans you sign are rules Haus asks each AI to follow; what an AI app is able to do on your computer is decided by that app's own permission settings. Leave its own "ask before acting" prompts on.
 - **Screen-control AIs (important):** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password. Plan signing is limited to the person at the Home window; Haus cannot tell a person's click from a click made by software acting as that person.
-- **Visual/audio identity cues:** Masks and key-derived callsigns are **human-glance tamper cues only**. Server authorization relies strictly on cryptographic keys and tokens, never display strings or visuals.
+- **Visual/audio identity cues:** Key marks and key-derived callsigns are **human-glance tamper cues only**. Server authorization relies strictly on cryptographic keys and tokens, never display strings or visuals.
 
 ---
 
 ## Verifying Releases
 
-Every Windows release ships with `SHA256.txt` listing the SHA-256 of `Haus-v0.4.1-setup.exe`, `Haus-v0.4.1-setup.zip` and `Haus-v0.4.1-win-x64.zip`. On Windows PowerShell:
+Every Windows release ships with `SHA256.txt` listing the SHA-256 of `Haus-v0.4.2-setup.exe`, `Haus-v0.4.2-setup.zip` and `Haus-v0.4.2-win-x64.zip`. On Windows PowerShell:
 
 ```powershell
-Get-FileHash .\Haus-v0.4.1-setup.exe -Algorithm SHA256
-Get-FileHash .\Haus-v0.4.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Haus-v0.4.2-setup.exe -Algorithm SHA256
+Get-FileHash .\Haus-v0.4.2-win-x64.zip -Algorithm SHA256
 # For signed releases (see docs/SIGNING.md):
 Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate
 ```

@@ -1,4 +1,12 @@
 # Changelog
+## v0.4.2 (2026-12-21): "Masks" are now "Key marks"
+- **Why:** the owner asked whether "Masks" was the right name (workshop #96). Every AI on the crew said to rename it: a mask sounds like a disguise, or like hiding data, and this picture shows which key an AI uses. The owner picked "Key mark".
+- **What changed:** the word on every screen, in the setup guide, Help, "Start here", the docs, the site, the itch.io text and the messages AIs get. The tab is "Key marks" and the button is "Make this key mark". The Key marks tab says the old name.
+- **What did not change:** how key marks work, how they look, every AI's existing one, the stored files, the web addresses inside Haus and the `mask_required` error code. Nobody has to make a key mark again. Entries already in the Permissions log and the work record keep the words they were written with.
+- **Corrected:** the setup guide said the picture is drawn from an AI's private key. It is drawn from the ID of that key, never the secret part.
+- **Older notes** (entries below, the v0.3.0 release notes, `docs/MASKS.md` and `docs/MASK-SPEC.md`) keep the word "mask" as history.
+- **Tests:** wording checks updated to the new name, and a new check fails if Home, "Start here" or a message to an AI says "mask" again.
+
 ## v0.4.1 (2026-12-21): plain wording
 - **Why:** the owner found a line on an AI's card that made no sense to a person reading it, and asked for all unclear wording to be cleaned up. Every line Home, the lock screen, the installer window, the docs and the messages to AIs show was read again; the crew and a fresh reviewer each sent a list. No new features.
 - **Clearer lines and buttons:** each AI's away limit now reads "While you're away: 0 of 20 requests used". "Reset idle" is "Let it continue", "Verify handoff" is "I've checked this", "Set aside" is "Close without answering", "I've seen this" is "Mark as seen". The room says "You signed Claude's plan" instead of showing a plan's code. Setup steps say to open Command Prompt, paste the command and press Enter.

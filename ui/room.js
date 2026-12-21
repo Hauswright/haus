@@ -644,7 +644,7 @@ async function listen() {
   const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
-  on('pause', (d) => { setPaused(d.paused); refreshPermissions(); refreshMasks(); });   // v0.3.5: masks show "Paused" while Home is paused
+  on('pause', (d) => { setPaused(d.paused); refreshPermissions(); refreshMasks(); });   // v0.3.5: key marks show "Paused" while Home is paused
   on('presence', setPresence);
   on('look', (l) => { currentLook = l; setLook(l); });
   on('setup', setSetup);
@@ -899,7 +899,7 @@ $('#me-form').addEventListener('submit', async (e) => {
 });
 
 // ---- sections ----
-// v0.4.0 polish (owner, 2026-12-21; crew #94): the setup guide's order: connect an AI, make its mask, set what it may do; then Security.
+// v0.4.0 polish (owner, 2026-12-21; crew #94): the setup guide's order: connect an AI, make its key mark, set what it may do; then Security.
 const TABS = ['room', 'board', 'connect', 'masks', 'permissions', 'security', 'help'];
 function show(name, push = true) {
   if (!TABS.includes(name)) name = 'room';
@@ -1336,10 +1336,10 @@ function drawAis(a) {
   });
   $('#old-key').replaceChildren(el('p', { class: 'hint' },
     el('span', { text: old.allowed
-      ? `The old shared key is ON. Haus can't tell apps on it apart, but it no longer lets any AI in: every AI needs its own key and mask. You can turn it off.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} `
+      ? `The old shared key is ON. Haus can't tell apps on it apart, but it no longer lets any AI in: every AI needs its own key and key mark. You can turn it off.${old.last ? ` Last used by ${old.last.who}, ${when(old.last.at)}.` : ' Not used since Haus started.'} `
       : old.denied
-        ? `An app calling itself "${old.denied.who}" tried the old shared key (${when(old.denied.at)}) and was refused. The old key no longer works. Connect that app again above to give it its own key and mask.`
-        : 'Only the AIs listed here can use Haus. Each one needs its own key and a mask. The old shared key from before v0.2 no longer works.' }), flip), legacyConfirm);
+        ? `An app calling itself "${old.denied.who}" tried the old shared key (${when(old.denied.at)}) and was refused. The old key no longer works. Connect that app again above to give it its own key and key mark.`
+        : 'Only the AIs listed here can use Haus. Each one needs its own key and a key mark. The old shared key from before v0.2 no longer works.' }), flip), legacyConfirm);
 }
 
 // ---- diagnostics: version, system, counts and events. Never what anyone wrote. ----
@@ -1634,7 +1634,7 @@ async function undoPerm(target, keyId) {
 const PERM_LABELS = { mode: 'How Haus runs (Institution or Everyday)', extra: 'Add-on allowed in Institution mode', first_run: 'First-time setup', control: 'AI freedom level', self_name: 'AIs choosing their own names', legacy_key: 'Old shared key',
   ai_connect: 'AI connected', ai_revoke: 'AI cut off (revoked)', ai_limit: 'Limit for one AI', claude_desktop_config: 'Claude Desktop settings file',
   ai_pause: 'AI access paused or resumed', setup_proposal: 'Setup an AI suggested', file_scope: 'Files outside Haus', outside_access: 'Network access',
-  mask_mint: 'Mask made', mask_revoke: 'Mask revoked' };
+  mask_mint: 'Key mark made', mask_revoke: 'Key mark revoked' };
 function drawPermissions() {
   const sum = $('#perm-summary'), logBox = $('#perm-log');
   if (!sum || !logBox || !permsNow) return;
@@ -1685,7 +1685,7 @@ function drawPermissions() {
 }
 $('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
 
-// ---- Masks tab (v0.3.5, workshop #86: AIs are tools, not characters). Each AI's mask is a fixed mark drawn from its key
+// ---- Key marks tab (v0.3.5, workshop #86: AIs are tools, not characters). Each AI's key mark is a fixed mark drawn from its key
 // alone, shown with its callsign and plain status; nothing on it grows, and neither the AI nor you style it. SVG goes in a
 // browser-sandboxed Blob <img>, keyed by aiKeyId only. ----
 let masksNow = null;
@@ -1699,7 +1699,7 @@ function maskImg(markup, alt, px, cacheKey = '') {
     url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
     if (cacheKey) maskBlobUrls.set(cacheKey, url);
   }
-  const img = el('img', { src: url, alt: alt || 'AI mask', width: String(px), height: String(px), class: 'mask-img' });
+  const img = el('img', { src: url, alt: alt || 'AI key mark', width: String(px), height: String(px), class: 'mask-img' });
   if (!cacheKey) {
     const cleanup = () => URL.revokeObjectURL(url);
     img.addEventListener('load', cleanup, { once: true });
@@ -1711,7 +1711,7 @@ function miniMaskByKey(aiKeyId, aiName) {
   if (!aiKeyId) return null;
   const m = masksNow?.byKey?.[aiKeyId];
   if (!m?.miniSvg) return null;
-  const img = maskImg(m.miniSvg, `${aiName || 'AI'} mask (${m.callsign}, ${m.label})`, 24, `mini:${m.aiKeyId}:${m.verdict}:${m.label}`);
+  const img = maskImg(m.miniSvg, `${aiName || 'AI'} key mark (${m.callsign}, ${m.label})`, 24, `mini:${m.aiKeyId}:${m.verdict}:${m.label}`);
   if (!img) return null;
   return el('span', { class: 'mini-mask', title: `${aiName || 'AI'} · ${m.callsign} · ${m.label}` }, img);
 }
@@ -1731,13 +1731,13 @@ const signedWorkLine = (w) => {
 function drawMasks() {
   const roster = $('#masks-roster'), ownerLine = $('#masks-owner-line'), forge = $('#masks-forge');
   if (!roster || !ownerLine) return;
-  if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading masks…' })); return; }
+  if (!masksNow) { roster.replaceChildren(el('p', { class: 'hint', text: 'Loading key marks…' })); return; }
   const targets = masksNow.targets ?? [];
-  ownerLine.textContent = `${masksNow.ownerKeyId} · This ID makes the 8 Home symbols on every AI\'s mask.`;
+  ownerLine.textContent = `${masksNow.ownerKeyId} · This ID makes the 8 Home symbols on every AI\'s key mark.`;
   if (!targets.length) {
     roster.replaceChildren(el('div', { class: 'mask-card none-yet' },
       el('p', { class: 'mask-name', text: 'No AIs connected yet' }),
-      el('p', { class: 'hint', text: 'Connect an AI on the Connect AI tab (or turn on Claude API) to make its mask here.' }),
+      el('p', { class: 'hint', text: 'Connect an AI on the Connect AI tab (or turn on Claude API) to make its key mark here.' }),
       el('button', { type: 'button', class: 'solid', text: 'Open Connect AI', on: { click: () => show('connect') } })));
     if (forge) forge.hidden = true;
     return;
@@ -1752,26 +1752,26 @@ function drawMasks() {
     if (!t.hasMask) {
       return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
         head(el('div', { class: 'mask-stage unminted', text: '?' }),
-          [el('span', { class: 'tag risk-high', text: 'No mask yet: cannot read or write' }),
+          [el('span', { class: 'tag risk-high', text: 'No key mark yet: cannot read or write' }),
             el('span', { class: `tag ${t.connected ? 'state-on' : 'state-off'}`, text: t.connected ? (t.kind === 'claude-api' ? 'key added' : 'connected') : 'off', title: t.kind === 'claude-api' && t.connected ? 'Anthropic checks the key when you send Claude your first message.' : undefined }),
             kindTag],
-          'Its mask is drawn from its key alone; there is nothing to choose.'),
+          'Its key mark is drawn from its key alone; there is nothing to choose.'),
         el('div', { class: 'mask-actions' },
-          el('button', { type: 'button', class: 'solid small', text: `Make its mask (${t.name})`, on: { click: () => openMintStep(t) } })));
+          el('button', { type: 'button', class: 'solid small', text: `Make its key mark (${t.name})`, on: { click: () => openMintStep(t) } })));
     }
     const stage = el('div', { class: 'mask-stage' });
-    const img = maskImg(t.view?.svg, `${t.name} mask (${t.callsign}): ${t.view?.label ?? ''}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.view?.label}`);
+    const img = maskImg(t.view?.svg, `${t.name} key mark (${t.callsign}): ${t.view?.label ?? ''}`, 76, `card:${t.aiKeyId}:${t.view?.verdict}:${t.view?.label}`);
     if (img) stage.append(img);
     return el('article', { class: 'mask-card', 'data-ai-key': t.aiKeyId },
       head(stage,
         [el('span', { class: `tag ${t.revoked ? 'risk-high' : 'state-on'}`, text: t.view?.label ?? (t.revoked ? 'Revoked' : 'Known') }), kindTag,
          // v0.3.6 (Vigil): a failed log check is a visible warning, never a quiet line that looks like an empty record.
          !t.revoked && t.signedWork && !t.signedWork.checked ? el('span', { class: 'tag risk-high', 'data-log-check': 'failed', text: 'Log check failed' }) : null],
-        `Mask made ${when(t.mintedAt)}. ${t.revoked ? 'Key revoked; its signed-work count is no longer shown.' : signedWorkLine(t.signedWork)}`),
+        `Key mark made ${when(t.mintedAt)}. ${t.revoked ? 'Key revoked; its signed-work count is no longer shown.' : signedWorkLine(t.signedWork)}`),
       t.pickedLook
         ? el('details', { class: 'mask-history' },
-            el('summary', { text: 'The look this mask had before v0.3.5' }),
-            el('p', { class: 'hint', text: `${prettyWord(t.pickedLook.archetype)} · ${prettyWord(t.pickedLook.material)}. Every mask is now drawn from its AI\'s key, so this old look is kept only as a record.` }))
+            el('summary', { text: 'The look this key mark had before v0.3.5' }),
+            el('p', { class: 'hint', text: `${prettyWord(t.pickedLook.archetype)} · ${prettyWord(t.pickedLook.material)}. Every key mark is now drawn from its AI\'s key, so this old look is kept only as a record.` }))
         : null);
   }));
   if (mintTargetId) {
@@ -1780,18 +1780,18 @@ function drawMasks() {
   }
 }
 
-// Making a mask is one short step: Haus shows the mark it will draw from the AI's key, and you press one button.
+// Making a key mark is one short step: Haus shows the mark it will draw from the AI's key, and you press one button.
 async function openMintStep(target) {
   const forge = $('#masks-forge'), body = $('#masks-forge-body'), title = $('#masks-forge-title');
   if (!forge || !body || !title) return;
   mintTargetId = target.aiKeyId;
-  title.textContent = `Make the mask for ${target.name} (${target.callsign})`;
+  title.textContent = `Make the key mark for ${target.name} (${target.callsign})`;
   const stage = el('div', { class: 'mask-stage' });
   const statusEl = el('span', { class: 'said', role: 'status' });
-  const mintBtn = el('button', { type: 'button', class: 'solid small', id: 'mint-submit', text: 'Make this mask' });
+  const mintBtn = el('button', { type: 'button', class: 'solid small', id: 'mint-submit', text: 'Make this key mark' });
   const cancelBtn = el('button', { type: 'button', class: 'ghost small', text: 'Cancel', on: { click: () => { mintTargetId = null; forge.hidden = true; } } });
   mintBtn.addEventListener('click', async () => {
-    mintBtn.disabled = true; statusEl.className = 'said'; statusEl.textContent = 'Making the mask…';
+    mintBtn.disabled = true; statusEl.className = 'said'; statusEl.textContent = 'Making the key mark…';
     try {
       const r = await api('/api/masks/mint', { aiKeyId: target.aiKeyId });
       masksNow = r.masks; mintTargetId = null; forge.hidden = true;
@@ -1802,14 +1802,14 @@ async function openMintStep(target) {
     el('div', { class: 'mask-forge-layout' },
       el('div', { class: 'mask-preview-box' }, stage),
       el('div', {},
-        el('p', { text: `Haus draws this mask from ${target.name}'s key and your Home's key, and nothing else. The mask is this AI's ID picture. Its shape never changes; only small marks change, to show whether the AI may write, is paused, or is revoked. The callsign ${target.callsign} is always shown with it, so you can see which AI's key was used.` }),
-        el('p', { class: 'hint', text: `Until it has a mask, ${target.name} can't read or write in the room. To get a new mask later, revoke its key and connect it again.` }),
+        el('p', { text: `Haus draws this key mark from ${target.name}'s key and your Home's key, and nothing else. The key mark is this AI's ID picture. Its shape never changes; only small signs on it change, to show whether the AI may write, is paused, or is revoked. The callsign ${target.callsign} is always shown with it, so you can see which AI's key was used.` }),
+        el('p', { class: 'hint', text: `Until it has a key mark, ${target.name} can't read or write in the room. To get a new key mark later, revoke its key and connect it again.` }),
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
   forge.hidden = false;
   forge.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   try {
     const r = await api('/api/masks/preview', { aiKeyId: target.aiKeyId });
-    const img = maskImg(r.view?.svg, `Mask for ${target.name} (${target.callsign})`, 140);
+    const img = maskImg(r.view?.svg, `Key mark for ${target.name} (${target.callsign})`, 140);
     stage.replaceChildren(...(img ? [img] : []));
   } catch (e) { statusEl.className = 'said bad'; statusEl.textContent = e.message; }
 }
@@ -2182,7 +2182,7 @@ $('#locked-add-form')?.addEventListener('submit', async (ev) => {
 
 // ---- the setup guide (owner, 2026-12-16): one next step at a time, pointed at, until the first AI is here ----
 // Calm-page rule (v0.2.10 "A"): one thing asks for attention at a time. The guide reads only what the page already
-// knows (the mode choice, the recovery offer, which cards were read, connections, masks, messages); it sends
+// knows (the mode choice, the recovery offer, which cards were read, connections, key marks, messages); it sends
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
 // on its own. "Show the setup guide" (Help) brings it back on this page.
 const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
@@ -2225,10 +2225,10 @@ const GUIDE = [
     on: () => true, done: connected,
     target: () => firstShown(['#desktop-step1:not(:checked)', '#desktop-step2', '#add-desktop', '#models .steps button[data-show]', '#gemini-way button.show', '#other-name']),
     say: () => `Pick the way that matches your AI app and follow its steps on this tab. Claude Desktop: "Add Haus to Claude Desktop", then confirm. Claude Code: press "Show the command". Gemini: press "Show Gemini's connection". Paste the command into Command Prompt and press Enter (Gemini's steps also say which settings file can take it instead). ${modeNow?.extras?.find(x => x.id === 'claude-api')?.on ? 'Claude API: paste your key under "Claude API (direct in the room)" and press "Use this key until Haus closes". ' : ''}What a Show button shows contains this AI's private key, so put it nowhere else.`, point: 'Connect here', place: ['right', 'left', 'below'] },
-  { id: 'mask', label: 'Make its mask', tab: 'masks', scroll: true,
+  { id: 'mask', label: 'Make its key mark', tab: 'masks', scroll: true,
     on: () => true, done: () => (masksNow?.targets ?? []).some(t => t.hasMask && !t.revoked),
     target: () => firstShown(['#mint-submit', '#masks-roster .mask-actions button.solid']),
-    say: () => 'Every AI needs its own mask before it can read or write in Haus. A mask is an ID picture that Haus draws from the AI\'s key. Press "Make its mask", then "Make this mask".', point: 'Make it here', place: ['right', 'left', 'below'] },
+    say: () => 'Every AI needs its own key mark before it can read or write in Haus. A key mark is an ID picture that Haus draws from the AI\'s key. Press "Make its key mark", then "Make this key mark".', point: 'Make it here', place: ['right', 'left', 'below'] },
   { id: 'hello', label: 'Say hello from your AI app', tab: null,
     on: () => !apiOnly(), done: () => aiSeenAt() !== Infinity,
     target: () => null,

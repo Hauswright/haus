@@ -48,7 +48,7 @@ FIRST RUN
    address but cannot read your files can't open your room.)
 5. FILES HAUS WRITES (everything stays in one folder on your PC):
      %APPDATA%\Haus\open-home.html       - private file that opens Home, on this PC only
-     %APPDATA%\Haus\room.json            - room chat, tasks, plans & masks (encrypted)
+     %APPDATA%\Haus\room.json            - room chat, tasks, plans & key marks (encrypted)
      %APPDATA%\Haus\ai-keys.json         - individual keys for connected AIs (encrypted)
      %APPDATA%\Haus\patina-secret        - checks each AI's signed-work record (encrypted)
      %APPDATA%\Haus\master.key.dpapi     - install key protected by your Windows account
@@ -100,8 +100,8 @@ FIRST RUN
 6. In Home, open the "Connect AI" tab.
 7. Read Claude's card (it is open) and press "I've read this". Every
    AI has the same card; the ways to connect one show after it.
-8. Click "Add Haus to Claude Desktop", then make Claude's mask on the
-   Masks tab (every AI needs its mask, drawn by Haus from its key,
+8. Click "Add Haus to Claude Desktop", then make Claude's key mark on the
+   Key marks tab (every AI needs its key mark, drawn by Haus from its key,
    before it can connect or speak).
 9. Quit Claude Desktop fully (right-click its icon in the tray by the
    clock, Quit) and open it again.
@@ -117,7 +117,7 @@ FIRST RUN
 Using Claude Code, Gemini or another AI app instead? Read its card on
 the same tab and press "I've read this"; a "Show" button for it then
 appears: press it, copy what it shows into that app, and make that AI's
-mask on the Masks tab before connecting. What it shows holds that
+key mark on the Key marks tab before connecting. What it shows holds that
 connection's key: put it nowhere else.
 
 GEMINI AS A SECOND AI (next to Claude, or alone)
@@ -125,8 +125,8 @@ GEMINI AS A SECOND AI (next to Claude, or alone)
    your own Google account, the one that has your plan. Haus never
    sees that sign-in.
 2. In Home, "Connect AI": read Gemini's card, press "I've read
-   this", then "Show Gemini's connection", and make Gemini's mask on
-   the Masks tab.
+   this", then "Show Gemini's connection", and make Gemini's key mark on
+   the Key marks tab.
 3. Open Command Prompt from the Start menu, paste the command it shows
    (agy mcp add ...) and press Enter. Or copy the settings into
    the file your Gemini app reads:
@@ -254,7 +254,7 @@ GOOD TO KNOW
 - If you move Haus.exe to another folder, click "Add Haus to Claude
   Desktop" again so Claude finds it in the new place.
 - Coming from v0.2: quit it (Help, "Quit Haus"), then start
-  this one. Your room, board, notes, masks and connections are kept. On
+  this one. Your room, board, notes, key marks and connections are kept. On
   this first run in an upgraded v0.2 folder, Haus encrypts your data
   files once and tells you so. It keeps unencrypted *.v02-backup copies
   until the next time it starts without a problem, then deletes them. Restart your AI app so it starts the new Haus tool.
@@ -263,9 +263,9 @@ GOOD TO KNOW
 - Connected an AI with an earlier build of v0.2.00 or with v0.1.00?
   Connect it again (the button, or "Show" for Claude Code and Gemini),
   then restart that AI app. Until you do, Haus refuses that AI:
-  every AI needs its own key and a mask.
+  every AI needs its own key and a key mark.
 
-UPDATING HAUS (your room, keys, and masks stay safe)
+UPDATING HAUS (your room, keys, and key marks stay safe)
 - Windows 10 / 11:
     1. Click "Quit Haus" in the top bar of Home (wait 2 seconds).
     2. Download the new Haus-vX.Y.Z-win-x64.zip and verify its SHA-256.

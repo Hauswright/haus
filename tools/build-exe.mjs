@@ -513,7 +513,7 @@ async function selfTest(exe) {
     await person('/api/legacy', { allow: false });
     const after = await (await fetch(B + '/api/room', { headers: hdr })).json();
     // Mandatory mask gate (#28): even with legacy key enabled, a keyless/unverified connection has no mask and fails closed.
-    if (oldPost.isError !== true || !/needs its mask \(drawn from its key\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/needs its mask \(drawn from its key\)/.test(oldNotes.content[0].text)
+    if (oldPost.isError !== true || !/needs its key mark \(drawn from its key\)/.test(oldPost.content[0].text) || oldNotes.isError !== true || !/needs its key mark \(drawn from its key\)/.test(oldNotes.content[0].text)
       || after.notes.length !== 1 || after.notes[0].text !== 'Built and run.') throw new Error(`keyless check failed: ${JSON.stringify({ oldPost, oldNotes, notes: after.notes })}`);
     // Quit Haus, as the page does it: the program itself must end.
     const gone = new Promise(resolve => server.once('exit', code => resolve(code)));

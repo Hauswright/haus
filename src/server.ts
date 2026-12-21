@@ -63,7 +63,7 @@ export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', '
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
 /** v0.3.5: what an AI whose key was revoked is told by the mask gate. */
-const REVOKED_MASK = 'This AI\'s key was revoked, so its mask no longer counts. Reconnect it with a fresh key, then make its mask on the Masks tab in Home.';
+const REVOKED_MASK = 'This AI\'s key was revoked, so its key mark no longer counts. Reconnect it with a fresh key, then make its key mark on the Key marks tab in Home.';
 /** v0.3.4: setting or changing a Home password needs a recovery key the person typed back. */
 export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last 4 characters to confirm you saved it (Security tab). It is the only way back if you forget the password. A key made by Haus v0.3.3 or older does not count yet: Haus did not ask you to confirm it then.';
 export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
@@ -424,7 +424,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         status: 403,
         code: 'mask_required' as const,
         retryable: false as const,
-        error: 'Claude (API) needs its mask (drawn from its key) before it can reply. Make it on the Masks tab in Home.',
+        error: 'Claude (API) needs its key mark (drawn from its key) before it can reply. Make it on the Key marks tab in Home.',
         claudeApi: st,
       };
     }
@@ -599,7 +599,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             id: null,
             error: {
               code: -32001,
-              message: 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.',
+              message: 'This AI needs its key mark (drawn from its key) before it can connect. Make it on the Key marks tab in Home.',
               data: { code: 'mask_required', retryable: false },
             },
             code: 'mask_required',
@@ -613,7 +613,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // Pause, revoke or a mask revoked while the body was still arriving wins (outside review finding 9): asked again now.
         { const again = remote.authenticate(bearer, keys), m2 = room.masks()[key.id];
           if (!again || again.id !== key.id) { wwwAuth(res, remote.publicOrigin, base); return; }
-          if (!m2 || m2.revokedAt) { json(res, 403, { error: 'This AI\'s mask was revoked.', code: 'mask_required', retryable: false }, NO_STORE); return; }
+          if (!m2 || m2.revokedAt) { json(res, 403, { error: 'This AI\'s key mark was revoked.', code: 'mask_required', retryable: false }, NO_STORE); return; }
           if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; } }
         // Enforce identical per-AI read/write rate limits as local `/ai/` connections.
         const now = Date.now(), slot = key.id;
@@ -666,7 +666,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Mandatory mask gate (Stage 1a): bind active, unrevoked frozen mask strictly to the authenticated credential's key.id.
       const aiMask = key ? room.masks()[key.id] : undefined;
       if (!key || !aiMask || aiMask.revokedAt || aiMask.mask.aiKeyId !== key.id || !verifyFrozenMask(aiMask.mask)) {
-        send(res, 403, { error: aiMask?.revokedAt ? REVOKED_MASK : 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.', code: 'mask_required', retryable: false }); return;
+        send(res, 403, { error: aiMask?.revokedAt ? REVOKED_MASK : 'This AI needs its key mark (drawn from its key) before it can connect. Make it on the Key marks tab in Home.', code: 'mask_required', retryable: false }); return;
       }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
@@ -1308,7 +1308,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const target = targets.find(t => t.aiKeyId === aiKeyId);
         if (!target) { json(res, 404, { error: 'no connected AI matches that aiKeyId' }); return; }
         const minted = room.mintMask({ aiKeyId: target.aiKeyId, aiName: target.name });
-        if (typeof minted === 'string') { json(res, /already has its mask|was revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
+        if (typeof minted === 'string') { json(res, /already has its key mark|was revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
         log('mask-minted', { aiKeyId: target.aiKeyId, fromKey: true });
         json(res, 200, { minted, masks: masksView() }); return;
       }
@@ -1867,7 +1867,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           room.logPermission({ perm: 'legacy_key', action: j.allow ? 'grant' : 'revoke', from: was ? 'allowed (unverified)' : 'off', to: j.allow ? 'allowed (unverified)' : 'off', risk: 'high', confirmed: j.allow ? 'double' : 'none', source: src });
         }
         log(j.allow ? 'old-key-allowed' : 'old-key-off'); tell('ais', ais());
-        json(res, 200, { ais: ais(), permissions: permissionsView(), ...(j.allow ? { note: 'This has no effect: every AI needs its own key and a mask, so the old shared key no longer works.' } : {}) }); return;
+        json(res, 200, { ais: ais(), permissions: permissionsView(), ...(j.allow ? { note: 'This has no effect: every AI needs its own key and a key mark, so the old shared key no longer works.' } : {}) }); return;
       }
       // The board, from your side: add a task, or change one (close it, reopen it, hand it to someone).
       if (req.method === 'POST' && path === '/api/tasks') {

@@ -1793,11 +1793,11 @@ export class Room {
     const all = this.#s.masks ?? (this.#s.masks = {});
     if (Object.prototype.hasOwnProperty.call(all, input.aiKeyId)) {
       const existing = all[input.aiKeyId];
-      if (existing.revokedAt) return 'this AI key was revoked; reconnect it with a fresh key to make a new mask';
-      return 'this AI already has its mask; a mask never changes';
+      if (existing.revokedAt) return 'this AI key was revoked; reconnect it with a fresh key to make a new key mark';
+      return 'this AI already has its key mark; a key mark never changes';
     }
     const activeCount = Object.values(all).filter(r => !r.revokedAt).length;
-    if (activeCount >= STORE.maxMasks) return `at most ${STORE.maxMasks} active masks can be stored in one Home`;
+    if (activeCount >= STORE.maxMasks) return `at most ${STORE.maxMasks} active key marks can be stored in one Home`;
     // Keep tombstone history bounded so key rotation never permanently locks out making marks (Opus HIGH #2).
     const maxTotal = STORE.maxMasks * 4;
     if (Object.keys(all).length >= maxTotal) {
@@ -1811,7 +1811,7 @@ export class Room {
     if (typeof frozen === 'string') return frozen;
     const rec: StoredMask = { mask: frozen, aiName: name(input.aiName), mintedAt: Date.now(), keyMark: true };
     all[input.aiKeyId] = rec;
-    this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'no mask', to: `mask drawn from its key (${rec.aiName})`, risk: 'normal', confirmed: 'single', source: 'masks', detail: input.aiKeyId });
+    this.logPermission({ perm: 'mask_mint', action: 'grant', from: 'no key mark', to: `key mark drawn from its key (${rec.aiName})`, risk: 'normal', confirmed: 'single', source: 'masks', detail: input.aiKeyId });
     this.#save();
     this.#emit({ kind: 'masks', data: this.masks() });
     return JSON.parse(JSON.stringify(rec));
@@ -1823,7 +1823,7 @@ export class Room {
     const rec = all[aiKeyId];
     if (rec.revokedAt) return JSON.parse(JSON.stringify(rec));
     rec.revokedAt = Date.now();
-    this.logPermission({ perm: 'mask_revoke', action: 'revoke', from: `mask (${rec.aiName})`, to: 'revoked (its signed-work count no longer shows)', risk: 'normal', confirmed: 'none', source: 'masks', detail: aiKeyId });
+    this.logPermission({ perm: 'mask_revoke', action: 'revoke', from: `key mark (${rec.aiName})`, to: 'revoked (its signed-work count no longer shows)', risk: 'normal', confirmed: 'none', source: 'masks', detail: aiKeyId });
     this.#save();
     this.#emit({ kind: 'masks', data: this.masks() });
     return JSON.parse(JSON.stringify(rec));

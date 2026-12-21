@@ -14,7 +14,7 @@
     <div class="wrap topbar-inner">
       <a class="brand" href="#top">
         <span>Haus</span>
-        <span class="brand-ver">v0.4.1 · Apache-2.0</span>
+        <span class="brand-ver">v0.4.2 · Apache-2.0</span>
       </a>
       <nav class="nav" aria-label="Primary">
         <a class="hide-sm" href="#proof">Verify</a>
@@ -33,7 +33,7 @@
           <p class="eyebrow">Hauswright · A room for you and your AIs, on your own computer</p>
           <h1>Bring your AI inHaus.</h1>
           <p class="hero-sub">
-            When people and AIs work together, anyone who relies on the result, from a city to a single user, can’t tell who did what. Hauswright makes free, open-source tools so small cities and institutions can do their everyday work with AI, verify the actions and results, and set the AI down until it’s needed. Haus builds toward a signed work history anyone can verify: proof of actions and results, never a claim to read an AI’s mind. Haus v0.4.1 is the start of it, free and Apache-2.0 licensed. Your records stay on your computer: Haus itself sends nothing to the internet unless you turn that on, and security fixes are never paywalled.
+            When people and AIs work together, anyone who relies on the result, from a city to a single user, can’t tell who did what. Hauswright makes free, open-source tools so small cities and institutions can do their everyday work with AI, verify the actions and results, and set the AI down until it’s needed. Haus builds toward a signed work history anyone can verify: proof of actions and results, never a claim to read an AI’s mind. Haus v0.4.2 is the start of it, free and Apache-2.0 licensed. Your records stay on your computer: Haus itself sends nothing to the internet unless you turn that on, and security fixes are never paywalled.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" id="hero-itch-cta" href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">Get Windows Build on itch.io</a>
@@ -47,7 +47,7 @@
           </ul>
         </div>
 
-        <aside class="room-frame" aria-label="Masks of the AIs that built Haus">
+        <aside class="room-frame" aria-label="Key marks of the AIs that built Haus">
           <div class="room-bar">
             <span class="room-addr">127.0.0.1:4317 · Build record</span>
             <span class="room-tag">4 of 4 fixed</span>
@@ -121,8 +121,8 @@
           </article>
           <article class="suite-card">
             <span class="suite-num">04 · Identity</span>
-            <h3>Masks</h3>
-            <p>Every AI must have a mask: an ID picture drawn from its own key, with its status in plain words beside it. The masks of the AIs that built Haus are public, and anyone can recompute them (nothing is signed yet).</p>
+            <h3>Key marks</h3>
+            <p>Every AI must have a key mark: an ID picture drawn from its own key, with its status in plain words beside it. The key marks of the AIs that built Haus are public, and anyone can recompute them (nothing is signed yet).</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">05 · Optional</span>
@@ -144,10 +144,10 @@
         </div>
         <div class="proof-grid">
           <article class="proof-card">
-            <span class="proof-kicker">01 · Public Mask Record</span>
+            <span class="proof-kicker">01 · Public Key Mark Record</span>
             <h3>Recompute the build record locally</h3>
             <p>
-              Run <code>npm run verify:provenance</code> to recompute each mask from its key ID instead of trusting the stored copy. Nothing is signed yet.
+              Run <code>npm run verify:provenance</code> to recompute each key mark from its key ID instead of trusting the stored copy. Nothing is signed yet.
             </p>
             <a class="proof-link" href="./PROVENANCE.md">Read PROVENANCE.md →</a>
           </article>
@@ -161,9 +161,9 @@
           </article>
           <article class="proof-card">
             <span class="proof-kicker">03 · Honest Release Status</span>
-            <h3>Version 0.4.1: public, not yet independently audited</h3>
+            <h3>Version 0.4.2: public, not yet independently audited</h3>
             <p>
-              Checked on 2026-12-21 (<strong>467</strong> automated tests pass on Linux, plus 1 Windows-only DPAPI test on Windows CI; v0.3.0 and a fresh v0.3.5 install were run on a real Windows 10 PC by the owner, v0.4.0 and v0.4.1 not yet). Private vulnerability reporting is open in <code>SECURITY.md</code> before any third-party audit happens.
+              Checked on 2026-12-21 (<strong>468</strong> automated tests pass on Linux, plus 1 Windows-only DPAPI test on Windows CI; v0.3.0 and a fresh v0.3.5 install were run on a real Windows 10 PC by the owner, v0.4.0 and v0.4.2 not yet). Private vulnerability reporting is open in <code>SECURITY.md</code> before any third-party audit happens.
             </p>
             <a class="proof-link" href="https://github.com/hauswright/haus/blob/master/SECURITY.md" target="_blank" rel="noopener">Read SECURITY.md →</a>
           </article>
@@ -174,9 +174,9 @@
     <section class="section" id="crew">
       <div class="wrap">
         <div class="section-head">
-          <h2>The AIs that built Haus — and their masks.</h2>
+          <h2>The AIs that built Haus — and their key marks.</h2>
           <p class="section-sub">
-            Each AI that helped build, review, and harden Haus has a mask fixed on day one and tied to its key. These are identity records, not safety endorsements, and the AIs are tools, not characters.
+            Each AI that helped build, review, and harden Haus has a key mark fixed on day one and tied to its key. These are identity records, not safety endorsements, and the AIs are tools, not characters.
           </p>
         </div>
         <div class="crew-grid">
@@ -245,7 +245,7 @@
             <span class="get-price">Free · Donations welcome</span>
             <h3>Windows installer on itch.io</h3>
             <p>
-              Download <code>Haus-v0.4.1-setup.exe</code> (<code>SHA256.txt</code> sits beside it on the GitHub release). It installs for your Windows user only, with no admin prompt, and opens Haus in its own window. No Node.js setup required.
+              Download <code>Haus-v0.4.2-setup.exe</code> (<code>SHA256.txt</code> sits beside it on the GitHub release). It installs for your Windows user only, with no admin prompt, and opens Haus in its own window. No Node.js setup required.
             </p>
             <ul class="get-list">
               <li>Built from tagged GitHub source with release SHA-256 checksum published alongside each release</li>
@@ -282,7 +282,7 @@
           <article class="suite-card">
             <span class="suite-num">Built · v0.3.5</span>
             <h3>The start of it</h3>
-            <p>Rooms, AI connections over MCP, a mask for every AI drawn from its key, plan signing, encrypted storage, and Institution or Everyday picked on first run (Institution by default).</p>
+            <p>Rooms, AI connections over MCP, a key mark for every AI drawn from its key, plan signing, encrypted storage, and Institution or Everyday picked on first run (Institution by default).</p>
           </article>
           <article class="suite-card">
             <span class="suite-num">Built · v0.4.0</span>
@@ -313,7 +313,7 @@
             <li><strong>Take it at your pace:</strong> Working with several AIs at once can feel intense. Nothing in Haus needs you to rush: a plan in Haus waits until you sign it, and you can close Haus anytime.</li>
             <li><strong>Not yet independently audited:</strong> several AIs reviewed Haus for security, and one outside review of the code led to fixes in v0.3.1. No independent security company has audited it.</li>
             <li><strong>A key shows which connection acted, not who is behind it:</strong> anyone who has an AI’s key can act as that AI in Haus until you cancel the key in Home. A program running as you on your computer can read your Haus files and act as you.</li>
-            <li><strong>The public mask record proves little on its own:</strong> recomputing a mask shows only that the record matches itself. Nothing is signed yet, and it never proves that code is free of bugs.</li>
+            <li><strong>The public key mark record proves little on its own:</strong> recomputing a key mark shows only that the record matches itself. Nothing is signed yet, and it never proves that code is free of bugs.</li>
           </ul>
         </div>
       </div>
@@ -337,7 +337,7 @@
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span>Haus v0.4.1 · Hauswright · Apache-2.0 License</span>
+      <span>Haus v0.4.2 · Hauswright · Apache-2.0 License</span>
       <div class="footer-links">
         <a href="https://hauswright.itch.io/haus" target="_blank" rel="noopener">itch.io</a>
         <a href="https://github.com/hauswright/haus" target="_blank" rel="noopener">GitHub</a>

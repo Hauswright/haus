@@ -17,7 +17,7 @@
       <button type="button" class="tab" data-tab="room" aria-pressed="true">Room</button>
       <button type="button" class="tab" data-tab="board" aria-pressed="false" id="board-tab" hidden>Board</button>
       <button type="button" class="tab" data-tab="connect" aria-pressed="false" id="connect-tab">Connect AI<span class="nudge" id="connect-nudge" hidden> <span aria-hidden="true">&bull;</span><span class="sr"> (start here)</span></span></button>
-      <button type="button" class="tab" data-tab="masks" aria-pressed="false" id="masks-tab">Masks</button>
+      <button type="button" class="tab" data-tab="masks" aria-pressed="false" id="masks-tab">Key marks</button>
       <button type="button" class="tab" data-tab="permissions" aria-pressed="false" id="permissions-tab">Permissions</button>
       <button type="button" class="tab" data-tab="security" aria-pressed="false" id="security-tab">Security</button>
       <button type="button" class="tab" data-tab="help" aria-pressed="false" title="Help and data">Help</button>
@@ -34,7 +34,7 @@
     <details class="guide-expect" id="guide-expect"><summary>What to expect</summary>
       <ol>
         <li><strong>You need an AI you already use</strong>: an AI app signed in with your own account (Claude Desktop, Claude Code, Gemini (Antigravity), or another app that supports MCP, the standard way AI apps connect to tools), an open model you run on this computer, or (in Everyday mode) a Claude API key. Using an online AI counts against your own plan or API credits. Haus adds no charge.</li>
-        <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, one step happens in that app: restart it and say hello (Claude Code and Gemini also need one command pasted into Command Prompt, or Gemini's settings pasted into a file). Every AI also needs a mask before it can read or write here. A mask is an ID picture that Haus draws from that AI's private key. On Windows, one step is saving a recovery key: Haus has no account, so there is no online reset.</li>
+        <li><strong>Setup is <span id="guide-expect-n">6 steps</span>.</strong> This guide points at each one. With an AI app, one step happens in that app: restart it and say hello (Claude Code and Gemini also need one command pasted into Command Prompt, or Gemini's settings pasted into a file). Every AI also needs a key mark before it can read or write here. A key mark is an ID picture that Haus draws from the ID of that AI's key (never the secret part). On Windows, one step is saving a recovery key: Haus has no account, so there is no online reset.</li>
         <li><strong>An AI in an app is here only while you talk to it there.</strong> It doesn't sit in the room on its own. In Everyday mode, Claude API can answer right in the room when you write.</li>
         <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every plan an AI puts in Haus waits until you press Sign plan and then confirm, even if you give them more freedom later. Your signature is a record, not a lock. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
         <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any online AI you connect sends what it reads here to its own company. A model you run on this computer reads it on this computer.</li>
@@ -93,7 +93,7 @@
           <tr><th scope="row">Every plan an AI puts in Haus waits for your signature</th><td>Yes</td><td>Yes</td></tr>
           <tr><th scope="row">Haus keeps your room on this computer, encrypted</th><td>Yes</td><td>Yes</td></tr>
           <tr><th scope="row">Haus itself sends your room's messages to an AI company</th><td>No, unless you allow Claude API in the room (Security tab)</td><td>Only if you turn on Claude API in the room</td></tr>
-          <tr><th scope="row">Each AI needs its own key and mask</th><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Each AI needs its own key and key mark</th><td>Yes</td><td>Yes</td></tr>
         </tbody>
         <tbody id="mode-diff-extras"></tbody>
         <tbody>
@@ -169,7 +169,7 @@
     <div class="board" id="tasks" aria-live="polite"></div>
     <section id="handoffs-part" hidden>
       <h2 class="sub">Work handed over by your AIs</h2>
-      <p class="lede">When an AI stops or passes work on, it can leave a card saying what the task is, how far it got, which files it touched, what is still open, and whether the work was checked. Press "I've checked this" once you have looked at a card. That adds one to the AI's count of signed work on the Masks tab.</p>
+      <p class="lede">When an AI stops or passes work on, it can leave a card saying what the task is, how far it got, which files it touched, what is still open, and whether the work was checked. Press "I've checked this" once you have looked at a card. That adds one to the AI's count of signed work on the Key marks tab.</p>
       <p class="said bad" id="handoff-note" role="alert"></p>
       <div id="handoffs" class="handoff-list"></div>
     </section>
@@ -311,15 +311,15 @@
     </section>
   </main>
   <main id="masks" class="pane" hidden>
-    <h1>Masks</h1>
-    <p class="lede">A mask is an AI's ID picture. Every AI needs one before it can read or write here. Haus draws it from the ID of that AI's key (never the secret part) and the ID of your Home's key, so neither you nor the AI can change how it looks. Only the marks that show its status change. It is always shown with the AI's callsign, a short code name made from the same key, so you can see which AI's key was used. Two AIs can have the same shape. To tell them apart, look at the callsign and the 12 small symbols that come from each AI's own key. The other 8 symbols stand for your Home and are the same on all your AIs.</p>
+    <h1>Key marks</h1>
+    <p class="lede">A key mark is an AI's ID picture. Every AI needs one before it can read or write here. Haus draws it from the ID of that AI's key (never the secret part) and the ID of your Home's key, so neither you nor the AI can change how it looks. Only the small signs that show its status change. It is always shown with the AI's callsign, a short code name made from the same key, so you can see which AI's key was used. Two AIs can have the same shape. To tell them apart, look at the callsign and the 12 small symbols that come from each AI's own key. The other 8 symbols stand for your Home and are the same on all your AIs. (Key marks were called Masks up to v0.4.1.)</p>
     <section class="way" id="masks-roster-box">
       <h2>Your AIs</h2>
       <details class="hint" id="masks-owner-details"><summary>Your Home's own mark (the same on all your AIs)</summary><p class="mask-trace" id="masks-owner-line"></p></details>
       <div id="masks-roster" class="masks-grid"></div>
     </section>
     <section class="way" id="masks-forge" hidden>
-      <h2 id="masks-forge-title">Make a mask</h2>
+      <h2 id="masks-forge-title">Make a key mark</h2>
       <div id="masks-forge-body"></div>
     </section>
   </main>
@@ -352,7 +352,7 @@
     </section>
     <section class="way" id="record-part">
       <h2>Work record</h2>
-      <p class="hint">A history of what happened in this Haus: plans proposed, signed or declined, steps and tasks, work AIs handed over, and changes to permissions (levels, mode, add-ons, connections, masks). Haus only adds to it and never shortens or rewrites it. Each entry is linked to the one before, and the newest is signed with this Home's own key. If an entry is removed, changed or cut off, the check below shows it.</p>
+      <p class="hint">A history of what happened in this Haus: plans proposed, signed or declined, steps and tasks, work AIs handed over, and changes to permissions (levels, mode, add-ons, connections, key marks). Haus only adds to it and never shortens or rewrites it. Each entry is linked to the one before, and the newest is signed with this Home's own key. If an entry is removed, changed or cut off, the check below shows it.</p>
       <p class="hint"><strong>Witnessed</strong>: Haus saw it happen (a request to Haus, a button you pressed, or something Haus did). <strong>Reported</strong>: an AI says it did work that Haus did not see. This is a record, not a lock: what an AI does outside Haus appears here only if the AI reports it.</p>
       <p class="record-check" id="record-check" role="status">Checking…</p>
       <p class="hint" id="record-key"></p>
@@ -455,7 +455,7 @@
       <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any AI you connect sends what it reads in Home to its own company.</p>
       <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus. Your AI app can't start or restart Haus through its Haus tool.</p>
       <p class="hint"><strong>When you're away (always on; it gives your AIs a rest):</strong> if you do nothing in Home (or in Home through Remote Mode) for 15 minutes, each AI can make up to 20 more requests. Progress on a plan you signed doesn't count. After that, Haus answers it only with the message <code>idle_paused</code>. The AI can continue once you send or change something in Home, or press <strong>Let it continue</strong> on the Connect AI tab, where you can also change both numbers. Reading, scrolling, or talking to your AI in its own app doesn't count as doing something in Home.</p>
-      <p class="hint">Files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans and masks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (a key that checks each AI's record of signed work), <code>ai-token</code> (the old shared key, off unless you allow it), <code>master.key.dpapi</code> (the key that opens your Haus data, protected by your Windows account) or <code>master.key</code> (the same key as a plain file, on Linux and macOS or if you chose it), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional private notes, locked with your passphrase), <code>open-home.html</code> (opens Home in your browser), <code>*.v02-backup</code> (a temporary, unencrypted copy made when upgrading; removed the next time Haus starts normally), <code>*.older-plain-*</code> (a backup made if an older Haus was run on this folder), <code>work-record.log</code> and <code>work-record.head</code> (the work record and its latest signature), <code>home-key</code> (the key that signs it), <code>ai-keys.json.unreadable-*</code> (the old file, kept only if Haus can't read it), <code>remote-admin-secret</code> (only with Remote Mode), <code>haus.log</code> (a readable activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). To start Haus without opening a browser tab, run <code>Haus.exe --no-open</code>.</p>
+      <p class="hint">Files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans and key marks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (a key that checks each AI's record of signed work), <code>ai-token</code> (the old shared key, off unless you allow it), <code>master.key.dpapi</code> (the key that opens your Haus data, protected by your Windows account) or <code>master.key</code> (the same key as a plain file, on Linux and macOS or if you chose it), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional private notes, locked with your passphrase), <code>open-home.html</code> (opens Home in your browser), <code>*.v02-backup</code> (a temporary, unencrypted copy made when upgrading; removed the next time Haus starts normally), <code>*.older-plain-*</code> (a backup made if an older Haus was run on this folder), <code>work-record.log</code> and <code>work-record.head</code> (the work record and its latest signature), <code>home-key</code> (the key that signs it), <code>ai-keys.json.unreadable-*</code> (the old file, kept only if Haus can't read it), <code>remote-admin-secret</code> (only with Remote Mode), <code>haus.log</code> (a readable activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). To start Haus without opening a browser tab, run <code>Haus.exe --no-open</code>.</p>
       <p class="hint">Upgrading from v0.2: on your first run in an existing v0.2 folder, Haus encrypts your data files. It keeps temporary, unencrypted <code>*.v02-backup</code> copies, tells you about them, and deletes them the next time it starts normally.</p>
       <p><button type="button" class="ghost" id="guide-again">Show the setup guide</button> <span class="hint">The guide at the top of Home points at each step of connecting your first AI, one at a time.</span></p>
       <p><a class="ghost" id="export" href="/api/export" download>Save a copy of my room</a> <span class="hint">One JSON file with every message, plan, task and AI note.</span></p>
@@ -516,7 +516,7 @@
     </section>
     <section class="way">
       <h2>Updating Haus (Windows and Linux)</h2>
-      <p>Your room, keys, and masks are kept in your data folder, separate from the program (<code id="data-dir-upd"></code>), so updating Haus doesn't delete your AIs or your room.</p>
+      <p>Your room, keys, and key marks are kept in your data folder, separate from the program (<code id="data-dir-upd"></code>), so updating Haus doesn't delete your AIs or your room.</p>
       <ul>
         <li class="in-window" hidden><strong>Installed with the Haus installer:</strong> close the Haus window, then run the new <code>Haus-vX.Y.Z-setup.exe</code>. It replaces the program and keeps your room.</li>
         <li class="in-tab"><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>

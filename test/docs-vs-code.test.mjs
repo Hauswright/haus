@@ -31,10 +31,10 @@ test('Docs-vs-code: local launch secret (open-home.html) and mandatory mask gate
   assert.match(readme, /open-home\.html/, 'README.md must list open-home.html');
   assert.match(startHere, /open-home\.html/, 'tools/start-here.txt must list open-home.html');
   assert.doesNotMatch(startHere, /type\s+http:\/\/127\.0\.0\.1:4317/i, 'start-here.txt must not tell users to type http://127.0.0.1:4317/ to open Home');
-  assert.match(startHere, /make \S+ mask on the\s+Masks tab/i, 'start-here.txt must include the mandatory step that makes the mask');
+  assert.match(startHere, /make \S+ key mark on the\s+Key marks tab/i, 'start-here.txt must include the mandatory step that makes the key mark');
 
   for (const [name, text] of [['README.md', readme], ['tools/start-here.txt', startHere], ['docs/index.html', indexHtml]]) {
-    assert.doesNotMatch(text, /masks?\s+(are\s+)?optional/i, `${name} must not claim masks are optional`);
+    assert.doesNotMatch(text, /(masks?|key marks?)\s+(are\s+)?optional/i, `${name} must not claim key marks are optional`);
   }
 });
 
@@ -68,4 +68,26 @@ test('Docs-vs-code: zero external Google Fonts, honest provenance, honest VPS DC
 
   const spec = read('SPEC.md');
   assert.match(spec, /docs\/unwired\.md/, 'SPEC.md must point to docs/unwired.md for unwired v0 libraries');
+});
+
+test('Wording (v0.4.2): people and AIs read "key mark", never "mask" (#96)', () => {
+  const old = /\bmasks?\b/i;
+  const formerName = '(Key marks were called Masks up to v0.4.1.)';
+  assert.ok(read('ui', 'room.html').includes(formerName), 'the Key marks tab says the old name once');
+  for (const page of ['room.html', 'index.html', 'lock.html']) {
+    const shown = read('ui', page).replace(formerName, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '');
+    for (const [, attr] of shown.matchAll(/\b(?:alt|title|aria-label|placeholder)="([^"]*)"/g)) assert.doesNotMatch(attr, old, `ui/${page}: ${attr}`);
+    assert.doesNotMatch(shown.replace(/<[^>]*>/g, ' '), old, `ui/${page} shows the old word`);
+  }
+  assert.doesNotMatch(read('tools', 'start-here.txt'), old, 'tools/start-here.txt shows the old word');
+  // In code, a sentence is a quoted text with a space in it; ids, routes, CSS classes and the mask_required code have none or are listed here.
+  const code = /mask-[a-z]|#masks|\/masks|masks\.js/;
+  for (const f of [['ui', 'room.js'], ['ui', 'app.js'], ['ui', 'models.js'], ['ui', 'lock.js'], ['src', 'server.ts'], ['src', 'store.ts'], ['src', 'remote.ts'], ['src', 'mcp.ts'], ['src', 'claude-api.ts']]) {
+    for (const line of read(...f).split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l))) {
+      for (const [quoted] of line.matchAll(/'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"/g)) {
+        if (!quoted.includes(' ') || code.test(quoted)) continue;
+        assert.doesNotMatch(quoted.replace(/\$\{[^}]*\}/g, ''), old, `${f.join('/')}: ${quoted.slice(0, 160)}`);
+      }
+    }
+  }
 });
