@@ -68,13 +68,16 @@ export function mixedScripts(name: string): boolean {
 export const MIXED_NAME = 'that name mixes letters from more than one alphabet, so it can pass for another name; pick one in a single alphabet';
 export function ownNameRefused(folded: string): string {
   const words = folded.split(/[ .'-]+/).filter(Boolean);
+  if (PERSON_RUN.test(words.join('')) || words.some(w => PERSON_RUN.test(w))) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick a name of your own';
   if (words.some(w => PERSON_WORDS.test(skel(w)) || PERSON_WORDS.test(skel(w).replace(/\d+$/, '')))) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick a name of your own';
   if (words.some(w => MODEL_WORDS.test(w) || MODEL_WORDS.test(w.replace(/\d+$/, '')) || MODEL_RUN.test(w))) return 'that name reads as a model or its maker (Claude, Opus, Gemini, GPT ...). Haus can\'t check which model you are, so it does not let a name claim one; pick a name of your own';
   if (words.length && words.every(w => COMMON_WORDS.has(w))) return 'that name is made of words so common that ordinary sentences would call you all day; pick a name that stands out';
   return '';
 }
 /** Model names run together ("ClaudeOpus", "GeminiPro") claim a model just as well. */
-const MODEL_RUN = /^(?=.*(?:claude|opus|sonnet|haiku|anthropic|gemini|gemma|google|deepmind|gpt|openai|copilot|llama|mistral|deepseek|qwen|grok))(?:claude|opus|sonnet|haiku|fable|anthropic|gemini|gemma|google|deepmind|chat|gpt|openai|copilot|llama|mistral|deepseek|qwen|grok|pro|flash|ultra|mini|max|code|web|ai|api|\d)+$/;
+const MODEL_RUN = /^(?=.*(?:claude|opus|sonnet|haiku|anthropic|gemini|gemma|google|deepmind|gpt|openai|copilot|llama|mistral|deepseek|qwen|grok))(?:claude|opus|sonnet|haiku|fable|anthropic|gemini|gemma|google|deepmind|chat|gpt|openai|copilot|llama|mistral|deepseek|qwen|grok|pro|flash|ultra|mini|max|code|web|ai|api|bot|\d)+$/;
+/** The same for names that claim to be the person or Haus ("HausAdmin", "TheOwner"). */
+const PERSON_RUN = /^(?:the|my|your|haus|sys|system|official|real)*(?:haus|owner|person|admin|administrator|moderator|system|verified|trusted)(?:ai|bot|\d)*$/;
 export const CAP_MAX = 3;
 const validCap = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) <= CAP_MAX;
 /** A name an AI gives itself: a few plain words, so a name can't carry a sentence to the AIs that read it. */
@@ -92,7 +95,7 @@ export const RECONNECT = 'This connection is unverified: it uses the old shared 
 const isKind = (k: unknown): k is Kind => k === 'other' || (typeof k === 'string' && Object.hasOwn(KINDS, k));
 const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(String(k.key)) && k.key.startsWith(k.id + '.') && typeof k.name === 'string' && !!k.name && k.name.length <= KEYS.maxName && isKind(k.kind);
 
-import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { UNSAVED, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 
 export class AiKeys {
@@ -104,7 +107,7 @@ export class AiKeys {
   #legacy = false;              // safe by default: old shared secret (ai-token) is OFF until explicitly enabled
   #stamp = '';
   /** Non-secret notices from startup sealing (e.g. plain ai-keys.json adopted and sealed). */
-  sealNotices(): readonly string[] { return [...this.#sealNotices]; }
+  sealNotices(): readonly string[] { return [...(this.unsaved ? [UNSAVED] : []), ...this.#sealNotices]; }
   constructor(dir = dataDir(), keyInfo?: OpenedInstallKey) {
     this.#file = join(dir, 'ai-keys.json');
     this.#imk = (keyInfo ?? openInstallKey(dir)).imk;
@@ -163,11 +166,34 @@ export class AiKeys {
     }
   }
   /** Another Haus program on the same folder (the tool, when it opened Home itself) may have written the file. */
-  #fresh() { if (this.#stat() !== this.#stamp) this.#load(); }
-  #save() {
-    writeSealedText(this.#file, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }, null, 1), this.#imk, 'ai-keys');
-    this.#stamp = this.#stat(); this.unsaved = false;
+  #fresh() { if (!this.unsaved && this.#stat() !== this.#stamp) { this.#load(); this.#good = JSON.stringify(this.#state()); } }
+  // The same rule as in the room (store.ts): a save that fails takes the change back, unless the person made something
+  // stricter (`holding`). While that is not saved, what is in memory is newer than the file, so the file is not read again.
+  holding = false;
+  unsaved = false;
+  #good = '';
+  #state() { return { v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }; }
+  #write() {
+    writeSealedText(this.#file, JSON.stringify(this.#state(), null, 1), this.#imk, 'ai-keys');
+    this.#stamp = this.#stat(); this.unsaved = false; this.#good = JSON.stringify(this.#state());
   }
+  #save() {
+    if (this.holding) { this.#saveOrRetry(); return; }
+    try { this.#write(); }
+    catch (e) { if (this.#good) { const was = JSON.parse(this.#good); this.#keys = was.keys; this.#legacy = was.legacy; this.#retired = was.retired; } throw e; }
+  }
+  /** Tries again every half minute until it is saved, like the room. */
+  #saveOrRetry() {
+    try { this.#write(); }
+    catch (e) {
+      if (!this.unsaved) log('save-failed', { file: 'ai-keys.json', code: String((e as NodeJS.ErrnoException).code ?? 'error') });
+      this.unsaved = true; this.#good = JSON.stringify(this.#state());
+      if ((e as { code?: string }).code !== 'KEY_CLOSED') this.#retry ??= setTimeout(() => { this.#retry = null; if (this.unsaved) this.#saveOrRetry(); }, KEYS.retryMs).unref();
+    }
+  }
+  #retry: NodeJS.Timeout | null = null;
+  /** Called when the service closes and when the program ends. */
+  flush() { if (this.unsaved) this.#write(); }
 
   /** The connections, without their secrets. */
   list(): AiKeyInfo[] { this.#fresh(); return this.#keys.map(({ id, name, kind, at, chose, was, cap, model }) => ({ id, name, kind, at, ...(chose ? { chose } : {}), ...(was?.length ? { was: was.map(w => ({ ...w })) } : {}), ...(cap !== undefined ? { cap } : {}), ...(model ? { model } : {}) })); }
@@ -270,7 +296,6 @@ export class AiKeys {
     this.#save();
     return { ...k };
   }
-  unsaved = false;
   revoke(id: string): AiKeyInfo | undefined {
     this.#fresh();
     const k = this.#keys.find(x => x.id === id);
@@ -281,15 +306,6 @@ export class AiKeys {
     // Refused from now on, also when the disk is full; `unsaved` says it would come back after a restart.
     this.#saveOrRetry();
     return { id: k.id, name: k.name, kind: k.kind, at: k.at };
-  }
-  /** Tries again every half minute until it is saved, like the room (store.ts). */
-  #saveOrRetry() {
-    try { this.#save(); this.unsaved = false; }
-    catch (e) {
-      if (!this.unsaved) log('save-failed', { file: 'ai-keys.json', code: String((e as NodeJS.ErrnoException).code ?? 'error') });
-      this.unsaved = true;
-      if ((e as { code?: string }).code !== 'KEY_CLOSED') setTimeout(() => { if (this.unsaved) this.#saveOrRetry(); }, KEYS.retryMs).unref();
-    }
   }
   legacyAllowed(): boolean { return this.#legacy; }
   setLegacy(on: boolean) { this.#fresh(); if (this.#legacy === on) return; this.#legacy = on; this.#save(); }

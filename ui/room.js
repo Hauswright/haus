@@ -69,6 +69,8 @@ async function api(path, body) {
   const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
   const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
+  // Held, but not saved (a full disk): the banner says so at once, not at the next reload.
+  if (r.headers.get('x-haus-unsaved')) api('/api/room').then(x => drawProtection(x.protection, x.sealNotices)).catch(() => {});
   // With a Home password, acts that give an AI more power ask for it again (outside review, 2026-12-17). Ask, then send
   // the same request once more with it; Cancel leaves everything as it was.
   if (r.status === 403 && j.code === 'password_required' && body !== undefined && typeof body === 'object' && !('password' in body)) {

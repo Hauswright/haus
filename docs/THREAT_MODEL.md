@@ -38,7 +38,7 @@ has reviewed Haus. Details and exact limits follow.
   - `HttpOnly; SameSite=Lax; Secure` session cookie + `2h` sliding idle timeout + `8h` max TTL + CSRF token.
   - `POST /remote/logout` severs that session's `/api/events` SSE streams immediately.
   - `POST /api/remote/rotate-secret` severs **all** SSE streams and calls `remote.revokeAll()` to invalidate all active OAuth tokens. Setting a custom passphrase requires `currentSecret` (`403` without it); `{}` emergency auto-rotate stays 1-tap.
-  - OAuth 2.1 PKCE `S256`, exact redirect URI allowlist, `<= 15m` access tokens, 1 active token pair per `clientId`, RFC 9700 rotated refresh-token replay family revocation, explicit `link_existing=1` collision consent before merging a new client onto an existing AI identity (never one that belongs to an app on this computer; the names Haus gives those apps, and the person's own, are refused; from v0.4.3), and per-IP / IPv6-`/64` rate buckets.
+  - OAuth 2.1 PKCE `S256`, exact redirect URI allowlist, `<= 15m` access tokens, 1 active token pair per `clientId`, RFC 9700 rotated refresh-token replay family revocation, explicit `link_existing=1` collision consent before merging a new client onto an existing AI identity (never Claude, Claude Code or Gemini on this computer: the names Haus gives those apps, and the person's own, are refused; from v0.4.3. An app you connected under a name of its own can be merged, if you tick the box), and per-IP / IPv6-`/64` rate buckets.
 
 ---
 
@@ -90,7 +90,7 @@ has reviewed Haus. Details and exact limits follow.
 4. Default local mode trusts processes running under the same OS user account (section 1A). Without a Home password, such a process can act as you in Home.
 5. Outside-content marks (taint) mark an AI's writes and hold its drafted tasks for a tap; they block no route. Level 0 likewise lets an AI post, add tasks and keep notes; only plans wait.
 6. About 25 library modules (token scoping, policy, identity, abuse, invites, watcher, live, audit and others) are tested but not loaded by the running program (`docs/unwired.md`): their protections do not run.
-7. A full disk: Pause, a lower level, a limit and a revoke hold at once and Haus says they are not saved; closing Haus before there is room again loses them (v0.4.3).
+7. A full disk: Pause, a lower level, a limit and a revoke hold at once and Haus says they are not saved; anything that would loosen a limit is refused. Closing Haus before there is room again loses what was not saved (v0.4.3).
 8. An empty or damaged `room.json` in a Home that was in use stops Haus with a message. A missing one does not: Haus then starts an empty room. Haus does not force each save to the disk (`fsync`), so a power cut can lose the newest ones.
 9. The recovery key opens the install key, and nothing changes that key yet: whoever copied both the folder and a recovery key keeps being able to open that copy, and later copies too.
 10. A clock set back counts as away for the limits (v0.4.3); a program that can set the clock can still shift the times Haus shows.

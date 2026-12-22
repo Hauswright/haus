@@ -3,7 +3,7 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { hasHomePassword, openInstallKey, readSealedText, isSealedBuffer, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { UNSAVED, hasHomePassword, openInstallKey, readSealedText, isSealedBuffer, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { WorkRecord, WORK_RECORD_FILE, RECORD, type RecordCheck } from './worklog.js';
 /** How many of its own reports an AI may add to the work record in an hour (see Room.record). */
@@ -325,7 +325,6 @@ export function dataDir(): string {
   return base;
 }
 
-const UNSAVED = 'Haus could not save your room, most likely because the disk is full. What you did still counts until Haus closes. Make some room on the disk; Haus tries again every half minute.';
 // Text from anyone is kept as plain text: control characters (except new lines and tabs) and bidi overrides removed.
 export function plain(s: unknown, max: number): string {
   return String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, '').slice(0, max).replace(/\p{Cs}/gu, '').trim();
@@ -374,6 +373,8 @@ const foldFast = (s: string) => /^[\x00-\x7f]*$/.test(s) ? s.toLowerCase() : s.n
 // Who a task belongs to: nobody (''), the person ('you'), or an AI by name.
 const taskOwner = (s: unknown) => { const n = plain(s, 40).replace(/\s+/g, ' ').trim(); return !n ? '' : /^(you|the person|person|owner)$/i.test(n) ? 'you' : name(n); };
 
+/** The settings a failed save puts back as they were. */
+const LIMITS = ['paused', 'control', 'selfName', 'askClaude', 'idlePolicy', 'mode', 'extrasAllowed', 'models', 'taints', 'masks'] as const;
 export class Room {
   #s: State;
   #file: string;
@@ -530,7 +531,7 @@ export class Room {
   }
   /** Non-secret notices from startup sealing (restored .unreadable-* files, migration errors, remaining plain .v02-backup copies). */
   sealNotices(): readonly string[] {
-    const out = [...this.#sealNotices];
+    const out = [...(this.#unsaved ? [UNSAVED] : []), ...this.#sealNotices];
     const backups = ['room.json.v02-backup', 'ai-keys.json.v02-backup', 'patina-secret.v02-backup'].filter(f => existsSync(join(this.#dir, f)));
     if (backups.length) {
       out.push(`An unencrypted backup from v0.2 is still on this computer (${backups.join(', ')}). Haus deletes it the next time it starts without a problem.`);
@@ -706,26 +707,39 @@ export class Room {
     this.#backup();
   }
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
-  #save() {
+  #write() {
     if (this.#later) { clearTimeout(this.#later); this.#later = null; }
     writeSealedText(this.#file, JSON.stringify(this.#s), this.#keyInfo.imk, 'room');
+    this.#unsaved = false; this.#limits = this.#limitsNow();
   }
-  // For what makes Haus stricter, and for "the person was here": it holds in this run even when the disk is full. Home says
-  // it is not saved yet, and Haus tries again every half minute (security review, v0.4.3).
+  // A save that fails takes back any limit or permission that changed since the last good one, so a loosening nobody could
+  // save never counts. While the person makes something stricter (`holding`, set by the server for that one request), the
+  // change holds instead: Home says it is not saved yet, and Haus tries again every half minute (security review, v0.4.3).
+  holding = false;
   #unsaved = false;
+  #limits = '';
   unsaved(): boolean { return this.#unsaved; }
+  #limitsNow(): string { return JSON.stringify(Object.fromEntries(LIMITS.map(k => [k, this.#s[k]]))); }
+  #save() {
+    if (this.holding) { this.#saveOrSay(); return; }
+    try { this.#write(); }
+    catch (e) {
+      if (this.#limits) { const was = JSON.parse(this.#limits); for (const k of LIMITS) if (was[k] === undefined) delete (this.#s as unknown as Record<string, unknown>)[k]; else (this.#s as unknown as Record<string, unknown>)[k] = was[k]; }
+      throw e;
+    }
+  }
   #saveOrSay() {
-    try { this.#save(); this.#unsaved = false; }
+    try { this.#write(); }
     catch (e) {
       if (e instanceof SealedStoreError) throw e;
       if (!this.#unsaved) log('save-failed', { file: 'room.json', code: String((e as NodeJS.ErrnoException).code ?? 'error') });
-      this.#unsaved = true;
-      if (!this.#sealNotices.includes(UNSAVED)) this.#sealNotices.push(UNSAVED);
-      setTimeout(() => { if (this.#unsaved) { try { this.#saveOrSay(); } catch { /* Home is closed or locked */ } } }, 30_000).unref();
+      this.#unsaved = true; this.#limits = this.#limitsNow();
+      this.#retry ??= setTimeout(() => { this.#retry = null; if (this.#unsaved) { try { this.#saveOrSay(); } catch { /* Home is closed or locked */ } } }, 30_000).unref();
     }
   }
-  /** Writes what is still waiting (read marks). Called when the service closes and when the program ends. */
-  flush() { if (this.#later) this.#save(); }
+  #retry: NodeJS.Timeout | null = null;
+  /** Writes what is still waiting (read marks, and what a full disk held back). Called when the service closes and when the program ends. */
+  flush() { if (this.#later || this.#unsaved) this.#write(); }
   // Read marks change on every read: they are written together, a moment later, not once per request.
   #saveSoon() {
     if (this.#later) return;

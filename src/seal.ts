@@ -440,10 +440,12 @@ export function recoverUnreadableSealedFiles(
   return restored;
 }
 
+/** What Home says while something the person made stricter could not be saved. */
+export const UNSAVED = 'Haus could not save your last changes, most likely because the disk is full. What you made stricter still counts until Haus closes. Make some room on the disk; Haus tries again every half minute.';
 function atomicWriteBufferSync(dest: string, data: Buffer, mode = 0o600): void {
   const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(tmp, data, { mode });
   try {
+    writeFileSync(tmp, data, { mode });
     renameSync(tmp, dest);
   } catch (e) {
     try { unlinkSync(tmp); } catch { /* ignore */ }

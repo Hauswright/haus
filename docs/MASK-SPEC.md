@@ -21,7 +21,7 @@
 
 ## 2. Automated Layer vs. Human Layer
 
-- **Humans see 3 effortless cues `[HIS]`:** (1) Free-floating silhouette + DNA motion (who), (2) Single sacred Orange Write Mark (`filled` = may write, `outline` = read-only, `dark` = paused/revoked), (3) Bold Haus alarms (`key_changed` split halves, `revoked` cracked + patina 0, `new_to_you` blue ring). Full 20-glyph seal stays optional subtle texture at large scale + Proof Card inspection (dropped at `<= 48px`).
+- **Humans see 3 effortless cues `[HIS]`:** (1) Free-floating silhouette + DNA motion (who), (2) Single sacred Orange Write Mark (`filled` = may write, `outline` = read-only; since v0.4.3 the labels say "Drafts can go on the board" and "Drafts wait for you", because an AI at any level can post and add tasks, `dark` = paused/revoked), (3) Bold Haus alarms (`key_changed` split halves, `revoked` cracked + patina 0, `new_to_you` blue ring). Full 20-glyph seal stays optional subtle texture at large scale + Proof Card inspection (dropped at `<= 48px`).
 - **Haus software verification `[HIS]` `[CLAUDE]`:** Today `Haus.exe` calls `verifyFrozenMask()` (`recipeHash` + `aiKeyId`) on the mask gate and `enforceRoomCollision()` at mint. `verifyMaskEnvelope()` (which also checks `dnaHash` and `ContinuityVoucher` chains) is implemented and unit-tested in `src/masks.ts`, but is **not yet called by the running server or UI**.
 
 ## 3. Additions in `v0.2.15` (`src/masks.ts`)

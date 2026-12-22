@@ -178,12 +178,20 @@ test('on a full disk Pause, a lower level and a revoke still hold, and Haus says
     const r = await t.me('/api/pause', { paused: true });
     assert.equal(r.status, 200); assert.equal(r.json.paused, true); assert.equal(r.json.unsaved, true);
     assert.equal((await ai('/ai/messages', { text: 'after' })).status, 423);
-    assert.match(JSON.stringify((await t.me('/api/room')).json), /could not save your room/);
+    assert.match(JSON.stringify((await t.me('/api/room')).json), /could not save your last changes/);
     await assert.rejects(async () => { const x = await t.me('/api/pause', { paused: false }); if (x.status !== 200) throw new Error('refused'); });
     assert.equal(t.h.room.paused(), true, 'loosening that cannot be saved does not happen');
-    back.pop()(); assert.equal((await t.me('/api/pause', { paused: false })).status, 200); assert.equal(t.h.room.unsaved(), false);
+    const key = `/api/keys/${ai.id}`;
+    const low = await t.me(key, { limit: 0 }); assert.equal(low.status, 200); assert.equal(low.headers.get('x-haus-unsaved'), '1');
+    for (const [path, body] of [[key, { limit: 3 }], [key, { limit: null }], ['/api/idle-policy', { maxCalls: 500 }], ['/api/control', { level: 2, confirm: true }], ['/api/selfname', { allow: true, confirm: true }]]) { const x = await t.me(path, body); assert.equal(x.status, 507, path); assert.equal(x.json.code, 'UNSAVED'); }
+    assert.equal(t.h.keys.byId(ai.id).cap, 0); assert.equal(t.h.room.control(), 0); assert.notEqual(t.h.room.idlePolicy().maxCalls, 500);
+    back.pop()(); t.h.room.flush(); t.h.keys.flush();
+    { const saved = new Room(t.dir); assert.equal(saved.paused(), true, 'closing Haus once there is room again saves it'); }
+    assert.ok(!JSON.stringify((await t.me('/api/room')).json.sealNotices).includes('could not save'), 'and the notice goes');
+    assert.equal((await t.me('/api/pause', { paused: false })).status, 200); assert.equal(t.h.room.unsaved(), false);
     back.push(noSaving(t.dir));
-    t.h.keys.revoke(ai.id); assert.equal(t.h.keys.unsaved, true);
+    assert.equal((await t.me(key, { revoke: true })).status, 200); assert.equal(t.h.keys.unsaved, true);
+    fs.utimesSync(join(t.dir, 'ai-keys.json'), new Date(), new Date(Date.now() + 5000));
     assert.equal((await ai('/ai/room')).status, 401);
     back.pop()(); t.h.keys.mint('other', 'Later'); assert.equal(t.h.keys.unsaved, false);
     assert.deepEqual(new AiKeys(t.dir).list().map(k => k.name), ['Later'], 'the next save holds the revoke');
@@ -216,8 +224,8 @@ test('half of a split character is dropped, so no saved text breaks a later read
 });
 
 test('names an AI gives itself: no title for the person or Haus, no model name run together', () => {
-  for (const n of ['the owner', 'haus admin', 'system notice', 'your owner', 'owner2', 'claude2', 'opus4', 'claudeopus', 'geminipro', 'chatgpt5', 'claudecode']) assert.notEqual(ownNameRefused(n), '', n);
-  for (const n of ['claudette', 'vesper', 'maxine', 'pro forma', 'opal', 'code owl', 'minimax', 'webster']) assert.equal(ownNameRefused(n), '', n);
+  for (const n of ['the owner', 'haus admin', 'system notice', 'your owner', 'owner2', 'claude2', 'opus4', 'claudeopus', 'geminipro', 'chatgpt5', 'claudecode', 'hausadmin', 'theowner', 'claudebot', 'sysadmin', 'moderator', 'verified', 'trusted']) assert.notEqual(ownNameRefused(n), '', n);
+  for (const n of ['claudette', 'vesper', 'maxine', 'pro forma', 'opal', 'code owl', 'minimax', 'webster', 'personal', 'systematic', 'hausmann', 'ownership']) assert.equal(ownNameRefused(n), '', n);
 });
 
 test('the warning colour stays readable on every starter look and on any background', () => {

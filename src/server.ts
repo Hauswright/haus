@@ -271,7 +271,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   let lastAi: { who: string; at: number; verified: boolean } | null = null;   // who last used the AI door (this run only)
   let lastLegacy: { who: string; at: number } | null = null;     // the last connection on the old shared secret
   let lastLegacyDenied: { who: string; at: number } | null = null; // last blocked old-key attempt (helps upgrading users)
-  const flushOnExit = () => { try { room.flush(); } catch { /* the folder is gone */ } };
+  const flushOnExit = () => { for (const x of [room, keys]) try { x.flush(); } catch { /* the folder is gone, or the disk is still full */ } };
   process.on('exit', flushOnExit);
   const waiting = (slot: string) => [...waiters].some(w => w.slot === slot);
   // Deterministic public-key callsign & crest map across all active connections (server-owned; clients cannot overwrite).
@@ -1207,6 +1207,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // The clock was set back: the person acting now ends every chain, whatever time it carries.
         if (Date.now() < room.lastPersonAt()) { askChain.clear(); inChain.clear(); askedAbout.clear(); saveAsks(); }
         room.touchPerson();
+        // The disk is full: what makes Haus stricter holds in this run and is saved as soon as it can be. Anything else is
+        // refused, so nothing looser ever counts without being saved.
+        if (room.unsaved() || keys.unsaved) {
+          if (!stricter(path, b)) { json(res, 507, { error: 'Haus could not save, most likely because the disk is full, so nothing was changed. Make some room on the disk and try again. Pausing, lowering a limit and Revoke still work.', code: 'UNSAVED' }); return; }
+          room.holding = keys.holding = true; res.setHeader('X-Haus-Unsaved', '1');
+        }
       }
       // Whose task, as you say it: yours, nobody's, or a connected AI's by its name as Haus has it (v0.2.10: "claude"
       // used to make a second owner next to "Claude", whose tasks that AI never saw as its own).
@@ -1236,7 +1242,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           tasks: room.tasks(true).map(withPlans), notes: room.notesForPerson(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(), mode: room.modeView(),
-          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
+          protection: room.protection(), sealNotices: [...new Set([...room.sealNotices(), ...keys.sealNotices()])],
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(),
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
       }
@@ -1649,7 +1655,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
           claudeApi: ca.configured ? { source: ca.source, enabled: ca.enabled, model: ca.model, spentTodayCents: ca.spentTodayCents, dailyCapCents: ca.dailyCapCents } : null,
           counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), namesRetired: keys.gone().length,
-          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
+          protection: room.protection(), sealNotices: [...new Set([...room.sealNotices(), ...keys.sealNotices()])],
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(), log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
@@ -2153,8 +2159,24 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     res.writeHead(200, headers).end(req.method === 'HEAD' ? undefined : text);
   };
 
+  /** Does this request of the person's only take something away from the AIs, or close Haus? */
+  const stricter = (path: string, b: unknown): boolean => {
+    const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as Record<string, unknown>, atMost = (v: unknown, now: number | undefined) => typeof v === 'number' && (now === undefined || v <= now);
+    if (['/api/lock', '/api/locked/lock', '/api/quit', '/api/permissions/undo'].includes(path)) return true;
+    if (path === '/api/pause') return j.paused === true;
+    if (path === '/api/control') return atMost(j.level, room.control());
+    if (path === '/api/idle-policy') { const p = room.idlePolicy(); return j.resetAll === undefined && j.resetAiKeyId === undefined && atMost(j.timeoutMinutes ?? p.timeoutMinutes, p.timeoutMinutes) && atMost(j.maxCalls ?? p.maxCalls, p.maxCalls); }
+    if (['/api/selfname', '/api/claude/asking', '/api/legacy'].includes(path)) return j.allow === false;
+    if (path === '/api/extras') return j.on === false;
+    if (path === '/api/mode') return j.mode === 'institution';
+    if (path === '/api/claude/config') return Object.keys(j).every(k => (k === 'enabled' && j.enabled === false) || (k === 'clearKey' && j.clearKey === true));
+    if (/^\/api\/plans\/[a-f0-9]{12}$/.test(path)) return j.sign === false;
+    const id = /^\/api\/keys\/([a-f0-9]{16})$/.exec(path)?.[1];
+    return !!id && j.rename === undefined && (j.limit === undefined ? j.revoke === true : atMost(j.limit, keys.byId(id)?.cap));
+  };
+
   const server = createServer((req, res) => {
-    handle(req, res).catch((e: unknown) => {
+    handle(req, res).finally(() => { room.holding = keys.holding = false; }).catch((e: unknown) => {
       log('server-error', { error: String((e as Error)?.message ?? e).slice(0, 120) });
       // Home password (#68): a request still running when Home locked meets a closed key; nothing was written.
       const closed = e instanceof SealedStoreError && e.code === 'KEY_CLOSED';
