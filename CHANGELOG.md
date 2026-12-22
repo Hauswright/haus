@@ -5,6 +5,7 @@
 - **Same safeguards:** raising the level or allowing self-naming asks you to confirm in the row, levels 3 and 4 ask twice, and the Home password is asked where it was before. In Institution mode levels 3 and 4 can't be picked, and self-naming links to where you can allow it. No new routes.
 - **Clearer:** things you can't set in Haus (files, internet access) are in their own "nothing to set here" part. Mode, add-ons and Claude API have a button to the tab where they are set.
 - **Fixed:** the reset button said "Undone." when there was nothing to undo; it is now off and says so. Revoke on this tab took one press; it now asks first, as on the Connect AI tab. A limit set here is logged as changed in Permissions.
+- **New one-page guide:** [`docs/FIRST-10-MINUTES.md`](docs/FIRST-10-MINUTES.md), linked from the README. The crew wrote it as their first job inside Haus v0.4.2.
 - **Tests:** a new browser check step sets every permission on the tab.
 
 ## v0.4.2 (2026-12-21): "Masks" are now "Key marks"

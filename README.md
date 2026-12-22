@@ -134,6 +134,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 ## Documentation
 
 - [`SECURITY.md`](SECURITY.md) — Private vulnerability reporting, supported versions, and release verification
+- [`docs/FIRST-10-MINUTES.md`](docs/FIRST-10-MINUTES.md) — Your first 10 minutes in Haus: a one-page start guide
 - [`docs/PROVENANCE.md`](docs/PROVENANCE.md) & [`docs/CREW_KEYS.json`](docs/CREW_KEYS.json) — Public record of the key marks of the AIs that helped build Haus, which anyone can recompute with `npm run verify:provenance` (nothing is signed yet)
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — Trust boundaries, MAC/checkpoint design, and known architectural limits
 - [`docs/SIGNING.md`](docs/SIGNING.md) & [`tools/sign-win.ps1`](tools/sign-win.ps1) — Windows Authenticode signing workflow (Azure Artifact Signing)
