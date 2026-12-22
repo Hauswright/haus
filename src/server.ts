@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode, type PageDid } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode, type PageDid, type SentTask } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { openInstallKey, SealedStoreError, setHomePassword, turnOffHomePassword, unlockWithPassword, hasHomePassword, type OpenedInstallKey } from './seal.js';
 import { PasswordTries } from './tries.js';
@@ -33,7 +33,7 @@ import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
-import { ClaudeApi, type AskedTurn, type PromptMore, type ClaudeUsed, PROMPT_TASKS, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
+import { ClaudeApi, type AskedTurn, type PromptMore, type ClaudeUsed, PROMPT_TASKS, PROMPT_TASK_NOTES, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
 import { verifyFrozenMask, renderKeyMark, deriveSignatureName, type SignatureNameDNA } from './masks.js';
 
@@ -238,7 +238,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (!started && remote && !room.extraOn('remote-ai')) { const n = remote.revokeAll(); if (n) log('extra-off-remote-tokens-revoked', { oauthRevoked: n }); }
   };
   const waiters = new Set<{ me: string; slot: string; from: WaitFrom; message(m: Message): void; stop(): void; drop(): void; quiet(): void }>();
-  const statuses = new Map<string, { text: string; until: number }>();   // AI name -> what it says it is doing, until when (this run only)
+  const statuses = new Map<string, { text: string; until: number; taint?: string }>();   // AI name -> what it says it is doing, until when (this run only)
   const statusOf = (ai: string) => { const s = statuses.get(ai); if (s && s.until <= Date.now()) { statuses.delete(ai); return undefined; } return s; };
   const aiWrites = new Map<string, number[]>();     // per connection (round 10 recheck: one AI can't spend everyone's)
   const aiReads = new Map<string, number[]>();                   // key id (or 'legacy') -> times of its reads this minute
@@ -812,7 +812,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const got = verified ? room.got(me) : [], seenNow = verified ? room.seen(me) : 0;
       // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11). What Haus noted
       // about Claude's page stays out: "not saved, because something private was in view" is for the person only.
-      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && chainRead(slot, askChain.get(m.id)!), { ...m, did: undefined, lines: undefined, held: undefined, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
+      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && chainRead(slot, askChain.get(m.id)!), { ...m, did: undefined, lines: undefined, held: undefined, sent: undefined, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
       // Tasks, plans and notes written by a tainted AI taint the AI they are handed to as well (round 12, M1).
       const giveTasks = <T extends { id: number; taint?: string; by?: string }>(l: T[]) => { if (verified) for (const t of l) room.handedRecord(me, t, `task ${t.id}`); return l; };
@@ -824,7 +824,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const here = () => ({ person: { name: room.person(), pageOpen: streams.size > 0 },
         ais: keys.list().map(k => { const at = used.get(k.id) ?? 0, s = statusOf(k.name);
           const was = formerly(k);
-          return { name: k.name, you: verified && k.name === me, online: waiting(k.id) || Date.now() - at < LIMITS.onlineMs, lastSeen: at || room.seenAt(k.name), ...(s ? { status: s.text, until: s.until } : {}), ...(was ? { formerly: was.name, renamedAt: was.at } : {}) }; }),
+          if (verified && s?.taint) room.handedRecord(me, { taint: s.taint, by: k.name }, `${k.name}'s status`);
+          return { name: k.name, you: verified && k.name === me, online: waiting(k.id) || Date.now() - at < LIMITS.onlineMs, lastSeen: at || room.seenAt(k.name), ...(s ? { status: s.text, until: s.until, ...(s.taint ? { taint: s.taint } : {}) } : {}), ...(was ? { formerly: was.name, renamedAt: was.at } : {}) }; }),
         ...(verified ? {} : { unverified: me }) });
       const answer = (r: ServerResponse, v: object | string, bad = 400) => json(r, typeof v === 'string' ? bad : 200, typeof v === 'string' ? { error: v } : v);
       // May this connection still pick its own name? Once, while the person allows it, and not after they named it.
@@ -908,7 +909,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // What this AI can do here, by itself: the tool asks when it starts, if Home is already open.
       if (req.method === 'GET' && path === '/ai/can') { json(res, 200, { can: can() }); return; }
       // The friction log, newest first: what any AI found hard in Haus itself. Others' words are handed on as data by the tool.
-      if (req.method === 'GET' && path === '/ai/friction') { json(res, 200, { you: me, verified, entries: room.friction(30), kept: room.counts().friction, max: STORE.maxFriction }); return; }
+      if (req.method === 'GET' && path === '/ai/friction') { const entries = room.friction(30); if (verified) for (const f of entries) room.handedRecord(me, f, `friction #${f.id}`); json(res, 200, { you: me, verified, entries, kept: room.counts().friction, max: STORE.maxFriction }); return; }
       if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true, you: me, verified, person: room.person() }); return; }    // the tool's first call: connected, not paused, and who Haus takes it for
       // One plan by its id. Anything that is no plan's id is told what an id looks like (not "no such route").
       const m = /^\/ai\/plans\/([^/]+)$/.exec(path);
@@ -920,7 +921,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const mine = url.searchParams.get('mine') === '1';
         // A plan drafted from talk that still sits on its draft card is no plan yet; it is listed with them, so the
         // AI that drafted it finds it (v0.2.10: a vault plan waiting on a card was in no list at all).
-        json(res, 200, { you: me, plans: givePlans(room.plansOf(mine ? me : undefined, state || undefined)), drafted: !state || state === 'waiting' ? room.draftedPlans(mine ? me : undefined) : [] }); return;
+        const drafted = !state || state === 'waiting' ? room.draftedPlans(mine ? me : undefined) : [];
+        if (verified) for (const d of drafted) room.handedRecord(me, d, `drafted plan ${d.draft}`);
+        json(res, 200, { you: me, plans: givePlans(room.plansOf(mine ? me : undefined, state || undefined)), drafted }); return;
       }
       // What others changed since this AI last read the feed (or since ?since=): messages, the person's decisions,
       // the board, plan steps, notes. Messages handed over here are not new to it afterwards.
@@ -999,13 +1002,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const target = m ? { what: `message #${m.id}`, by: m.ai ? m.who : 'you', text: m.text }
           : { what: `board task ${t!.id}`, by: [...new Set([t!.by, t!.titleBy ?? t!.by, ...(t!.notesBy ?? [])])].join('\n'), text: `${t!.title}${t!.notes ? `\n${t!.notes}` : ''}` };
         const past = room.messages(0, STORE.maxMessages), asked: AskedTurn = { who: me, callsign, upTo: past[past.length - 1]?.id ?? 0, target };
-        const over = claudeApi.askOverCap(past, room.person(), claudeMore(asked));
+        const withIt = claudeMore(asked), over = claudeApi.askOverCap(past, room.person(), withIt);
         if (over) { refuse(429, 'spend_limit', over === 'room' ? 'The person\'s daily Claude API limit is reached. Do not ask again today unless they raise it.' : 'AIs here have used their half of the person\'s daily Claude API limit. Do not ask again today unless they raise it.'); return; }
         askTimes.push({ slot, at: now }); inChain.set(slot, now); if (m && room.wrote(m, me)) askChain.set(m.id, now);
         for (const [k, at] of askedAbout) if (at < since) askedAbout.delete(k);
         askedAbout.set(about, now);
         saveAsks();   // on disk before anything is sent
-        const note = room.recordAsk(me, m ? { message: m.id } : { task: t!.id });
+        // The task text that goes along stays on Haus's line in the room as it is now: the task itself can be rewritten later.
+        const words = (x: Pick<Task, 'id' | 'title' | 'notes' | 'by' | 'titleBy' | 'notesBy'>) => ({ task: x.id, title: x.title, by: [...new Set([x.titleBy ?? x.by, ...(x.notesBy ?? [])])] });
+        const sent: SentTask[] = [...(t ? [{ ...words(t), notes: t.notes, asked: true as const }] : []),
+          ...(withIt.tasks ?? []).filter(x => x.id !== t?.id).map(x => ({ ...words(x), notes: x.notes.slice(0, PROMPT_TASK_NOTES), ...(x.notes.length > PROMPT_TASK_NOTES ? { cut: true as const } : {}) }))];
+        const note = room.recordAsk(me, m ? { message: m.id } : { task: t!.id }, sent);
         const run = runClaudeReply({ ...asked, re: m?.id ?? note.id, slot, at: now });
         let timer: NodeJS.Timeout | undefined;
         const out = await Promise.race([run, new Promise<null>(done => { timer = setTimeout(() => done(null), ASK_CLAUDE.waitMs); })]);
@@ -1081,7 +1088,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const t = plain(j.text, LIMITS.statusText).replace(/\s+/g, ' ');
         const min = j.minutes === undefined ? 15 : Number(j.minutes);
         if (!Number.isFinite(min) || min < 1 / 60 || min > LIMITS.statusMinutes) { json(res, 400, { error: `minutes is 1 to ${LIMITS.statusMinutes}` }); return; }
-        if (t) statuses.set(me, { text: t, until: Date.now() + Math.round(min * 60_000) }); else statuses.delete(me);
+        if (t) statuses.set(me, { text: t, until: Date.now() + Math.round(min * 60_000), ...(room.taintOf(me) ? { taint: room.taintOf(me)!.why } : {}) }); else statuses.delete(me);
         tell('ais', ais());
         json(res, 200, { status: statusOf(me) ?? null }); return;
       }
@@ -1112,7 +1119,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'GET' && path === '/ai/handoffs') {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
-        json(res, 200, { handoffs: room.handoffs() }); return;
+        const handoffs = room.handoffs(); for (const h of handoffs) room.handedRecord(me, { taint: h.taint, by: h.by }, `a handoff card by ${h.by}`);
+        json(res, 200, { handoffs }); return;
       }
       if (req.method === 'POST' && path === '/ai/handoffs') {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }

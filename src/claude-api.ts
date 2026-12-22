@@ -344,7 +344,8 @@ export interface PromptMore { /** v0.4.3: Claude's own notes page; `kept`: it is
   /** notes Claude left for the person that are still open */ left?: readonly Pick<Task, 'id' | 'title' | 'taint'>[]; /** the AIs that have a key here (not: who is there now), plans and questions that wait for the person */ here?: readonly string[]; plans?: number; asks?: number; now?: number;
   ask?: AskedTurn; /** the person's messages still to answer: they go last */ waiting?: readonly number[]; /** open tasks of Claude's that are left out */ tasksLeft?: number; tasks?: readonly Pick<Task, 'id' | 'title' | 'status' | 'notes' | 'by' | 'titleBy' | 'notesBy' | 'taint'>[] }
 export const PROMPT_TASKS = 10;
-const PROMPT_TASK_NOTES = 600, OTHERS_TEXT = 12_000;
+export const PROMPT_TASK_NOTES = 600;
+const OTHERS_TEXT = 12_000;
 /** Room in one answer for the words in the room and a whole new notes page after them. */
 const REPLY_CHARS = STORE.maxText + STORE.maxPage + 500;
 const SPAN = (ms: number) => { const m = Math.max(0, Math.round(ms / 60_000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };

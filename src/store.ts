@@ -41,13 +41,14 @@ export interface Ref { path: string; lines?: string }
 export type SysKind = 'plan' | 'setup' | 'task' | 'ask' | 'drafts' | 'control' | 'name' | 'claude';
 // `to`: a message from the person to one AI only; no other AI is given it. `re`: the message it answers.
 export interface Message { id: number; who: Who; ai: boolean; text: string; at: number; plan?: string; ask?: string; drafts?: string;
-  to?: string; re?: number; refs?: Ref[]; sys?: SysKind; for?: string; about?: { by: string; text: string }; /** v0.4.3, set by Haus on its own line only: Claude (API) isn't sent anything up to here */ clean?: true;
+  to?: string; re?: number; refs?: Ref[]; sys?: SysKind; for?: string; about?: { by: string; text: string; /** that AI carried the "from outside" mark when it wrote it */ taint?: string }; /** v0.4.3, on Haus's line that an AI asked Claude: the task text that goes along, as it was then. For the person: other AIs aren't given it */ sent?: SentTask[]; /** v0.4.3, set by Haus on its own line only: Claude (API) isn't sent anything up to here */ clean?: true;
   /** the key id of the verified AI that posted this message (binds mask strictly to key, never name) */ key?: string;
   /** the key ids behind `to` and `for` (round 11, H1): a later connection under the same name is not that AI */ toKey?: string; forKey?: string;
   /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
   /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string;
   /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote';
   /** v0.4.3: what Claude (API) did besides answering, as Haus did it (never its own claim) */ did?: PageDid[]; /** lines its page change adds and takes away */ lines?: [number, number]; /** which waiting change (Notes.held.at) */ held?: number }
+export interface SentTask { task: number; title: string; notes: string; by: string[]; /** the task it was asked about; the others are Claude's own open tasks, shown to it too */ asked?: true; /** only the start of the notes goes along */ cut?: true }
 export type PageDid = 'page-waits' | 'page-busy' | 'page-moved' | 'page-long' | 'page-cut' | 'page-two' | 'page-odd' | 'later' | 'later-odd' | 'later-full' | 'later-board' | 'later-private';
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
@@ -85,12 +86,12 @@ export interface AutoRecord { at: number; level: number; kind: 'plan' | 'drafts'
 // how much it cost: 1 a small problem, 2 it cost a lot of time, 3 it stopped the work. Kept in the room file on this
 // computer, shown to the person, and theirs to save as the work list for the next version. Nothing sends it anywhere.
 export const FRICTION_WORDS = ['', 'a small problem', 'cost a lot of time', 'stopped the work'] as const;
-export interface Friction { id: number; by: string; at: number; version: string; severity: 1 | 2 | 3; what: string; tried: string; wished: string }
+export interface Friction { id: number; by: string; at: number; version: string; severity: 1 | 2 | 3; /** its AI carried the "from outside" mark */ taint?: string; what: string; tried: string; wished: string }
 // A model card the person has read (models.ts): when they tapped "I've read this", and the freedom level they chose
 // to limit that model to, if they chose one. Only the person writes these.
 export interface ModelAck { at: number; limit?: number }
 // A question an AI asks the person, with 2 to 4 answers to tap (v0.2.10). Only the person answers it, in the browser.
-export interface Ask { id: string; by: string; question: string; options: string[]; recommended?: number; at: number;
+export interface Ask { /** its AI carried the "from outside" mark */ taint?: string; id: string; by: string; question: string; options: string[]; recommended?: number; at: number;
   state: 'waiting' | 'answered' | 'skipped' | 'withdrawn'; answer?: number; decidedAt?: number; key?: string }
 // What changed, in order (v0.2.10): every message, and what AIs did that is no message (board, plan steps, notes).
 // `what` is written by Haus, never by an AI.
@@ -102,7 +103,7 @@ export type TaskStatus = typeof TASK_STATES[number];
 // `titleBy`, `notesBy`: who wrote the title and the notes as they stand, so the tool can tell an AI which text came
 // from another AI (review round 10, L6).
 // `suggest`: an AI thinks one of the person's tasks is done; only the person closes it (review round 10, M2).
-export interface Task { /** text in it came from a tainted AI (round 12, M1) */ taint?: string; id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
+export interface Task { /** text in it came from a tainted AI (round 12, M1) */ taint?: string; /** the AIs whose marked text it holds */ taintBy?: string[]; id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
   titleBy?: string; notesBy?: string[]; suggest?: { by: string; at: number };
   /** the draft it came from, and the messages that draft named for it */ from?: { draft: string; source: number[] };
   /** the key id behind `owner`, when an AI holds it (round 11, H1) */ ownerKey?: string;
@@ -185,7 +186,7 @@ export type HandoffState = typeof HANDOFF_STATES[number];
 export const HANDOFF_VERIFICATIONS = ['passed', 'partial', 'unverified'] as const;
 export type HandoffVerification = typeof HANDOFF_VERIFICATIONS[number];
 /** Structured shared-workspace AI handoff card (co-designed with Claude). Only human verification feeds ExperienceChain. */
-export interface HandoffCard { id: string; by: string; ai: boolean; key?: string; to?: string; task: string; state: HandoffState;
+export interface HandoffCard { /** its AI carried the "from outside" mark */ taint?: string; id: string; by: string; ai: boolean; key?: string; to?: string; task: string; state: HandoffState;
   files: string[]; openQuestions: string[]; verification: HandoffVerification; proof?: string; at: number; verifiedAt?: number }
 export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number; look?: Record<string, unknown>; paused?: boolean; setup?: SetupProposal; control?: number;
   /** v0.4.0: where the work record had got to (worklog.ts Anchor), kept here too so a wiped or rolled-back record shows */ recordHead?: { seq: number; hash: string };
@@ -753,8 +754,8 @@ export class Room {
     return m;
   }
   // A line Haus writes when the person decided something. It wakes waiting AIs like the person's own words do.
-  #sys(kind: SysKind, text: string, more: { for?: string; about?: { by: string; text: string }; actor?: string; clean?: true } = {}): Message {
-    const m: Message = { id: this.#s.next++, who: 'haus', ai: false, text, at: Date.now(), sys: kind, ...(more.actor ? { actor: more.actor } : {}), ...(more.clean ? { clean: true } : {}),
+  #sys(kind: SysKind, text: string, more: { for?: string; about?: Message['about']; actor?: string; clean?: true; sent?: SentTask[] } = {}): Message {
+    const m: Message = { id: this.#s.next++, who: 'haus', ai: false, text, at: Date.now(), sys: kind, ...(more.sent?.length ? { sent: more.sent } : {}), ...(more.actor ? { actor: more.actor } : {}), ...(more.clean ? { clean: true } : {}),
       ...(more.for && more.for !== 'you' ? { for: more.for, ...(this.#kid(more.for) ? { forKey: this.#kid(more.for) } : {}) } : {}), ...(more.about && more.about.by !== 'you' ? { about: more.about } : {}) };
     this.#push(m);
     return m;
@@ -891,11 +892,25 @@ export class Room {
     return true;
   }
   /** Handing a task, a plan or notes to an AI: a tainted one written by another taints it (round 12, M1). */
-  handedRecord(ai: string, r: { taint?: string; by?: string; ai?: string } | undefined, what: string) {
-    if (r?.taint && (r.by ?? r.ai) !== name(ai)) this.taint(ai, `this AI was given ${what} (${r.taint})`);
+  handedRecord(ai: string, r: { taint?: string; taintBy?: string[]; by?: string; ai?: string } | undefined, what: string) {
+    if (r?.taint && (r.taintBy ?? [r.by ?? r.ai]).some(n => n !== name(ai))) this.taint(ai, `this AI was given ${what} (${r.taint})`);
   }
   /** Handing a message to an AI: a tainted one, not its own, taints it. */
-  handed(ai: string, m: Message) { if (m.taint && !this.wrote(m, ai)) this.taint(ai, `this AI was given #${m.id} (${m.taint})`); }
+  handed(ai: string, m: Message) {
+    if (m.taint && !this.wrote(m, ai)) this.taint(ai, `this AI was given #${m.id} (${m.taint})`);
+    // Haus's own line can carry an AI's title or question along: marked when that AI was.
+    if (m.about?.taint && m.about.by !== name(ai)) this.taint(ai, `this AI was given #${m.id} (${m.about.taint})`);
+  }
+  // Every way a marked AI's words get into a task goes through here (security review, v0.4.3: a note on the person's task did not).
+  #markTask(task: Task, who: string, why = `${who} wrote in it after reading text from outside the room`) {
+    task.taintBy = [...new Set([...(task.taintBy ?? (task.taint ? [task.by] : [])), who])].slice(-24);
+    task.taint ??= why;
+  }
+  // The title of a task as Haus's line carries it: marked when the AI that wrote it had put marked text in this task.
+  #titleOf(task: Task): Message['about'] {
+    const by = task.titleBy ?? task.by;
+    return { by, text: task.title, ...(task.taint && (task.taintBy ?? [task.by]).includes(by) ? { taint: task.taint } : {}) };
+  }
   clearTaint(ai: string): boolean {
     const n = name(ai), had = this.taintOf(n);
     if (!had) return false;
@@ -985,7 +1000,7 @@ export class Room {
       if (why) p.reason = why;
       this.record('you', 'plan-taken-back', { plan: p.id, ai: p.key ?? null, name: p.by, title: p.title }, 'witnessed');
       this.#emit({ kind: 'plan', data: p });
-      this.#sys('plan', `The person took back plan ${p.id} by ${p.by} (an early version of Haus had signed it for them): stop work on it.${why ? ` Why: ${why}` : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
+      this.#sys('plan', `The person took back plan ${p.id} by ${p.by} (an early version of Haus had signed it for them): stop work on it.${why ? ` Why: ${why}` : ''}`, { for: p.by, about: { by: p.by, text: p.title, ...(p.taint ? { taint: p.taint } : {}) } });
       return p;
     }
     if (p.state !== 'waiting') return `already ${p.state}`;
@@ -1001,7 +1016,7 @@ export class Room {
     }   // round 12 (L1): only a plan the person saw the warning on
     this.record('you', sign ? 'plan-signed' : 'plan-declined', { plan: p.id, ai: p.key ?? null, name: p.by, title: p.title, ...(p.planHash ? { planHash: p.planHash } : {}) }, 'witnessed');
     this.#emit({ kind: 'plan', data: p });
-    this.#sys('plan', `The person ${sign ? 'signed' : 'declined'} plan ${p.id} by ${p.by}.${why ? ` Why: ${why}` : ''}${sign ? ' Its steps can be marked now (haus_plan_step).' : ''}`, { for: p.by, about: { by: p.by, text: p.title } });
+    this.#sys('plan', `The person ${sign ? 'signed' : 'declined'} plan ${p.id} by ${p.by}.${why ? ` Why: ${why}` : ''}${sign ? ' Its steps can be marked now (haus_plan_step).' : ''}`, { for: p.by, about: { by: p.by, text: p.title, ...(p.taint ? { taint: p.taint } : {}) } });
     return p;
   }
   /** The plan's own AI marks a step as it works. Only on a plan the person signed: nothing moves before that. */
@@ -1017,7 +1032,10 @@ export class Room {
     const progress = p.steps.map((_, i) => p.progress?.[i] ?? 'todo'), notes = p.steps.map((_, i) => p.stepNotes?.[i] ?? '');
     const changedState = progress[k - 1] !== state;
     progress[k - 1] = state as StepState;
-    if (note !== undefined) notes[k - 1] = plain(note, STORE.maxStepNote);
+    if (note !== undefined) {
+      notes[k - 1] = plain(note, STORE.maxStepNote);
+      if (notes[k - 1] && this.taintOf(who)) p.taint ??= `${who} wrote a step note in it after reading text from outside the room`;
+    }
     p.progress = progress; p.progressAt = Date.now();
     if (notes.some(Boolean)) p.stepNotes = notes; else delete p.stepNotes;
     this.#change(who, 'step', p.id, `step ${k} of ${p.steps.length} ${state}`);
@@ -1035,9 +1053,9 @@ export class Room {
   plansOf(by?: string, state?: string): Plan[] { return this.#s.plans.filter(p => (!by || this.planOf(p, by)) && (!state || p.state === state)).slice(-50).reverse(); }
   /** Plans that are not plans yet: drafted from talk and still on a draft card, waiting for the person's tap (a
    *  vault plan stays there at every level). Shown with haus_plans, so an AI finds what it put up. Newest first. */
-  draftedPlans(by?: string): { draft: string; by: string; at: number; title: string; steps: string[]; vault?: VaultCat[]; held?: Held[] }[] {
+  draftedPlans(by?: string): { draft: string; by: string; at: number; title: string; steps: string[]; vault?: VaultCat[]; held?: Held[]; taint?: string }[] {
     return this.#s.drafts.filter(d => d.state === 'waiting' && d.plan?.state === 'draft' && (!by || this.#owns(d.by, d.key, d.at, by)))
-      .map(d => ({ draft: d.id, by: d.by, at: d.at, title: d.plan!.title, steps: d.plan!.steps, ...(d.plan!.vault?.length ? { vault: d.plan!.vault } : {}), ...(d.plan!.held?.length ? { held: d.plan!.held } : {}) })).slice(-20).reverse();
+      .map(d => ({ draft: d.id, by: d.by, at: d.at, ...(d.taint ? { taint: d.taint } : {}), title: d.plan!.title, steps: d.plan!.steps, ...(d.plan!.vault?.length ? { vault: d.plan!.vault } : {}), ...(d.plan!.held?.length ? { held: d.plan!.held } : {}) })).slice(-20).reverse();
   }
 
   // ---- questions for the person (v0.2.10) ----
@@ -1052,7 +1070,7 @@ export class Room {
     let rec: number | undefined;
     if (recommended !== undefined && recommended !== null) { rec = Number(recommended); if (!Number.isInteger(rec) || rec < 1 || rec > opts.length) return `recommended is the number of an option, 1 to ${opts.length}`; }
     if (this.#s.asks.filter(a => a.by === who && a.state === 'waiting').length >= STORE.maxAsksWaiting) return `you have ${STORE.maxAsksWaiting} questions waiting for the person already: wait for an answer, or withdraw one`;
-    const a: Ask = { id: randomBytes(6).toString('hex'), by: who, question: q, options: opts, ...(rec ? { recommended: rec } : {}), at: Date.now(), state: 'waiting', ...(this.#kid(who) ? { key: this.#kid(who) } : {}) };
+    const a: Ask = { id: randomBytes(6).toString('hex'), by: who, question: q, options: opts, ...(rec ? { recommended: rec } : {}), at: Date.now(), state: 'waiting', ...(this.#kid(who) ? { key: this.#kid(who) } : {}), ...(this.taintOf(who) ? { taint: this.taintOf(who)!.why } : {}) };
     this.#s.asks.push(a);
     if (this.#s.asks.length > STORE.maxAsks) { const old = this.#s.asks.findIndex(x => x.state !== 'waiting'); this.#s.asks.splice(old < 0 ? 0 : old, 1); }
     this.post(who, true, `Question for you: ${q}`, { ask: a.id });
@@ -1070,7 +1088,7 @@ export class Room {
     if (option !== null) a.answer = option as number;
     this.#emit({ kind: 'ask', data: a });
     this.#sys('ask', option === null ? `The person set aside question ${a.id} from ${a.by} without an answer.` : `The person answered question ${a.id} from ${a.by}: option ${a.answer}.`,
-      { for: a.by, about: { by: a.by, text: option === null ? a.question : `${a.question}\nAnswer: ${a.options[a.answer! - 1]}` } });
+      { for: a.by, about: { by: a.by, ...(a.taint ? { taint: a.taint } : {}), text: option === null ? a.question : `${a.question}\nAnswer: ${a.options[a.answer! - 1]}` } });
     return a;
   }
   /** The AI that asked takes its question back. */
@@ -1195,10 +1213,11 @@ export class Room {
     this.record('you', 'claude-clean-start', { name: ai, upTo: this.lastId() }, 'witnessed');
     return this.#sys('claude', `The person started ${ai} clean: it isn't sent any message from before this line.${still.length ? ` Still open, still marked "from outside", and it can still be sent: ${still.join(', ')}.` : ''}`, { clean: true });
   }
-  /** One entry in the work record for each such request, under the AI that asked. */
-  recordAsk(ai: string, on: { message: number } | { task: number }): Message {
+  /** One entry in the work record for each such request, under the AI that asked. `sent`: the task text that goes to Claude
+   *  with it, kept on the line, because an AI can rewrite its task afterwards (security review, v0.4.3). */
+  recordAsk(ai: string, on: { message: number } | { task: number }, sent: SentTask[] = []): Message {
     this.record(this.#aiActor(ai, this.#kid(ai)), 'claude-asked', { name: ai, ...on }, 'witnessed');
-    return this.#sys('claude', `${ai} asked Claude (API) to answer ${'message' in on ? `#${on.message}` : `task ${on.task}`}, on the person's API credit.`, { for: ai, actor: ai });
+    return this.#sys('claude', `${ai} asked Claude (API) to answer ${'message' in on ? `#${on.message}` : `task ${on.task}`}, on the person's API credit.`, { for: ai, actor: ai, sent });
   }
   /** Tips the page has retired because their feature was used. Only names from TIPS are kept. */
   tips(): string[] { return [...(this.#s.tips ?? [])]; }
@@ -1345,7 +1364,7 @@ export class Room {
     if (ai && owner === 'you' && status !== 'done') { const full = this.#personTasksFull(who); if (full) return full; }
     const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who, titleBy: who, notesBy: [who] };
     this.#setOwner(task, owner);
-    if (ai && (more.taint || this.taintOf(who)) && !task.taint) task.taint = more.taint ?? `${who} wrote it after reading text from outside the room`;
+    if (ai && (more.taint || this.taintOf(who))) this.#markTask(task, who, more.taint ?? `${who} wrote it after reading text from outside the room`);
     this.#s.tasks.push(task);
     this.#emit({ kind: 'task', data: task });
     if (ai) { this.#change(who, 'task', task.id, `added (${task.status}${task.owner ? `, owner ${task.owner === 'you' ? PERSON : task.owner}` : ''})`); this.#save(); this.#handed(task, who); }
@@ -1364,14 +1383,14 @@ export class Room {
   #handed(task: Task, by: string) {
     if (!task.owner || task.owner === 'you' || task.owner === by) return;
     const own = task.titleBy === 'you' || task.titleBy === undefined && task.by === 'you';
-    this.#sys('task', `${by} handed task ${task.id} to ${task.owner}${own ? `: ${task.title}` : '.'}`, { for: task.owner, actor: by, ...(own ? {} : { about: { by: task.titleBy ?? task.by, text: task.title } }) });
+    this.#sys('task', `${by} handed task ${task.id} to ${task.owner}${own ? `: ${task.title}` : '.'}`, { for: task.owner, actor: by, ...(own ? {} : { about: this.#titleOf(task) }) });
   }
   // The person changed a task: one line in the room says what, so the AIs working the board hear it.
   #toldTask(task: Task, did: string[], also?: string) {
     if (!did.length) { this.#save(); return; }
     const mine = task.titleBy === 'you' || task.titleBy === undefined && task.by === 'you';
     this.#sys('task', `The person ${did.join(' and ')}${mine ? `: ${task.title}` : '.'}`, { for: task.owner && task.owner !== 'you' ? task.owner : also ?? (task.by !== 'you' ? task.by : undefined),
-      ...(mine ? {} : { about: { by: task.titleBy ?? task.by, text: task.title } }) });
+      ...(mine ? {} : { about: this.#titleOf(task) }) });
   }
   /** Changes only the fields given. An AI is refused on a task another AI is doing, unless it says takeover: true.
    *  On the person's task an AI only adds a note under its own name, or suggests it is done. */
@@ -1388,7 +1407,7 @@ export class Room {
       const st = String(patch.status);
       if (!['open', 'doing', 'blocked', 'done'].includes(st)) return 'status is open, doing, blocked or done';
       const add = patch.notes === undefined ? '' : plain(patch.notes, STORE.maxTaskNotes);
-      if (add) { const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add.replace(/\n/g, '\n  ')}`; if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be too long; write shorter`; task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24); }
+      if (add) { const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add.replace(/\n/g, '\n  ')}`; if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be too long; write shorter`; task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24); if (this.taintOf(who)) this.#markTask(task, who); }
       task.status = st as Task['status']; delete task.suggest;
       task.updatedAt = Date.now(); task.updatedBy = who;
       this.#change(who, 'task', task.id, `status ${st}${add ? ', note added' : ''}`);
@@ -1403,6 +1422,7 @@ export class Room {
         const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add.replace(/\n/g, '\n  ')}`;
         if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be ${next.length} characters; Haus keeps ${STORE.maxTaskNotes}. Write shorter, or post in the room.`;
         task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24);
+        if (this.taintOf(who)) this.#markTask(task, who);
       }
       if (patch.suggestDone === true && task.status !== 'done') {
         const again = task.suggest?.by === who;
@@ -1440,7 +1460,7 @@ export class Room {
     if (patch.owner !== undefined) this.#setOwner(task, taskOwner(patch.owner));
     else if (patch.takeover === true || (patch.status === 'doing' && !task.owner)) this.#setOwner(task, who);
     task.updatedAt = Date.now(); task.updatedBy = who;
-    if (ai && this.taintOf(who) && (patch.title !== undefined || notes !== undefined) && !task.taint) task.taint = `${who} wrote in it after reading text from outside the room`;
+    if (ai && this.taintOf(who) && (patch.title !== undefined || notes !== undefined)) this.#markTask(task, who);
     this.#emit({ kind: 'task', data: task });
     if (ai) {
       if (task.status === 'done' && was.status !== 'done') this.record(this.#aiActor(who, this.#kid(who)), 'task-done-reported', { task: task.id, name: who, title: task.title }, 'reported');
@@ -1791,7 +1811,7 @@ export class Room {
     const tasks: number[] = [];
     set.items.forEach((item, n) => {
       if (item.state !== 'draft' || !pick(item, n)) return;
-      const t = this.addTask(set.by, true, item.title, { notes: item.notes, ...(item.owner ? { owner: item.owner } : {}) });
+      const t = this.addTask(set.by, true, item.title, { notes: item.notes, ...(item.owner ? { owner: item.owner } : {}), ...(set.taint ? { taint: `${set.by} drafted it after reading text from outside the room` } : {}) });   // marked as when it was drafted, whatever was cleared since
       if (typeof t === 'string') return;                       // a full board: the draft stays a draft
       t.from = { draft: set.id, source: item.source };
       item.state = 'accepted'; item.task = t.id; tasks.push(t.id);
@@ -1799,7 +1819,7 @@ export class Room {
     let plan: string | undefined;
     if (withPlan && set.plan && set.plan.state === 'draft') {
       const p = this.propose(set.by, set.plan.title, set.plan.steps, { vault: set.plan.flagged?.length ? set.plan.flagged : set.plan.none ? [] : undefined });
-      if (typeof p !== 'string') { set.plan.state = 'accepted'; set.plan.plan = p.id; plan = p.id; }
+      if (typeof p !== 'string') { if (set.taint) p.taint ??= set.taint; set.plan.state = 'accepted'; set.plan.plan = p.id; plan = p.id; }
     }
     return { tasks, ...(plan ? { plan } : {}) };
   }
@@ -1863,7 +1883,7 @@ export class Room {
     for (const p of s.plans) p.by = sw(p.by);
     for (const a of s.asks) a.by = sw(a.by);
     for (const d of s.drafts) { d.by = sw(d.by); for (const i of d.items) i.owner = sw(i.owner); }
-    for (const t of s.tasks) { t.owner = sw(t.owner); t.by = sw(t.by); t.updatedBy = sw(t.updatedBy); if (t.titleBy) t.titleBy = sw(t.titleBy); if (t.notesBy) t.notesBy = [...new Set(t.notesBy.map(sw))]; if (t.suggest) t.suggest.by = sw(t.suggest.by); }
+    for (const t of s.tasks) { t.owner = sw(t.owner); t.by = sw(t.by); t.updatedBy = sw(t.updatedBy); if (t.titleBy) t.titleBy = sw(t.titleBy); if (t.notesBy) t.notesBy = [...new Set(t.notesBy.map(sw))]; if (t.taintBy) t.taintBy = [...new Set(t.taintBy.map(sw))]; if (t.suggest) t.suggest.by = sw(t.suggest.by); }
     // Notes and read marks left under the new name by a connection that is gone give way to this AI's own.
     if (s.notes.some(x => x.ai === o)) s.notes = s.notes.filter(x => x.ai !== n);
     if (s.seen.some(x => x.ai === o)) s.seen = s.seen.filter(x => x.ai !== n);
@@ -1925,7 +1945,7 @@ export class Room {
     if (!what) return 'say what slowed or confused you (what), and if you can: what you tried (tried) and what you wished Haus did (wished)';
     const sev = j.severity === undefined || j.severity === null ? 2 : j.severity;
     if (sev !== 1 && sev !== 2 && sev !== 3) return 'severity is 1 (a small problem), 2 (it cost a lot of time) or 3 (it stopped the work)';
-    const f: Friction = { id: this.#s.nextFriction++, by: name(by), at: Date.now(), version: plain(version, 20), severity: sev, what, tried: plain(j.tried, STORE.maxFrictionText), wished: plain(j.wished, STORE.maxFrictionText) };
+    const f: Friction = { id: this.#s.nextFriction++, by: name(by), at: Date.now(), version: plain(version, 20), severity: sev, ...(this.taintOf(by) ? { taint: this.taintOf(by)!.why } : {}), what, tried: plain(j.tried, STORE.maxFrictionText), wished: plain(j.wished, STORE.maxFrictionText) };
     const log = this.#s.friction;
     if (log.length >= STORE.maxFriction) {
       const n = new Map<string, number>(); for (const x of log) n.set(x.by, (n.get(x.by) ?? 0) + 1);
@@ -2172,6 +2192,7 @@ export class Room {
       by: who,
       ai,
       ...(key ? { key } : {}),
+      ...(ai && this.taintOf(who) ? { taint: this.taintOf(who)!.why } : {}),
       ...(to ? { to } : {}),
       task,
       state: state as HandoffState,

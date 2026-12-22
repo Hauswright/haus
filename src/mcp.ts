@@ -152,7 +152,7 @@ const left = (until: number) => { const m = Math.max(1, Math.round((until - Date
 const personLabel = () => person === 'the person' ? 'the person' : `${person} (the person)`;
 const refsLine = (m: any) => Array.isArray(m.refs) && m.refs.length ? `refs: ${m.refs.map((r: any) => `${r.path}${r.lines ? `:${r.lines}` : ''}`).join(', ')}` : '';
 const line = (m: any, f: string) => {
-  const flags = [m.unread ? 'new' : '', m.via === 'remote' ? 'sent over the network' : '', m.taint ? 'tainted' : '', m.direct ? 'to you only' : m.sys && m.mention ? 'about yours' : m.mention ? 'calls you' : ''].filter(Boolean).join(', ');
+  const flags = [m.unread ? 'new' : '', m.via === 'remote' ? 'sent over the network' : '', m.taint || m.about?.taint ? 'tainted' : '', m.direct ? 'to you only' : m.sys && m.mention ? 'about yours' : m.mention ? 'calls you' : ''].filter(Boolean).join(', ');
   const head = `[${ago(m.at)}] ${flags ? `[${flags}] ` : ''}#${m.id}${m.re ? ` re #${m.re}` : ''}${m.plan ? ` [plan ${m.plan}]` : ''}${m.ask ? ` [question ${m.ask}]` : ''}${m.drafts ? ` [draft ${m.drafts}]` : ''}`;
   const refs = refsLine(m);
   // A line Haus wrote for the person's decision. What it is about (a plan's title, a question and its answer) was

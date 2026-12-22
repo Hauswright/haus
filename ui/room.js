@@ -531,6 +531,15 @@ function drawClean() {
   } } });
   return el('div', { class: 'clean' }, el('p', { class: 'hint', text: 'Haus: Claude\'s next answers stay marked "from outside" while a marked message, its own answers included, is in what it reads. If you are done with that text, start clean. The messages stay in the room.' }), b, said);
 }
+// On Haus's line that an AI asked Claude: the task text that went along, as it was then. The tasks can change afterwards.
+function sentWith(m) {
+  if (!Array.isArray(m.sent) || !m.sent.length) return null;
+  return el('details', { class: 'sent' }, el('summary', { text: `Task text that went with it (${m.sent.length} task${m.sent.length === 1 ? '' : 's'})` }),
+    el('span', { class: 'hint', text: 'As it was when it was asked. The tasks may say something else now.' }),
+    ...m.sent.map(s => el('blockquote', { class: 'ai-quote' },
+      el('span', { class: 'hint', text: `Task ${s.task}, ${s.asked ? 'the one it asked about' : "one of Claude's open tasks"}, in the words of ${(s.by ?? []).map(n => n === 'you' ? 'you' : n).join(' and ')}:` }),
+      el('span', { class: 'sent-text', text: `${s.title}${s.notes ? `\n${s.notes}` : ''}${s.cut ? '\n(only this much of the notes went along)' : ''}` }))));
+}
 function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
   shown.add(m.id); byId.set(m.id, m); noteMessage(m);
@@ -540,7 +549,7 @@ function addMessage(m, mine = false) {
   // A line Haus wrote because you decided something: small, in the middle, so you see what your AIs were told.
   if (m.sys) {
     if (m.clean) { cleanFrom = m.id; cleanLine?.remove(); cleanLine = null; }
-    thread.append(el('p', { class: 'sys', 'data-id': String(m.id) }, el('span', { text: forYou(m.text) }), el('time', { class: 'hint', datetime: new Date(m.at).toISOString(), text: ` ${when(m.at)}` })));
+    thread.append(el(m.sent?.length ? 'div' : 'p', { class: 'sys', 'data-id': String(m.id) }, el('span', { text: forYou(m.text) }), el('time', { class: 'hint', datetime: new Date(m.at).toISOString(), text: ` ${when(m.at)}` }), sentWith(m)));
     if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
     return;
   }
@@ -870,7 +879,7 @@ function drawFriction() {
   $('#friction-save').hidden = !n;
   const line = (label, text) => text ? el('p', {}, el('span', { class: 'lab', text: `${label}: ` }), el('span', { text })) : null;
   $('#friction-list').replaceChildren(...[...friction].sort((a, b) => b.severity - a.severity || b.at - a.at).map(f => el('div', { class: 'fr', 'data-friction': String(f.id) },
-    el('p', {}, el('b', {}, el('span', { text: f.by }), el('span', { class: 'tag', text: 'AI' })), el('span', { class: `tag sev-${f.severity}`, text: SEVERITY[f.severity] ?? '' }),
+    el('p', {}, el('b', {}, el('span', { text: f.by }), el('span', { class: 'tag', text: 'AI' }), f.taint ? el('span', { class: 'tag taint', title: f.taint, text: 'from outside' }) : null), el('span', { class: `tag sev-${f.severity}`, text: SEVERITY[f.severity] ?? '' }),
       el('span', { class: 'hint', text: ` #${f.id}, ${when(f.at)}, Haus ${f.version}` })),
     line('What happened', f.what), line('What it tried', f.tried), line('What it would have liked', f.wished))));
 }
@@ -2096,6 +2105,7 @@ function drawHandoffs() {
         el('div', { class: 'mask-tags' },
           el('span', { class: `tag ${h.state === 'blocked' ? 'risk-high' : 'state-on'}`, text: prettyWord(h.state) }),
           el('span', { class: 'tag', text: `${h.ai ? 'AI says' : 'Checked'}: ${prettyWord(h.verification)}` }),
+          h.taint ? el('span', { class: 'tag taint', title: h.taint, text: 'from outside' }) : null,
           h.verifiedAt ? el('span', { class: 'tag state-on', text: 'Checked by you' }) : null)),
       h.proof ? el('p', { class: 'hint', text: h.proof }) : null,
       h.files?.length ? el('div', { class: 'handoff-files' }, ...h.files.map(f => el('span', { class: 'tag', text: f }))) : null,

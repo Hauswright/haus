@@ -548,7 +548,7 @@ ${collisionBanner}
         const files = (m: (typeof ms)[number]) => m.refs?.length ? `\n(points at files you can't open here: ${m.refs.map(r => `${r.path}${r.lines ? `:${r.lines}` : ''}`).join(', ')})` : '';
         const lacks = (m: (typeof ms)[number]) => `${files(m)}${m.plan ? '\n(a plan; its steps and whether it was signed are not shown here)' : m.ask ? '\n(a question; its options and the answer are not shown here)' : m.drafts ? '\n(a card with drafted work; its parts are not shown here)' : ''}`;
         const lines = ms.map(m => {
-          if (m.sys) return `#${m.id} Haus: ${m.text}${m.about ? ` ${fenceData(`${m.about.by} (an AI)`, m.about.text)}` : ''}`;
+          if (m.sys) return `#${m.id} Haus: ${m.text}${m.about ? ` ${fenceData(`${m.about.by} (an AI)`, m.about.text, m.about.taint)}` : ''}`;
           if (m.ai && m.who !== me) return `#${m.id} ${fenceData(`${m.who} (an AI)`, `${m.text}${lacks(m)}`, m.taint)}`;
           if (m.taint) return `#${m.id} ${fenceData(m.ai ? m.who : room.person(), `${m.text}${lacks(m)}`, m.taint)}`;
           return `#${m.id}${m.via === 'remote' ? ' [sent over the network]' : ''} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}${lacks(m)}`;

@@ -505,3 +505,6 @@ dialog.stepup h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
   .jump-link { flex: none; white-space: nowrap; }
 }
 @media (max-width: 40rem) { .tabs { gap: .1rem; } .tabs .tab { padding: .3rem .5rem; } }
+.sys .sent { margin-top: 4px; text-align: left; }
+.sys .sent summary { text-align: center; }
+.sent-text { display: block; white-space: pre-wrap; }

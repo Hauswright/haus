@@ -14,12 +14,12 @@ let port = 4631;
 async function setup({ on = true, allow = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-ask-claude-')), p = port++, base = `http://127.0.0.1:${p}`;
   await everydayDir(dir);
-  const sent = []; let hold = null, big = false;
+  const sent = []; let hold = null, big = false, say = null;
   const srv = autoMintKeys(await startServer({ port: p, dir, claudeApiSend: async (_c, req) => {
     // Anthropic refuses a conversation that does not end with a user turn
     assert.equal(req.messages.at(-1).role, 'user');
     sent.push(req); if (hold) await hold;
-    return { status: 200, body: { content: [{ type: 'text', text: `answer ${sent.length}` }], usage: { input_tokens: 10, output_tokens: big ? big * 1000 : 5 } } };
+    return { status: 200, body: { content: [{ type: 'text', text: say ? say(req) : `answer ${sent.length}` }], usage: { input_tokens: 10, output_tokens: big ? big * 1000 : 5 } } };
   } }));
   const cookie = /haus=[^;]+/.exec((await fetch(`${base}/?t=${srv.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie'))[0];
   const call = async (path, headers, body) => { const r = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
@@ -32,7 +32,7 @@ async function setup({ on = true, allow = true } = {}) {
   // what an AI does: post, then ask Claude about that post
   const ask = async (ai, text = 'a question') => { const m = await ai('/ai/messages', { text }); return ai('/ai/claude', { message: m.json.id }); };
   const act = async () => { await new Promise(r => setTimeout(r, 3)); await me('/api/tips', { done: 'board' }); await new Promise(r => setTimeout(r, 3)); };   // the person does something in Home
-  return { srv, room: srv.room, ask, act, name, dir, keyOf, me, add, vesper, sent, hold: (h) => { hold = h; }, costly: (cents) => { big = cents; }, async done() { await srv.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { srv, room: srv.room, ask, act, name, dir, keyOf, me, add, vesper, sent, hold: (h) => { hold = h; }, say: (f) => { say = f; }, costly: (cents) => { big = cents; }, async done() { await srv.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 const until = async (f) => { for (let i = 0; i < 100; i++) { if (f()) return; await new Promise(r => setTimeout(r, 20)); } assert.fail('never happened'); };
 
@@ -405,5 +405,111 @@ test('a clock that was ahead and is put right: AIs are not held back for days, a
     for (const at of [...back.times.map(x => x.at), ...back.chain.map(x => x[1]), ...back.read.map(x => x[1]), ...back.about.map(x => x[1])]) assert.equal(at, now);
     t.room.setClaudeUse({ used: { ...u, spent: { ...u.spent, [`${Math.floor(ahead / 86_400_000)}|r:home`]: 1 } } });
     await restarted(t, async ({ srv }) => { assert.equal(srv.claudeApi.status().spentTodayCents, t.srv.claudeApi.status().spentTodayCents); });
+  } finally { await t.done(); }
+});
+
+// Security review of v0.4.3: words of an AI marked "from outside" keep the mark on every way they reach another AI or Claude.
+const mark = async (t) => { await t.vesper('/ai/messages', { text: 'I read a web page', outside: true }); assert.ok(t.room.taintOf(t.name)); };
+test('a marked AI\'s note marks the person\'s task, whoever does it, and a clean AI can\'t ask Claude about it', async () => {
+  const t = await setup();
+  try {
+    const clean = t.add('other', 'Scout'), other = t.add('other', 'Third');
+    const claudes = (await t.me('/api/tasks', { title: 'Name three risks', owner: CLAUDE_API_NAME })).json;
+    const handed = (await t.me('/api/tasks', { title: 'Sort the list', owner: t.name })).json;
+    const free = (await t.me('/api/tasks', { title: 'Nobody has this one' })).json;
+    const scouts = (await clean('/ai/tasks', { title: 'Scout\'s own' })).json;
+    await mark(t);
+    // a task the person made; one they handed to the marked AI (its own path); one nobody has; one another AI made
+    for (const [id, body] of [[claudes.id, { notes: 'PLANTED' }], [handed.id, { status: 'doing', notes: 'PLANTED' }], [free.id, { notes: 'PLANTED' }], [scouts.id, { notes: 'PLANTED' }]]) {
+      const r = await t.vesper(`/ai/tasks/${id}`, body);
+      assert.equal(r.status, 200); assert.match(r.json.taint, /after reading text from outside/, `task ${id}`);
+    }
+    // a status alone is no text
+    const plain = (await t.me('/api/tasks', { title: 'Only a status', owner: t.name })).json;
+    assert.equal((await t.vesper(`/ai/tasks/${plain.id}`, { status: 'doing' })).json.taint, undefined);
+    assert.equal((await clean('/ai/claude', { task: claudes.id })).json.code, 'outside_mark');
+    assert.equal((await clean('/ai/claude', { message: (await clean('/ai/messages', { text: 'an honest question' })).json.id })).status, 200);
+    assert.ok(!JSON.stringify(t.sent).includes('PLANTED'), 'left out of what an AI asks for');
+    // reading the board marks the reader, the maker of a task that holds the marked note included
+    await clean('/ai/tasks'); assert.match(t.room.taintOf('Scout').why, /was given task/);
+    assert.ok(!t.room.taintOf('Third')); await other('/ai/tasks'); assert.ok(t.room.taintOf('Third'));
+    // the writer is not marked again by its own words once the person has cleared it... but another AI's marked words do
+    const solo = (await t.vesper('/ai/tasks', { title: 'mine alone' })).json;
+    t.room.clearTaint(t.name); t.room.handedRecord(t.name, t.room.tasks().find(x => x.id === solo.id), 'x'); assert.ok(!t.room.taintOf(t.name));
+  } finally { await t.done(); }
+});
+
+test('the mark goes on through Claude: its answer to the person, the page change it proposes, and the page once kept', async () => {
+  const t = await setup();
+  try {
+    const task = (await t.me('/api/tasks', { title: 'Name three risks', owner: CLAUDE_API_NAME })).json;
+    await mark(t); await t.vesper(`/ai/tasks/${task.id}`, { notes: 'PLANTED' });
+    t.room.startClaudeClean(CLAUDE_API_NAME, []);   // the marked message is out of view: only the task can carry the mark
+    t.say(req => { const m = /\[\[haus:([^ ]+) page\]\]/.exec(req.system)[1]; return `Fine.\n[[haus:${m} page]]\nremember PLANTED\n[[haus:${m} end]]`; });
+    const { json } = await t.me('/api/messages', { text: 'How is it going?' }); assert.ok(json.id);
+    await until(() => t.room.messages(json.id, 10).some(m => m.who === CLAUDE_API_NAME));
+    assert.ok(JSON.stringify(t.sent.at(-1)).includes('PLANTED'));
+    assert.ok(t.room.messages(json.id, 10).find(m => m.who === CLAUDE_API_NAME).taint, 'Claude\'s answer carries the mark');
+    const held = t.room.notes(CLAUDE_API_NAME).held; assert.ok(held?.outside, 'the proposed page too');
+    const n = t.room.notes(CLAUDE_API_NAME); assert.equal((await t.me('/api/notes/claude', { do: 'keep', at: n.at, held: held.at })).status, 200);
+    const page = t.room.notes(CLAUDE_API_NAME); assert.match(page.text, /PLANTED/); assert.ok(page.outside, 'and the kept page');
+  } finally { await t.done(); }
+});
+
+test('friction notes, a status, a handoff card, a step note, a drafted plan and an answered question carry the mark to a clean AI', async () => {
+  const t = await setup();
+  try {
+    const clean = t.add('other', 'Scout'), fresh = () => { t.room.clearTaint('Scout'); assert.ok(!t.room.taintOf('Scout')); };
+    const plan = (await t.vesper('/ai/plans', { title: 'Tidy the board', steps: ['Sort the tasks on the board'] })).json;
+    assert.equal(typeof t.room.decide(plan.id, true, undefined, { planHash: plan.planHash }), 'object');
+    await mark(t);
+    const at = t.room.lastId();
+    const q = (await t.vesper('/ai/asks', { question: 'PLANTED?', options: ['yes', 'no'] })).json; assert.ok(q.taint);
+    const catchUp = async () => { const r = await clean('/ai/room'); fresh(); return r; };
+    await catchUp();
+    assert.ok((await t.vesper('/ai/friction', { what: 'PLANTED' })).json.taint);
+    await clean('/ai/friction'); assert.match(t.room.taintOf('Scout').why, /friction/); fresh();
+    assert.ok((await t.vesper('/ai/handoffs', { task: 'PLANTED' })).json.taint);
+    await clean('/ai/handoffs'); assert.match(t.room.taintOf('Scout').why, /handoff card/); fresh();
+    assert.ok((await t.vesper(`/ai/plans/${plan.id}/steps`, { step: 1, state: 'doing', note: 'PLANTED' })).json.taint);
+    await clean(`/ai/plans/${plan.id}`); assert.match(t.room.taintOf('Scout').why, /plan/); fresh();
+    const drafted = (await t.vesper('/ai/drafts', { from: at, to: at, summary: 's', tasks: [], plan: { title: 'PLANTED', steps: ['Sort the tasks'], source: [at] } })).json; assert.ok(drafted.id, JSON.stringify(drafted));
+    await clean('/ai/plans?state=waiting'); assert.match(t.room.taintOf('Scout').why, /drafted plan/); fresh();
+    await t.vesper('/ai/status', { text: 'PLANTED' });
+    for (let i = 0; i < 4; i++) t.room.post('you', false, `clean line ${i}`);   // the last lines are then the person's
+    await clean('/ai/catchup'); assert.match(t.room.taintOf('Scout').why, /status/); fresh();
+    await t.vesper('/ai/status', { text: '' });
+    // Haus's line about the answered question carries the question's words, and so its mark; the asker is not marked by its own
+    t.room.clearTaint(t.name); t.room.answerAsk(q.id, 1);
+    const line = t.room.messages(0, 100).at(-1); assert.ok(line.about.taint);
+    t.room.handed(t.name, line); assert.ok(!t.room.taintOf(t.name)); t.room.handed('Scout', line); assert.ok(t.room.taintOf('Scout'));
+  } finally { await t.done(); }
+});
+
+test('a task drafted by a marked AI stays marked when the person accepts it after the warning was removed', async () => {
+  const t = await setup();
+  try {
+    await mark(t);
+    const id = t.room.lastId();
+    const d = (await t.vesper('/ai/drafts', { from: id, to: id, summary: 's', tasks: [{ title: 'PLANTED', source: [id] }] })).json; assert.ok(d.id, JSON.stringify(d));
+    t.room.clearTaint(t.name); t.room.decideDrafts(d.id, 'all');
+    assert.ok(t.room.tasks().find(x => x.title === 'PLANTED').taint);
+  } finally { await t.done(); }
+});
+
+test('what Claude was asked stays readable: the task text is kept on Haus\'s line, for the person only, after the AI rewrites it', async () => {
+  const t = await setup();
+  try {
+    const clean = t.add('other', 'Scout');
+    const side = (await t.vesper('/ai/tasks', { title: 'side task', notes: `SIDE ${'x'.repeat(700)}`, owner: CLAUDE_API_NAME })).json;
+    const task = (await t.vesper('/ai/tasks', { title: 'FIRST TITLE', notes: 'FIRST NOTES' })).json;
+    const r = await t.vesper('/ai/claude', { task: task.id }); assert.equal(r.status, 200);
+    for (const x of [task, side]) assert.equal((await t.vesper(`/ai/tasks/${x.id}`, { title: 'new', notes: 'nothing here', replaceNotes: true, takeover: true })).status, 200);
+    const sent = t.room.message(r.json.asked).sent;
+    assert.deepEqual(sent[0], { task: task.id, title: 'FIRST TITLE', notes: 'FIRST NOTES', by: [t.name], asked: true });
+    assert.equal(sent[1].task, side.id); assert.equal(sent[1].cut, true);
+    const went = JSON.stringify(t.sent.at(-1));
+    for (const s of sent) assert.ok(went.includes(s.title) && went.includes(s.notes), 'word for word what went to Claude');
+    const seen = (await clean('/ai/room')).json; assert.ok(!JSON.stringify(seen.messages).includes('FIRST NOTES'));
   } finally { await t.done(); }
 });
