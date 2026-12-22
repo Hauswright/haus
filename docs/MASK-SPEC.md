@@ -1,5 +1,7 @@
 # Haus Mask Architecture Spec — `v0.2.15` (Free-Floating Signed Avatars)
 
+> **Name change (v0.4.2):** people now see "key mark" where Haus used to say "mask". Code, stored files and this page's file name keep the old word.
+
 > **History note:** this is a design spec written from the private workshop repository. PR and issue numbers and commit ids in it refer to that repository, not this one.
 
 

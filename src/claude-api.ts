@@ -136,7 +136,7 @@ export function validateApiKey(raw: unknown): string | null {
 function parseKeyBlob(raw: string): { key: string } | { error: string } {
   const firstLine = raw.replace(/^\uFEFF/, '').split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? '';
   const key = validateApiKey(firstLine);
-  if (!key) return { error: 'Key source did not contain a valid API key (expected 8 to 512 printable ASCII characters).' };
+  if (!key) return { error: 'Key source did not contain a valid API key (it should be 8 to 512 plain letters, digits and symbols).' };
   return { key };
 }
 
@@ -373,12 +373,12 @@ function extractReplyText(body: unknown): string {
 function friendlyApiError(status: number, body: unknown): string {
   const msg = body && typeof body === 'object' && (body as { error?: { message?: unknown } }).error?.message;
   const raw = typeof msg === 'string' ? msg.slice(0, 200) : '';
-  if (status === 401) return 'Anthropic rejected this API key (401). Check your key on the Connect tab.';
-  if (status === 403) return 'Anthropic denied access for this API key (403). Check permissions in Claude Console.';
+  if (status === 401) return 'Anthropic rejected this API key (401). Check your key on the Connect AI tab.';
+  if (status === 403) return 'Anthropic refused this API key (403). Check what the key is allowed to do in Claude Console.';
   if (status === 400 && /credit balance|billing|balance is too low/i.test(raw)) {
-    return 'Anthropic says this API organization has no usable credit balance (400). Check Spending & usage > Billing in Claude Console.';
+    return 'Anthropic says your API account has no credit left to use (400). Check Spending & usage > Billing in Claude Console.';
   }
-  if (status === 429) return 'Anthropic rate limit reached (429). Wait a moment and try again.';
+  if (status === 429) return 'Too many requests to Anthropic just now (429). Wait a moment and try again.';
   if (status === 529 || status >= 500) return `Anthropic API is temporarily unavailable (${status}). Try again in a moment.`;
   return raw ? `Anthropic API error (${status}): ${raw}` : `Anthropic API returned HTTP ${status}.`;
 }
@@ -616,7 +616,7 @@ export class ClaudeApi {
 
   setKey(raw: unknown, source: Exclude<KeySource, 'none'> = 'session'): string | null {
     const k = validateApiKey(raw);
-    if (!k) return 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.';
+    if (!k) return 'An API key is 8 to 512 plain letters, digits and symbols, with no spaces or line breaks.';
     this.#broker.setKey('claude', k);
     this.#keyFp = `claude-${createHash('sha256').update(`haus-claude-api-v1:${k}`).digest('hex').slice(0, 16)}`;
     this.#source = source;
@@ -655,7 +655,7 @@ export class ClaudeApi {
     if (opts.dailyCapCents !== undefined) {
       const c = opts.dailyCapCents;
       if (typeof c !== 'number' || !Number.isInteger(c) || c < CLAUDE_API_LIMITS.minCapCents || c > CLAUDE_API_LIMITS.maxCapCents) {
-        return `daily spend cap must be an integer between ${CLAUDE_API_LIMITS.minCapCents} and ${CLAUDE_API_LIMITS.maxCapCents} cents ($0.10 to $100.00)`;
+        return `the daily limit must be a whole number from ${CLAUDE_API_LIMITS.minCapCents} to ${CLAUDE_API_LIMITS.maxCapCents} cents ($0.10 to $100.00)`;
       }
       nextCap = c;
     }
@@ -663,7 +663,7 @@ export class ClaudeApi {
     if (opts.maxOutputTokens !== undefined) {
       const t = opts.maxOutputTokens;
       if (typeof t !== 'number' || !Number.isInteger(t) || t < CLAUDE_API_LIMITS.minOutputTokens || t > CLAUDE_API_LIMITS.maxOutputTokens) {
-        return `max output tokens must be an integer between ${CLAUDE_API_LIMITS.minOutputTokens} and ${CLAUDE_API_LIMITS.maxOutputTokens}`;
+        return `the longest reply (in tokens) must be a whole number from ${CLAUDE_API_LIMITS.minOutputTokens} to ${CLAUDE_API_LIMITS.maxOutputTokens}`;
       }
       nextOut = t;
     }
@@ -701,8 +701,8 @@ export class ClaudeApi {
   ): Promise<ClaudeReplyResult | { error: string; status: number }> {
     const now = typeof opts === 'number' ? opts : (opts?.now ?? Date.now());
     const onDelta = typeof opts === 'object' && opts?.onDelta ? opts.onDelta : null;
-    if (!this.#broker.hasKey('claude')) return { error: 'Set a Claude API key on the Connect tab first.', status: 409 };
-    if (!this.#enabled) return { error: 'Claude API is turned off. Turn it on under Connect AI when you want to use it.', status: 409 };
+    if (!this.#broker.hasKey('claude')) return { error: 'Add a Claude API key on the Connect AI tab first.', status: 409 };
+    if (!this.#enabled) return { error: 'Claude API is turned off. Turn it on on the Connect AI tab when you want to use it.', status: 409 };
     if (this.#inFlight) return { error: 'Claude API is already answering a message. Wait a moment.', status: 429 };
 
     const prompt = buildRoomPrompt(allMessages, personName);
@@ -732,8 +732,8 @@ export class ClaudeApi {
           || (Array.isArray(bodyObj?.content) && bodyObj.content.some(b => b && typeof b === 'object' && (b as { type?: unknown }).type === 'thinking'));
         if (bodyObj?.stop_reason === 'max_tokens') {
           const err = hasThinking
-            ? `Claude spent all ${req.maxOutputTokens} output tokens on internal thinking before writing a reply. Raise max output tokens (e.g. 2048) or switch to Haiku for short replies.`
-            : `Claude hit the ${req.maxOutputTokens}-token output limit before producing a reply. Raise max output tokens and try again.`;
+            ? `Claude used the whole reply limit (${req.maxOutputTokens} tokens) on thinking, before it wrote an answer. Set a higher "longest reply" (such as 2048), or switch to Haiku for short replies.`
+            : `Claude reached the reply limit (${req.maxOutputTokens} tokens) before it wrote an answer. Set a higher "longest reply" and try again.`;
           this.#lastError = err;
           return { error: err, status: 422 };
         }
@@ -750,7 +750,7 @@ export class ClaudeApi {
       }
       const msg = String((e as Error)?.message ?? e);
       if (/daily cap reached/.test(msg)) {
-        const err = `Daily Claude API spend cap reached ($${(this.#dailyCapCents / 100).toFixed(2)}). Raise the cap on the Connect tab or wait until tomorrow.`;
+        const err = `You reached your daily Claude API limit ($${(this.#dailyCapCents / 100).toFixed(2)}). Raise the limit on the Connect AI tab or wait until tomorrow.`;
         this.#lastError = err;
         return { error: err, status: 429 };
       }
@@ -759,7 +759,7 @@ export class ClaudeApi {
         this.#lastError = err;
         return { error: err, status: 429 };
       }
-      const err = `Could not reach Anthropic API: ${msg.slice(0, 180)}`;
+      const err = `Haus could not reach Anthropic. Check your internet connection, then try again. Detail: ${msg.slice(0, 180)}`;
       this.#lastError = err;
       return { error: err, status: 502 };
     } finally {

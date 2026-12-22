@@ -241,7 +241,7 @@ export function freezeMask(draft: MaskDraft): FrozenMask | string {
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return 'mask draft must be an object';
   if (typeof draft.ownerKeyId !== 'string' || typeof draft.aiKeyId !== 'string') return 'ownerKeyId and aiKeyId must be strings';
   if (!KEY_RE.test(draft.ownerKeyId) || !KEY_RE.test(draft.aiKeyId)) return 'ownerKeyId and aiKeyId must be 8-64 safe key characters';
-  if (draft.ownerKeyId.toLowerCase() === draft.aiKeyId.toLowerCase()) return 'an AI mask never reuses its owner key';
+  if (draft.ownerKeyId.toLowerCase() === draft.aiKeyId.toLowerCase()) return 'an AI\'s key mark never reuses its owner key';
   const archetype = typeof draft.archetype === 'string' && ARCHETYPES.includes(draft.archetype as Archetype) ? draft.archetype as Archetype : 'kintsugi';
   const material = typeof draft.material === 'string' && MATERIALS.includes(draft.material as Material) ? draft.material as Material : 'obsidian';
   const rhythm = typeof draft.rhythm === 'string' && RHYTHMS.includes(draft.rhythm as Rhythm) ? draft.rhythm as Rhythm : 'breath';
@@ -416,10 +416,10 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
       ? `<path d="M36,42L76,80L68,94L118,116L108,132L162,164" fill="none" stroke="${VERDICT_RED}" stroke-width="3" stroke-linecap="round"/>`
       : '';
 
-  const permLabel = tainted ? 'Read-only (tainted)' : writeMode === 'outline' ? 'Read-only' : 'May write';
+  const permLabel = tainted ? 'Has read text from outside the room' : writeMode === 'outline' ? 'Read-only' : 'May write';
 
   const label = revoked ? 'Revoked'
-    : keyChanged ? 'Key changed — read-only'
+    : keyChanged ? 'Key changed: read-only'
     : paused ? 'Paused'
     : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
     : permLabel;

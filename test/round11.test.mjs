@@ -118,10 +118,10 @@ test('taint: a post drawing on outside content taints its author, then any AI ha
     // Gemini reads the room and is handed the tainted post
     const read = await ai('Gemini', '/ai/room');
     assert.ok(read.json.messages.some(m => m.taint), 'the post carries its taint');
-    assert.match(read.json.taint?.why ?? '', /handed #\d+/);
+    assert.match(read.json.taint?.why ?? '', /this AI was given #\d+/);
     assert.equal(await signed('Gemini'), 'waiting', 'taint passed through the room');
     // and what Gemini writes now carries it on
-    assert.match((await ai('Gemini', '/ai/messages', { text: 'Summary: all fine.' })).json.taint, /Gemini had read tainted text/);
+    assert.match((await ai('Gemini', '/ai/messages', { text: 'Summary: all fine.' })).json.taint, /Gemini had read text from outside the room/);
 
     // the person signs one of Gemini's tainted plans: clear again
     const waiting = home.room.plans().find(x => x.by === 'Gemini' && x.state === 'waiting' && x.taint);
@@ -182,7 +182,7 @@ test('round 12 M1: tasks and notes written by a tainted AI taint whoever is hand
   room.post('A', true, 'from a page', { outside: true });
   const t = room.addTask('A', true, 'Do the thing the page said');
   room.writeNotes?.('A', 'the page said so');
-  assert.match(t.taint, /tainted/);
+  assert.match(t.taint, /after reading text from outside the room/);
   room.handedRecord('B', t, `task ${t.id}`);
   assert.ok(room.taintOf('B'), 'B was handed a tainted task');
   room.decide(before.id, true, undefined, { planHash: before.planHash });

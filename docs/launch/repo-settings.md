@@ -6,4 +6,4 @@
 
 **Topics:** local-first, self-hosted, human-in-the-loop, mcp, mcp-server, model-context-protocol, ai-agents, ai-safety, multi-agent, claude, gemini, privacy, windows, typescript
 
-Every term above matches what v0.4.0 does: Haus runs on 127.0.0.1 by default, serves MCP to AI apps (haus-mcp and /mcp), has Remote Mode for a self-hosted server, and plans need a person's two-press signature.
+Every term above matches what v0.4.2 does: Haus runs on 127.0.0.1 by default, serves MCP to AI apps (haus-mcp and /mcp), has Remote Mode for a self-hosted server, and plans need a person's two-press signature.

@@ -42,7 +42,7 @@ export function homeKeyId(pubB64: string): string { return createHash('sha256').
  *  reported as missing instead of being quietly replaced. */
 export function loadHomeKey(file: string, imk: Buffer, create = true): HomeKey {
   const r = readSealedText(file, imk, 'home-key', { autoMigrate: false });
-  if (r && !r.sealed) throw new Error('home-key is not sealed: Haus never writes it in plain text, so it was put there from outside');
+  if (r && !r.sealed) throw new Error('home-key is not encrypted. Haus always encrypts it, so something else put it there');
   let priv: KeyObject;
   if (r) priv = createPrivateKey({ key: Buffer.from(r.text.trim(), 'base64'), format: 'der', type: 'pkcs8' });
   else if (!create) throw new Error('home-key is missing');
@@ -105,7 +105,7 @@ export class WorkRecord {
     let cp: Checkpoint | null = null, headProblem = '';
     try {
       const r = readSealedText(this.#headFile, this.#imk(), 'work-record-head', { autoMigrate: false });
-      if (r && !r.sealed) headProblem = 'the checkpoint file is not sealed: Haus never writes it in plain text';
+      if (r && !r.sealed) headProblem = 'the signed checkpoint file is not encrypted. Haus always encrypts it, so something else put it there';
       else if (r) {
         const j = JSON.parse(r.text) as Checkpoint;
         if (!Number.isSafeInteger(j.seq) || typeof j.hash !== 'string' || typeof j.sig !== 'string') throw new Error('bad checkpoint');
@@ -125,7 +125,7 @@ export class WorkRecord {
     const problems: string[] = []; let soft = 0;
     if (d.damaged) problems.push(`${d.damaged} line(s) could not be opened (changed, damaged, or cut short when Haus or the PC stopped in the middle of writing)`);
     const chain = verifyChain(entries);
-    if (!chain.ok) problems.push(`the chain breaks at entry ${chain.brokenAt}`);
+    if (!chain.ok) problems.push(`entry ${chain.brokenAt} does not link to the one before it`);
     let cpOk = false;
     if (d.headProblem) problems.push(d.headProblem);
     else if (!d.cp) {
@@ -251,7 +251,7 @@ export function verifyExport(x: unknown): { ok: boolean; entries: number; homeKe
   if (j.kind !== 'haus-work-record') problems.push('not a Haus work record export');
   const entries = Array.isArray(j.entries) ? j.entries as Entry[] : [];
   const chain = verifyChain(entries);
-  if (!chain.ok) problems.push(`the chain breaks at entry ${chain.brokenAt}`);
+  if (!chain.ok) problems.push(`entry ${chain.brokenAt} does not link to the one before it`);
   let pub: KeyObject | null = null, id = '';
   try {
     if (typeof j.homeKey !== 'string') throw new Error();

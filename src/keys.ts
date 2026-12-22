@@ -136,7 +136,7 @@ export class AiKeys {
       }
     } catch (e) {
       if (e instanceof SealedStoreError) throw e;
-      if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'ai-keys.json decrypted, but its contents are not valid Haus keys. Nothing was changed on disk; restore a backup of your Haus folder.');
+      if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'Haus opened ai-keys.json, but it does not hold valid Haus keys. Nothing was changed on disk. Put back a backup of your Haus folder.');
       // A plain file Haus can't read is set aside, never overwritten. No key is known then: every AI is asked to reconnect.
       try { renameSync(this.#file, `${this.#file}.unreadable-${Date.now()}`); } catch { /* ignore */ }
       this.#stamp = '';
@@ -148,7 +148,7 @@ export class AiKeys {
         migratePlainFile(this.#file, pendingMigrateText, this.#imk, 'ai-keys');
         this.#stamp = this.#stat();
         log('seal-plain-adopted', { file: 'ai-keys.json' });
-        const notice = 'ai-keys.json was found in plain text and has been sealed. This is normal on a first upgrade from v0.2 (the notice clears on your next clean start); if you were not upgrading, someone with access to this folder wrote a plain copy.';
+        const notice = 'ai-keys.json was not encrypted, so Haus encrypted it. This is normal the first time you update from v0.2, and this notice goes away the next time you start Haus. If you were not updating, someone with access to this folder put an unencrypted copy there.';
         if (!this.#sealNotices.includes(notice)) this.#sealNotices.push(notice);
       } catch (e: any) {
         log('seal-migrate-failed', { file: 'ai-keys.json', code: String(e?.code ?? e?.message ?? 'unknown') });
@@ -254,7 +254,7 @@ export class AiKeys {
     this.#fresh();
     const k = this.#keys.find(x => x.id === id);
     if (!k) return 'no such connection';
-    if (cap !== null && !validCap(cap)) return `limit is a level from 0 to ${CAP_MAX}, or null for no limit of its own`;
+    if (cap !== null && !validCap(cap)) return `limit is a level from 0 to ${CAP_MAX}, or null for no separate limit`;
     if (cap === null) delete k.cap; else k.cap = cap;
     if (model && /^[a-z0-9-]{1,40}$/.test(model)) k.model = model;
     this.#save();

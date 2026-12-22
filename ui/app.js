@@ -42,7 +42,6 @@ function paintMarks() {
     }
   }
 }
-let aiLevel = 1;
 const $ = (s, el = document) => el.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -88,9 +87,9 @@ async function saveLook() {
       headers: { 'content-type': 'application/json', ...(_localTok ? { 'x-haus-session': _localTok } : {}), ...(csrf ? { 'x-haus-csrf': csrf } : {}) },
       body: JSON.stringify({ look: keeper.look }),
     });
-    setSaveState(r.ok ? '· saved to Home' : '· save failed');
+    setSaveState(r.ok ? '· saved' : '· not saved');
   } catch {
-    setSaveState('· offline');
+    setSaveState('· not saved: Haus did not answer');
   }
 }
 
@@ -100,18 +99,18 @@ function drawBalance() {
   const lvlName = ROOM_LEVELS[roomControl] ?? `Level ${roomControl}`;
   box.replaceChildren(
     el('div', { class: 'balance-head' },
-      el('strong', { text: 'You vs Your AI — ground-up customization' }),
-      el('span', { class: 'balance-pill', text: carry ? `Freedom: Level ${roomControl} (${lvlName})` : 'Preview mode' })),
+      el('strong', { text: 'What you decide, and what your AIs can do' }),
+      el('span', { class: 'balance-pill', text: carry ? `AI freedom: level ${roomControl} (${lvlName})` : 'Preview only' })),
     el('div', { class: 'balance-cols' },
       el('div', {},
-        el('b', { text: 'You control' }),
-        el('p', { text: 'Room look & palette, AI freedom level (0–4), vault approvals, and making each AI\'s mask.' })),
+        el('b', { text: 'You decide' }),
+        el('p', { text: 'How your Home looks, how freely your AIs may act (level 0 to 4), what you approve, and when to make each AI\'s key mark.' })),
       el('div', {},
         el('b', { text: 'Your AIs can' }),
-        el('p', { text: 'Suggest room looks and leave shared handoffs. Their masks are drawn from their keys; only the status marks on them change.' }))),
+        el('p', { text: 'Suggest a look for your Home, which changes only if you approve it, and leave notes about finished work.' }))),
     el('div', { class: 'balance-links' },
-      el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks' }),
-      el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Tune AI freedom & permissions' })));
+      el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open the Key marks tab' }),
+      el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Change what your AIs may do' })));
 }
 
 function change(patch) { keeper.set(patch); paint(); }
@@ -143,12 +142,12 @@ function ownWords(li, placeholder, cards) {
   const go = () => {
     const patch = fromWords(input.value);
     const keys = Object.keys(patch);
-    if (keys.length === 0) { heard.textContent = 'Nothing I could turn into a look yet. Try words like dark, warm, minimal, round or neon.'; return; }
+    if (keys.length === 0) { heard.textContent = 'Haus found no word it knows for a look. Try words like dark, warm, minimal, round or neon.'; return; }
     change(patch);
     if (cards) for (const x of cards.children) x.setAttribute('aria-pressed', 'false');
     box.classList.add('chosen');
     chosen.replaceChildren(el('b', { text: 'Your answer' }), el('q', { text: input.value.trim().slice(0, 300) }));
-    heard.textContent = 'Changed: ' + keys.join(', ') + '. Your own AI will read longer answers once it is connected.';
+    heard.textContent = 'Changed: ' + keys.join(', ') + '. Haus knows only simple words here. For more, ask a connected AI to suggest a look.';
     li.classList.add('done');
   };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
@@ -172,7 +171,7 @@ for (const q of QUESTIONS) {
 
 // starter looks, each card painted in its own colours
 {
-  const li = step('Start from a look', 'Each one is a starting point. Pick one and tailor it below, or use a picture you love.');
+  const li = step('Start from a look', 'Each one is a starting point. Pick one and change it below, or use a picture you love.');
   const wrap = el('div', { class: 'cards', role: 'group', 'aria-label': 'Starter looks' });
   const more = el('div', { class: 'cards', role: 'group', 'aria-label': 'More looks' });
   for (const s of STARTERS) {
@@ -182,7 +181,7 @@ for (const q of QUESTIONS) {
     const card = el('button', { type: 'button', class: 'card look', 'aria-pressed': 'false', on: { click: () => {
       for (const x of [...wrap.children, ...more.children]) x.setAttribute('aria-pressed', String(x === card));
       const { name, ...rest } = s; change({ ...rest, name }); li.classList.add('done');
-    } } }, sw, el('div', { class: 'meta' }, el('b', { text: s.name }), el('span', { text: `${FONT_LABELS[s.font]} type, ${['calm', 'balanced', 'dense'][s.density]}` })));
+    } } }, sw, el('div', { class: 'meta' }, el('b', { text: s.name }), el('span', { text: `${FONT_LABELS[s.font]} font, ${['calm', 'balanced', 'dense'][s.density]}` })));
     card.style.background = s.surface; card.style.color = s.ink; card.style.fontFamily = FONTS[s.font];
     for (const [k, v] of [['--muted', s.muted], ['--accent', s.accent], ['--line', s.surface === s.bg ? s.muted : s.bg]]) card.style.setProperty(k, v);
     into.append(card);
@@ -198,7 +197,7 @@ for (const q of QUESTIONS) {
       const cv = new OffscreenCanvas(64, 64); const cx = cv.getContext('2d'); cx.drawImage(bmp, 0, 0);
       change(paletteFrom(cx.getImageData(0, 0, 64, 64).data)); li.classList.add('done');
       status.textContent = `Colours taken from ${f.name}. The picture stays on this computer; only its colours were used.`;
-    } catch { status.textContent = 'That picture could not be read. Try another file.'; }
+    } catch { status.textContent = 'Haus could not open that picture. Try another file.'; }
   });
   li.append(wrap, el('p', { class: 'more-label', text: 'More looks' }), more, el('div', { class: 'upload' }, el('label', { for: 'pic', class: 'ghost-label' },
     el('span', { class: 'ghostbtn', text: 'Use a picture you love' })), pic), status);
@@ -208,17 +207,17 @@ for (const q of QUESTIONS) {
 // tailor
 const ctl = {};
 {
-  const li = step('Tailor it', 'Small changes, right away. Text colours adjust themselves so everything stays readable.');
+  const li = step('Change the details', 'You see each change right away. Haus adjusts text colours so they stay readable.');
   const grid = el('div', { class: 'tailor' });
   const add = (key, label, input) => { input.id = 't-' + key; ctl[key] = input; grid.append(el('label', { for: input.id, text: label }), input); };
   add('accent', 'Main colour', el('input', { type: 'color' }));
   add('accent2', 'Second colour', el('input', { type: 'color' }));
   add('scale', 'Text size', el('input', { type: 'range', min: '0.85', max: '1.35', step: '0.05' }));
   add('radius', 'Roundness', el('input', { type: 'range', min: '0', max: '22', step: '1' }));
-  add('density', 'How much fits', el('input', { type: 'range', min: '0', max: '2', step: '1' }));
+  add('density', 'How much fits on screen', el('input', { type: 'range', min: '0', max: '2', step: '1' }));
   add('glow', 'Glow', el('input', { type: 'range', min: '0', max: '1', step: '0.1' }));
   const font = el('select'); for (const k of Object.keys(FONTS)) font.append(el('option', { value: k, text: FONT_LABELS[k] }));
-  add('font', 'Type', font);
+  add('font', 'Font', font);
   for (const [k, input] of Object.entries(ctl)) input.addEventListener('input', () => {
     const v = input.type === 'range' ? Number(input.value) : input.value; change({ [k]: v }); li.classList.add('done');
   });
@@ -228,50 +227,27 @@ function syncTailor(l) { for (const [k, input] of Object.entries(ctl)) if (docum
 
 // work files
 {
-  const li = step('Bring files to work on', 'Optional. They stay on this computer in your uploads. An AI that reads them can still read everything, but for the rest of that task it can only suggest changes for you to tap.');
-  const list = el('ul', { class: 'files', 'aria-live': 'polite' });
-  const inp = el('input', { id: 'work', type: 'file', multiple: true, class: 'sr' });
-  inp.addEventListener('change', () => {
-    for (const f of inp.files ?? []) {
-      const name = f.name.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 80);
-      list.append(el('li', {}, el('span', { text: 'uploads/' + name }), el('small', { text: `${Math.max(1, Math.round(f.size / 1024))} KB, untrusted until you say so` })));
-    }
-    inp.value = ''; li.classList.add('done');
-  });
-  li.append(el('div', { class: 'upload' }, el('label', { for: 'work', class: 'ghost-wrap' }, el('span', { class: 'ghostbtn', text: 'Add files' })), inp), list);
-}
-
-// AI and your look
-{
-  const li = step('How much may your AIs change your look?', 'This only covers how Home looks, never what it can do.');
-  const levels = [
-    { id: 0, label: 'Ask me first', hint: 'They ask before changing anything', patch: {} },
-    { id: 1, label: 'Suggest', hint: 'Ideas wait for your tap', patch: {} },
-    { id: 2, label: 'Change and tell me', hint: 'They change it and say what changed', patch: {} },
-    { id: 3, label: 'Free in my space', hint: 'They adjust as they learn you', patch: {} },
-  ];
-  const grp = cardGroup(levels, c => { aiLevel = c.id; li.classList.add('done'); }, 'Control level for looks');
-  grp.children[1].setAttribute('aria-pressed', 'true');
+  const li = step('When an AI suggests a look', 'An AI you connect can suggest a look. You see it first, and nothing changes unless you approve it. Try it here with an example.');
   const out = el('p', { class: 'heard', 'aria-live': 'polite' });
   const ideas = [
-    { patch: { scale: 1.1, density: 0 }, why: 'You zoomed in three times today; bigger text and more space?' },
-    { patch: { glow: 0.1, motion: 0 }, why: 'You work late; calmer, with less glow and no motion?' },
-    { patch: { accent: '#ff00ff', ink: '#ff00ff', bogus: 'x' }, why: 'A wild one: checked and made readable before it is shown.' },
+    { patch: { scale: 1.1, density: 0 }, why: 'Example: bigger text and more space.' },
+    { patch: { glow: 0.1, motion: 0 }, why: 'Example: calmer, with less glow and no motion.' },
+    { patch: { accent: '#ff00ff', ink: '#ff00ff', bogus: 'x' }, why: 'Example: a very bright colour. Haus makes it readable before it shows it.' },
   ];
   let n = 0;
   const tryIt = () => {
     const idea = ideas[n++ % ideas.length];
-    const r = keeper.propose('Claude', aiLevel, idea.patch, idea.why);
-    if (r === 'suggested') { out.textContent = 'Claude left a suggestion next to the preview.'; renderSuggestions(); }
+    const r = keeper.propose('Example', 1, idea.patch, idea.why);
+    if (r === 'suggested') { out.textContent = 'The example is next to the preview. Press Apply or Not now.'; renderSuggestions(); }
     else { paint(); out.replaceChildren(el('span', { text: r === 'applied-and-told' ? `Claude changed your look: ${idea.why} ` : 'Claude adjusted your look. ' }), face(AIS[0])); }
   };
-  li.append(grp, el('div', { class: 'upload' }, el('button', { type: 'button', class: 'ghost', text: 'Try a suggestion from Claude', on: { click: tryIt } })), out);
+  li.append(el('div', { class: 'upload' }, el('button', { type: 'button', class: 'ghost', text: 'Show an example suggestion', on: { click: tryIt } })), out);
 }
 
 {
-  const li = step('Return to your Room', 'Your look saves automatically as you tweak it. Head back to the Room or jump straight to Masks and Permissions.');
+  const li = step('Go back to the room', 'Haus saves your look as you change it.');
   li.append(el('div', { class: 'upload' },
-    el('button', { type: 'button', class: 'solid finish', text: 'Save & open my Room', on: { click: async () => {
+    el('button', { type: 'button', class: 'solid finish', text: 'Save and open the room', on: { click: async () => {
       li.classList.add('done');
       if (carry) {
         clearTimeout(carryTimer);
@@ -280,10 +256,10 @@ function syncTailor(l) { for (const [k, input] of Object.entries(ctl)) if (docum
         return;
       }
       const l = keeper.look;
-      const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. Change it any time from Look, or ask any of your AIs.` });
+      const p = el('p', { class: 'done-msg', text: `Saved as your look${l.name && l.name !== 'Blank' ? ` (from ${l.name})` : ''}. You can change it any time under Appearance.` });
       li.append(p);
     } } }),
-    el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open Masks' }),
+    el('a', { class: 'ghostbtn', href: '/#masks', text: 'Open the Key marks tab' }),
     el('a', { class: 'ghostbtn', href: '/#permissions', text: 'Open Permissions' })));
 }
 
@@ -312,6 +288,6 @@ fetch('/api/room', { headers: _localTok ? { 'x-haus-session': _localTok } : {} }
   if (typeof j.control === 'number') roomControl = j.control;
   if (j.look) { keeper.set(j.look); paint(); }
   carry = true;
-  setSaveState('· connected to Home');
+  setSaveState('· changes save as you make them');
   drawBalance();
 }).catch(() => { });

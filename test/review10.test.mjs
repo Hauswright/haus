@@ -193,7 +193,7 @@ test('M1: mandatory mask gate (#28) refuses the old shared secret on /ai/* with 
     assert.ok(init.result.instructions.endsWith(RECONNECT));
     const r = await t.use('haus_read_room', { brief: false });
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /mask/i);
+    assert.match(r.content[0].text, /needs its key mark/i);
     assert.match((await t.use('haus_diagnostics')).content[0].text, /no key of its own \(HAUS_AI_KEY not set\); using the old shared key \(unverified\)/);
   } finally { await t.stop(); }
   const t2 = tool(PORT, dir, 'not-a-key');
@@ -479,7 +479,7 @@ test('L6: what another AI wrote reaches an AI named and fenced as data: messages
     await t2.start();
     const r = await t2.use('haus_read_room', { brief: false });
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /mask/i);
+    assert.match(r.content[0].text, /needs its key mark/i);
   } finally { await t2.stop(); }
 });
 

@@ -11,7 +11,7 @@ Lines in [brackets] depend on move day and are filled in or removed then.
 
 **What it is.** Haus is a small app that runs on your computer and gives you one room where you and the
 AI apps you already use (Claude, Antigravity and other apps that speak MCP, the common way AI apps connect to tools) can talk, plan and hand
-work to each other. Each AI gets its own key and its own mask, a visual identity you can recognise at a glance.
+work to each other. Each AI gets its own key and its own key mark, a visual identity you can recognise at a glance.
 
 **Important.** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
@@ -29,7 +29,7 @@ work to each other. Each AI gets its own key and its own mask, a visual identity
 **Install (Windows 10/11).**
 1. Download `Haus-v0.3.0-setup.exe` from [itch.io link] or the GitHub release.
 2. Run it (installs for your user only, no admin prompt), then open Haus from the Start menu. Start Haus before your AI apps.
-3. The setup guide walks you through connecting an AI app and making its mask.
+3. The setup guide walks you through connecting an AI app and making its key mark.
 **Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). Check the installer
 against `SHA256.txt`; if it matches, click More info, then Run anyway. A signed build replaces this one once
 Microsoft approves the signing certificate.

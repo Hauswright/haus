@@ -71,7 +71,7 @@ const level = async (n) => assert.equal((await me('/api/control', { level: n, ..
 const canPart = (text) => { const i = text.indexOf(CAN_HEAD); return i < 0 ? '' : text.slice(i); };
 const idOf = (name) => home.keys.list().find(k => k.name === name).id;
 const base = { version: VERSION, name: 'Claude', verified: true, named: 'haus', app: 'Claude Desktop', canName: false, level: 0, room: 0, writes: 30, reads: 120, searches: 10 };
-const SAME = /\n\nYour level, tools and caps are as Haus last told you \(level \d; haus_read_room can: true says them again\)\.$/;
+const SAME = /\n\nYour level, tools and limits are as Haus last told you \(level \d; haus_read_room can: true says them again\)\.$/;
 
 test('the first read of a session ends with what the AI can do here: its name and where it came from, its level, the taps, its tools, the caps', async () => {
   await open();
@@ -79,9 +79,9 @@ test('the first read of a session ends with what the AI can do here: its name an
   const up = (await claude.use('haus_read_room')).text, can = canPart(up);
   assert.match(up, /^here: /, 'the catch-up still comes first');
   assert.equal(can, canText({ ...base }), 'word for word what the state gives');
-  assert.deepEqual(can.split('\n').map(l => l.split(/[ :(]/)[0]), ['What', 'You', 'Level', 'Needs', 'Tools', 'Caps']);
+  assert.deepEqual(can.split('\n').map(l => l.split(/[ :(]/)[0]), ['What', 'You', 'Level', 'Needs', 'Tools', 'Limits']);
   assert.match(can, new RegExp(`^What you can do here \\(Haus ${VERSION.replace(/\./g, '\\.')}, now\\):\\nYou are Claude: the name Haus gives Claude Desktop, which the person connected\\.\\nLevel 0 of 4, "ask me first" \\(theirs to set\\): ask before you act\\. Every plan and every drafted task waits for the person\\.\\n`));
-  assert.match(can, /\nNeeds their own tap: signing a plan, answering your question, approving your setup, their own tasks, and always the vault \(security, permissions\/keys\/connections, money, deleting data, anything outside Haus: flag it with vault\)\. No tool changes the level, the pause or a connection\.\n/);
+  assert.match(can, /\nNeeds the person: signing a plan, answering your question, approving your setup, their own tasks, and anything sensitive \(security, permissions\/keys\/connections, money, deleting data, anything outside Haus: list it under vault\)\. No tool changes the level, the pause or a connection\.\n/);
   assert.match(can, /friction \(what in Haus slowed or confused you; kept on this PC\)/); assert.match(can, /Their decision: ask\./);
   assert.ok(Buffer.byteLength(can) < CAN_BUDGET, `${Buffer.byteLength(can)} bytes`);
   assert.ok(Buffer.byteLength(up) <= CATCHUP_BUDGET + 2 + CAN_BUDGET, 'the catch-up and this together stay small');
@@ -105,14 +105,14 @@ test('the first read of a session ends with what the AI can do here: its name an
 test('it matches the state at every level, and Haus then does what the text says', async () => {
   const says = [/ask before you act\. Every plan and every drafted task waits for the person\./, /bring ideas unasked\. Every plan and every drafted task still waits for the person\./,
     /tasks you draft from talk go on the board at once, and they are told\. Plans wait for their signature\./, /as level 2, and your own work is yours to arrange\. Plans wait for their signature\./,
-    /act without asking on room\/board drafts \(drafted tasks go on the board, undoable\)\. Every plan still waits for the person's signature\./];
+    /act without asking on room\/board drafts \(drafted tasks go on the board, and can be taken off\)\. Every plan still waits for the person's signature\./];
   for (let n = 0; n <= 4; n++) {
     await open(); await level(n);
     const claude = await tool(keys.Claude);
     const can = canPart((await claude.use('haus_read_room')).text);
     assert.ok(can.includes(`Level ${n} of 4, "${CONTROL_WORDS[n]}" (theirs to set): `), `level ${n}: ${can.split('\n')[2]}`);
     assert.match(can, says[n]);
-    assert.equal(can.includes('Needs their own tap: signing a plan,'), true);
+    assert.equal(can.includes('Needs the person: signing a plan,'), true);
     assert.equal(home.room.control(), n, 'the level in the text is the level in the room');
     // what it says about drafted tasks is what happens to one
     const line = (await me('/api/messages', { text: 'We should write the changelog.' })).json;
@@ -175,7 +175,7 @@ test('it names every tool the program offers; an unverified connection is told o
   const old = await tool('', 'claude-ai');
   const oldRead = await old.use('haus_read_room');
   assert.equal(oldRead.isError, true);
-  assert.match(oldRead.text, /mask/i);
+  assert.match(oldRead.text, /needs its key mark/i);
   assert.ok(!canText({ ...base }).includes('unverified'), 'a connection with its own key is never called unverified');
 });
 
@@ -192,8 +192,8 @@ test('under 1400 bytes whatever the names are; the caps in it are the caps in th
     }
   console.log(`      what an AI can do: ${Buffer.byteLength(canText({ ...base }))} bytes as a rule, ${worst} at most (40-character names in any alphabet, a former name, a limit)`);
   const caps = canText({ ...base, writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }).split('\n').at(-1);
-  assert.equal(caps, `Caps: ${LIMITS.aiWritesPerMinute} writes, ${LIMITS.aiReadsPerMinute} reads, ${LIMITS.aiSearchesPerMinute} searches a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`);
-  assert.equal(caps, 'Caps: 30 writes, 120 reads, 10 searches a minute; post 8000 characters; 10 plans, 3 questions, 3 draft cards waiting; notes 16000; plan 20 steps.');
+  assert.equal(caps, `Limits: ${LIMITS.aiWritesPerMinute} writes, ${LIMITS.aiReadsPerMinute} reads, ${LIMITS.aiSearchesPerMinute} searches a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`);
+  assert.equal(caps, 'Limits: 30 writes, 120 reads, 10 searches a minute; post 8000 characters; 10 plans, 3 questions, 3 draft cards waiting; notes 16000; plan 20 steps.');
   // a name with a new line in it can't add a line of its own (names are plain text already; this is the text's own guard)
   assert.ok(!/\n/.test(canText({ ...base, level: 9 }).split('\n')[2].slice(0, 5)), 'a level out of range is read as the highest');
 });
@@ -209,7 +209,7 @@ test('a limit on one AI: optional, only the person sets it, and that AI then act
   assert.equal(set.status, 200); assert.equal(set.json.limit, 1); assert.equal(set.json.ais.list.find(k => k.name === 'Claude').cap, 1);
   const can = canPart((await claude.use('haus_read_room')).text);
   assert.match(can, /\nLevel 1 of 4, "suggest" \(theirs to set\): bring ideas unasked\. Every plan and every drafted task still waits for the person\. They set level 4 for all and limit you to 1\.\n/);
-  assert.match(can, /Needs their own tap: signing a plan,/);
+  assert.match(can, /Needs the person: signing a plan,/);
   // A1: both Claude's (limited to 1) and Gemini's (level 4) plans wait for the person's signature; only Claude's draft waits
   const mine = (await ai('Claude', '/ai/plans', { title: 'Tidy the board', steps: ['group the tasks'] })).json;
   const theirs = (await ai('Gemini', '/ai/plans', { title: 'Tidy the notes', steps: ['group the notes'] })).json;
@@ -250,7 +250,7 @@ test('the MCP instructions say it live when Home is already open, and in general
   assert.ok(claude.instructions.includes(canText({ ...base, level: 2, room: 2 })), 'the live text, as it stands, is in the instructions');
   assert.match(claude.instructions, /If any of that changes, the next haus_read_room says so\./);
   assert.match(claude.instructions, /record it with haus_friction \(what, tried, wished, severity\): it stays on this computer and becomes the work list for the next version\./);
-  assert.match(claude.instructions, /haus_ask gives them options to tap/);
+  assert.match(claude.instructions, /haus_ask gives them options to press/);
   // what the instructions said is not said again by the first read; a change after them is
   // (the first read of a session always carries it: the app may not show instructions to the model)
   assert.equal(canPart((await claude.use('haus_read_room')).text), canText({ ...base, level: 2, room: 2 }));
@@ -264,7 +264,7 @@ test('the MCP instructions say it live when Home is already open, and in general
   dir = mkdtempSync(join(tmpdir(), 'haus-can-closed-'));
   const started = Date.now(), cold = await tool('a'.repeat(16) + '.' + 'b'.repeat(64));
   assert.ok(Date.now() - started < 3000, 'the answer does not wait for a Home that is not there');
-  assert.match(cold.instructions, /What you can do in this Home right now \(your name and where it came from, your level and what it permits, what needs the person's tap, your tools, the caps\) is stated with your first haus_read_room, and again whenever it changes\./);
+  assert.match(cold.instructions, /What you can do in this Home right now \(your name and where it came from, your level and what it permits, what needs the person's approval, your tools, the limits\) is stated with your first haus_read_room, and again whenever it changes\./);
   assert.ok(!cold.instructions.includes(CAN_HEAD));
   assert.equal(existsSync(join(dir, 'room.json')), false, 'no room was made');
   await assert.rejects(fetch(`${B}/`), 'and nothing listens on Haus\'s address');

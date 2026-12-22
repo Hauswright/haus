@@ -25,12 +25,12 @@ async function api(path, body) {
     if (pw === null) throw Object.assign(new Error('Not done: it needs your Home password.'), { status: 403, cancelled: true });
     return api(path, { ...body, password: pw });
   }
-  if (!r.ok) throw Object.assign(new Error(j.error || `Haus answered ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(j.error || `Something went wrong in Haus (error ${r.status}). Try again.`), { status: r.status });
   return j;
 }
 const COPIED_MS = 1600, DEFAULT_LIMIT = 0;
-const FIT_WORDS = { yes: 'fits this computer', tight: 'a tight fit here', no: 'likely too big for this computer', unknown: 'fit here unknown' };
-const RUNS = { hosted: 'runs at its maker\'s', local: 'runs on this computer' };
+const FIT_WORDS = { yes: 'should work on this computer', tight: 'may work on this computer', no: 'probably won\'t work on this computer', unknown: 'not checked for this computer' };
+const RUNS = { hosted: 'runs online, on the provider\'s servers', local: 'runs on this computer' };
 const day = (at) => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 let view = null, acks = {};
 const open = new Set();          // cards the person opened: they stay open when the list is drawn again
@@ -40,7 +40,7 @@ function gates() {
   for (const part of document.querySelectorAll('[data-needs]')) part.hidden = !acks[part.dataset.needs];
 }
 function sources(ids) {
-  if (!ids.length) return el('span', { class: 'src', text: 'Source: none. Haus has not read this.' });
+  if (!ids.length) return el('span', { class: 'src', text: 'Source: none. We have not found a source for this.' });
   return el('span', { class: 'src' }, el('span', { text: ids.length === 1 ? 'Source: ' : 'Sources: ' }), ...ids.flatMap((id, i) => {
     const s = view.sources[id];
     return [i ? el('span', { text: '; ' }) : null, el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.what }),
@@ -51,20 +51,20 @@ function card(o) {
   const ack = acks[o.id], suggested = view.recommend.first === o.id || view.recommend.local === o.id;
   const box = el('details', { class: 'model', 'data-model': o.id, open: open.has(o.id) });
   box.addEventListener('toggle', () => { if (box.open) open.add(o.id); else open.delete(o.id); });
-  box.append(el('summary', {}, el('span', { class: 'mname', text: o.name }), el('span', { class: 'hint', text: ` ${o.maker}; ${RUNS[o.runs]}` }),
-    el('span', { class: `tag fit-${o.fit.verdict}`, text: FIT_WORDS[o.fit.verdict] }), suggested ? el('span', { class: 'tag', text: 'suggested here' }) : null,
-    el('span', { class: 'tag read', text: ack ? `card read ${day(ack.at)}` : 'card not read yet' })));
+  box.append(el('summary', {}, el('span', { class: 'mname', text: o.name }), el('span', { class: 'hint', text: ` by ${o.maker} · ${o.id === 'other' ? 'may run online or on this computer' : RUNS[o.runs]}` }),
+    el('span', { class: `tag fit-${o.fit.verdict}`, text: FIT_WORDS[o.fit.verdict] }), suggested ? el('span', { class: 'tag', text: 'suggested for you' }) : null,
+    el('span', { class: 'tag read', text: ack ? `you read this on ${day(ack.at)}` : 'you haven\'t read this yet' })));
   const inside = el('div', { class: 'inside' });
-  inside.append(el('p', { class: 'hint', text: `Free: ${o.free}` }));
+  inside.append(el('p', { class: 'hint', text: `Cost: ${o.free}` }));
   inside.append(el('dl', {}, ...view.fields.flatMap(f => [el('dt', { text: view.labels[f] }),
     el('dd', { 'data-field': f }, el('span', { text: o.card[f].text }), f === 'hardware' ? el('span', { class: 'here', text: `On this computer: ${o.fit.why}` }) : null, sources(o.card[f].src))])));
   // The limit: there for every model alike, off unless you switch it on.
-  const on = el('input', { type: 'checkbox', id: `limit-on-${o.id}` }), level = el('select', { id: `limit-${o.id}`, 'aria-label': `The most ${o.name} may do` },
-    ...view.levels.map((w, n) => el('option', { value: String(n), text: `at most: ${w}` })));
+  const on = el('input', { type: 'checkbox', id: `limit-on-${o.id}` }), level = el('select', { id: `limit-${o.id}`, 'aria-label': `Highest freedom level for ${o.name}` },
+    ...view.levels.map((w, n) => el('option', { value: String(n), text: `no higher than: ${w}` })));
   on.checked = ack?.limit !== undefined; level.value = String(ack?.limit ?? DEFAULT_LIMIT); level.disabled = !on.checked;
   const said = el('span', { class: 'said', role: 'status' });
   const save = async () => {
-    try { acks = (await api(`/api/models/${o.id}`, { read: true, limit: on.checked ? Number(level.value) : null })).acks; said.className = 'said'; said.textContent = on.checked ? `Saved: ${o.name} acts at "${view.levels[Number(level.value)]}" at most.` : `Saved: no limit of its own for ${o.name}.`; }
+    try { acks = (await api(`/api/models/${o.id}`, { read: true, limit: on.checked ? Number(level.value) : null })).acks; said.className = 'said'; said.textContent = on.checked ? `Saved: ${o.name} can go no higher than "${view.levels[Number(level.value)]}".` : `Saved: ${o.name} has no separate limit. It follows the level you set for all your AIs.`; }
     catch (e) {
       said.className = 'said bad'; said.textContent = e.message;
       // Not saved: put the switch and level back to what Haus holds.
@@ -73,15 +73,15 @@ function card(o) {
   };
   on.addEventListener('change', () => { level.disabled = !on.checked; if (acks[o.id]) save(); });
   level.addEventListener('change', () => { if (acks[o.id]) save(); });
-  inside.append(el('p', { class: 'check limit' }, el('label', {}, on, el('span', { text: ' Limit this model\'s freedom level ' })), level,
-    el('span', { class: 'hint', text: ' Optional, the same for every model. With it on, this AI acts at that level at most, whatever level you set for all your AIs. You can change it here or on its line under Connected AIs.' })));
+  inside.append(el('p', { class: 'check limit' }, el('label', {}, on, el('span', { text: ' Set a lower freedom limit for this AI ' })), level,
+    el('span', { class: 'hint', text: ' Optional, and offered for every AI. With it on, this AI never goes above that level, even if you give your other AIs more freedom. You can change it here or next to the AI\'s name under Connected AIs.' })));
   const read = el('button', { type: 'button', class: 'solid', 'data-ack': o.id, text: 'I\'ve read this' });
   read.addEventListener('click', async () => {
     read.disabled = true;
     try { acks = (await api(`/api/models/${o.id}`, { read: true, limit: on.checked ? Number(level.value) : null })).acks; open.add(o.id); draw(); document.querySelector(`details[data-model="${o.id}"] .steps`)?.scrollIntoView({ block: 'nearest' }); }
     catch (e) { said.className = 'said bad'; said.textContent = e.message; read.disabled = false; }
   });
-  inside.append(el('p', { class: 'ackrow' }, ack ? el('span', { class: 'hint', text: `You read this card on ${day(ack.at)}.` }) : read, said));
+  inside.append(el('p', { class: 'ackrow' }, ack ? el('span', { class: 'hint', text: `You read this on ${day(ack.at)}.` }) : read, said));
   if (ack) inside.append(steps(o));
   box.append(inside);
   return box;
@@ -98,14 +98,14 @@ function steps(o) {
       try { await navigator.clipboard.writeText(out.textContent); ok = true; } catch { const r = document.createRange(); r.selectNodeContents(out); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
       copy.textContent = ok ? 'Copied' : 'Selected: press Ctrl+C'; setTimeout(() => { copy.textContent = 'Copy'; }, COPIED_MS);
     });
-    const show = el('button', { type: 'button', class: 'ghost', 'data-show': o.id, text: `Show ${o.connect.name}'s settings` });
+    const show = el('button', { type: 'button', class: 'ghost', 'data-show': o.id, text: `Show the settings for ${o.connect.name}` });
     show.addEventListener('click', async () => {
       said.textContent = '';
       try { const j = await api('/api/connect/show', { kind: 'other', name: o.connect.name, model: o.id }); out.textContent = JSON.stringify(j.desktop, null, 2); out.hidden = false; copy.hidden = false; }
       catch (e) { said.textContent = e.message; }
     });
     part.append(el('p', {}, show, el('span', { text: ' ' }), said), out, copy,
-      el('p', { class: 'hint', text: 'What is shown holds this connection\'s key. Put it only into that app\'s settings.' }));
+      el('p', { class: 'hint', text: 'These settings contain a private key for this connection. Paste them only into that app\'s settings.' }));
   }
   return part;
 }
@@ -124,7 +124,7 @@ function draw() {
 }
 async function load() {
   try { const j = await api('/api/models'); view = j; acks = j.acks ?? {}; if (!open.size && !Object.keys(acks).length) open.add(j.recommend.first); $('#models-said').textContent = ''; draw(); }
-  catch (e) { $('#models-said').textContent = `The model cards couldn't be read: ${e.message}`; }
+  catch (e) { $('#models-said').textContent = `Haus couldn't load the list of AIs: ${e.message}`; }
 }
 load();
 // Haus was started again, or the page came back: read the cards again (a card read in another window shows here too).

@@ -82,7 +82,7 @@ test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + read
     assert.equal(pausedWrite.status, 429);
     const pausedJson = await pausedWrite.json();
     assert.equal(pausedJson.code, 'idle_paused');
-    assert.match(pausedJson.error, /Stop calling and polling Haus/i);
+    assert.match(pausedJson.error, /Stop calling Haus until the person does something in Home/i);
     assert.equal(pausedJson.usage.calls, 2);
     assert.equal(pausedJson.usage.paused, true);
 
@@ -236,7 +236,7 @@ test('M8 real --mcp path: unmarked haus_post calls through stdio MCP hit idle_pa
     }
     assert.ok(okCount >= 1 && okCount <= 4, `expected 1..4 accepted MCP calls before idle_paused, got ${okCount}`);
     assert.match(pausedResp, /idle_paused/, `unmarked MCP calls must hit idle_paused, got: ${pausedResp}`);
-    assert.match(pausedResp, /Stop calling and polling Haus/i);
+    assert.match(pausedResp, /Stop calling Haus until the person does something in Home/i);
   } finally {
     try { mcp?.kill(); } catch { /* ignore */ }
     await srv.close();

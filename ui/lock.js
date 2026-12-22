@@ -32,9 +32,9 @@ $('#unlock-form').addEventListener('submit', async (e) => {
   try {
     const { ok, j } = await post('/api/unlock', { password: pw.value });
     if (ok && j.next) { said.textContent = 'Opening your Home…'; pw.value = ''; location.replace(j.next); return; }
-    said.textContent = j.code === 'WRONG_PASSWORD' ? `${j.error} Check Caps Lock and the keyboard language, or tick "Show the password as I type".` : (j.error || 'Haus could not unlock.');
+    said.textContent = j.code === 'WRONG_PASSWORD' ? `${j.error} Check Caps Lock and the keyboard language, or check "Show the password as I type".` : (j.error || 'Haus could not open your Home. Check your password and try again, or use your recovery key below.');
     pw.select();
-  } catch { said.textContent = 'Haus did not answer. Is it still running?'; }
+  } catch { said.textContent = 'Haus did not answer. It may have stopped: start Haus again.'; }
   finally { busy(btn, false); }
 });
 
@@ -47,12 +47,12 @@ $('#reset-form').addEventListener('submit', async (e) => {
   try {
     const { ok, j } = await post('/api/unlock-recovery', { recoveryKey: $('#reset-key').value, password: a });
     if (ok && j.next) { said.textContent = 'New password set. Opening your Home…'; location.replace(j.next); return; }
-    said.textContent = j.error || 'Haus could not reset the password.';
-  } catch { said.textContent = 'Haus did not answer. Is it still running?'; }
+    said.textContent = j.error || 'Haus could not reset the password. Check your recovery key and try again.';
+  } catch { said.textContent = 'Haus did not answer. It may have stopped: start Haus again.'; }
   finally { busy(btn, false); }
 });
 
 $('#lock-quit').addEventListener('click', async () => {
   const { ok } = await post('/api/quit').catch(() => ({ ok: false }));
-  document.body.textContent = ok ? 'Haus has stopped. Start it again to open your Home.' : 'Haus did not answer.';
+  document.body.textContent = ok ? 'Haus has stopped. Start it again to open your Home.' : 'Haus did not answer. It may have stopped already.';
 });

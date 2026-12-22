@@ -122,7 +122,7 @@ test('E1 M2: a fault during v0.2 plain-file migration never renames room.json an
     assert.equal(room.messages().length, 1, 'valid plain room must still load when migration faults');
     assert.equal(room.messages()[0].text, 'must not lose this');
     assert.equal(readdirSync(dir).filter(f => f.startsWith('room.json.unreadable-')).length, 0, 'valid plain file must NEVER be renamed .unreadable-*');
-    assert.ok(room.sealNotices().some(n => /Could not seal room\.json/i.test(n)), 'migration failure must be surfaced in sealNotices');
+    assert.ok(room.sealNotices().some(n => /could not encrypt room\.json/i.test(n)), 'migration failure must be surfaced in sealNotices');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -229,7 +229,7 @@ test('E1 M5 (T1-T4 & T7): plain files are adopted and sealed with a standing not
     const r2 = new Room(t1);
     assert.equal(r2.messages()[0].text, 'T1_MSG');
     assert.equal(isSealedFile(join(t1, 'room.json')), true, 'T1: start 2 must seal room.json');
-    assert.ok(r2.sealNotices().some(n => /room\.json was found in plain text and has been sealed/i.test(n)));
+    assert.ok(r2.sealNotices().some(n => /room\.json was not encrypted, so Haus encrypted it/i.test(n)));
   } finally { rmSync(t1, { recursive: true, force: true }); }
 
   // T2: key file exists from cut-off start 1, plain room.json still on disk -> start 2 opens and seals!
@@ -253,7 +253,7 @@ test('E1 M5 (T1-T4 & T7): plain files are adopted and sealed with a standing not
     assert.equal(k.list().length, 1);
     assert.equal(isSealedFile(join(t4, 'ai-keys.json')), true, 'T4: plain ai-keys.json must be sealed');
     assert.ok(
-      k.sealNotices().some(n => /ai-keys\.json was found in plain text and has been sealed/i.test(n)),
+      k.sealNotices().some(n => /ai-keys\.json was not encrypted, so Haus encrypted it/i.test(n)),
       `T4/T7: must surface standing plain-adoption notice, got: ${JSON.stringify(k.sealNotices())}`,
     );
   } finally { rmSync(t4, { recursive: true, force: true }); }

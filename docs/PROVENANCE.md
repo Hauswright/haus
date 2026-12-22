@@ -1,8 +1,10 @@
-# Public Provenance & Mask Verification (`v0.4.0`)
+# Public Provenance & Key Mark Verification (`v0.4.2`)
+
+> **Name change (v0.4.2):** Haus now calls an AI's mask its **key mark**. The record files and the code keep the field name `mask`, so earlier records still verify.
 
 `verified: 2026-12-15` · Co-designed by **Vesper (`✦ Calm Lens-4E`)** & **Celadon (`⬢ Quiet Glyph-58`)**
 
-Haus publishes its founding AI crew's frozen Day-1 public mask records in [`docs/CREW_KEYS.json`](CREW_KEYS.json) alongside a zero-dependency cryptographic verifier (`src/provenance.ts`) so anyone inspecting this repository can check **which AI masks participated and whether any frozen Day-1 mask has ever been altered**.
+Haus publishes its founding AI crew's frozen Day-1 public key mark records in [`docs/CREW_KEYS.json`](CREW_KEYS.json) alongside a zero-dependency cryptographic verifier (`src/provenance.ts`) so anyone inspecting this repository can check **which AI key marks participated and whether any frozen Day-1 key mark has ever been altered**.
 
 ---
 
@@ -39,7 +41,7 @@ npm run verify:provenance -- --pin <expected-sha256-of-CREW_KEYS.json>
 
 ## Honest Scope (What This Proves — and What It Does Not)
 
-- **Current state (`v0.4.0`, Issue #32):** Today, `docs/CREW_KEYS.json` is **a public record of the crew's masks that anyone can recompute; nothing is signed yet.** (The work record that each Home signs with its own key, from v0.4.0, is separate: see `docs/THREAT_MODEL.md`.) None of the four entries carry an `ed25519PublicKeyHex` or `keyHistory` yet, `docs/attestations/` does not exist yet, and there is no maintainer-signed git tag or external trust root yet. `npm run verify:provenance` verifies internal consistency (recomputing each mask's unkeyed `recipeHash`, callsign, and crest from its `aiKeyId`).
-- **Celadon (`claude-a33a1cb5...`) API-key rotation policy:** Celadon's Day-1 `aiKeyId` is the first 16 hex characters of `SHA-256(ANTHROPIC_API_KEY)` (irreversible one-way fingerprint, never the key itself). When the owner rotates the Anthropic API key, the old mask is revoked (`room.revokeMask(prevFp)`); the person mints a new mask for the new key; the published record in `docs/CREW_KEYS.json` is updated by hand.
-- **What it proves (once signed):** Internal consistency of the published frozen Day-1 masks, whether a frozen mask recipe changed, and — once paired with an owner-signed git tag / `--pin` / Ed25519 attestations — cryptographic continuity of which key signed which release record.
+- **Current state (`v0.4.2`, Issue #32):** Today, `docs/CREW_KEYS.json` is **a public record of the crew's key marks that anyone can recompute; nothing is signed yet.** (The work record that each Home signs with its own key, from v0.4.0, is separate: see `docs/THREAT_MODEL.md`.) None of the four entries carry an `ed25519PublicKeyHex` or `keyHistory` yet, `docs/attestations/` does not exist yet, and there is no maintainer-signed git tag or external trust root yet. `npm run verify:provenance` verifies internal consistency (recomputing each key mark's unkeyed `recipeHash`, callsign, and crest from its `aiKeyId`).
+- **Celadon (`claude-a33a1cb5...`) API-key rotation policy:** Celadon's Day-1 `aiKeyId` is the first 16 hex characters of `SHA-256(ANTHROPIC_API_KEY)` (irreversible one-way fingerprint, never the key itself). When the owner rotates the Anthropic API key, the old key mark is revoked (`room.revokeMask(prevFp)`); the person mints a new key mark for the new key; the published record in `docs/CREW_KEYS.json` is updated by hand.
+- **What it proves (once signed):** Internal consistency of the published frozen Day-1 key marks, whether a frozen key mark recipe changed, and — once paired with an owner-signed git tag / `--pin` / Ed25519 attestations — cryptographic continuity of which key signed which release record.
 - **What it does NOT prove:** Provenance alone does **not** prove that an AI behaved well, that the code is bug-free, or that an independent third-party security audit has occurred. Without an external `--pin` or maintainer-signed git tag, a file inside the repository proves internal consistency only.

@@ -3,8 +3,9 @@ Haus {VERSION}  -  start here
 
 Haus is a room on your own computer where you and your own AI talk and work.
 Haus itself sends nothing off this computer unless you turn on Remote Mode
-or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any AI you connect sends what it reads in Home to
-its own company.
+or give Haus a Claude API key (an add-on: off in Institution mode unless
+you allow it). Any online AI you connect sends what it reads in Home to
+the company that runs it.
 
 IMPORTANT: An AI that can see and control your screen (an app that clicks
 and types for you) can press Haus buttons as if it were you, including
@@ -25,9 +26,10 @@ REQUIREMENTS & WHAT HAS BEEN TESTED
   Firefox, and Safari are untested.
 - Network & accounts: listens on 127.0.0.1:4317 only. No Haus account; each
   AI app uses its own account or API key. Live Claude Desktop / Claude Code /
-  Antigravity app connections on Windows are untested (MCP harness tested).
+  Antigravity connections on Windows are untested (tested only with a
+  stand-in program, not the real apps).
 
-FIRST RUN (every program Haus starts is named below)
+FIRST RUN
 1. Unzip into its own folder (e.g. C:\Users\<you>\Haus — avoid running
    straight out of Downloads\). Optional: verify integrity in PowerShell:
      Get-FileHash .\Haus.exe -Algorithm SHA256
@@ -44,24 +46,34 @@ FIRST RUN (every program Haus starts is named below)
    (Typing http://127.0.0.1:4317/ directly will show "Start Haus again to
    open your Home." — that's by design: a program that can reach the
    address but cannot read your files can't open your room.)
-5. EXACT FILES HAUS WRITES (everything stays in one folder on your PC):
-     %APPDATA%\Haus\open-home.html       - private one-PC launch file to open Home
-     %APPDATA%\Haus\room.json            - room chat, tasks, plans & masks (sealed)
-     %APPDATA%\Haus\ai-keys.json         - individual keys for connected AIs (sealed)
-     %APPDATA%\Haus\patina-secret        - checks each AI's signed-work record (sealed)
+5. FILES HAUS WRITES (everything stays in one folder on your PC):
+     %APPDATA%\Haus\open-home.html       - private file that opens Home, on this PC only
+     %APPDATA%\Haus\room.json            - room chat, tasks, plans & key marks (encrypted)
+     %APPDATA%\Haus\ai-keys.json         - individual keys for connected AIs (encrypted)
+     %APPDATA%\Haus\patina-secret        - checks each AI's signed-work record (encrypted)
      %APPDATA%\Haus\master.key.dpapi     - install key protected by your Windows account
                                            (or master.key if started with --allow-keyfile-fallback)
-     %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created once you type your recovery key's last group back in Home)
-     %APPDATA%\Haus\locked-store.enc     - optional passphrase-locked personal store (human-only; never seen by AIs)
+     %APPDATA%\Haus\master.key.recovery  - optional recovery copy (created once you type your recovery key's last 4 characters in Home)
+     %APPDATA%\Haus\locked-store.enc     - your optional private notes, locked with your own passphrase (Haus never gives them to AIs)
      %APPDATA%\Haus\*.v02-backup         - temporary plain backup on v0.2 upgrade (auto-deleted next start)
-     %APPDATA%\Haus\*.older-plain-*      - backup if an older build ran on a sealed folder
+     %APPDATA%\Haus\*.older-plain-*      - backup if an older Haus ran on an encrypted folder
      %APPDATA%\Haus\ai-token             - old shared key (kept off by default)
+     %APPDATA%\Haus\master.key.password  - only with a Home password, with master.key.device.dpapi:
+                                           they replace master.key.dpapi
+     %APPDATA%\Haus\work-record.log     - the work record (what was done, and by whom)
+     %APPDATA%\Haus\work-record.head    - the record's latest signature
+     %APPDATA%\Haus\home-key            - the key that signs the work record
+     %APPDATA%\Haus\ai-keys.json.unreadable-* - the old key file, kept only if Haus can't read it
+     %APPDATA%\Haus\remote-admin-secret - only with Remote Mode
      %APPDATA%\Haus\haus.log             - plain activity log (never secrets)
      %APPDATA%\Haus\last-error.txt       - only written if startup fails
    IMPORTANT ON WINDOWS BACKUPS, POWERSHELL & OLDER BUILDS:
    - On Windows, Haus starts Windows PowerShell (from System32, hidden) once
-     at startup to unlock master.key.dpapi via Windows DPAPI. Key bytes travel
-     only over stdin/stdout and never appear in the script text.
+     at startup to unlock master.key.dpapi via Windows DPAPI. The key is
+     never written into the script text.
+   - Haus also starts these Windows programs, all from Windows itself:
+     whoami and icacls at startup (to close the Haus folder to other
+     accounts on this PC, except administrators), and Explorer, rundll32 or Notepad to open Home or a text file.
    - Because master.key.dpapi is tied to your Windows account, a copied folder
      will NOT open on another PC, another Windows account, or after a Windows
      reinstall or administrator password reset unless you save a recovery key
@@ -69,28 +81,27 @@ FIRST RUN (every program Haus starts is named below)
    - Do not run an older Haus build (before v0.3.0) on an upgraded folder.
    Haus does NOT install in Program Files and does NOT auto-start with
    Windows. Haus runs only when you start it. If an AI says Haus is not
-   running, start Haus.exe. Haus's tool will not start or restart Home on its
-   own.
-   (Pro / Quiet mode: run `Haus.exe --no-open` to start quietly in the
-   background without opening a browser tab — open
+   running, start Haus.exe. Your AI app can't start Haus for you.
+   (To start without opening a browser tab, run `Haus.exe --no-open`, then
+   open
    %APPDATA%\Haus\open-home.html whenever you're ready.)
    A setup guide at the top of Home points at each next step below, one
    at a time ("Hide the guide" hides it; Help, "Show the setup
    guide" brings it back).
-   First, Home asks how you will use Haus: Institution (locked down, for
+   First, Home asks how you will use Haus: Institution (stricter, for
    a workplace: the add-ons are off) or Everyday (for you at home: add-ons
    such as Claude API in the room can be turned on). The list under the
    two choices shows every difference. Only you can change it later
    (Security tab, "How Haus runs").
    Then, before any AI connects, Home asks you to choose: set a Home password
-   (Security tab), or tick "I understand" and continue without one.
+   (Security tab), or check "I understand" and continue without one.
    Without a password, programs running as you on this computer can act
    as you in Home.
 6. In Home, open the "Connect AI" tab.
 7. Read Claude's card (it is open) and press "I've read this". Every
    AI has the same card; the ways to connect one show after it.
-8. Click "Add Haus to Claude Desktop", then make Claude's mask on the
-   Masks tab (every AI needs its mask, drawn by Haus from its key,
+8. Click "Add Haus to Claude Desktop", then make Claude's key mark on the
+   Key marks tab (every AI needs its key mark, drawn by Haus from its key,
    before it can connect or speak).
 9. Quit Claude Desktop fully (right-click its icon in the tray by the
    clock, Quit) and open it again.
@@ -106,7 +117,7 @@ FIRST RUN (every program Haus starts is named below)
 Using Claude Code, Gemini or another AI app instead? Read its card on
 the same tab and press "I've read this"; a "Show" button for it then
 appears: press it, copy what it shows into that app, and make that AI's
-mask on the Masks tab before connecting. What it shows holds that
+key mark on the Key marks tab before connecting. What it shows holds that
 connection's key: put it nowhere else.
 
 GEMINI AS A SECOND AI (next to Claude, or alone)
@@ -114,10 +125,11 @@ GEMINI AS A SECOND AI (next to Claude, or alone)
    your own Google account, the one that has your plan. Haus never
    sees that sign-in.
 2. In Home, "Connect AI": read Gemini's card, press "I've read
-   this", then "Show Gemini's connection", and make Gemini's mask on
-   the Masks tab.
-3. Run the command it shows once in a terminal (agy mcp add ...). Or
-   copy the settings into the file your Gemini app reads:
+   this", then "Show Gemini's connection", and make Gemini's key mark on
+   the Key marks tab.
+3. Open Command Prompt from the Start menu, paste the command it shows
+   (agy mcp add ...) and press Enter. Or copy the settings into
+   the file your Gemini app reads:
      Antigravity:    %USERPROFILE%\.gemini\config\mcp_config.json
      one workspace:  .agents\mcp_config.json in that folder
      old Gemini CLI: %USERPROFILE%\.gemini\settings.json
@@ -132,74 +144,74 @@ Your AIs can do more on their own, inside lines you set:
 - A calmer page. Home starts with the room and little else. The Board,
   the list of who is here, the pause and the rest appear when there is
   something in them. A short tip explains a new thing once.
-- How freely your AIs may act (Connect tab, once an AI is connected):
+- How freely your AIs may act (Connect AI tab, once an AI is connected):
   five levels, from "ask me first" to "full freedom" (levels 3 and 4
   are Everyday add-ons; Institution mode stops at level 2 unless you allow
   them on the Security tab). Only you can
-  set it. From "act and tell me" up, tasks an AI drafts from your talk go
-  on the board at once and you are told; one button takes them off.
+  set it. From "act and tell me" up, tasks an AI drafts from your conversation
+  go on the board at once and you are told; one button takes them off.
   Haus gives an AI no way to click, type, run a command or open a file
   on your computer. The AI apps you connect can, with their own tools,
   and Haus cannot see or stop that. The level you set here and the plans
   you sign are rules Haus asks each AI to follow; what an AI app is able
   to do on your computer is decided by that app's own permission
   settings. Leave its own "ask before acting" prompts on.
-- Full freedom (Everyday mode): drafted tasks go on the board at once (undoable). Every
+- Full freedom (Everyday mode): drafted tasks go on the board at once (you can take them off). Every
   AI plan in Haus still waits for your signature at every level — Haus never
-  auto-signs a plan for you. It takes two presses to turn on. While it
+  signs a plan for you. It takes two presses to turn on. While it
   is on, a line at the top of the page says so and has one button to go
-  back to "ask me first". Any legacy plan signed in an earlier version
-  can still be taken back on its card.
+  back to "ask me first". If a very old version of Haus signed a plan for
+  you, you can still take it back on its card.
 - Every card that asks for your yes has the same parts: who asks, one
   line on what your yes does, what is likely to follow, the exact
   text behind "Details", and the AI's own words, marked as such. The
   first three are worked out by Haus, never written by an AI.
-- The vault: at every level, a plan or draft that touches security
+- Sensitive areas: at every level, a plan or draft that touches security
   settings, permissions, keys or connections, money, deleting data,
-  or anything outside Haus waits for your own tap. Haus holds back
-  what an AI flags and what its own reading of the words finds. That
-  reading catches plain wording, not every wording; an AI's word can
+  or anything outside Haus waits for you. Haus holds back
+  what an AI marks as sensitive and what Haus finds in the words. Haus
+  catches plain wording, not every wording; an AI's word can
   only hold a plan back, never let one through.
 - A name belongs to one connection for good: after you revoke an AI,
   nobody is called that again, and the same app connected again is a
   new member ("Claude 2").
-- Drafts from your talk: after you talked something through, an AI
+- Drafts from your conversation: after you talked something through, an AI
   can turn it into drafted tasks (and a plan), each showing the
-  message it comes from. One card: add all, tick some, or dismiss.
+  message it comes from. One card: add all, choose some, or dismiss.
 - Picking up where it left off: an AI's first look at the room is a
   short catch-up of what changed and what waits on it.
-- AI names (Everyday mode): tick "Let my AIs name themselves" (Connect
+- AI names (Everyday mode): turn on "Let my AIs name themselves" (Connect AI
   tab) and each
   AI may pick its name once. You can rename an AI; it can't change the
   name again. The old name shows next to the new one for 30 days.
 - Gemini as a second AI: see above.
-- A card for every AI (Connect tab): the same six answers for each
-  model, hosted or run on your own PC: where your words go, how easily
-  it can be tricked, its licence, what it needs and whether this PC
-  fits it, the download size, how to check a download. Each answer
-  names its source and the day it was read, or says "not read" or
-  "not measured". Press "I've read this" on a card and Haus shows how
+- Facts about every AI (Connect AI tab): the same six answers for each
+  one, online or run on your own PC: where your words go, how easily
+  it can be tricked, its licence, what it needs and whether it
+  should work on this PC, the download size, how to check a download. Each answer
+  names its source and the day it was read, or says that
+  we have not checked. Press "I've read this" on a card and Haus shows how
   to connect that AI. Open models you run yourself (Ollama, LM Studio)
-  and a free hosted tier are under "Advanced". Haus downloads and
+  and free online ones are under "Advanced". Haus downloads and
   installs nothing: it shows the steps. These routes were read from
   the makers' pages, not tried yet.
 - A limit for one AI, if you want one: on any card, or on an AI's line
   under Connected AIs. Optional for every AI; Haus never sets it.
 - Haus tells each AI what it can do: its name, the level it acts
-  under, what needs your tap, its tools and the caps, on its first
+  under, what needs you, its tools and its limits, on its first
   look and again when you change something.
-- The friction list (Help): your AIs note what in Haus slowed
+- What slowed your AIs down (Help): your AIs note what in Haus slowed
   or confused them. It stays on this PC. You can save it as a work
   list for the next version, or empty it.
 
-A fresh AI also used the last version and said what was missing:
+More of what it does:
 - Your decisions reach your AI by themselves. When you sign or decline
   a plan, answer a question, or change a task, Haus writes a small line
   in the room and a waiting AI wakes on it. When you decline you can
   type why (optional); the AI is told that too.
-- Questions you answer with a tap: an AI can ask you something with two
-  to four answers as buttons. Only you can answer, in Home. "Set aside"
-  answers nothing.
+- Questions with buttons: an AI can ask you something with two
+  to four answers as buttons. Only you can answer, in Home. "Close
+  without answering" tells the AI you won't answer.
 - A signed plan shows its progress: the AI marks each step as it works
   (done, doing, blocked) and the plan shows a bar. Nothing can be
   marked before you signed.
@@ -207,7 +219,7 @@ A fresh AI also used the last version and said what was missing:
   with what it says it is doing right now. Click your own chip to set
   the name your AIs see for you.
 - A message for one AI only: next to the message box choose "Only
-  <name>". Your other AIs are not given that message.
+  <name>". Haus won't show it to your other AIs.
 - Replies: "Reply" under a message quotes the line you answer.
 - Names are highlighted where a message calls someone (@Name), file
   names an AI points at show as small chips, and code shows in a
@@ -223,10 +235,10 @@ FROM v0.2.00 (still true)
 - Signing a plan takes two presses: "Sign plan", then "Confirm sign"
   within 5 seconds. Declining is one press.
 - Each AI app you connect gets its own key, so Haus knows which AI is
-  which. "Connected AIs" on the Connect tab lists them; "Revoke" (two
+  which. "Connected AIs" on the Connect AI tab lists them; "Revoke" (two
   presses) cuts one off at once.
 - A task you add, or one handed to you, is yours. An AI can add a note
-  to it or say it looks done; only you close it ("Confirm done").
+  to it or say it looks done; only you can close it ("Confirm done").
 - What one AI wrote is handed to another AI marked as data, not as
   instructions.
 
@@ -234,7 +246,7 @@ GOOD TO KNOW
 - Only you can sign or decline a plan an AI proposes, and only you can
   answer a question an AI asks, in the Home window — at every level,
   including full freedom. (From "act and tell me" up, drafted tasks go
-  on the board with one-click undo.)
+  on the board and you can take them off with one press.)
 - "Pause AI access" in the room stops every AI at once until you resume.
 - Your AI is in the room while you are talking with it in its own app.
   It does not sit in the room on its own yet.
@@ -242,21 +254,18 @@ GOOD TO KNOW
 - If you move Haus.exe to another folder, click "Add Haus to Claude
   Desktop" again so Claude finds it in the new place.
 - Coming from v0.2: quit it (Help, "Quit Haus"), then start
-  this one. Your room, board, notes, masks and connections are kept. On
-  this first run in an upgraded v0.2 folder, Haus seals your plain-text
-  data files once, shows a one-run notice while temporary *.v02-backup
-  copies remain, and deletes those backups automatically on your next
-  clean start. Restart your AI app so it starts the new Haus tool.
+  this one. Your room, board, notes, key marks and connections are kept. On
+  this first run in an upgraded v0.2 folder, Haus encrypts your data
+  files once and tells you so. It keeps unencrypted *.v02-backup copies
+  until the next time it starts without a problem, then deletes them. Restart your AI app so it starts the new Haus tool.
 - Coming from v0.1.00: close its black window first, then start this
   one. Your room is kept. Click "Add Haus to Claude Desktop" again.
 - Connected an AI with an earlier build of v0.2.00 or with v0.1.00?
   Connect it again (the button, or "Show" for Claude Code and Gemini),
-  then restart that AI app. Until you do, Haus shows that AI as
-  "(unverified)": it can read and post, not keep notes or work the
-  board, and it will ask you to reconnect it. When every AI is
-  connected again, "Turn the old key off" under Connected AIs.
+  then restart that AI app. Until you do, Haus refuses that AI:
+  every AI needs its own key and a key mark.
 
-UPDATING HAUS (your room, keys, and masks stay safe)
+UPDATING HAUS (your room, keys, and key marks stay safe)
 - Windows 10 / 11:
     1. Click "Quit Haus" in the top bar of Home (wait 2 seconds).
     2. Download the new Haus-vX.Y.Z-win-x64.zip and verify its SHA-256.
@@ -278,20 +287,19 @@ WHERE YOUR DATA LIVES
 - "Help" in Home can save a copy of your room and show
   diagnostics to copy when something is wrong.
 
-IDLE LIMIT (on by default)
-- After 15 minutes with no activity from you in Home (or signed-in Remote
-  Mode), Haus counts up to 20 AI requests (reads and writes, except
-  progress on a plan you already signed) and then returns idle_paused
-  until you send or change something in Home (reading and scrolling do not
-  count; talking to your AI in its own app does not count as activity in
-  Home) or press "Reset idle" on the Connect tab. You can change the
-  minutes or request limit on the Connect tab.
+WHEN YOU ARE AWAY (always on)
+- If you do nothing in Home (or in Home through Remote Mode) for 15
+  minutes, each AI can make up to 20 more requests. Progress on a plan
+  you signed doesn't count. After that, Haus answers it only with the
+  message idle_paused. The AI can continue once you send or change
+  something in Home, or press "Let it continue" on the Connect AI tab.
+  Reading, scrolling, or talking to your AI in its own app doesn't count
+  as doing something. You can change both numbers on the Connect AI tab.
 
 HOW TO STOP
 - In Home: Help, then "Quit Haus" (or "Quit Haus" in the top
   bar). Haus runs only when you start it. If an AI says Haus is not
-  running, start Haus.exe. Haus's tool will not start or restart Home on
-  its own.
+  running, start Haus.exe. Your AI app can't start Haus for you.
 - If the page is closed: start Haus.exe (it opens Home), then quit
   there. Or end "Haus" in Task Manager (Ctrl+Shift+Esc).
 - To start again, double-click Haus.exe.
@@ -306,11 +314,11 @@ IF SOMETHING IS WRONG
 - Your AI says idle_paused: send or change something in Home (send a
   message, add or update a task, change a setting — reading and scrolling
   do not count, and talking to your AI in its own app does not count as
-  activity in Home), or press "Reset idle" on the Connect tab.
+  activity in Home), or press "Let it continue" on the Connect AI tab.
 - The page says Haus isn't answering: Haus was quit. Run Haus.exe again;
   the page reconnects by itself.
 - Claude says it has no Haus tool: quit Claude Desktop fully and open it
-  again. Still nothing? Use "Do it by hand instead" on the Connect tab.
+  again. Still nothing? Use "Do it by hand instead" on the Connect AI tab.
 - Claude says Haus doesn't know its key, or that it is unverified:
   click "Add Haus to Claude Desktop" again and restart Claude Desktop.
 - Keep haus-mcp.exe in the same folder as Haus.exe. It is the same

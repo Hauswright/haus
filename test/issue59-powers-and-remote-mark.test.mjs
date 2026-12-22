@@ -19,7 +19,7 @@ test('#59 G1 + L16/L17: UI, start-here, SECURITY.md, and THREAT_MODEL.md plainly
     assert.match(text, /own permission\s+settings/i, `${rel} must point to each AI app's own permission settings`);
   }
   const roomJs = readFileSync(join(ROOT, 'ui/room.js'), 'utf8');
-  assert.match(roomJs, /In Haus, your AIs ask before they act\./);
+  assert.match(roomJs, /Haus tells your AIs to ask before they act\./);
   assert.match(roomJs, /In Haus, your AIs may bring ideas unasked\./);
   assert.match(roomJs, /m\.via === 'remote'/, 'L17: owner UI must render remote network badge');
   for (const rel of ['docs/VPS.md', 'docs/THREAT_MODEL.md']) {

@@ -63,9 +63,9 @@ export const KIND_CARD: Record<string, string> = { 'claude-desktop': 'claude', '
 export const CARD_FIRST = 'Read this model\'s card first: in Haus, the "Connect AI" tab, then "I\'ve read this" on its card.';
 /** v0.3.3: what an extra that is off answers (Institution mode). */
 /** v0.3.5: what an AI whose key was revoked is told by the mask gate. */
-const REVOKED_MASK = 'This AI\'s key was revoked, so its mask no longer counts. Reconnect it with a fresh key, then make its mask on the Masks tab in Home.';
+const REVOKED_MASK = 'This AI\'s key was revoked, so its key mark no longer counts. Reconnect it with a fresh key, then make its key mark on the Key marks tab in Home.';
 /** v0.3.4: setting or changing a Home password needs a recovery key the person typed back. */
-export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last group back (Security tab). It is the only way back if you forget the password. A key made by Haus v0.3.3 or older does not count yet: Haus did not ask you to type it back then.';
+export const NEED_CONFIRMED_RECOVERY = 'First make a recovery key and type its last 4 characters to confirm you saved it (Security tab). It is the only way back if you forget the password. A key made by Haus v0.3.3 or older does not count yet: Haus did not ask you to confirm it then.';
 export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institution mode. The person who runs this Haus can change that in Home (Security tab, "How Haus runs").';
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
@@ -424,7 +424,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         status: 403,
         code: 'mask_required' as const,
         retryable: false as const,
-        error: 'Claude (API) needs its mask (drawn from its key) before it can reply. Make it on the Masks tab in Home.',
+        error: 'Claude (API) needs its key mark (drawn from its key) before it can reply. Make it on the Key marks tab in Home.',
         claudeApi: st,
       };
     }
@@ -453,9 +453,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
     if (typeof msg === 'string') {
       const st = claudeApi.status();
-      tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Could not post Claude API reply: ${msg}` });
+      tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Haus could not put Claude's reply in the room: ${msg}` });
       tell('claudeApi', st);
-      return { ok: false as const, status: 502, error: `Could not post Claude API reply: ${msg}`, claudeApi: st };
+      return { ok: false as const, status: 502, error: `Haus could not put Claude's reply in the room: ${msg}`, claudeApi: st };
     }
     lastAi = { who: CLAUDE_API_NAME, at: Date.now(), verified: true };
     tell('presence', lastAi);
@@ -599,7 +599,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             id: null,
             error: {
               code: -32001,
-              message: 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.',
+              message: 'This AI needs its key mark (drawn from its key) before it can connect. Make it on the Key marks tab in Home.',
               data: { code: 'mask_required', retryable: false },
             },
             code: 'mask_required',
@@ -613,7 +613,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // Pause, revoke or a mask revoked while the body was still arriving wins (outside review finding 9): asked again now.
         { const again = remote.authenticate(bearer, keys), m2 = room.masks()[key.id];
           if (!again || again.id !== key.id) { wwwAuth(res, remote.publicOrigin, base); return; }
-          if (!m2 || m2.revokedAt) { json(res, 403, { error: 'This AI\'s mask was revoked.', code: 'mask_required', retryable: false }, NO_STORE); return; }
+          if (!m2 || m2.revokedAt) { json(res, 403, { error: 'This AI\'s key mark was revoked.', code: 'mask_required', retryable: false }, NO_STORE); return; }
           if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }, NO_STORE); return; } }
         // Enforce identical per-AI read/write rate limits as local `/ai/` connections.
         const now = Date.now(), slot = key.id;
@@ -666,7 +666,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Mandatory mask gate (Stage 1a): bind active, unrevoked frozen mask strictly to the authenticated credential's key.id.
       const aiMask = key ? room.masks()[key.id] : undefined;
       if (!key || !aiMask || aiMask.revokedAt || aiMask.mask.aiKeyId !== key.id || !verifyFrozenMask(aiMask.mask)) {
-        send(res, 403, { error: aiMask?.revokedAt ? REVOKED_MASK : 'This AI needs its mask (drawn from its key) before it can connect. Make it on the Masks tab in Home.', code: 'mask_required', retryable: false }); return;
+        send(res, 403, { error: aiMask?.revokedAt ? REVOKED_MASK : 'This AI needs its key mark (drawn from its key) before it can connect. Make it on the Key marks tab in Home.', code: 'mask_required', retryable: false }); return;
       }
       if (room.paused()) { send(res, 423, { error: PAUSED, paused: true }); return; }
       // Who this is comes from the key alone (review round 10): the name the person's Connect action gave it. What
@@ -966,7 +966,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = (b && typeof b === 'object' ? b : null) as { task?: unknown; state?: unknown; files?: unknown; openQuestions?: unknown; verification?: unknown; proof?: unknown; to?: unknown } | null;
         if (!j) { json(res, 400, { error: 'send JSON handoff card' }); return; }
         const r = room.addHandoff(me, true, j, { key: key?.id });
-        answer(res, r, typeof r === 'string' && /unverified handoff cards waiting/.test(r) ? 409 : 400); return;
+        answer(res, r, typeof r === 'string' && /handoff cards the person has not checked yet/.test(r) ? 409 : 400); return;
       }
       if (req.method === 'POST' && path === '/ai/setup') {
         const j = b as { look?: unknown; control?: unknown; why?: unknown } | undefined;
@@ -1112,7 +1112,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!j || !(EXTRA_IDS as readonly unknown[]).includes(j.id) || typeof j.on !== 'boolean') { json(res, 400, { error: `say id: one of ${EXTRA_IDS.join(', ')}, and on: true or false` }); return; }
         // Add-ons are allowed one by one only after the person has picked how Haus runs (review round 3).
         if (!room.modeChosen()) { json(res, 409, { error: 'Pick how Haus runs first (Institution or Everyday), then allow add-ons one by one.' }); return; }
-        if (room.mode() === 'everyday') { json(res, 409, { error: 'In Everyday mode every extra is available already. Switch to Institution mode to allow extras one by one.' }); return; }
+        if (room.mode() === 'everyday') { json(res, 409, { error: 'In Everyday mode every add-on is available already. Switch to Institution mode to allow add-ons one by one.' }); return; }
         const id = j.id as ExtraId, had = room.extrasAllowed().includes(id);
         if (j.on && !had && j.confirm !== true) { json(res, 400, { error: 'Allowing an add-on requires confirmation (confirm: true).', needsConfirm: true }); return; }
         if (j.on && !had && !confirmed('extra')) return;
@@ -1128,7 +1128,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/recovery-key/create') {
         const j = (b && typeof b === 'object' ? b : null) as { confirmReplace?: unknown } | null;
         if (room.protection().hasRecoveryKey && j?.confirmReplace !== true) {
-          json(res, 409, { error: 'A recovery key already exists. Confirm replacement to continue: your previous key keeps working until you type the new key\'s last group back.' }); return;
+          json(res, 409, { error: 'A recovery key already exists. Confirm replacement to continue: your previous key keeps working until you type the new key\'s last 4 characters.' }); return;
         }
         // With a Home password, making any recovery key asks for it (round-2 review): a missing key file must not let
         // a program holding Home mint one and then reset the password with it on the lock page.
@@ -1139,15 +1139,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/api/recovery-key/confirm') {
         const j = (b && typeof b === 'object' ? b : null) as { lastGroup?: unknown } | null;
-        if (typeof j?.lastGroup !== 'string') { json(res, 400, { error: 'Type the last group of your recovery key (lastGroup).' }); return; }
+        if (typeof j?.lastGroup !== 'string') { json(res, 400, { error: 'Type the last 4 characters of your recovery key.' }); return; }
         const r = room.confirmRecoveryKey(j.lastGroup);
         if (r === 'no-key') { json(res, 409, { error: 'No new recovery key is waiting. Create one first.', code: 'NO_PENDING_KEY' }); return; }
-        if (r === 'mismatch') { json(res, 400, { error: 'That is not the last group of the key shown. Check what you wrote down and try again.', code: 'RECOVERY_MISMATCH' }); return; }
+        if (r === 'mismatch') { json(res, 400, { error: 'Those are not the last 4 characters of the key shown. Check what you wrote down and try again.', code: 'RECOVERY_MISMATCH' }); return; }
         if (r === 'dropped') {
           const had = room.protection().hasRecoveryKey;
           json(res, 409, { error: had
-            ? 'That was not the last group, too many times, so this key was thrown away and not saved. The key you had before still works. Make a new one.'
-            : 'That was not the last group, too many times, so this key was thrown away and not saved. You have no recovery key yet: make a new one.', code: 'RECOVERY_DROPPED', protection: room.protection() }); return;
+            ? 'The last 4 characters were wrong too many times, so Haus threw this key away without saving it. The key you had before still works. Make a new one.'
+            : 'The last 4 characters were wrong too many times, so Haus threw this key away without saving it. You have no recovery key yet: make a new one.', code: 'RECOVERY_DROPPED', protection: room.protection() }); return;
         }
         // A notice that stays in Home until the person dismisses it (finding 2): the old key stopped working.
         if (r === 'replaced') { room.noteRecoveryReplaced(); log('recovery-key-replaced', {}); }
@@ -1308,7 +1308,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const target = targets.find(t => t.aiKeyId === aiKeyId);
         if (!target) { json(res, 404, { error: 'no connected AI matches that aiKeyId' }); return; }
         const minted = room.mintMask({ aiKeyId: target.aiKeyId, aiName: target.name });
-        if (typeof minted === 'string') { json(res, /already has its mask|was revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
+        if (typeof minted === 'string') { json(res, /already has its key mark|was revoked/i.test(minted) ? 409 : 400, { error: minted }); return; }
         log('mask-minted', { aiKeyId: target.aiKeyId, fromKey: true });
         json(res, 200, { minted, masks: masksView() }); return;
       }
@@ -1403,16 +1403,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
             if (gone) revokedIds.push(gone.id);
           }
           if (revokedIds.length) tell('ais', ais());
-          room.logPermission({ perm: 'claude_desktop_config', action: 'undo', from: 'written', to: revokedIds.length ? 'reverted & key revoked' : 'reverted', risk: 'high', confirmed: 'none', source: 'undo', detail: writes.map(w => tidy(w.file)).join(', ') });
+          room.logPermission({ perm: 'claude_desktop_config', action: 'undo', from: 'written', to: revokedIds.length ? 'undone, and its key revoked' : 'reverted', risk: 'high', confirmed: 'none', source: 'undo', detail: writes.map(w => tidy(w.file)).join(', ') });
           log('claude-desktop-undone', { files: results.length, revokedKeys: revokedIds.length });
           json(res, 200, { undone: 'claude_desktop_config', results, revokedKeys: revokedIds, ais: ais(), permissions: permissionsView() }); return;
         }
         if (target === 'all_safe') {
           const changed: string[] = [];
-          if (room.control() !== 0) { const was = room.control(); room.setControl(0); changed.push(`level ${was} -> 0`); log('control-set', { level: 0 }); }
-          if (room.selfName()) { room.setSelfName(false); changed.push('self-naming off'); log('self-names-off'); }
-          if (keys.legacyAllowed()) { keys.setLegacy(false); for (const w of [...waiters]) if (w.slot === 'legacy') w.drop(); changed.push('legacy key off'); log('old-key-off'); tell('ais', ais()); }
-          if (changed.length) room.logPermission({ perm: 'control', action: 'undo', from: changed.join('; '), to: 'all defaults OFF (level 0, no auto-sign, no self-naming, no legacy key)', risk: 'normal', confirmed: 'none', source: 'undo' });
+          if (room.control() !== 0) { const was = room.control(); room.setControl(0); changed.push(`from level ${was} to level 0`); log('control-set', { level: 0 }); }
+          if (room.selfName()) { room.setSelfName(false); changed.push('AIs choosing their own names: off'); log('self-names-off'); }
+          if (keys.legacyAllowed()) { keys.setLegacy(false); for (const w of [...waiters]) if (w.slot === 'legacy') w.drop(); changed.push('old shared key off'); log('old-key-off'); tell('ais', ais()); }
+          if (changed.length) room.logPermission({ perm: 'control', action: 'undo', from: changed.join('; '), to: 'level 0, AIs do not choose their own names, old shared key off', risk: 'normal', confirmed: 'none', source: 'undo' });
           json(res, 200, { undone: 'all_safe', changed, control: room.control(), selfName: room.selfName(), ais: ais(), permissions: permissionsView() }); return;
         }
         json(res, 400, { error: 'target is control, self_name, legacy_key, ai_pause, ai_revoke, claude_desktop_config, or all_safe' }); return;
@@ -1578,9 +1578,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'POST' && path === '/api/taint') {
         const j = b as { ai?: unknown; clear?: unknown } | undefined;
         if (!j || typeof j.ai !== 'string' || j.clear !== true) { json(res, 400, { error: 'say ai and clear: true' }); return; }
-        if (!room.taintOf(j.ai)) { json(res, 404, { error: 'that AI is not tainted' }); return; }
+        if (!room.taintOf(j.ai)) { json(res, 404, { error: 'that AI has no "from outside" warning' }); return; }
         if (!confirmed('taint')) return;
-        if (!room.clearTaint(j.ai)) { json(res, 404, { error: 'that AI is not tainted' }); return; }
+        if (!room.clearTaint(j.ai)) { json(res, 404, { error: 'that AI has no "from outside" warning' }); return; }
         log('taint-cleared', {}); json(res, 200, { taints: room.taints() }); return;
       }
       if (req.method === 'POST' && path === '/api/selfname') {
@@ -1723,7 +1723,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (written.length) {
           const now = Date.now();
           room.recordExternalWrites(written.map(w => ({ file: w.file, ...(w.backup ? { backup: w.backup } : {}), created: w.created, at: now })));
-          room.logPermission({ perm: 'claude_desktop_config', action: 'grant', from: 'not written', to: 'written mcpServers.haus', risk: 'high', confirmed: 'double', source: j.source === 'first_run' ? 'first_run' : 'connect', detail: written.map(w => tidy(w.file)).join(', ') });
+          room.logPermission({ perm: 'claude_desktop_config', action: 'grant', from: 'not in its settings', to: 'Haus added to its settings', risk: 'high', confirmed: 'double', source: j.source === 'first_run' ? 'first_run' : 'connect', detail: written.map(w => tidy(w.file)).join(', ') });
         }
         log('connect-claude-desktop', { ok: !bad, files: results.length, created: results.some(r => r.ok && r.created) });
         json(res, bad ? 409 : 200, bad ? { error: bad.error, file: bad.file, results } : { ok: true, results, permissions: permissionsView() }); return;
@@ -1760,7 +1760,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         if ((j.apiKey !== undefined || j.enabled === true) && !room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         if (j.apiKey !== undefined && !validateApiKey(j.apiKey)) {
-          json(res, 400, { error: 'API key must be 8 to 512 printable ASCII characters with no spaces or line breaks.' }); return;
+          json(res, 400, { error: 'An API key is 8 to 512 plain letters, digits and symbols, with no spaces or line breaks.' }); return;
         }
         if (wantEnable && !willHaveKey) {
           json(res, 400, { error: 'Set an Anthropic API key before turning Claude API on.' }); return;
@@ -1796,8 +1796,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/api/claude/ask') {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
-        if (!claudeApi.configured()) { json(res, 409, { error: 'Set a Claude API key on the Connect tab first.' }); return; }
-        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on under Connect AI when you want to use it.' }); return; }
+        if (!claudeApi.configured()) { json(res, 409, { error: 'Add a Claude API key on the Connect AI tab first.' }); return; }
+        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is turned off. Turn it on on the Connect AI tab when you want to use it.' }); return; }
         if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
         if (claudeApi.inFlight()) { json(res, 429, { error: 'Claude API is already answering a message. Wait a moment.' }); return; }
         const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { prompt?: unknown; reply_to?: unknown };
@@ -1867,7 +1867,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           room.logPermission({ perm: 'legacy_key', action: j.allow ? 'grant' : 'revoke', from: was ? 'allowed (unverified)' : 'off', to: j.allow ? 'allowed (unverified)' : 'off', risk: 'high', confirmed: j.allow ? 'double' : 'none', source: src });
         }
         log(j.allow ? 'old-key-allowed' : 'old-key-off'); tell('ais', ais());
-        json(res, 200, { ais: ais(), permissions: permissionsView(), ...(j.allow ? { note: 'This has no effect: every AI needs its own key and a mask, so the old shared key lets nothing in.' } : {}) }); return;
+        json(res, 200, { ais: ais(), permissions: permissionsView(), ...(j.allow ? { note: 'This has no effect: every AI needs its own key and a key mark, so the old shared key no longer works.' } : {}) }); return;
       }
       // The board, from your side: add a task, or change one (close it, reopen it, hand it to someone).
       if (req.method === 'POST' && path === '/api/tasks') {
@@ -1945,7 +1945,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       log('server-error', { error: String((e as Error)?.message ?? e).slice(0, 120) });
       // Home password (#68): a request still running when Home locked meets a closed key; nothing was written.
       const closed = e instanceof SealedStoreError && e.code === 'KEY_CLOSED';
-      try { if (!res.headersSent) json(res, closed ? 423 : 500, closed ? { error: 'Home locked while this was being done, so it may not have finished. Unlock Home and check it.', code: 'home-locked' } : { error: 'Haus hit an error. The Help tab has diagnostics.' }); else res.end(); } catch { /* the connection is gone */ }
+      try { if (!res.headersSent) json(res, closed ? 423 : 500, closed ? { error: 'Home locked while this was being done, so it may not have finished. Unlock Home and check it.', code: 'home-locked' } : { error: 'Something went wrong in Haus. Try again. If it keeps happening, open the Help tab and press "Show diagnostics".' }); else res.end(); } catch { /* the connection is gone */ }
     });
   });
 
