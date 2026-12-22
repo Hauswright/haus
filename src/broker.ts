@@ -50,11 +50,8 @@ export class KeyBroker {
   }
   /** Told of every change to what was spent, before the call goes out: if it throws, nothing is sent. */
   onSpend?: () => void;
-  /** Today's counts, to save and give back after a restart. */
-  spent(now = Date.now()): Record<string, number> {
-    const d = `${Math.floor(now / DAY)}|`;
-    return Object.fromEntries([...this.#spent].filter(([k]) => k.startsWith(d)));
-  }
+  /** The counts of the last days, to save and give back after a restart. More than today, so a clock set wrong and put right loses nothing. */
+  spent(): Record<string, number> { return Object.fromEntries([...this.#spent].slice(-12)); }
   restoreSpent(saved: Record<string, number>): void {
     for (const [k, v] of Object.entries(saved)) if (/^\d+\|[mr]:/.test(k) && Number.isFinite(v) && v > 0) this.#spent.set(k, Math.max(v, this.#spent.get(k) ?? 0));
   }
@@ -110,24 +107,24 @@ export class KeyBroker {
     if (this.#inFlight >= this.#caps.maxConcurrent) throw new Error('too many AI calls at once');
     if (this.spentToday('m', meta.member, now) + reserve > this.#memberCap(meta.member)) throw new Error('member daily cap reached');
     if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) throw new Error('room daily cap reached');
-    this.#add(meta, reserve, now); // reserved (and saved) before the call, so parallel calls can't all pass the same check
+    try { this.#add(meta, reserve, now); } catch (e) { this.#add(meta, -reserve, now, false); throw new Error(`could not save the count: ${String((e as Error)?.message ?? e)}`); } // reserved (and saved) before the call, so parallel calls can't all pass the same check
     this.#inFlight++;
     try {
       const header: Record<string, string> = p === 'claude' ? { 'x-api-key': key } : { 'x-goog-api-key': key };
       const res = await this.#send(p, body, header);
       // A missing or nonsense cost is charged at the reserve; a larger real cost is charged in full; never refunded.
       const c = res?.costCents;
-      if (typeof c === 'number' && Number.isFinite(c) && c > reserve) this.#add(meta, Math.ceil(c - reserve), now);
+      if (typeof c === 'number' && Number.isFinite(c) && c > reserve) { try { this.#add(meta, Math.ceil(c - reserve), now); } catch { /* counted in memory; the next save carries it, and the paid answer is kept */ } }
       return { status: Number(res?.status) || 0, body: redact(res?.body, key) };
     } catch (e) {
       throw new Error(String(redact(String((e as Error)?.message ?? e), key)));
     } finally { this.#inFlight--; }
   }
 
-  #add(meta: CallMeta, cents: number, now: number) {
+  #add(meta: CallMeta, cents: number, now: number, save = true) {
     const d = Math.floor(now / DAY);
     for (const k of [`${d}|m:${meta.member}`, `${d}|r:${meta.room}`]) this.#spent.set(k, (this.#spent.get(k) ?? 0) + cents);
-    this.onSpend?.();
+    if (save) this.onSpend?.();
   }
 }
 

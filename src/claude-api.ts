@@ -124,12 +124,12 @@ export interface ClaudeApiOptions {
   /** What was used before this start, and where to save it (room.json). */
   used?: ClaudeUsed; saveUsed?: (u: ClaudeUsed) => void;
 }
-/** Today's spending counts and the last day's calls, as kept across restarts. */
+/** The last days' spending counts and the last day's calls, as kept across restarts. */
 export interface ClaudeUsed { spent: Record<string, number>; calls: ClaudeCallUsage[] }
 /** Reads a saved ClaudeUsed back; anything that is not what Haus writes is left out. */
 export function cleanUsed(v: unknown, now = Date.now()): ClaudeUsed {
   const j = (v && typeof v === 'object' ? v : {}) as { spent?: unknown; calls?: unknown }, num = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
-  const spent = Object.fromEntries(Object.entries(j.spent && typeof j.spent === 'object' ? j.spent : {}).filter(([k, x]) => /^\d+\|[mr]:[a-z]+$/.test(k) && num(x)).slice(0, 12)) as Record<string, number>;
+  const spent = Object.fromEntries(Object.entries(j.spent && typeof j.spent === 'object' ? j.spent : {}).filter(([k, x]) => /^\d+\|[mr]:[a-z]+$/.test(k) && num(x)).slice(-12)) as Record<string, number>;
   const calls = (Array.isArray(j.calls) ? j.calls as ClaudeCallUsage[] : []).filter(c => c && claudeModelById(c.model) && [c.inputTokens, c.outputTokens, c.totalTokens, c.costCents, c.chargedCents, c.at].every(num) && c.at > now - DAY_MS).slice(-MAX_CALL_HISTORY);
   return { spent, calls };
 }
@@ -818,6 +818,11 @@ export class ClaudeApi {
         const err = `You reached your daily Claude API limit ($${(this.#dailyCapCents / 100).toFixed(2)}). Raise the limit on the Connect AI tab or wait until tomorrow.`;
         this.#lastError = err;
         return { error: err, status: 429 };
+      }
+      if (/could not save the count/.test(msg)) {
+        const err = 'Haus could not save the count for your daily limit, so it sent nothing to Anthropic. Check that this computer has free disk space, then try again.';
+        this.#lastError = err;
+        return { error: err, status: 500 };
       }
       if (/at once/.test(msg)) {
         const err = 'Claude API is already answering a message. Wait a moment.';

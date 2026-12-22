@@ -174,8 +174,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     ...(opts.claudeApiSend ? { send: opts.claudeApiSend } : {}),
     used: room.claudeUse().used as ClaudeUsed | undefined, saveUsed: used => room.setClaudeUse({ used }),
   });
-  // What the person set in Home stands after a restart: their daily limit, over the one Haus is started with, and Off.
-  { const { cap, off } = room.claudeUse(); if (cap !== undefined) claudeApi.configure({ dailyCapCents: cap }); if (off) claudeApi.setEnabled(false); }
+  // What the person set in Home stands after a restart: Off, and their daily limit (the lower one, if Haus is started with another).
+  { const { cap, off } = room.claudeUse(); if (cap !== undefined) claudeApi.configure({ dailyCapCents: Math.min(cap, opts.claudeApi?.dailyCapCents ?? cap) }); if (off) claudeApi.setEnabled(false); }
   let localSession = randomBytes(24).toString('hex');
   // Per-start 256-bit launch secret (#29): bare GET / never gets a cookie. Single use (outside review, 2026-12-17,
   // finding 1): the first GET /?t= that carries it spends it and open-home.html is deleted, so a program that reads
@@ -320,6 +320,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const was = room.askClaude();
     if (was === allow) return;
     room.setAskClaude(allow);
+    if (allow) room.setClaudeUse({ cap: claudeApi.status().dailyCapCents });   // the limit they agreed to
     if (!allow && askedBy) claudeApi.abort();   // an answer an AI asked for stops with the permission
     if (source) room.logPermission({ perm: 'ask_claude', action: allow ? 'grant' : 'revoke', from: was ? 'allowed' : 'off', to: allow ? 'allowed' : 'off', risk: allow ? 'high' : 'normal', confirmed: allow ? 'single' : 'none', source });
     log(allow ? 'ask-claude-allowed' : 'ask-claude-off'); tell('permissions', {});
@@ -967,7 +968,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const past = room.messages(0, 300), asked: AskedTurn = { who: me, callsign, upTo: past[past.length - 1]?.id ?? 0, target };
         const over = claudeApi.askOverCap(past, room.person(), { ask: asked, ...claudeTasks(true) });
         if (over) { refuse(429, 'spend_limit', over === 'room' ? 'The person\'s daily Claude API limit is reached. Do not ask again today unless they raise it.' : 'AIs here have used their half of the person\'s daily Claude API limit. Do not ask again today unless they raise it.'); return; }
-        askTimes.push({ slot, at: now }); chainRead(slot, now); if (m && room.wrote(m, me)) chainMsg(m.id, now);
+        askTimes.push({ slot, at: now }); inChain.set(slot, now); if (m && room.wrote(m, me)) askChain.set(m.id, now);
         for (const [k, at] of askedAbout) if (at < since) askedAbout.delete(k);
         askedAbout.set(about, now);
         saveAsks();   // on disk before anything is sent

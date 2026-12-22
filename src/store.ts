@@ -1122,10 +1122,11 @@ export class Room {
   /** Saved at once: a limit counts only once it is on disk. */
   setClaudeUse(patch: { [K in keyof ClaudeUse]: ClaudeUse[K] | undefined }): void { this.#s.claudeUse = { ...this.#s.claudeUse, ...patch } as ClaudeUse; this.#save(); }
   /** The requests AIs made of Claude API, as last saved; what does not read as Haus wrote it is left out. */
-  claudeAsks(): ClaudeAsks {
+  claudeAsks(now = Date.now()): ClaudeAsks {
     const a = (this.#s.claudeUse?.asks ?? {}) as Partial<ClaudeAsks>, list = <T>(v: T[] | undefined, ok: (x: any) => boolean): T[] => Array.isArray(v) ? v.filter(ok) : [];
     const pair = (k: string) => (x: any) => Array.isArray(x) && typeof x[0] === k && Number.isFinite(x[1]);
-    return { times: list(a.times, x => x && typeof x.slot === 'string' && Number.isFinite(x.at)), chain: list(a.chain, pair('number')), read: list(a.read, pair('string')), about: list(a.about, pair('string')) };
+    const past = <K>(l: [K, number][]): [K, number][] => l.map(([k, at]) => [k, Math.min(at, now)]);   // the clock was ahead: it must not hold an AI back for days
+    return { times: list(a.times, x => x && typeof x.slot === 'string' && Number.isFinite(x.at)).map(x => ({ slot: x.slot, at: Math.min(x.at, now) })), chain: past(list(a.chain, pair('number'))), read: past(list(a.read, pair('string'))), about: past(list(a.about, pair('string'))) };
   }
   askClaude(): boolean { return this.#s.askClaude === true && this.extraOn('claude-api'); }
   setAskClaude(allow: boolean) { if ((this.#s.askClaude === true) === allow) return; if (allow) this.#s.askClaude = true; else delete this.#s.askClaude; this.#save(); }

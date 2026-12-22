@@ -303,10 +303,10 @@ test('the prompt for an asked turn holds nothing newer than the request, and nev
 });
 
 // Haus stopped without warning and started again with its key and Claude API on: only what was on disk at that moment is left.
-async function restarted(t, run) {
+async function restarted(t, run, cap = 500) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-ask-restart-')), p = port++, sent = [];
   cpSync(t.dir, dir, { recursive: true });
-  const srv = await startServer({ port: p, dir, claudeApi: { apiKey: KEY, enabled: true, dailyCapCents: 500 }, claudeApiSend: async (_c, req) => { sent.push(req); return { status: 200, body: { content: [{ type: 'text', text: 'after' }], usage: { input_tokens: 10, output_tokens: 5 } } }; } });
+  const srv = await startServer({ port: p, dir, claudeApi: { apiKey: KEY, enabled: true, dailyCapCents: cap }, claudeApiSend: async (_c, req) => { sent.push(req); return { status: 200, body: { content: [{ type: 'text', text: 'after' }], usage: { input_tokens: 10, output_tokens: 5 } } }; } });
   const as = (i) => async (path, body) => { const r = await fetch(`http://127.0.0.1:${p}${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${t.keyOf[i]}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
   try { await run({ srv, sent, as }); } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
 }
@@ -355,6 +355,7 @@ test('a restart keeps 10 an hour, the half share, the day\'s spending and the li
     await restarted(t, async ({ as, srv, sent }) => {
       const now = srv.claudeApi.status();
       assert.equal(now.dailyCapCents, 100, 'not the 500 it was started with'); assert.equal(now.spentTodayCents, st.spentTodayCents); assert.equal(now.tokens.callsToday, st.tokens.callsToday);
+      await restarted(t, async (low) => assert.equal(low.srv.claudeApi.status().dailyCapCents, 50), 50);
       const m = (await as(1)('/ai/messages', { text: 'q' })).json.id;
       assert.equal((await as(1)('/ai/claude', { message: m })).json.code, 'spend_limit'); assert.equal(sent.length, 0);
     });
@@ -385,8 +386,24 @@ test('when the count can\'t be saved, nothing is sent', async () => {
     t.room.setClaudeUse = () => { throw new Error('disk full'); };
     assert.ok((await t.vesper('/ai/claude', { message: id })).status >= 400);
     t.room.setClaudeUse = (p) => { if ('used' in p) throw new Error('disk full'); real(p); };
-    assert.ok((await t.add('other', 'Scout')('/ai/claude', { message: id })).status >= 400);
-    assert.equal(t.sent.length, 0);
+    const b = t.add('other', 'Scout'), mine = (await b('/ai/messages', { text: 'mine' })).json.id;
+    assert.ok((await b('/ai/claude', { message: mine })).status >= 400);
+    assert.equal(t.sent.length, 0); assert.equal(t.srv.claudeApi.status().spentTodayCents, 0, 'nor counted'); assert.match(t.srv.claudeApi.status().lastError, /could not save the count/);
     t.room.setClaudeUse = real;
+  } finally { await t.done(); }
+});
+
+test('a clock that was ahead and is put right: AIs are not held back for days, and the real day keeps its count', async () => {
+  const t = await setup();
+  try {
+    assert.equal((await t.ask(t.vesper)).status, 200);
+    const a = t.room.claudeAsks(), ahead = Date.now() + 2 * 86_400_000, u = t.room.claudeUse().used, today = Object.entries(u.spent);
+    assert.ok(today.length);
+    const shift = (l) => l.map(([k]) => [k, ahead]);
+    t.room.setClaudeUse({ asks: { times: a.times.map(x => ({ ...x, at: ahead })), chain: shift(a.chain), read: shift(a.read), about: shift(a.about) } });
+    const now = Date.now(), back = t.room.claudeAsks(now);
+    for (const at of [...back.times.map(x => x.at), ...back.chain.map(x => x[1]), ...back.read.map(x => x[1]), ...back.about.map(x => x[1])]) assert.equal(at, now);
+    t.room.setClaudeUse({ used: { ...u, spent: { ...u.spent, [`${Math.floor(ahead / 86_400_000)}|r:home`]: 1 } } });
+    await restarted(t, async ({ srv }) => { assert.equal(srv.claudeApi.status().spentTodayCents, t.srv.claudeApi.status().spentTodayCents); });
   } finally { await t.done(); }
 });
