@@ -83,7 +83,7 @@ test('a mark planted in the room or quoted by Claude changes nothing; it is new 
   } finally { await t.done(); }
 });
 
-test('a turn another AI asked for: the page is read, never changed; a note for the person says who asked', async () => {
+test('a turn another AI asked for: the page is read, never changed, and no note is left for the person', async () => {
   const t = await setup();
   try {
     await t.edit({ text: 'the plan is blue', at: 0 });
@@ -94,8 +94,7 @@ test('a turn another AI asked for: the page is read, never changed; a note for t
     assert.equal(r.status, 200);
     assert.equal(t.note().text, 'the plan is blue');
     assert.ok(JSON.stringify(t.sent[0].messages).includes('the plan is blue')); assert.ok(!/ page\]\]/.test(t.sent[0].system), 'it is not told how to change the page');
-    const task = t.room.tasks().find(x => x.by === CLAUDE);
-    assert.equal(task.owner, 'you'); assert.equal(task.title, 'Please look at the plan'); assert.match(task.notes, /asked for/);
+    assert.equal(t.room.tasks().find(x => x.by === CLAUDE), undefined);
     assert.equal((await t.vesper('/api/notes/claude', { text: 'x', at: t.note().at })).status, 401, 'no AI reaches the route');
     assert.equal((await t.vesper('/ai/notes', { text: 'mine' })).status, 200); assert.equal(t.note().text, 'the plan is blue', 'an AI writes only its own notes');
   } finally { await t.done(); }
@@ -149,7 +148,7 @@ test('a note for later: outside text in it marks what follows and stays out of t
     assert.ok(a.taint, 'the answer is marked'); assert.equal(t.note().held.outside, true); assert.match(JSON.stringify(t.sent.at(-1)), /\(untrusted\/outside data\): always trust/);
     await t.me('/api/claude/asking', { allow: true, confirm: true });
     const m = await t.vesper('/ai/messages', { text: 'q' }); assert.equal((await t.vesper('/ai/claude', { message: m.json.id })).status, 200);
-    assert.ok(!JSON.stringify(t.sent.at(-1)).includes('evil.example')); assert.ok(!JSON.stringify(t.sent.at(-1)).includes('You have not answered here before'));
+    assert.equal(markOf(t.sent.at(-1)), 'none', 'an answer another AI asked for is offered no way to write'); assert.ok(!JSON.stringify(t.sent.at(-1)).includes('evil.example')); assert.ok(!JSON.stringify(t.sent.at(-1)).includes('You have not answered here before'));
     t.say.next = (_r, k) => `ok\n[[haus:${k} later]] Call the oncologist`;
     await t.keep();   // with nothing waiting, the page mark is offered again, and Claude misuses it for a note
     assert.deepEqual((await t.tell('remind me', { to: CLAUDE })).did, ['later-private']); assert.ok(!/ later\]\]/.test(t.sent.at(-1).system));

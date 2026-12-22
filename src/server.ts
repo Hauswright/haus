@@ -536,11 +536,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       w = room.writePage(CLAUDE_API_NAME, r.page, { from: more.page!.at, outside: hadTaintedInput, alone: hadPrivate, key: claudeApi.keyFingerprint() ?? undefined });
       if (w.did !== 'same') did.push(w.did);
     }
-    if (r.later) {
+    if (r.later && !ask) {   // not in an answer another AI asked for: that AI would be writing to the person through Claude (Vesper, workshop #98)
       // Every AI reads the board, so nothing goes there while a message the person sent to Claude alone, or a page made from one, is in view.
       const long = r.later.length > STORE.maxTaskTitle || r.later.includes('\n');
       const t = hadPrivate ? 'later-private' : claudeLeft().length >= STORE.maxPageLater ? 'later-full' : room.addTask(CLAUDE_API_NAME, true, long ? `${r.later.replace(/\s+/g, ' ').slice(0, STORE.maxTaskTitle - 20)}... (more below)` : r.later,
-        { owner: 'you', notes: [ask ? `Left in an answer that ${ask.who} asked for.` : '', long ? r.later : ''].filter(Boolean).join('\n'), ...(hadTaintedInput ? { taint: `${CLAUDE_API_NAME} had text from outside the room in front of it when it wrote this` } : {}) });
+        { owner: 'you', notes: long ? r.later : '', ...(hadTaintedInput ? { taint: `${CLAUDE_API_NAME} had text from outside the room in front of it when it wrote this` } : {}) });
       did.push(typeof t === 'object' ? 'later' : t === 'later-private' || t === 'later-full' ? t : 'later-board');
     }
     const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(did.length ? { did } : {}), ...(w?.lines ? { lines: w.lines } : {}), ...(w?.held ? { held: w.held } : {}), ...(ask ? { re: ask.re, first: (id: number) => chainMsg(id, ask.at) } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
