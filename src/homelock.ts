@@ -91,16 +91,19 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
 
   // A key Haus was started with is for the first Home: once Home removes, replaces or drops it, unlocking never brings it back.
   let claudeStart = o.serverOpts?.claudeApi;
+  // What the person made stricter while the disk was full, when Home closed for a lock before it could be saved.
+  let held: { room: string | null; keys: string | null } | null = null;
   const openHome = async (keyInfo: OpenedInstallKey): Promise<HausServer> => {
     let h0: HausServer | null = null;
     const h = h0 = await startServer({
       ...(o.serverOpts ?? {}), ...(claudeStart ? { claudeApi: claudeStart } : {}), onClaudeKeyGone: () => { if (claudeStart) claudeStart = { ...claudeStart, apiKey: null, envKey: null, enabled: false }; }, port, dir, listen: false, keyInfo, passwordTries: tries,
+      ...(held ? { held } : {}),
       ...(remoteGate ? { remoteGate, remote: o.remote } : {}),
       onLock: () => { void lock('person'); },
       onLaunch: (secret) => { if (home === h0) launch(remoteGate ? null : secret); },
       ...(o.onQuit ? { onQuit: quit } : {}),
     });
-    home = h;
+    home = h; held = null;
     unlockedAt = now();
     launch(remoteGate ? null : h.launchSecret);
     return h;
@@ -117,7 +120,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     lockToken = remoteGate ? fresh() : h.localToken;
     lockSecret = fresh();
     launch(lockSecret);
-    try { await h.close(); } finally { h.keyInfo.imk.fill(0); }
+    try { await h.close(); } finally { held = h.room.unsaved() || h.keys.unsaved ? { room: h.room.held(), keys: h.keys.held() } : null; h.keyInfo.imk.fill(0); }
     log('home-locked', { reason });
     return true;
   };

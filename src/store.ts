@@ -698,6 +698,7 @@ export class Room {
       log('mode-unset-tightened', { control: this.#s.control ?? 0 });
       this.#sys('control', 'Haus now asks the person how it runs (Institution or Everyday). Until they pick, Institution rules apply: AI freedom is at level 2 ("act and tell me") at most, and AIs keep the names they have.');
     }
+    this.#limits = this.#limitsNow();
   }
   // A room.json that is empty or not a room, next to files this Home encrypted, is a damaged room and not a new one: opening
   // an empty room would drop the pause, the limits and every key mark without a word (security review, v0.4.3).
@@ -719,12 +720,23 @@ export class Room {
   #unsaved = false;
   #limits = '';
   unsaved(): boolean { return this.#unsaved; }
+  /** What a Home that closes for a lock could not save, for the next one (homelock.ts): settings, the plans the person said no to
+   *  and the Claude API switch. No message, note or key is in it. */
+  held(): string | null { return this.#unsaved ? JSON.stringify({ limits: JSON.parse(this.#limitsNow()), no: this.#s.plans.filter(p => p.state === 'declined').map(p => p.id), claudeOff: this.claudeUse().off === true }) : null; }
+  takeHeld(text: string): void {
+    const h = JSON.parse(text) as { limits: Record<string, unknown>; no: string[]; claudeOff: boolean };
+    this.#putLimits(h.limits);
+    for (const p of this.#s.plans) if (p.state !== 'declined' && h.no.includes(p.id)) { p.state = 'declined'; p.decidedAt = Date.now(); }
+    if (h.claudeOff) this.#s.claudeUse = { ...this.#s.claudeUse, off: true } as ClaudeUse;
+    this.#saveOrSay();
+  }
+  #putLimits(was: Record<string, unknown>) { const s = this.#s as unknown as Record<string, unknown>; for (const k of LIMITS) if (was[k] === undefined) delete s[k]; else s[k] = was[k]; }
   #limitsNow(): string { return JSON.stringify(Object.fromEntries(LIMITS.map(k => [k, this.#s[k]]))); }
   #save() {
     if (this.holding) { this.#saveOrSay(); return; }
     try { this.#write(); }
     catch (e) {
-      if (this.#limits) { const was = JSON.parse(this.#limits); for (const k of LIMITS) if (was[k] === undefined) delete (this.#s as unknown as Record<string, unknown>)[k]; else (this.#s as unknown as Record<string, unknown>)[k] = was[k]; }
+      if (this.#limits) this.#putLimits(JSON.parse(this.#limits));
       throw e;
     }
   }

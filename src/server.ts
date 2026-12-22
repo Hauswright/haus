@@ -160,6 +160,7 @@ export interface ServerOptions { port?: number; dir?: string; exePath?: string; 
   /** Home password (#68): the person pressed "Lock now"; whoever opened the service locks it */ onLock?: () => void;
   /** Home password (#68): the lock gate's Remote Mode sign-ins, kept across a lock */ remoteGate?: RemoteGate;
   /** Home password (#68): wrong-try count shared with the lock screen */ passwordTries?: PasswordTries;
+  /** what the Home before a lock made stricter and could not save (a full disk) */ held?: { room: string | null; keys: string | null };
   /** the launch secret open-home.html should carry now; null: it was spent, delete the file */ onLaunch?: (secret: string | null) => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
@@ -174,6 +175,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const tries = opts.passwordTries ?? new PasswordTries();
   const token = aiToken(dir);                                    // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(dir, keyInfo);
+  if (opts.held?.room) room.takeHeld(opts.held.room);
+  if (opts.held?.keys) keys.takeHeld(opts.held.keys);
   const locked = new LockedStore(dir, { idleMs: opts.lockedIdleMs });
   const remote = opts.remoteGate ?? (opts.remote ? new RemoteGate(opts.remote) : null);
   const claudeApi = new ClaudeApi({

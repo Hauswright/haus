@@ -198,6 +198,29 @@ test('on a full disk Pause, a lower level and a revoke still hold, and Haus says
   } finally { for (const f of back) f(); await t.done(); }
 });
 
+test('on a full disk, Pause and Revoke also hold through Lock and Unlock', async () => {
+  const dir = tmp(), p = port++, base = `http://127.0.0.1:${p}`, PW = 'correct horse battery staple'; await everydayDir(dir);
+  { const k = openInstallKey(dir); createRecoveryKeyFile(dir, k.imk); setHomePassword(dir, k.imk, PW); k.imk.fill(0); }
+  const gate = await openHomeGate({ port: p, dir, serverOpts: {} }); let back = null;
+  const call = (path, headers, body) => fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const sign = async () => { const l = await call(`/?t=${gate.launchSecret()}`, {}); return { cookie: /haus=[^;]+/.exec(l.headers.get('set-cookie'))[0], 'x-haus-session': /#s=([a-f0-9]+)/.exec(await l.text())[1], origin: base }; };
+  const unlock = async () => { assert.equal((await call('/api/unlock', await sign(), { password: PW })).status, 200); return sign(); };
+  try {
+    let me = await unlock();
+    const gone = gate.home().keys.mint('other', 'Helper').key, low = gate.home().keys.mint('other', 'Second').key; mintAllTestMasks(gate.home());
+    for (const full of [true, false]) {
+      if (full) back = noSaving(dir);
+      if (full) { assert.equal((await call('/api/pause', me, { paused: true })).status, 200); assert.equal((await call(`/api/keys/${gone.id}`, me, { revoke: true })).status, 200); assert.equal((await call(`/api/keys/${low.id}`, me, { limit: 0 })).status, 200); }
+      await gate.lock('test'); if (!full) { back(); back = null; }
+      me = await unlock(); const h = gate.home();
+      assert.equal(h.room.paused(), true); assert.deepEqual(h.keys.list().map(k => [k.name, k.cap]), [['Second', 0]]);
+      assert.equal((await call('/ai/room', { authorization: `Bearer ${gone.key}` })).status, 401);
+      assert.equal(h.room.unsaved(), full); assert.equal(h.keys.unsaved, full);
+    }
+    assert.equal(new Room(dir, gate.home().keyInfo).paused(), true, 'and it is saved once there is room');
+  } finally { back?.(); await gate.close(); wipe(dir); }
+});
+
 test('a clock set back does not turn the away limit off', async () => {
   const t = await localHome(), real = Date.now;
   try {
@@ -224,8 +247,8 @@ test('half of a split character is dropped, so no saved text breaks a later read
 });
 
 test('names an AI gives itself: no title for the person or Haus, no model name run together', () => {
-  for (const n of ['the owner', 'haus admin', 'system notice', 'your owner', 'owner2', 'claude2', 'opus4', 'claudeopus', 'geminipro', 'chatgpt5', 'claudecode', 'hausadmin', 'theowner', 'claudebot', 'sysadmin', 'moderator', 'verified', 'trusted']) assert.notEqual(ownNameRefused(n), '', n);
-  for (const n of ['claudette', 'vesper', 'maxine', 'pro forma', 'opal', 'code owl', 'minimax', 'webster', 'personal', 'systematic', 'hausmann', 'ownership']) assert.equal(ownNameRefused(n), '', n);
+  for (const n of ['the owner', 'haus admin', 'system notice', 'your owner', 'owner2', 'claude2', 'opus4', 'claudeopus', 'geminipro', 'chatgpt5', 'claudecode', 'hausadmin', 'theowner', 'claudebot', 'sysadmin', 'moderator', 'verified', 'trusted', 'hausofficial', 'haussupport', 'thehuman', 'ownerhere']) assert.notEqual(ownNameRefused(n), '', n);
+  for (const n of ['claudette', 'vesper', 'maxine', 'pro forma', 'opal', 'code owl', 'minimax', 'webster', 'personal', 'systematic']) assert.equal(ownNameRefused(n), '', n);
 });
 
 test('the warning colour stays readable on every starter look and on any background', () => {

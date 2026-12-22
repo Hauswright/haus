@@ -68,7 +68,7 @@ export function mixedScripts(name: string): boolean {
 export const MIXED_NAME = 'that name mixes letters from more than one alphabet, so it can pass for another name; pick one in a single alphabet';
 export function ownNameRefused(folded: string): string {
   const words = folded.split(/[ .'-]+/).filter(Boolean);
-  if (PERSON_RUN.test(words.join('')) || words.some(w => PERSON_RUN.test(w))) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick a name of your own';
+  if (/haus|owner|human/.test(skel(folded)) || PERSON_RUN.test(words.join('')) || words.some(w => PERSON_RUN.test(w))) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick a name of your own';
   if (words.some(w => PERSON_WORDS.test(skel(w)) || PERSON_WORDS.test(skel(w).replace(/\d+$/, '')))) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick a name of your own';
   if (words.some(w => MODEL_WORDS.test(w) || MODEL_WORDS.test(w.replace(/\d+$/, '')) || MODEL_RUN.test(w))) return 'that name reads as a model or its maker (Claude, Opus, Gemini, GPT ...). Haus can\'t check which model you are, so it does not let a name claim one; pick a name of your own';
   if (words.length && words.every(w => COMMON_WORDS.has(w))) return 'that name is made of words so common that ordinary sentences would call you all day; pick a name that stands out';
@@ -113,7 +113,7 @@ export class AiKeys {
     this.#imk = (keyInfo ?? openInstallKey(dir)).imk;
     const restored = recoverUnreadableSealedFiles(dir, ['ai-keys.json'], this.#imk);
     if (restored.length) log('seal-restored-unreadable', { restored });
-    this.#load();
+    this.#load(); this.#good = JSON.stringify(this.#state());
   }
 
   #stat(): string { try { const s = statSync(this.#file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
@@ -192,6 +192,15 @@ export class AiKeys {
     }
   }
   #retry: NodeJS.Timeout | null = null;
+  /** What a Home that closes for a lock could not save (homelock.ts): who was revoked, each limit, the old key off. No secret. */
+  held(): string | null { return this.unsaved ? JSON.stringify({ gone: this.#retired, caps: this.#keys.map(k => [k.id, k.cap ?? null]), legacy: this.#legacy }) : null; }
+  takeHeld(text: string): void {
+    const h = JSON.parse(text) as { gone: Retired[]; caps: [string, number | null][]; legacy: boolean }, caps = new Map(h.caps), gone = new Set(h.gone.map(r => r.id));
+    this.#keys = this.#keys.filter(k => !gone.has(k.id));
+    for (const k of this.#keys) { const c = caps.get(k.id); if (typeof c === 'number') k.cap = c; }
+    this.#retired = h.gone; this.#legacy &&= h.legacy;
+    this.#saveOrRetry();
+  }
   /** Called when the service closes and when the program ends. */
   flush() { if (this.unsaved) this.#write(); }
 
