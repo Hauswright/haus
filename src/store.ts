@@ -48,7 +48,7 @@ export interface Message { id: number; who: Who; ai: boolean; text: string; at: 
   /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string;
   /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote';
   /** v0.4.3: what Claude (API) did besides answering, as Haus did it (never its own claim) */ did?: PageDid[]; /** lines its page change adds and takes away */ lines?: [number, number]; /** which waiting change (Notes.held.at) */ held?: number }
-export type PageDid = 'page-waits' | 'page-busy' | 'page-moved' | 'page-long' | 'page-cut' | 'page-two' | 'later' | 'later-full' | 'later-board' | 'later-private';
+export type PageDid = 'page-waits' | 'page-busy' | 'page-moved' | 'page-long' | 'page-cut' | 'page-two' | 'page-odd' | 'later' | 'later-odd' | 'later-full' | 'later-board' | 'later-private';
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
@@ -120,7 +120,8 @@ export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, st
 export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string;
   /** v0.4.3: the page of Claude (API), which has no tools: Haus sends it with every answer. The person can change it too. */ page?: true;
   /** the person changed it last */ by?: 'you'; /** may hold what the person wrote to this AI alone: no other AI gets it */ alone?: true;
-  /** earlier versions, newest first */ prev?: PageText[]; /** a change this AI proposes: nothing until the person keeps it. `outside`: it had text from outside in front of it */ held?: PageText & { outside?: true } }
+  /** earlier versions, newest first */ prev?: PageText[]; /** a change this AI proposes: nothing until the person keeps it. `outside`: it had text from outside in front of it */ held?: PageText;
+  /** Claude had text from outside in front of it when it wrote this: stays until the person takes it off */ outside?: true; /** random, for the digest in the work record; erased with the text */ salt?: string }
 /** How many lines were added and taken away between two versions, in order: a line that moved counts as one of each, because
  *  a line under another heading can mean the opposite. `changedLines` in ui/room.js shows the same difference. */
 export function lineDiff(was: string, now: string): [number, number] {
@@ -137,9 +138,10 @@ export function lineDiff(was: string, now: string): [number, number] {
 const cleanPage = (n: Notes): Notes => {
   const { prev, held, ...rest } = n, time = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 8.64e15;
   const ok = (v: unknown): v is PageText => !!v && typeof v === 'object' && typeof (v as PageText).text === 'string' && (v as PageText).text.length <= STORE.maxPage && time((v as PageText).at);
-  return n.page ? { ...rest, text: n.text.length <= STORE.maxPage ? n.text : '', at: time(n.at) ? n.at : 1, ...(Array.isArray(prev) && prev.some(ok) ? { prev: prev.filter(ok).slice(0, STORE.maxPageBack) } : {}), ...(ok(held) ? { held } : {}) } : rest;
+  const salted = <T extends { salt?: string }>(v: T): T => { const { salt, ...x } = v; return (typeof salt === 'string' && /^[0-9a-f]{64}$/.test(salt) ? { ...x, salt } : x) as T; };
+  return n.page ? { ...salted(rest), text: n.text.length <= STORE.maxPage ? n.text : '', at: time(n.at) ? n.at : 1, ...(Array.isArray(prev) && prev.some(ok) ? { prev: prev.filter(ok).slice(0, STORE.maxPageBack).map(salted) } : {}), ...(ok(held) ? { held: salted(held) } : {}) } : rest;
 };
-const PAGE_DID: readonly PageDid[] = ['page-waits', 'page-busy', 'page-moved', 'page-long', 'page-cut', 'page-two', 'later', 'later-full', 'later-board', 'later-private'];
+const PAGE_DID: readonly PageDid[] = ['page-waits', 'page-busy', 'page-moved', 'page-long', 'page-cut', 'page-two', 'page-odd', 'later', 'later-odd', 'later-full', 'later-board', 'later-private'];
 /** What Haus noted on a message about the notes page, read back from the file: only what Haus itself writes there. */
 const cleanDid = (m: Message): Message => {
   if (!m || typeof m !== 'object' || (m.did === undefined && m.lines === undefined && m.held === undefined)) return m;
@@ -147,7 +149,14 @@ const cleanDid = (m: Message): Message => {
   if (!known.length) return rest;
   return { ...rest, did: known, ...(Array.isArray(lines) && lines.length === 2 && lines.every(x => Number.isSafeInteger(x) && x >= 0) ? { lines } : {}), ...(Number.isSafeInteger(held) ? { held } : {}) };
 };
-export interface PageText { text: string; at: number; by?: 'you'; alone?: true }
+export interface PageText { text: string; at: number; by?: 'you'; alone?: true; outside?: true; salt?: string }
+/** What the person's own page gets: no salt, and whether the text is the one the work record says was last kept or saved. */
+export type PageCheck = 'match' | 'differs' | 'unknown';
+export type PageView = Notes & { check?: PageCheck };
+/** Ties an entry in the work record to the exact words without holding them. The salt (32 random bytes) is kept only with
+ *  the text in the room file, so once both are erased the words can't be guessed from the digest (Vigil's review). */
+export const pageDigest = (salt: string, text: string): string => createHash('sha256').update(Buffer.from(salt, 'hex')).update(text, 'utf8').digest('hex');
+const newSalt = () => randomBytes(32).toString('hex');
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
 export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke' | 'mode' | 'extra' | 'ask_claude';
@@ -244,7 +253,7 @@ export const LEVEL_CAPPED = 'Institution mode stops at level 2 ("act and tell me
 /** The tips the page may show once and retire (v0.2.10). The page names one when its feature was used. */
 export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name', 'guide'] as const;
 export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
-  | { kind: 'task'; data: Task } | { kind: 'notes'; data: Notes } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
+  | { kind: 'task'; data: Task } | { kind: 'notes'; data: PageView } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }
   | { kind: 'autoseen'; data: AutoRecord[] }
   | { kind: 'gone'; data: { tasks: number[] } } | { kind: 'tips'; data: { tips: string[] } } | { kind: 'selfname'; data: { allow: boolean } } | { kind: 'taint'; data: Taint[] } | { kind: 'routing'; data: { table: Table; suggest: ReturnType<typeof suggestions> } }
@@ -1442,7 +1451,7 @@ export class Room {
 
   // ---- each AI's handoff notes ----
   notes(ai: string): Notes | undefined { const n = name(ai); return this.#s.notes.find(x => x.ai === n); }
-  allNotes(): Notes[] { return this.#s.notes.map(n => ({ ...n })); }
+  allNotes(): PageView[] { return this.#s.notes.map(n => this.pageView(n)); }
   /** Replaces the AI's own notes, or adds to their end. Too long is refused whole, never cut: a handoff that lost
    *  its tail without saying so would mislead the next session. Empty text (not appending) clears them. */
   writeNotes(ai: string, text: unknown, append = false, live?: readonly string[]): Notes | string {
@@ -1473,13 +1482,32 @@ export class Room {
   // Claude only ever proposes: every change waits for the person (Celadon's own ask, workshop #97).
   #page(ai: string): Notes { return this.#s.notes.find(x => x.ai === ai) ?? { ai, text: '', at: 0, page: true }; }
   #putPage(n: Notes, kept = false): Notes {
-    // The work record keeps that the page changed, who did it and how much, never its words: the person can still erase those.
+    // The work record keeps who changed the page, how much, and a salted digest of the words, never the words themselves.
     const old = this.#page(n.ai), [added, removed] = lineDiff(old.text, n.text);
     this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
-    if (old.text !== n.text) this.record('you', 'page-changed', { name: n.ai, added, removed, size: n.text.length, ...(kept ? { kept: true } : {}) }, 'witnessed');
+    if (old.text !== n.text) this.record('you', 'page-changed', { name: n.ai, added, removed, size: n.text.length, ...(n.salt ? { digest: pageDigest(n.salt, n.text) } : {}), ...(kept ? { kept: true } : {}) }, 'witnessed');
     // Not in the feed of changes other AIs read: they may not be allowed to read the page.
-    this.#save(); this.#emit({ kind: 'notes', data: n });
+    this.#save(); this.#emit({ kind: 'notes', data: this.pageView(n) });
     return n;
+  }
+  /** Is the page the text the work record says the person last kept or saved? 'unknown' when the record can't tell. */
+  pageCheck(ai: string): PageCheck {
+    const p = this.#page(ai);
+    try {
+      const w = this.#workRecord();
+      if (!w.check().ok) return 'unknown';
+      const find = (n: number) => [...w.tail(n)].reverse().find(e => e.action === 'page-changed' && e.detail?.name === ai);
+      const last = find(200) ?? find(Number.MAX_SAFE_INTEGER);
+      if (!last) return 'unknown';
+      if (!p.text) return last.detail?.size === 0 ? 'match' : 'differs';
+      return p.salt && typeof last.detail?.digest === 'string' && last.detail.digest === pageDigest(p.salt, p.text) ? 'match' : 'differs';
+    } catch { return 'unknown'; }
+  }
+  /** Notes as the person's page gets them: without the salts, and with the check above for a page that has text. */
+  pageView(n: Notes): PageView {
+    if (!n.page) return { ...n };
+    const bare = <T extends { salt?: string }>(x: T): T => { const { salt: _s, ...rest } = x; return rest as T; };
+    return { ...bare(n), ...(n.held ? { held: bare(n.held) } : {}), ...(n.prev ? { prev: n.prev.map(bare) } : {}), ...(n.at ? { check: this.pageCheck(n.ai) } : {}) };
   }
   /** The AI proposes a whole new page. Its length is checked on the whole text. Too long is refused whole, never cut; so is a second change while one waits, and one
    *  made from a page the person has changed or erased since (`from`: the version it was shown). Nothing counts until kept. */
@@ -1489,36 +1517,47 @@ export class Room {
     if (p.held) return { did: 'page-busy' };
     if (clean.length > STORE.maxPage) return { did: 'page-long' };
     if (clean === p.text) return { did: 'same' };
-    const lines = lineDiff(p.text, clean), at = Math.max(Date.now(), p.at + 1);
-    this.record(this.#aiActor(ai, how.key), 'page-proposed', { name: ai, added: lines[0], removed: lines[1], size: clean.length }, 'witnessed');
-    this.#putPage({ ...p, held: { text: clean, at, ...(clean && (how.alone || p.alone) ? { alone: true as const } : {}), ...(how.outside ? { outside: true as const } : {}) } });
+    const lines = lineDiff(p.text, clean), at = Math.max(Date.now(), p.at + 1), salt = clean ? newSalt() : undefined;
+    // The same digest is in the entry for Keep, so the record shows that what was kept is what the AI proposed.
+    this.record(this.#aiActor(ai, how.key), 'page-proposed', { name: ai, added: lines[0], removed: lines[1], size: clean.length, ...(salt ? { digest: pageDigest(salt, clean) } : {}) }, 'witnessed');
+    this.#putPage({ ...p, held: { text: clean, at, ...(salt ? { salt } : {}), ...(clean && (how.alone || p.alone) ? { alone: true as const } : {}), ...(clean && (how.outside || p.outside) ? { outside: true as const } : {}) } });
     return { did: 'page-waits', lines, held: at };
   }
   /** What the person does with the page. `at`: the version of the page they were looking at (for keep and drop also `held`:
    *  the waiting change); anything newer refuses, so nobody presses Keep or Save on words they have not seen. */
   editPage(ai: string, act: { text?: unknown; do?: unknown; held?: unknown }, at: unknown): Notes | string {
     const p = this.#page(ai), now = Math.max(Date.now(), p.at + 1), stale = 'the page changed while you were looking at it; read it again first';
-    const was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...(p.alone ? { alone: p.alone } : {}) }, held = p.held ? { held: p.held } : {};
+    // The marks and the salt belong to the words, so they go wherever that version goes: kept, put aside, brought back.
+    const marks = (x: PageText) => ({ ...(x.alone ? { alone: true as const } : {}), ...(x.outside ? { outside: true as const } : {}), ...(x.salt ? { salt: x.salt } : {}) });
+    const was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...marks(p) }, held = p.held ? { held: p.held } : {};
     const prev = [...(p.at ? [was] : []), ...(p.prev ?? [])].slice(0, STORE.maxPageBack);
     if (at !== p.at || ((act.do === 'keep' || act.do === 'drop') && p.held && act.held !== p.held.at)) return stale;
     if (act.do === 'keep' || act.do === 'drop') {
       if (!p.held) return 'no change is waiting';
       if (act.do === 'drop') { const { held: _h, ...rest } = p; return this.#putPage(rest); }
-      return this.#putPage({ ai, page: true, text: p.held.text, at: now, ...(p.held.alone ? { alone: true as const } : {}), prev }, true);
+      return this.#putPage({ ai, page: true, text: p.held.text, at: now, ...marks(p.held), prev }, true);
     }
     if (act.do === 'back') {
       const [last, ...older] = p.prev ?? [];
       if (!last) return 'there is no earlier version';
       // The one it replaces goes to the end of the list, so pressing it again and again comes round to every version.
-      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...(last.alone ? { alone: last.alone } : {}), prev: [...older, was], ...held });
+      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...marks(last), prev: [...older, was], ...held });
     }
-    if (act.do === 'share') { const { alone: _a, ...rest } = p; return this.#putPage({ ...rest, at: now }); }
+    // Two marks the person can take off, each with a press of its own that is on the record: Keep never does it.
+    if (act.do === 'share' || act.do === 'trust') {
+      const mark = act.do === 'share' ? 'alone' : 'outside';
+      if (!p[mark]) return 'the page does not have that mark';
+      const { [mark]: _m, ...rest } = p;
+      this.record('you', 'page-mark-off', { name: ai, mark: act.do === 'share' ? 'private' : 'from outside', ...(p.salt ? { digest: pageDigest(p.salt, p.text) } : {}) }, 'witnessed');
+      return this.#putPage({ ...rest, at: now });
+    }
     if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you' });
-    if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, share or forget';
+    if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, share, trust or forget';
     const text = plain(act.text, Infinity);
     if (text.length > STORE.maxPage) return `the page holds ${STORE.maxPage} characters at most`;
     if (text === p.text) return p;
-    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...(text && (p.alone || p.held?.alone) ? { alone: true as const } : {}), prev, ...held });
+    // What the person saves may be Claude's proposal in their own words, so it keeps the marks of that one too.
+    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...(text ? marks({ text, at: now, alone: p.alone ?? p.held?.alone, outside: p.outside ?? p.held?.outside, salt: newSalt() }) : {}), prev, ...held });
   }
 
   // ---- what each AI has read ----

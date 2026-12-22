@@ -489,8 +489,8 @@ const forYou = (t) => t.replace(/^The person /, 'You ').replace(/^You says /, 'Y
   .replace(/ for them\b/g, ' for you').replace(/\btheir (own )?(tap|approval|signature)\b/g, 'your $1$2').replace(/\bHaus signs nothing for them\b/, 'Haus signs nothing for you');
 // v0.4.3: what Claude (API) did besides answering, said by Haus from what it did. A change it proposes to its notes page
 // is shown right here with what it adds and removes, and counts only once you keep it.
-const DID = { 'page-busy': 'wrote another change to its notes page while one waits for you, so this one was not saved', 'page-moved': 'wrote a change to its notes page, but you changed the page meanwhile, so it was not saved', 'page-long': 'wrote a notes page that is too long, so it was not saved', 'page-cut': 'ran out of room while writing its notes page, so it was not saved', 'page-two': 'wrote two notes pages in one answer, so neither was saved',
-  later: 'left you a note on the Board', 'later-full': 'wanted to leave you a note, but three of its notes are still open', 'later-board': 'wanted to leave you a note, but the Board has no room for it', 'later-private': 'wanted to leave you a note, but the Board is read by every AI and Claude could see something only for it (a message or its notes page), so it was not saved' };
+const DID = { 'page-busy': 'wrote another change to its notes page while one waits for you, so this one was not saved', 'page-moved': 'wrote a change to its notes page, but you changed the page meanwhile, so it was not saved', 'page-long': 'wrote a notes page that is too long, so it was not saved', 'page-cut': 'ran out of room while writing its notes page, so it was not saved', 'page-two': 'wrote two notes pages in one answer, so neither was saved', 'page-odd': 'wrote a notes page that was not one clean block at the end of its answer, so it was not saved',
+  later: 'left you a note on the Board', 'later-odd': 'wanted to leave you a note, but it was not one line at the end of its answer, so it was not saved', 'later-full': 'wanted to leave you a note, but three of its notes are still open', 'later-board': 'wanted to leave you a note, but the Board has no room for it', 'later-private': 'wanted to leave you a note, but the Board is read by every AI and Claude could see something only for it (a message or its notes page), so it was not saved' };
 const counted = (l) => l ? ` (${l[0]} line${l[0] === 1 ? '' : 's'} added, ${l[1]} removed)` : '';
 function didLine(m) {
   if (!m.did?.length) return null;
@@ -504,7 +504,7 @@ function fillDid(box) {
   const waits = m.held && n?.held?.at === m.held, said = el('p', { class: 'said bad', role: 'alert' });
   const act = (what) => async () => { try { notes.set(CLAUDE, await api('/api/notes/claude', { do: what, at: n.at, held: m.held })); drawNotes(); } catch (e) { said.textContent = e.message; } };
   box.replaceChildren(...[
-    m.held ? el('p', { class: 'hint', text: waits ? `Haus: ${m.who} wants to change its notes page${counted(m.lines)}. It gets the page with every answer, so read this before you keep it.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Keeping it says you checked it: the page then carries no "from outside" mark.' : ''}` : `Haus: ${m.who} proposed a change to its notes page${counted(m.lines)}. It no longer waits for you.` }) : null,
+    m.held ? el('p', { class: 'hint', text: waits ? `Haus: ${m.who} wants to change its notes page${counted(m.lines)}. It gets the page with every answer, so read this before you keep it.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Such text can hide instructions, so look for lines you didn\'t ask for. If you keep it, the page stays marked "from outside".' : ''}` : `Haus: ${m.who} proposed a change to its notes page${counted(m.lines)}. It no longer waits for you.` }) : null,
     waits ? el('pre', { text: changedLines(n.text, n.held.text) }) : null,
     waits ? el('div', { class: 'acts' }, el('button', { type: 'button', class: 'solid small', text: 'Keep it', on: { click: act('keep') } }), el('button', { type: 'button', class: 'ghost small', text: 'Drop it', on: { click: act('drop') } }), see('Open the page')) : null,
     says ? el('p', { class: 'hint' }, el('span', { text: `Haus: ${m.who} ${says}. ` }), see('Open the Board')) : null, said].filter(Boolean));
@@ -1493,21 +1493,30 @@ function claudePageBox(n, open) {
     forget.classList.add('confirm'); forget.textContent = 'Press again to erase it all';
     setTimeout(() => { forget.classList.remove('confirm'); forget.textContent = 'Erase page and versions'; }, 5000);
   });
+  // Taking the mark off is its own step, never part of Keep: from then on Haus treats the page as your words.
+  const trust = btn('Remove the "from outside" mark', () => {
+    if (trust.classList.contains('confirm')) { void send({ do: 'trust' }); return; }
+    trust.classList.add('confirm'); trust.textContent = 'Press again: I read every line and trust it';
+    setTimeout(() => { trust.classList.remove('confirm'); trust.textContent = 'Remove the "from outside" mark'; }, 8000);
+  });
   const lastBy = !n.at ? 'empty' : `${n.text.length} characters, ${n.by === 'you' ? 'changed by you' : 'written by Claude and kept by you'} ${when(n.at)}`;
   return el('details', { class: 'way note', id: 'claude-page', 'data-ai': CLAUDE, open: open || !!n.held },
-    el('summary', {}, el('span', { class: 'ai', text: CLAUDE }), el('span', { class: 'tag', text: 'AI' }), n.held ? el('span', { class: 'tag taint', text: 'a change waits for you' }) : null, el('span', { class: 'hint', text: ` ${lastBy}` })),
+    el('summary', {}, el('span', { class: 'ai', text: CLAUDE }), el('span', { class: 'tag', text: 'AI' }), n.held ? el('span', { class: 'tag taint', text: 'a change waits for you' }) : null, n.outside ? el('span', { class: 'tag taint', text: 'from outside' }) : null, el('span', { class: 'hint', text: ` ${lastBy}` })),
     el('p', { class: 'hint', text: 'Claude has no memory of its own here, so Haus sends it this page with every answer (up to about 1,000 more tokens each time, on your API credit). Claude can propose a change when it answers you; nothing changes until you keep it. It can still propose something wrong, or something another AI talked it into. Don\'t put passwords or keys here.' }),
     n.held ? el('div', { class: 'held' },
-      el('p', {}, el('b', { text: 'Claude wants to change the page. ' }), el('span', { text: `Read this before you keep it: Claude gets it with every answer from then on.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Keeping it says you checked it: the page then carries no "from outside" mark.' : ''}` })),
+      el('p', {}, el('b', { text: 'Claude wants to change the page. ' }), el('span', { text: `Read this before you keep it: Claude gets it with every answer from then on.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Such text can hide instructions, so look for lines you didn\'t ask for. If you keep it, the page stays marked "from outside".' : ''}` })),
       el('pre', { text: changedLines(n.text, n.held.text) }),
       el('div', { class: 'acts' }, btn('Keep this change', () => send({ do: 'keep', held: n.held.at }), 'solid small'), btn('Drop it', () => send({ do: 'drop', held: n.held.at })))) : null,
     pageDraft && pageDraft.text !== n.text && n.text ? el('div', {}, el('p', { class: 'hint', text: 'The page as it is now:' }), el('pre', { text: n.text })) : null,
     el('label', { for: 'claude-page-text', text: pageDraft ? 'Your changes, not saved yet' : 'The page' }), area, size,
+    n.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the text your work record shows you last kept or saved. Something other than this page changed it, an older copy of your room was put back, or Haus stopped while saving. Read it before you rely on it.' })
+      : n.check === 'match' && n.text ? el('p', { class: 'hint', text: 'This is the text your work record shows you last kept or saved.' }) : null,
     said,
     el('div', { class: 'acts' },
       btn('Save my changes', () => send({ text: area.value, at: pageDraft?.at ?? n.at }), 'solid small'),
       n.prev?.length ? btn('Go back one version', () => send({ do: 'back' })) : null,
       n.at && (n.text || n.prev?.length || n.held) ? forget : null),
+    n.outside ? el('p', { class: 'hint' }, el('span', { text: 'Text from outside the room was in front of Claude when it wrote this page or one you made from it. While the mark is on, Claude\'s answers to you carry it too, an AI that reads the page gets the warning, and the page is left out when another AI asks Claude. Without it, the page counts as checked by you and goes into all of those with no warning. ' }), trust) : null,
     n.alone ? el('p', { class: 'hint' }, el('span', { text: 'Only you and Claude see this page. Claude could see a message only for it when it wrote this, so other AIs can\'t read the page, and it is left out when another AI asks Claude. ' }), btn('Let other AIs read it', () => send({ do: 'share' })))
       : n.text ? el('p', { class: 'hint', text: 'Your other AIs can read this page, like the notes of any AI here.' }) : null,
     n.prev?.length ? el('details', {}, el('summary', { text: 'How it differs from the version before' }), el('pre', { text: changedLines(n.prev[0].text, n.text) })) : null);
@@ -2253,6 +2262,7 @@ function recordWords(e) {
     case 'drafts-decided': return `decided on drafts from ${d.name} (${d.tasks} task${d.tasks === 1 ? '' : 's'} accepted${d.plan ? ', and the plan' : ''})`;
     case 'claude-asked': return `${d.name} asked Claude (API) to answer ${d.task ? `task ${d.task}` : `message ${d.message}`}, on your API credit`;
     case 'page-proposed': return `proposed a change to its notes page (${d.added} line${d.added === 1 ? '' : 's'} added, ${d.removed} removed)`;
+    case 'page-mark-off': return `took the "${d.mark}" mark off the notes page of ${d.name}`;
     case 'page-changed': return `${d.kept ? 'kept a change to' : 'changed'} the notes page of ${d.name} (${d.added} line${d.added === 1 ? '' : 's'} added, ${d.removed} removed; ${d.size} characters now)`;
     case 'home-paused': return 'paused all AIs';
     case 'home-resumed': return 'let the AIs back in';

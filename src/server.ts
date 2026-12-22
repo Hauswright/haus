@@ -489,8 +489,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // another AI asked for when it may hold what the person wrote to Claude alone.
   const claudeLeft = () => room.tasks().filter(t => t.by === CLAUDE_API_NAME && t.owner === 'you' && t.status !== 'done');
   const claudeMore = (ask: AskedTurn | undefined): PromptMore => {
-    const page = room.notes(CLAUDE_API_NAME), kept = !!ask && !!page?.alone;
-    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}) }, ...(kept ? { pageKept: true } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.alone && !ask ? { pageAlone: true } : {}),
+    const page = room.notes(CLAUDE_API_NAME), kept = !ask ? undefined : page?.alone ? 'private' as const : page?.outside ? 'outside' as const : undefined;
+    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}), ...(page?.outside ? { outside: true } : {}) }, ...(kept ? { pageKept: kept } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.alone && !ask ? { pageAlone: true } : {}),
       here: keys.list().filter(k => k.name).map(k => k.name), plans: room.plans().filter(p => p.state === 'waiting').length, asks: room.asks().filter(a => a.state === 'waiting').length };
   };
   const claudeTurn = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []) => {
@@ -525,17 +525,18 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       tell('claudeApi', st);
       return { ok: false as const, status: 403, code: 'ask_off' as const, error: ASK_OFF, claudeApi: st };
     }
-    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint) || (!ask && !!more.left?.some(t => !!t.taint)), hadPrivate = r.included.some(m => !!m.to) || !!more.pageAlone;   // the page as it was when this answer began
+    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint) || (!ask && (!!more.page?.outside || !!more.left?.some(t => !!t.taint))), hadPrivate = r.included.some(m => !!m.to) || !!more.pageAlone;   // the page as it was when this answer began
     const apiFp = claudeApi.keyFingerprint() ?? undefined;
     // The page it proposes and a note for the person, after every check above. Nothing it proposes counts until the person
     // keeps it, and a turn another AI asked for proposes nothing (Claude is not even told how then).
     let w: ReturnType<Room['writePage']> | undefined;
     const did: PageDid[] = [];
-    if (!ask && r.pageCut) did.push('page-cut'); else if (!ask && r.pageTwo) did.push('page-two');
+    if (!ask && r.pageCut) did.push('page-cut'); else if (!ask && r.pageTwo) did.push('page-two'); else if (!ask && r.pageOdd) did.push('page-odd');
     else if (!ask && r.page !== undefined) {
       w = room.writePage(CLAUDE_API_NAME, r.page, { from: more.page!.at, outside: hadTaintedInput, alone: hadPrivate, key: claudeApi.keyFingerprint() ?? undefined });
       if (w.did !== 'same') did.push(w.did);
     }
+    if (r.laterOdd && !ask) did.push('later-odd');
     if (r.later && !ask) {   // not in an answer another AI asked for: that AI would be writing to the person through Claude (Vesper, workshop #98)
       // Every AI reads the board, so nothing goes there while a message the person sent to Claude alone, or a page made from one, is in view.
       const long = r.later.length > STORE.maxTaskTitle || r.later.includes('\n');
@@ -950,7 +951,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
         // Claude (API)'s page may hold what the person wrote to it alone: then no other AI is given it (v0.4.3).
         if (n?.alone) { json(res, 200, { ai: of, own: false, text: '', at: 0, kept: true, others: [] }); return; }
-        if (verified && n) room.handedRecord(me, n, `${of}'s notes`);
+        if (verified && n) room.handedRecord(me, n.outside ? { ...n, by: of, taint: `${of} had text from outside the room in front of it when it wrote this` } : n, `${of}'s notes`);
         json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => x.alone ? { ai: x.ai, kept: true } : { ai: x.ai, at: x.at, size: x.text.length }) }); return;
       }
       if (req.method === 'POST') {
@@ -1903,9 +1904,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // let other AIs read it, or forget it with every earlier version. It works while the add-on is off too.
       if (req.method === 'POST' && path === '/api/notes/claude') {
         const j = b as { text?: unknown; do?: unknown; at?: unknown; held?: unknown } | undefined;
+        // Taking the "from outside" mark off asks for the Home password when there is one, like an AI's own warning.
+        if (j && typeof j === 'object' && j.do === 'trust' && !confirmed('taint')) return;
         const r = j && typeof j === 'object' ? room.editPage(CLAUDE_API_NAME, { text: j.text, do: j.do, held: j.held }, j.at) : 'send JSON';
         if (typeof r !== 'string') log('claude-page', { by: 'you', what: typeof j!.do === 'string' ? j!.do : 'save' });
-        answer(res, r, typeof r === 'string' && r.startsWith('the page changed') ? 409 : 400); return;
+        answer(res, typeof r === 'string' ? r : room.pageView(r), typeof r === 'string' && r.startsWith('the page changed') ? 409 : 400); return;
       }
       if (req.method === 'POST' && path === '/api/claude/asking') {
         const j = b as { allow?: unknown; confirm?: unknown } | undefined;

@@ -821,13 +821,21 @@ try {
     assert.deepEqual(errors.splice(quiet).map(e => /status of 409/.test(e)), [true], 'the one refusal the browser notes');
     assert.match(await page.textContent('#claude-page .said'), /^The page changed since you started typing/); assert.equal(note().text, 'something new'); assert.equal(await page.inputValue('#claude-page-text'), 'typed by me');
     await page.click('text=Save my changes'); await page.waitForFunction(() => /changed by you/.test(document.querySelector('#claude-page summary').textContent)); assert.equal(note().text, 'typed by me');
+    // The "from outside" mark stays after Keep, and its button takes two presses; a page changed behind your back is said.
+    assert.match(await page.textContent('#claude-page'), /This is the text your work record shows/);
+    await page.click('.tab[data-tab=room]'); claudeSays = put('from a web page'); home.room.post('you', false, 'pasted', { outside: true });
+    await page.fill('#say', 'note that'); await page.press('#say', 'Enter'); await says(3); await page.locator('.msg .did button:text-is("Keep it")').last().click();
+    await page.click('.tab[data-tab=board]'); await page.waitForSelector('#claude-page summary .taint:text-is("from outside")'); assert.equal(note().outside, true);
+    await page.locator('#claude-page').screenshot({ path: `${SHOTS}/page-outside.png` });
+    await page.click('#claude-page button:text-is(\'Remove the "from outside" mark\')'); await page.waitForTimeout(100); assert.equal(note().outside, true, 'one press leaves it on');
+    await page.click('#claude-page button:text-is("Press again: I read every line and trust it")'); await page.waitForSelector('#claude-page summary .taint', { state: 'detached' }); assert.equal(note().outside, undefined);
     // What you type while Save is on its way stays too, and a line moved under another heading shows as a change.
     await page.route('**/api/notes/claude', async (r) => { await new Promise(d => setTimeout(d, 400)); await r.continue(); });
     await page.fill('#claude-page-text', 'Ask first:\n- delete\nFine:\n- test'); await page.click('text=Save my changes'); await page.focus('#claude-page-text'); await page.keyboard.press('Control+End'); await page.keyboard.type('s');
     await page.waitForTimeout(900); assert.equal(note().text, 'Ask first:\n- delete\nFine:\n- test'); assert.equal(await page.inputValue('#claude-page-text'), 'Ask first:\n- delete\nFine:\n- tests');
     await page.unroute('**/api/notes/claude'); await page.click('text=Save my changes'); await page.waitForTimeout(400); assert.match(note().text, /tests$/);
     await page.click('.tab[data-tab=room]'); claudeSays = put('Fine:\n- delete\nAsk first:\n- tests');
-    await page.fill('#say', 'swap'); await page.press('#say', 'Enter'); await says(3);
+    await page.fill('#say', 'swap'); await page.press('#say', 'Enter'); await says(4);
     assert.equal(await page.locator('.msg .did pre').last().textContent(), '- Ask first:\n- - delete\n  Fine:\n+ - delete\n+ Ask first:\n  - tests');
     await page.locator('.msg .did button:text-is("Drop it")').last().click(); await page.waitForTimeout(300); await page.click('.tab[data-tab=board]'); assert.match(note().text, /^Ask first/);
     await page.click('text=Erase page and versions'); await page.waitForTimeout(100); assert.match(note().text, /^Ask first/, 'one press erases nothing');
