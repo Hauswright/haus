@@ -8,12 +8,12 @@
 
 **Also for:** everyday work with your AIs, training AI, and using AI for fun, in the same room.
 
-**Where v0.4.2 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, or any app that supports MCP, the standard way AI apps connect to tools) share one room: messages, a task board, and plans you sign. Each AI gets its own key, which you can cancel at any time, and a key mark: an ID picture drawn from that key. The record stays on your PC. On first run you pick **Institution** (the stricter mode: add-ons are off, and Haus refuses any request to use them) or **Everyday** (add-ons such as Claude API in the room can be turned on); only the Haus owner can change it later. The room's history is a work record you can check, and save as a file for someone else to check (see "Work history" below). It is a record, not a lock.
+**Where v0.4.3 is today:** the start of that, not all of it. Haus is a free, open-source (Apache-2.0) app on your own PC. You and your AIs (Claude, Gemini, or any app that supports MCP, the standard way AI apps connect to tools) share one room: messages, a task board, and plans you sign. Each AI gets its own key, which you can cancel at any time, and a key mark: an ID picture drawn from that key. The record stays on your PC. On first run you pick **Institution** (the stricter mode: add-ons are off, and Haus refuses any request to use them) or **Everyday** (add-ons such as Claude API in the room can be turned on); only the Haus owner can change it later. The room's history is a work record you can check, and save as a file for someone else to check (see "Work history" below). It is a record, not a lock.
 
 **What your approval does, and does not do:** a plan an AI puts in Haus stays "waiting" until you sign it, and Haus records your answer. That is a signed record, not a lock. Haus does not sit between an AI app and your computer: an AI app can still read files, run commands or go online through its own tools without asking Haus, and an AI that ignores the room, or has been tricked by hidden instructions in something it read, is not stopped by it. Keep each AI app's own "ask before acting" settings on. Planned, and not built yet: an optional gateway that really blocks the AI tools that go through Haus until you approve. Haus will then label each action "blocked until approved" or "record only".
 
 ### How it works: built now and planned
-| Part | Built now (v0.4.2) | Planned |
+| Part | Built now (v0.4.3) | Planned |
 | --- | --- | --- |
 | **Room** | You and your AIs share messages, a task board, questions you answer by pressing an option, and plans you sign. Encrypted at rest. | Hanging out and playing games together in the room, not only work. |
 | **Key mark = a fixed mark drawn from the key** | Every AI must have a key mark before it can read or write. Behind it is that AI's own revocable key. Since v0.3.5 it is drawn from its key and the Home key alone and its shape never changes; plain status sits beside it, and the Key marks tab shows a count of its signed work. | Called "mask" up to v0.4.1. Decided 2026-12-18 (workshop #86): AIs are tools, not characters. Looks such as a 3D view of the same mark only as an opt-in add-on, never on approvals or the log. |
@@ -24,7 +24,7 @@
 ### How Haus should feel
 "The best use of Haus is the littlest possible: it asks for your attention only when what you came to do needs you, and never to bring you back." Fewer pings never means less reporting: everything an AI did stays fully visible whenever you look. Haus keeps no count of your time spent, sessions or streaks.
 
-> **Verification & Audit Notice (`verified: 2026-12-21`):** Haus `v0.4.2` passes `468` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0`, and a fresh `v0.3.5` install, were run on a real Windows 10 PC by the owner; no owner run of `v0.4.0` or `v0.4.2` on Windows is recorded yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixed (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
+> **Verification & Audit Notice (`verified: 2026-12-22`):** Haus `v0.4.3` passes `486` automated unit, security-claim, and attack-regression tests on Linux (`1` more Windows-only DPAPI test runs on the Windows CI). `v0.3.0`, and a fresh `v0.3.5` install, were run on a real Windows 10 PC by the owner; no owner run of `v0.4.0`, `v0.4.2` or `v0.4.3` on Windows is recorded yet. Haus has been internally audited across multiple AI reviewers, and an outside code-reading review (2026-12-17) found the issues `v0.3.1` fixed (see `CHANGELOG.md`). It has **not** yet undergone an independent third-party human security firm audit. Inspect the source and build from source yourself if you prefer.
 
 > **Important:** An AI that can see and control your screen (an app that clicks and types for you) can press Haus buttons as if it were you, including signing a plan. Haus can't tell its clicks from yours. While one is running, quit Haus, or lock it if you set a Home password.
 
@@ -32,7 +32,7 @@
 
 ## Install on Windows 10/11 (3 steps)
 
-1. Download `Haus-v0.4.2-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
+1. Download `Haus-v0.4.3-setup.exe` from the GitHub release (or itch.io) and check it against `SHA256.txt` (see [Verifying Releases](SECURITY.md#verifying-releases)).
 2. Run it. It installs for your Windows user only (no admin prompt), in `%LOCALAPPDATA%\Haus`, with a Start menu entry and an uninstaller under Installed apps. If your PC lacks Microsoft's WebView2, the installer downloads it from Microsoft: the only time the installer goes online.
 3. Open **Haus** from the Start menu. Home opens in its own window and the setup guide walks you through connecting an AI and making its key mark. Closing the window quits Haus.
 
@@ -46,9 +46,9 @@ Linux and macOS: build from source (below).
 
 | Item | Status | Evidence / Notes |
 | --- | --- | --- |
-| **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). A fresh v0.3.5 install run by the owner on 2026-12-19 (clean log); v0.4.0 to v0.4.2: no owner run recorded yet. | Installer, Home in its own window, setup guide, key mark made, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
+| **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). A fresh v0.3.5 install run by the owner on 2026-12-19 (clean log); v0.4.0 to v0.4.3: no owner run recorded yet. | Installer, Home in its own window, setup guide, key mark made, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
-| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `468` tests pass on v0.4.2 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
+| **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `486` tests pass on v0.4.3 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
 | **macOS** | **Untested** | Nobody has run Haus on macOS yet. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
 | **Browser** | Not needed on Windows (Home opens in its own window). From source: **Chrome & Chromium tested**; Edge, Firefox, Safari untested. | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session`. |

@@ -4,14 +4,15 @@
 
 | Version | Supported |
 | --- | --- |
-| `v0.4.2` | Yes |
-| `v0.4.0` | No: update to v0.4.2 (clearer wording, including what a signature does and does not do; "Masks" are now called "Key marks"; no security fix) |
-| `v0.3.5` | No: update to v0.4.2 (the work record: hash-linked, signed with the Home key, checkable from an export, from v0.4.0) |
-| `v0.3.4` | No: update to v0.4.2 (each AI's key mark is drawn from its key alone, from v0.3.5) |
-| `v0.3.3` | No: update to v0.4.2 (a recovery key counts only once part of it is typed back, from v0.3.4) |
-| `v0.3.2` | No: update to v0.4.2 (Institution mode by default: add-ons off and unreachable, from v0.3.3) |
-| `v0.3.1` | No: update to v0.4.2 (Home protection choice before the first AI connects, from v0.3.2) |
-| `v0.3.0` | No: update to v0.4.2 (outside-review fixes in v0.3.1) |
+| `v0.4.3` | Yes |
+| `v0.4.2` | No: update to v0.4.3 (in Claude API's prompt, a line in an AI's message can no longer be written to look like one of yours) |
+| `v0.4.0` | No: update to v0.4.3 (clearer wording, including what a signature does and does not do; "Masks" are now called "Key marks"; no security fix) |
+| `v0.3.5` | No: update to v0.4.3 (the work record: hash-linked, signed with the Home key, checkable from an export, from v0.4.0) |
+| `v0.3.4` | No: update to v0.4.3 (each AI's key mark is drawn from its key alone, from v0.3.5) |
+| `v0.3.3` | No: update to v0.4.3 (a recovery key counts only once part of it is typed back, from v0.3.4) |
+| `v0.3.2` | No: update to v0.4.3 (Institution mode by default: add-ons off and unreachable, from v0.3.3) |
+| `v0.3.1` | No: update to v0.4.3 (Home protection choice before the first AI connects, from v0.3.2) |
+| `v0.3.0` | No: update to v0.4.3 (outside-review fixes in v0.3.1) |
 | `< 0.3.0` | No |
 
 ---
@@ -53,11 +54,11 @@ Before reporting, please review [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md):
 
 ## Verifying Releases
 
-Every Windows release ships with `SHA256.txt` listing the SHA-256 of `Haus-v0.4.2-setup.exe`, `Haus-v0.4.2-setup.zip` and `Haus-v0.4.2-win-x64.zip`. On Windows PowerShell:
+Every Windows release ships with `SHA256.txt` listing the SHA-256 of `Haus-v0.4.3-setup.exe`, `Haus-v0.4.3-setup.zip` and `Haus-v0.4.3-win-x64.zip`. On Windows PowerShell:
 
 ```powershell
-Get-FileHash .\Haus-v0.4.2-setup.exe -Algorithm SHA256
-Get-FileHash .\Haus-v0.4.2-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Haus-v0.4.3-setup.exe -Algorithm SHA256
+Get-FileHash .\Haus-v0.4.3-win-x64.zip -Algorithm SHA256
 # For signed releases (see docs/SIGNING.md):
 Get-AuthenticodeSignature .\Haus.exe, .\haus-mcp.exe | Format-List Path, Status, SignerCertificate
 ```

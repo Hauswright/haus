@@ -1,6 +1,6 @@
 # Haus Threat Model
 
-`verified: 2026-12-20` against `v0.4.0` (`hauswright/haus`) · `v0.4.1` and `v0.4.2` change wording, not security mechanisms
+`verified: 2026-12-20` against `v0.4.0` (`hauswright/haus`) · `v0.4.1` and `v0.4.2` change wording, not security mechanisms · `v0.4.3` (2026-12-22) adds AIs asking Claude API, below; the rest was not checked again
 
 This document gives security researchers and auditors a cold, concise map of Haus's trust boundaries, cryptographic guarantees, and explicit limits.
 

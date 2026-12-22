@@ -35,16 +35,16 @@ really block where AI tools pass through Haus, and optional add-ons (games, watc
 - Free and open source (Apache-2.0). Donations are optional and support the work; everyone gets the same build.
 
 **Install**
-1. Download `Haus-v0.4.2-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
+1. Download `Haus-v0.4.3-setup.exe` and run it. It installs for your Windows user only, with no admin prompt.
 2. Open Haus from the Start menu. Home opens in its own window.
 3. Pick Institution or Everyday. The setup guide then walks you through connecting an AI and making its key mark.
 
 **Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). To check the
-download, open PowerShell in your Downloads folder and run `Get-FileHash .\Haus-v0.4.2-setup.exe`. The long code must
+download, open PowerShell in your Downloads folder and run `Get-FileHash .\Haus-v0.4.3-setup.exe`. The long code must
 match the one in `SHA256.txt` from the GitHub release. If it does, click More info, then Run anyway. A signed build will replace
 this one once Microsoft approves the certificate.
 
-**Status:** early preview (v0.4.2), no promised schedule. Tested on Windows 10 (v0.3.0, and a fresh v0.3.5 install) and Linux (v0.4.2); Windows 11 and macOS untested. The AI apps you
+**Status:** early preview (v0.4.3), no promised schedule. Tested on Windows 10 (v0.3.0, and a fresh v0.3.5 install) and Linux (v0.4.3); Windows 11 and macOS untested. The AI apps you
 connect keep their own powers on your computer: leave their own "ask before acting" prompts on.
 
 Source, security policy and roadmap: https://github.com/hauswright/haus
