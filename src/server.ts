@@ -490,7 +490,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const claudeLeft = () => room.tasks().filter(t => t.by === CLAUDE_API_NAME && t.owner === 'you' && t.status !== 'done');
   const claudeMore = (ask: AskedTurn | undefined): PromptMore => {
     const page = room.notes(CLAUDE_API_NAME), kept = !!ask && !!page?.alone;
-    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}) }, ...(kept ? { pageKept: true } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.ask ? { pageAsk: true } : {}),
+    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}) }, ...(kept ? { pageKept: true } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}),
       here: keys.list().filter(k => k.name).map(k => k.name), plans: room.plans().filter(p => p.state === 'waiting').length, asks: room.asks().filter(a => a.state === 'waiting').length };
   };
   const claudeTurn = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []) => {
@@ -525,19 +525,25 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       tell('claudeApi', st);
       return { ok: false as const, status: 403, code: 'ask_off' as const, error: ASK_OFF, claudeApi: st };
     }
-    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint);
+    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint) || (!ask && !!more.left?.some(t => !!t.taint)), hadPrivate = r.included.some(m => !!m.to);
     const apiFp = claudeApi.keyFingerprint() ?? undefined;
-    // Its notes page and a note for the person, after every check above. A turn another AI asked for never changes the page
-    // (Claude is not even told how then), so no AI writes into what Claude reads later.
-    let lines: [number, number] | undefined;
-    const did: PageDid[] = [], outside = `${CLAUDE_API_NAME} had text from outside the room in front of it when it wrote this`;
-    if (!ask && r.pageCut) did.push('page-cut');
-    if (!ask && r.page !== undefined) { const w = room.writePage(CLAUDE_API_NAME, r.page, { outside: hadTaintedInput, alone: r.included.some(m => !!m.to), key: claudeApi.keyFingerprint() ?? undefined }); if (w.did !== 'same') did.push(w.did); lines = w.lines; }
-    if (r.later) {
-      const t = claudeLeft().length >= STORE.maxPageLater ? 'full' : room.addTask(CLAUDE_API_NAME, true, r.later, { owner: 'you', ...(ask ? { notes: `Left in an answer that ${ask.who} asked for.` } : {}), ...(hadTaintedInput ? { taint: outside } : {}) });
-      did.push(typeof t === 'string' ? 'later-full' : 'later');
+    // The page it proposes and a note for the person, after every check above. Nothing it proposes counts until the person
+    // keeps it, and a turn another AI asked for proposes nothing (Claude is not even told how then).
+    let w: ReturnType<Room['writePage']> | undefined;
+    const did: PageDid[] = [];
+    if (!ask && r.pageCut) did.push('page-cut'); else if (!ask && r.pageTwo) did.push('page-two');
+    else if (!ask && r.page !== undefined) {
+      w = room.writePage(CLAUDE_API_NAME, r.page, { from: more.page!.at, outside: hadTaintedInput, alone: hadPrivate, key: claudeApi.keyFingerprint() ?? undefined });
+      if (w.did !== 'same') did.push(w.did);
     }
-    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(did.length ? { did } : {}), ...(lines ? { lines } : {}), ...(ask ? { re: ask.re, first: (id: number) => chainMsg(id, ask.at) } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
+    if (r.later) {
+      // Every AI reads the board, so nothing goes there while a message the person sent to Claude alone is in view.
+      const long = r.later.length > STORE.maxTaskTitle || r.later.includes('\n');
+      const t = hadPrivate ? 'later-private' : claudeLeft().length >= STORE.maxPageLater ? 'later-full' : room.addTask(CLAUDE_API_NAME, true, long ? `${r.later.replace(/\s+/g, ' ').slice(0, STORE.maxTaskTitle - 20)}... (more below)` : r.later,
+        { owner: 'you', notes: [ask ? `Left in an answer that ${ask.who} asked for.` : '', long ? r.later : ''].filter(Boolean).join('\n'), ...(hadTaintedInput ? { taint: `${CLAUDE_API_NAME} had text from outside the room in front of it when it wrote this` } : {}) });
+      did.push(typeof t === 'object' ? 'later' : t === 'later-private' || t === 'later-full' ? t : 'later-board');
+    }
+    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(did.length ? { did } : {}), ...(w?.lines ? { lines: w.lines } : {}), ...(w?.held ? { held: w.held } : {}), ...(ask ? { re: ask.re, first: (id: number) => chainMsg(id, ask.at) } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
     if (typeof msg === 'string') {
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Haus could not put Claude's reply in the room: ${msg}` });
@@ -1895,8 +1901,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // v0.4.3: the notes page of Claude (API), from the person's side: change it, keep or drop a change that waits, go back,
       // let other AIs read it, or forget it with every earlier version. It works while the add-on is off too.
       if (req.method === 'POST' && path === '/api/notes/claude') {
-        const j = b as { text?: unknown; do?: unknown; at?: unknown } | undefined;
-        const r = j && typeof j === 'object' ? room.editPage(CLAUDE_API_NAME, { text: j.text, do: j.do }, j.at) : 'send JSON';
+        const j = b as { text?: unknown; do?: unknown; at?: unknown; held?: unknown } | undefined;
+        const r = j && typeof j === 'object' ? room.editPage(CLAUDE_API_NAME, { text: j.text, do: j.do, held: j.held }, j.at) : 'send JSON';
         if (typeof r !== 'string') log('claude-page', { by: 'you', what: typeof j!.do === 'string' ? j!.do : 'save' });
         answer(res, r, typeof r === 'string' && r.startsWith('the page changed') ? 409 : 400); return;
       }

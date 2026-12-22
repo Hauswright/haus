@@ -24,6 +24,7 @@ const plans = new Map();      // plan id -> plan
 const cards = new Map();      // plan id -> its card in the thread
 const shown = new Set();      // message ids already in the thread
 const tasks = new Map();      // task id -> task (the shared board)
+const CLAUDE = 'Claude (API)', PAGE_MAX = 3000;
 const notes = new Map();      // AI name -> its handoff notes
 const byId = new Map();       // message id -> message (for the line a reply quotes)
 const asks = new Map();       // question id -> question (v0.2.10: an AI asks, you tap an answer)
@@ -486,12 +487,27 @@ function setDrafts(d) {
 // A line Haus wrote speaks of "the person" (it is written for your AIs); here it is said to you.
 const forYou = (t) => t.replace(/^The person /, 'You ').replace(/^You says /, 'You say ').replace(/^You runs /, 'You run ').replace(/ Its steps can be marked now \(haus_plan_step\)\.$/, '').replace(/^(You (?:signed|declined|took back)) plan [a-f0-9]{12} by ([^.:]+)/, "$1 $2's plan").replace(/^You (answered|set aside) question [a-f0-9]{12} from ([^.:]+?)(: option| without)/, "You $1 $2's question$3").replace(/^You set aside /, 'You closed ').replace(/\bthe person's (tap|approval|signature)\b/g, 'your $1').replace(/ for the person\b/g, ' for you').replace(/\bThe person can\b/g, 'You can')
   .replace(/ for them\b/g, ' for you').replace(/\btheir (own )?(tap|approval|signature)\b/g, 'your $1$2').replace(/\bHaus signs nothing for them\b/, 'Haus signs nothing for you');
-// v0.4.3: what Claude (API) did besides answering, said by Haus from what it did, with a way to look at it.
-const DID = { page: 'changed its notes page', 'page-waits': 'wants to change its notes page: that waits for you', 'page-long': 'wrote a notes page that is too long, so nothing was saved', 'page-cut': 'ran out of room while writing its notes page, so nothing was saved', later: 'left you a note on the Board', 'later-full': 'wanted to leave you a note, but its earlier ones are still open' };
+// v0.4.3: what Claude (API) did besides answering, said by Haus from what it did. A change it proposes to its notes page
+// is shown right here with what it adds and removes, and counts only once you keep it.
+const DID = { 'page-busy': 'wrote another change to its notes page while one waits for you, so this one was not saved', 'page-moved': 'wrote a change to its notes page, but you changed the page meanwhile, so it was not saved', 'page-long': 'wrote a notes page that is too long, so it was not saved', 'page-cut': 'ran out of room while writing its notes page, so it was not saved', 'page-two': 'wrote two notes pages in one answer, so neither was saved',
+  later: 'left you a note on the Board', 'later-full': 'wanted to leave you a note, but three of its notes are still open', 'later-board': 'wanted to leave you a note, but the Board has no room for it', 'later-private': 'wanted to leave you a note, but the Board is read by every AI and Claude could see a message only for it, so it was not saved' };
+const counted = (l) => l ? ` (${l[0]} line${l[0] === 1 ? '' : 's'} added, ${l[1]} removed)` : '';
 function didLine(m) {
   if (!m.did?.length) return null;
-  const says = m.did.map(d => DID[d] ? `${DID[d]}${m.lines && (d === 'page' || d === 'page-waits') ? ` (${m.lines[0]} line${m.lines[0] === 1 ? '' : 's'} added, ${m.lines[1]} removed)` : ''}` : '').filter(Boolean).join('; ');
-  return el('p', { class: 'hint did' }, el('span', { text: `Haus: ${m.who} ${says}. ` }), el('button', { type: 'button', class: 'ghost small', text: 'See it', on: { click: () => seeDid(m) } }));
+  const box = el('div', { class: 'did' });
+  box._m = m; fillDid(box);
+  return box;
+}
+function fillDid(box) {
+  const m = box._m, n = notes.get(CLAUDE), says = m.did.map(d => DID[d]).filter(Boolean).join('; ');
+  const see = (what) => el('button', { type: 'button', class: 'ghost small', text: what, on: { click: () => seeDid(m) } });
+  const waits = m.held && n?.held?.at === m.held, said = el('p', { class: 'said bad', role: 'alert' });
+  const act = (what) => async () => { try { notes.set(CLAUDE, await api('/api/notes/claude', { do: what, at: n.at, held: m.held })); drawNotes(); } catch (e) { said.textContent = e.message; } };
+  box.replaceChildren(...[
+    m.held ? el('p', { class: 'hint', text: waits ? `Haus: ${m.who} wants to change its notes page${counted(m.lines)}. It gets the page with every answer, so read this before you keep it.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this.' : ''}` : `Haus: ${m.who} proposed a change to its notes page${counted(m.lines)}. It no longer waits for you.` }) : null,
+    waits ? el('pre', { text: changedLines(n.text, n.held.text) }) : null,
+    waits ? el('div', { class: 'acts' }, el('button', { type: 'button', class: 'solid small', text: 'Keep it', on: { click: act('keep') } }), el('button', { type: 'button', class: 'ghost small', text: 'Drop it', on: { click: act('drop') } }), see('Open the page')) : null,
+    says ? el('p', { class: 'hint' }, el('span', { text: `Haus: ${m.who} ${says}. ` }), see('Open the Board')) : null, said].filter(Boolean));
 }
 function seeDid(m) {
   show('board');
@@ -1429,7 +1445,6 @@ $('#task-form').addEventListener('submit', async (e) => {
   catch (err) { $('#task-note').textContent = err.message; }
   $('#task-add').disabled = false; input.focus();
 });
-const CLAUDE = 'Claude (API)', PAGE_MAX = 3000;
 const hasNotes = () => notes.size > 0 || !!claudeApi?.enabled;
 /** The lines that differ between two versions, as text: + added, - removed. */
 function changedLines(was, now) {
@@ -1437,19 +1452,26 @@ function changedLines(was, now) {
   const added = b.filter(l => { const i = left.indexOf(l); if (i < 0) return true; left.splice(i, 1); return false; });
   for (const l of left) out.push(`- ${l}`);
   for (const l of added) out.push(`+ ${l}`);
-  return out.join('\n') || '(only the order of the lines)';
+  return out.join('\n') || '(the same lines in another order)';
 }
 // Claude (API)'s notes page: Haus sends it with every answer, so what is on it is worth a look. Its text goes in as text only.
-let pageDraft = null;      // what the person is typing, kept while the page redraws: { at, text }
+let pageDraft = null;      // what you are typing, kept while the page redraws: { at: the version it started from, text }
+let pageSaid = '';         // the last thing to tell you about the page; it stays through a redraw
 function claudePageBox(n, open) {
-  const said = el('p', { class: 'said bad', role: 'alert' });
-  const send = async (body, at = n.at) => {
-    said.textContent = '';
-    try { const p = await api('/api/notes/claude', { ...body, at }); pageDraft = null; notes.set(CLAUDE, p); drawNotes(); $('#claude-page summary')?.focus(); }
-    catch (e) {
-      if (e.status === 409 && body.text !== undefined) { pageDraft = { at: (notes.get(CLAUDE) ?? n).at, text: body.text }; said.textContent = 'Claude changed the page while you were typing. Your text is still in the box. Press Save again to replace the new version with yours; the new one stays one step back.'; }
-      else said.textContent = e.message;
+  const said = el('p', { class: 'said bad', role: 'alert', text: pageSaid });
+  const send = async (body) => {
+    const typed = body.text !== undefined;
+    try {
+      const p = await api('/api/notes/claude', { at: n.at, ...body });
+      // Only Save uses up what you typed. After any other button it stays in the box, with the version it started from.
+      if (typed || body.do === 'forget') pageDraft = null;
+      pageSaid = pageDraft ? 'What you typed is still in the box and not saved yet.' : ''; notes.set(CLAUDE, p);
+    } catch (e) {
+      const stale = e.status === 409 && typed;
+      if (stale) pageDraft = { at: (notes.get(CLAUDE) ?? n).at, text: body.text };
+      pageSaid = stale ? 'The page changed since you started typing. What you typed is still in the box, and the page as it is now is shown above it. Press Save again to replace it with yours.' : e.message;
     }
+    drawNotes(true); $('#claude-page summary')?.focus();
   };
   const btn = (text, on, cls = 'ghost small') => el('button', { type: 'button', class: cls, text, on: { click: on } });
   const area = el('textarea', { id: 'claude-page-text', rows: '8', maxlength: String(PAGE_MAX), spellcheck: 'true' });
@@ -1461,31 +1483,32 @@ function claudePageBox(n, open) {
     forget.classList.add('confirm'); forget.textContent = 'Press again to erase it all';
     setTimeout(() => { forget.classList.remove('confirm'); forget.textContent = 'Erase page and versions'; }, 5000);
   });
-  const lastBy = !n.at ? 'empty' : `${n.text.length} characters, changed by ${n.by === 'you' ? 'you' : 'Claude'} ${when(n.at)}`;
+  const lastBy = !n.at ? 'empty' : `${n.text.length} characters, ${n.by === 'you' ? 'changed by you' : 'written by Claude and kept by you'} ${when(n.at)}`;
   return el('details', { class: 'way note', id: 'claude-page', 'data-ai': CLAUDE, open: open || !!n.held },
     el('summary', {}, el('span', { class: 'ai', text: CLAUDE }), el('span', { class: 'tag', text: 'AI' }), n.held ? el('span', { class: 'tag taint', text: 'a change waits for you' }) : null, el('span', { class: 'hint', text: ` ${lastBy}` })),
-    el('p', { class: 'hint', text: 'Claude has no memory of its own here, so Haus sends it this page with every answer (up to about 1,000 more tokens each time, on your API credit). Claude can change the page when it answers you, but not when another AI asks it. It can still save something wrong or something another AI talked it into, so read what it keeps. Don\'t put passwords or keys here.' }),
+    el('p', { class: 'hint', text: 'Claude has no memory of its own here, so Haus sends it this page with every answer (up to about 1,000 more tokens each time, on your API credit). Claude can propose a change when it answers you; nothing changes until you keep it. It can still propose something wrong, or something another AI talked it into. Don\'t put passwords or keys here.' }),
     n.held ? el('div', { class: 'held' },
-      el('p', {}, el('b', { text: 'Claude wants to change the page. ' }), el('span', { text: `It waits because ${n.held.why}. Read it before you keep it: Claude gets it with every answer from then on.` })),
-      el('pre', { text: n.held.text ? changedLines(n.text, n.held.text) : '(clears the page)' }),
-      el('div', { class: 'acts' }, btn('Keep this change', () => send({ do: 'keep' }, n.held.at), 'solid small'), btn('Drop it', () => send({ do: 'drop' }, n.held.at)))) : null,
-    el('label', { for: 'claude-page-text', text: 'The page' }), area, size,
-    el('div', { class: 'acts' },
-      btn('Save my changes', () => send({ text: area.value }, pageDraft?.at ?? n.at), 'solid small'),
-      n.prev?.length ? btn('Go back one version', () => send({ do: 'back' })) : null,
-      btn(n.ask ? 'Let Claude change it without asking' : 'Ask me before every change', () => send({ do: n.ask ? 'free' : 'ask' })),
-      n.at && (n.text || n.prev?.length || n.held) ? forget : null),
+      el('p', {}, el('b', { text: 'Claude wants to change the page. ' }), el('span', { text: `Read this before you keep it: Claude gets it with every answer from then on.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this.' : ''}` })),
+      el('pre', { text: changedLines(n.text, n.held.text) }),
+      el('div', { class: 'acts' }, btn('Keep this change', () => send({ do: 'keep', held: n.held.at }), 'solid small'), btn('Drop it', () => send({ do: 'drop', held: n.held.at })))) : null,
+    pageDraft && pageDraft.text !== n.text && n.text ? el('div', {}, el('p', { class: 'hint', text: 'The page as it is now:' }), el('pre', { text: n.text })) : null,
+    el('label', { for: 'claude-page-text', text: pageDraft ? 'Your changes, not saved yet' : 'The page' }), area, size,
     said,
-    n.alone ? el('p', { class: 'hint' }, el('span', { text: 'Only you and Claude see this page. Claude changed it while it could see a message you sent to it alone, so other AIs can\'t read it, and it is left out when another AI asks Claude. ' }), btn('Let other AIs read it', () => send({ do: 'share' })))
+    el('div', { class: 'acts' },
+      btn('Save my changes', () => send({ text: area.value, at: pageDraft?.at ?? n.at }), 'solid small'),
+      n.prev?.length ? btn('Go back one version', () => send({ do: 'back' })) : null,
+      n.at && (n.text || n.prev?.length || n.held) ? forget : null),
+    n.alone ? el('p', { class: 'hint' }, el('span', { text: 'Only you and Claude see this page. Claude could see a message only for it when it wrote this, so other AIs can\'t read the page, and it is left out when another AI asks Claude. ' }), btn('Let other AIs read it', () => send({ do: 'share' })))
       : n.text ? el('p', { class: 'hint', text: 'Your other AIs can read this page, like the notes of any AI here.' }) : null,
-    n.prev?.length ? el('details', {}, el('summary', { text: 'What the last change did' }), el('pre', { text: changedLines(n.prev[0].text, n.text) })) : null);
+    n.prev?.length ? el('details', {}, el('summary', { text: 'How it differs from the version before' }), el('pre', { text: changedLines(n.prev[0].text, n.text) })) : null);
 }
-function drawNotes() {
+function drawNotes(now = false) {
+  for (const d of document.querySelectorAll('.msg .did')) if (d._m?.held) fillDid(d);
   const box = $('#notes');
   const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.ai));
   $('#notes-part').hidden = !hasNotes();
   // Not while the person types in the page: it redraws when they leave the box.
-  if (document.activeElement?.id === 'claude-page-text') { document.activeElement.addEventListener('blur', () => setTimeout(drawNotes, 250), { once: true }); return; }
+  if (!now && document.activeElement?.id === 'claude-page-text') { document.activeElement.addEventListener('blur', () => setTimeout(() => drawNotes(), 250), { once: true }); return; }
   const list = [...notes.values()];
   if (claudeApi?.enabled && !notes.has(CLAUDE)) list.push({ ai: CLAUDE, page: true, text: '', at: 0 });
   if (!list.length) { box.replaceChildren(el('p', { class: 'hint', text: 'No AI has left notes yet.' })); return; }
@@ -2219,7 +2242,8 @@ function recordWords(e) {
     case 'drafts-accepted': return `added ${d.tasks} drafted task${d.tasks === 1 ? '' : 's'}${d.plan ? ' and a plan' : ''} from ${d.name} without asking you, as level ${d.level} allows`;
     case 'drafts-decided': return `decided on drafts from ${d.name} (${d.tasks} task${d.tasks === 1 ? '' : 's'} accepted${d.plan ? ', and the plan' : ''})`;
     case 'claude-asked': return `${d.name} asked Claude (API) to answer ${d.task ? `task ${d.task}` : `message ${d.message}`}, on your API credit`;
-    case 'page-changed': return `changed the notes page of ${d.name} (${d.added} line${d.added === 1 ? '' : 's'} added, ${d.removed} removed; ${d.size} characters now)`;
+    case 'page-proposed': return `proposed a change to its notes page (${d.added} line${d.added === 1 ? '' : 's'} added, ${d.removed} removed)`;
+    case 'page-changed': return `${d.kept ? 'kept a change to' : 'changed'} the notes page of ${d.name} (${d.added} line${d.added === 1 ? '' : 's'} added, ${d.removed} removed; ${d.size} characters now)`;
     case 'home-paused': return 'paused all AIs';
     case 'home-resumed': return 'let the AIs back in';
     case 'ai-idle-paused': return `paused an AI after it made ${d.calls} of ${d.limit} requests while you were away`;

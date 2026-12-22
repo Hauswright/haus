@@ -31,7 +31,7 @@ import { pathToFileURL } from 'node:url';
 import { autoMintKeys, mintAllTestMasks } from '../test/_mask-helper.mjs';
 let claudeSays = () => 'ok';    // plays Claude (API): nothing leaves this computer
 
-const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], claudeApiSend: async (_c, req) => ({ status: 200, body: { content: [{ type: 'text', text: claudeSays(/\[\[haus:([0-9a-f]{12}) /.exec(req.system)[1]) }], usage: { input_tokens: 10, output_tokens: 5 } } }), onQuit: () => { quits++; void home.close(); } }));
+const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], claudeApiSend: async (_c, req) => ({ status: 200, body: { content: [{ type: 'text', text: claudeSays(/\[\[haus:([0-9a-f]{12}) /.exec(req.system)?.[1]) }], usage: { input_tokens: 10, output_tokens: 5 } } }), onQuit: () => { quits++; void home.close(); } }));
 // The AI here is a connection the person makes after the first look at the empty room (Claude Desktop): it carries
 // that connection's own key.
 let token = '';
@@ -796,25 +796,32 @@ try {
     await page.reload(); await page.waitForSelector('#say');
     claudeSays = put('<b>Tests</b> run on port 4400\nAvery likes short answers');
     await page.fill('#say', 'keep this'); await page.press('#say', 'Enter'); await says(1);
-    assert.match(await page.textContent('.msg .did'), /^Haus: Claude \(API\) changed its notes page \(2 lines added, 0 removed\)\. See it$/);
+    assert.match(await page.textContent('.msg .did'), /^Haus: Claude \(API\) wants to change its notes page \(2 lines added, 0 removed\)\. It gets/);
+    assert.equal(note().text, '', 'nothing counts yet'); assert.equal(await page.locator('.msg .did b').count(), 0, 'text only');
     await page.screenshot({ path: `${SHOTS}/page-room.png` });
-    await page.click('.msg .did button'); await page.waitForSelector('#claude-page[open]');
+    await page.click('.msg .did button:text-is("Keep it")'); await page.waitForFunction(() => /no longer waits/.test(document.querySelector('.msg .did').textContent)); assert.match(note().text, /4400/);
+    await page.click('.tab[data-tab=board]'); await page.waitForSelector('#claude-page[open]');   // open since the change waited
     assert.match(await page.inputValue('#claude-page-text'), /^<b>Tests<\/b> run on port 4400/); assert.equal(await page.locator('#claude-page b').count(), 0, 'text only');
     await page.fill('#claude-page-text', 'Avery likes long answers'); await page.click('text=Save my changes');
     await page.waitForFunction(() => /changed by you/.test(document.querySelector('#claude-page summary').textContent)); assert.equal(note().by, 'you');
     await page.click('text=Go back one version'); await page.waitForFunction(() => /4400/.test(document.querySelector('#claude-page-text').value));
-    await page.click('text=Ask me before every change'); await page.waitForSelector('text=Let Claude change it without asking');
     await page.click('.tab[data-tab=room]'); claudeSays = put('something new');
     await page.fill('#say', 'and this'); await page.press('#say', 'Enter'); await says(2);
-    await page.locator('.msg .did button').last().click();
+    await page.locator('.msg .did button:text-is("Open the page")').last().click();
     assert.match(await page.textContent('#claude-page .held pre'), /\+ something new$/); assert.match(note().text, /4400/);
     await page.screenshot({ path: `${SHOTS}/page-board.png`, fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone width');
     await page.screenshot({ path: `${SHOTS}/page-phone.png`, fullPage: true });
     await page.setViewportSize({ width: 1100, height: 800 });
-    await page.click('text=Keep this change'); await page.waitForSelector('#claude-page .held', { state: 'detached' }); assert.equal(note().text, 'something new');
-    await page.click('text=Erase page and versions'); await page.waitForTimeout(100); assert.equal(note().text, 'something new', 'one press erases nothing');
+    // What you type survives another button and a change made meanwhile, and you are told.
+    await page.fill('#claude-page-text', 'typed by me'); await page.click('#claude-page button:text-is("Keep this change")'); await page.waitForSelector('#claude-page .held', { state: 'detached' }); assert.equal(note().text, 'something new');
+    assert.equal(await page.inputValue('#claude-page-text'), 'typed by me');
+    const quiet = errors.length; await page.click('text=Save my changes'); await page.waitForTimeout(700);
+    assert.deepEqual(errors.splice(quiet).map(e => /status of 409/.test(e)), [true], 'the one refusal the browser notes');
+    assert.match(await page.textContent('#claude-page .said'), /^The page changed since you started typing/); assert.equal(note().text, 'something new'); assert.equal(await page.inputValue('#claude-page-text'), 'typed by me');
+    await page.click('text=Save my changes'); await page.waitForFunction(() => /changed by you/.test(document.querySelector('#claude-page summary').textContent)); assert.equal(note().text, 'typed by me');
+    await page.click('text=Erase page and versions'); await page.waitForTimeout(100); assert.equal(note().text, 'typed by me', 'one press erases nothing');
     await page.click('text=Press again to erase it all'); await page.waitForFunction(() => document.querySelector('#claude-page-text').value === ''); assert.equal(note().prev, undefined);
     claudeSays = () => 'ok'; home.claudeApi.clearKey(); await page.click('.tab[data-tab=room]');
   });

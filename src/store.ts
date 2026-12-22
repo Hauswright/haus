@@ -47,8 +47,8 @@ export interface Message { id: number; who: Who; ai: boolean; text: string; at: 
   /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
   /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string;
   /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote';
-  /** v0.4.3: what Claude (API) did besides answering, as Haus did it (never its own claim) */ did?: PageDid[]; /** lines its page change added and took away */ lines?: [number, number] }
-export type PageDid = 'page' | 'page-waits' | 'page-long' | 'page-cut' | 'later' | 'later-full';
+  /** v0.4.3: what Claude (API) did besides answering, as Haus did it (never its own claim) */ did?: PageDid[]; /** lines its page change adds and takes away */ lines?: [number, number]; /** which waiting change (Notes.held.at) */ held?: number }
+export type PageDid = 'page-waits' | 'page-busy' | 'page-moved' | 'page-long' | 'page-cut' | 'page-two' | 'later' | 'later-full' | 'later-board' | 'later-private';
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
@@ -120,8 +120,7 @@ export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, st
 export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string;
   /** v0.4.3: the page of Claude (API), which has no tools: Haus sends it with every answer. The person can change it too. */ page?: true;
   /** the person changed it last */ by?: 'you'; /** may hold what the person wrote to this AI alone: no other AI gets it */ alone?: true;
-  /** every change this AI makes waits for the person */ ask?: true;
-  /** earlier versions, newest first */ prev?: PageText[]; /** a change made after reading text from outside: it waits for the person */ held?: PageText & { why: string } }
+  /** earlier versions, newest first */ prev?: PageText[]; /** a change this AI proposes: nothing until the person keeps it. `outside`: it had text from outside in front of it */ held?: PageText & { outside?: true } }
 /** How many lines were added and taken away between two versions. */
 export function lineDiff(was: string, now: string): [number, number] {
   const left = new Map<string, number>(), split = (s: string) => s ? s.split('\n') : [];
@@ -130,6 +129,11 @@ export function lineDiff(was: string, now: string): [number, number] {
   for (const l of split(now)) { const n = left.get(l) ?? 0; if (n) left.set(l, n - 1); else add++; }
   return [add, [...left.values()].reduce((a, b) => a + b, 0)];
 }
+/** A page read back from the file: versions or a waiting change that are not what Haus writes are left out. */
+const cleanPage = (n: Notes): Notes => {
+  const { prev, held, ...rest } = n, ok = (v: unknown): v is PageText => !!v && typeof v === 'object' && typeof (v as PageText).text === 'string' && (v as PageText).text.length <= STORE.maxPage && Number.isFinite((v as PageText).at);
+  return n.page ? { ...rest, at: Number.isFinite(n.at) ? n.at : 1, ...(Array.isArray(prev) && prev.some(ok) ? { prev: prev.filter(ok).slice(0, STORE.maxPageBack) } : {}), ...(ok(held) ? { held } : {}) } : rest;
+};
 export interface PageText { text: string; at: number; by?: 'you'; alone?: true }
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
@@ -197,7 +201,7 @@ export interface Taint { ai: string; key?: string; why: string; at: number }
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { /** told the message's number before anyone hears of the message */ first?: (id: number) => void; /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote'; did?: PageDid[]; lines?: [number, number] }
+export interface PostMore { /** told the message's number before anyone hears of the message */ first?: (id: number) => void; /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote'; did?: PageDid[]; lines?: [number, number]; held?: number }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -527,7 +531,7 @@ export class Room {
           const tasks: Task[] = Array.isArray(j.tasks) ? j.tasks.filter((t: Task) => t && Number.isInteger(t.id) && typeof t.title === 'string') : [];
           this.#s = { ...j, next: Math.max(Number(j.next) || 1, top + 1), paused: j.paused === true, tasks,
             nextTask: Math.max(Number(j.nextTask) || 1, tasks.reduce((n, t) => Math.max(n, t.id), 0) + 1),
-            notes: Array.isArray(j.notes) ? j.notes.filter((n: Notes) => n && typeof n.ai === 'string' && typeof n.text === 'string') : [],
+            notes: Array.isArray(j.notes) ? j.notes.filter((n: Notes) => n && typeof n.ai === 'string' && typeof n.text === 'string').map(cleanPage) : [],
             seen: Array.isArray(j.seen) ? j.seen.filter((x: Seen) => x && typeof x.ai === 'string' && Number.isInteger(x.id))
               .map((x: Seen) => ({ ai: x.ai, id: x.id, ...(Array.isArray(x.got) ? { got: x.got.filter(Number.isInteger).slice(-STORE.maxGot) } : {}), ...(Number.isInteger(x.seq) ? { seq: x.seq } : {}), ...(Number.isFinite(x.at) ? { at: x.at } : {}) })) : [],
             // A room from before v0.2.10 has no questions, no feed of changes and no name for the person: they start empty.
@@ -709,7 +713,7 @@ export class Room {
     if (ai && more.outside === true) this.taint(by, 'this AI marked one of its posts as using text from outside the room');
     const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
-      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}), ...(more.did?.length ? { did: more.did } : {}), ...(more.lines ? { lines: more.lines } : {}) };
+      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}), ...(more.did?.length ? { did: more.did } : {}), ...(more.lines ? { lines: more.lines } : {}), ...(more.held ? { held: more.held } : {}) };
     more.first?.(m.id);
     this.#push(m);
     return m;
@@ -1452,61 +1456,55 @@ export class Room {
   }
 
   // ---- the page of an AI without tools (v0.4.3): Claude (API). Kept in the room file, so a restart changes nothing. ----
+  // Claude only ever proposes: every change waits for the person (Celadon's own ask, workshop #97).
   #page(ai: string): Notes { return this.#s.notes.find(x => x.ai === ai) ?? { ai, text: '', at: 0, page: true }; }
-  /** Puts `next` on the page. The version before stays, so the person can go back to it. */
-  #setPage(p: Notes, next: PageText, says: string, actor = 'you'): Notes {
-    const { held, ask } = p, was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...(p.alone ? { alone: p.alone } : {}) };
-    const prev = [...(p.at ? [was] : []), ...(p.prev ?? [])].slice(0, STORE.maxPageBack);
-    return this.#putPage({ ai: p.ai, page: true, ...next, prev, ...(held ? { held } : {}), ...(ask ? { ask } : {}) }, says, actor);
-  }
-  #putPage(n: Notes, says: string, actor = 'you'): Notes {
+  #putPage(n: Notes, says = '', kept = false): Notes {
     // The work record keeps that the page changed, who did it and how much, never its words: the person can still erase those.
     const old = this.#page(n.ai), [added, removed] = lineDiff(old.text, n.text);
-    if (added || removed) this.record(actor, 'page-changed', { name: n.ai, added, removed, size: n.text.length }, 'witnessed');
     this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
-    if (says) this.#change(actor === 'you' ? 'you' : n.ai, 'notes', n.ai, says);
+    if (old.text !== n.text) this.record('you', 'page-changed', { name: n.ai, added, removed, size: n.text.length, ...(kept ? { kept: true } : {}) }, 'witnessed');
+    if (says) this.#change('you', 'notes', n.ai, `${says} of ${n.ai}`);
     this.#save(); this.#emit({ kind: 'notes', data: n });
     return n;
   }
-  /** The AI's own change, the whole page each time. Too long is refused whole, never cut. `outside`: it had read text from
-   *  outside, so the change waits for the person. `alone`: it could see what the person wrote to it alone. */
-  writePage(ai: string, text: string, how: { outside?: boolean; alone?: boolean; key?: string } = {}): { did: 'page' | 'page-waits' | 'page-long' | 'same'; lines?: [number, number] } {
+  /** The AI proposes a whole new page. Too long is refused whole, never cut; so is a second change while one waits, and one
+   *  made from a page the person has changed or erased since (`from`: the version it was shown). Nothing counts until kept. */
+  writePage(ai: string, text: string, how: { from: number; outside?: boolean; alone?: boolean; key?: string }): { did: PageDid | 'same'; lines?: [number, number]; held?: number } {
     const p = this.#page(ai), clean = plain(text, STORE.maxPage + 1);
+    if (p.at !== how.from) return { did: 'page-moved' };
+    if (p.held) return { did: 'page-busy' };
     if (clean.length > STORE.maxPage) return { did: 'page-long' };
     if (clean === p.text) return { did: 'same' };
-    const lines = lineDiff(p.text, clean);
-    const next: PageText = { text: clean, at: Date.now(), ...(clean && (how.alone || p.alone) ? { alone: true as const } : {}) };
-    if (how.outside || p.ask) { this.#putPage({ ...p, held: { ...next, why: how.outside ? `${ai} had text from outside the room in front of it when it wrote this` : 'you asked to see every change first' } }, ''); return { did: 'page-waits', lines }; }
-    this.#setPage(p, next, next.text ? 'changed its notes page' : 'cleared its notes page', this.#aiActor(ai, how.key));
-    return { did: 'page', lines };
+    const lines = lineDiff(p.text, clean), at = Math.max(Date.now(), p.at + 1);
+    this.record(this.#aiActor(ai, how.key), 'page-proposed', { name: ai, added: lines[0], removed: lines[1], size: clean.length }, 'witnessed');
+    this.#putPage({ ...p, held: { text: clean, at, ...(clean && (how.alone || p.alone) ? { alone: true as const } : {}), ...(how.outside ? { outside: true as const } : {}) } });
+    return { did: 'page-waits', lines, held: at };
   }
-  /** What the person does with the page. `at`: the version they were looking at; anything newer refuses, so nobody presses
-   *  Keep or Save on words they have not seen. */
-  editPage(ai: string, act: { text?: unknown; do?: unknown }, at: unknown): Notes | string {
-    const p = this.#page(ai), now = Date.now(), stale = 'the page changed while you were looking at it; read it again first';
+  /** What the person does with the page. `at`: the version of the page they were looking at (for keep and drop also `held`:
+   *  the waiting change); anything newer refuses, so nobody presses Keep or Save on words they have not seen. */
+  editPage(ai: string, act: { text?: unknown; do?: unknown; held?: unknown }, at: unknown): Notes | string {
+    const p = this.#page(ai), now = Math.max(Date.now(), p.at + 1), stale = 'the page changed while you were looking at it; read it again first';
+    const was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...(p.alone ? { alone: p.alone } : {}) }, held = p.held ? { held: p.held } : {};
+    const prev = [...(p.at ? [was] : []), ...(p.prev ?? [])].slice(0, STORE.maxPageBack);
+    if (at !== p.at || ((act.do === 'keep' || act.do === 'drop') && p.held && act.held !== p.held.at)) return stale;
     if (act.do === 'keep' || act.do === 'drop') {
       if (!p.held) return 'no change is waiting';
-      if (at !== p.held.at) return stale;
-      const { held, ...rest } = p;
-      if (act.do === 'drop') return this.#putPage(rest, '');
-      return this.#setPage(rest, { text: held.text, at: now, ...(held.alone || held.text && p.alone ? { alone: true as const } : {}) }, 'approved a change to the notes page of Claude (API)');
+      if (act.do === 'drop') { const { held: _h, ...rest } = p; return this.#putPage(rest); }
+      return this.#putPage({ ai, page: true, text: p.held.text, at: now, ...(p.held.alone ? { alone: true as const } : {}), prev }, 'kept a change to the notes page', true);
     }
-    if (at !== p.at) return stale;
     if (act.do === 'back') {
       const [last, ...older] = p.prev ?? [];
       if (!last) return 'there is no earlier version';
       // The one it replaces goes to the end of the list, so pressing it again and again comes round to every version.
-      const was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...(p.alone ? { alone: p.alone } : {}) };
-      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...(last.alone ? { alone: last.alone } : {}), prev: [...older, was], ...(p.held ? { held: p.held } : {}), ...(p.ask ? { ask: p.ask } : {}) }, 'went back to an earlier notes page of Claude (API)');
+      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...(last.alone ? { alone: last.alone } : {}), prev: [...older, was], ...held }, 'went back to an earlier notes page');
     }
-    if (act.do === 'ask' || act.do === 'free') { const { ask: _w, ...rest } = p; return this.#putPage(act.do === 'ask' ? { ...rest, ask: true } : rest, ''); }
-    if (act.do === 'share') { const { alone: _a, ...rest } = p; return this.#putPage({ ...rest, at: now }, ''); }
-    if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you', ...(p.ask ? { ask: p.ask } : {}) }, 'cleared the notes page of Claude (API)');
-    if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, ask, free, share or forget';
+    if (act.do === 'share') { const { alone: _a, ...rest } = p; return this.#putPage({ ...rest, at: now }); }
+    if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you' }, 'cleared the notes page');
+    if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, share or forget';
     const text = plain(act.text, STORE.maxPage + 1);
     if (text.length > STORE.maxPage) return `the page holds ${STORE.maxPage} characters at most`;
-    if (text === p.text) return p.at ? p : 'nothing to save';
-    return this.#setPage(p, { text, at: now, by: 'you', ...(text && p.alone ? { alone: true as const } : {}) }, 'changed the notes page of Claude (API)');
+    if (text === p.text) return p;
+    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...(text && p.alone ? { alone: true as const } : {}), prev, ...held }, 'changed the notes page');
   }
 
   // ---- what each AI has read ----
