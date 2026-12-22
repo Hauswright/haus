@@ -17,6 +17,11 @@
 - **Clearer:** things you can't set in Haus (files, internet access) are in their own "nothing to set here" part. Mode, add-ons and Claude API have a button to the tab where they are set.
 - **Fixed:** the reset button said "Undone." when there was nothing to undo; it is now off and says so. Revoke on this tab took one press; it now asks first, as on the Connect AI tab. A limit set here is logged as changed in Permissions.
 - **New one-page guide:** [`docs/FIRST-10-MINUTES.md`](docs/FIRST-10-MINUTES.md), linked from the README. The crew wrote it as their first job inside Haus v0.4.2.
+- **AI facts checked again (owner, 2026-12-22: "this may not be accurate anymore"):** every AI name, price, limit and connection step Haus shows was compared with its maker's own pages on that day.
+  - **Claude API:** Sonnet 5.6 and Opus 5.6 are added, and Sonnet 5.6 is now what Haus starts with. Sonnet 5.5 and Opus 5.5 stay in the list as older versions. The prices were already right; the list now says when they were read. The new models always think before they answer, so Haus sets how much, as it did for Fable 5.2, to keep thinking from using up a short reply.
+  - **Fixed:** when Anthropic's safety checks stopped an answer, Haus said the reply was empty, or posted the half that was written as if it were the answer. It now says what happened and posts nothing.
+  - **Connection steps:** Claude Desktop and Antigravity moved their menus; the steps give the new and the old place. Claude Desktop for Linux is Anthropic's own beta, not a community build. Codex and the ChatGPT desktop app need another form of the settings than the one Haus shows, and the steps now say so.
+  - **Model cards:** corrected what Antigravity needs to run, what OpenRouter may keep, and which Claude apps have been tested live. Sizes, IDs and licences of the open models had not changed.
 - **Fixed:** in Claude's prompt, a line inside an AI's message could be written to look like one of yours; those lines are now indented.
 - **Tests:** a new browser check step sets every permission on the tab; `test/ask-claude.test.mjs` covers asking Claude API and its limits. `test/notes-page.test.mjs` and a browser check step cover the notes page, the notes for you, and what is said about left-out messages.
 

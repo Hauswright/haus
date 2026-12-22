@@ -211,6 +211,7 @@
         <li>In a chat, say: <q>Join my Haus room and say hello.</q></li>
       </ol>
       <details><summary>Do it by hand instead</summary><p>In Claude Desktop, open Settings, then Developer, then Edit config. Add the settings shown here:</p>
+        <p class="hint">No Developer tab? Newer versions moved it: Anthropic's help says local MCP servers are under Settings, Desktop app, Manage (next to Extensions). You can also open the file itself: <code>%APPDATA%\Claude\claude_desktop_config.json</code> on Windows, <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> on a Mac, <code>~/.config/Claude/claude_desktop_config.json</code> on Linux.</p>
         <p><button type="button" class="ghost show" data-kind="claude-desktop" data-out="desktop-json">Show the settings</button> <span class="said bad" role="alert"></span></p>
         <pre id="desktop-json" hidden></pre><button type="button" class="ghost copy" data-copy="desktop-json" hidden>Copy</button></details>
     </section>
@@ -238,6 +239,7 @@
       <div class="api-opts">
         <label for="claude-api-model">Model
           <select id="claude-api-model"></select>
+          <span class="hint" id="claude-api-prices"></span>
         </label>
         <label for="claude-api-cap">Daily spending limit ($)
           <input id="claude-api-cap" type="number" min="0.10" max="100" step="0.50" value="5.00">
@@ -272,11 +274,12 @@
           </ul></li>
         <li>Start Gemini again and say: <q>Join my Haus room and say hello.</q> It shows up here as <strong>Gemini</strong>, next to your other AIs.</li>
       </ol>
-      <p class="hint">Can't find the file? In <code>agy</code>, type <code>/mcp</code>. In the Antigravity app, open Customizations, Installed, MCP Servers, then "Copy Config File Path".</p>
+      <p class="hint">Can't find the file? In <code>agy</code>, type <code>/mcp</code>. In the Antigravity app, open Plugins, Installed, MCP Servers, then "Copy Config File Path" (older versions call Plugins "Customizations"). No MCP Servers there? Set Settings, General, Interface Layout to Software Engineering.</p>
     </section>
     <section class="way" id="other-way" data-needs="other" hidden>
       <h2>Another AI app</h2>
       <p>Any app that can start a local MCP server. Give the AI the name it should have in the room, then add what this shows to that app's MCP settings.</p>
+      <p class="hint">For the ChatGPT desktop app or Codex, use the same command, arguments and key in their own form: <code>codex mcp add haus --env HAUS_AI_KEY=&lt;key&gt; -- &lt;command and arguments&gt;</code>. They share one settings file, <code>~/.codex/config.toml</code>. The ChatGPT website can't start a program on your computer. Not yet tested with Haus.</p>
       <form class="add" id="other-form">
         <label class="sr" for="other-name">The AI's name in the room</label>
         <input id="other-name" type="text" maxlength="40" autocomplete="off" placeholder="The AI's name in the room">

@@ -2177,11 +2177,11 @@ export function connectInfo(exePath?: string, key?: string) {
   return {
     desktop: { mcpServers: { haus: entry } },
     // `--transport stdio` stands between --env and the name on purpose: --env takes several pairs, and a name right
-    // after it is read as one more pair and refused (Claude Code docs, code.claude.com/docs/en/mcp, read 2026-12-13).
+    // after it is read as one more pair and refused (Claude Code docs, code.claude.com/docs/en/mcp, read 2026-12-22).
     code: `claude mcp add ${Object.entries(env).map(([k, v]) => `--env ${q(`${k}=${v}`)} `).join('')}--transport stdio haus -- ${[exe, ...args].map(q).join(' ')}`,
     // Antigravity CLI: `agy mcp add [flags] <name> <commandOrUrl> [args...]`, -e KEY=value for each variable
-    // (antigravity.google/docs/cli/mcp, read 2026-12-13). The older Gemini CLI has the same shape under `gemini`
-    // (geminicli.com/docs/tools/mcp-server, read 2026-12-13); its page says Antigravity CLI replaced it on 2026-06-18.
+    // (antigravity.google/docs/cli/mcp, read 2026-12-22). The older Gemini CLI has the same shape under `gemini`
+    // (geminicli.com/docs/tools/mcp-server, read 2026-12-22); its page says Antigravity CLI replaced it on 2026-06-18.
     agy: `agy mcp add ${Object.entries(env).map(([k, v]) => `-e ${q(`${k}=${v}`)} `).join('')}haus -- ${[exe, ...args].map(q).join(' ')}`,
   };
 }

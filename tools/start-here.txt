@@ -307,7 +307,8 @@ HOW TO STOP
 - To start again, double-click Haus.exe.
 - To remove Haus: quit it, delete Haus.exe and the %APPDATA%\Haus
   folder. To take it out of Claude Desktop, remove the "haus" entry
-  from its settings (Settings, Developer, Edit config).
+  from its settings (Settings, Developer, Edit config; in newer
+  versions, Settings, Desktop app, Manage next to Extensions).
 
 IF SOMETHING IS WRONG
 - Nothing happens when you double-click Haus.exe: wait up to a minute on

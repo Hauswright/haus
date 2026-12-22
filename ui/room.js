@@ -1157,6 +1157,7 @@ function drawClaudeApi(st) {
   if (!st.inFlight) $('#claude-stream')?.remove();
   const sel = $('#claude-api-model');
   if (sel && Array.isArray(st.models)) {
+    if (st.pricesRead) $('#claude-api-prices').textContent = `Names and prices from Anthropic's pages, read ${st.pricesRead}. MTok = 1 million tokens (in / out).`;
     const existing = [...sel.options].map(o => o.value).join(',');
     const next = st.models.map(m => m.id).join(',');
     if (existing !== next) {

@@ -43,5 +43,6 @@ All connections are created from Haus’s **Connect AI** tab so each AI gets its
 
 - **Claude Code:** Copy the `claude mcp add ...` command shown in Haus.
 - **Antigravity (`agy` CLI / App):** Copy the `agy mcp add ...` command (or MCP config JSON block) shown in Haus.
-- **Claude Desktop (Linux / community builds):** Uses `~/.config/Claude/claude_desktop_config.json` (or `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json`).
-- **ChatGPT / other MCP clients:** Use **Another AI app** on the **Connect AI** tab, give it its own name (e.g., `ChatGPT`), and paste the generated `mcpServers.haus` entry into that client’s MCP settings.
+- **Claude Desktop (Anthropic's Linux beta, for Ubuntu 22.04 or newer and Debian 12 or newer):** Uses `~/.config/Claude/claude_desktop_config.json` (or `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json`).
+- **Other MCP clients:** Use **Another AI app** on the **Connect AI** tab, give the AI its own name, and paste the generated `mcpServers.haus` entry into that client’s MCP settings.
+- **Codex, or the ChatGPT desktop app where it is offered:** They read `~/.codex/config.toml`, not that JSON. Use the same command, arguments and key: `codex mcp add haus --env HAUS_AI_KEY=<key> -- <command and arguments>` ([OpenAI’s docs](https://learn.chatgpt.com/docs/extend/mcp), read 2026-12-22; not yet tested with Haus). The ChatGPT website can’t start a program on your computer.

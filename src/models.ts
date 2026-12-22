@@ -20,17 +20,19 @@ import { statfsSync } from 'node:fs';
 import { CONTROL_WORDS } from './store.js';
 import type { Kind } from './keys.js';
 
-export const MODELS_READ = '2026-12-13';
+export const MODELS_READ = '2026-12-22';
 export interface Source { url: string; read: string; how: 'whole' | 'summary'; what: string }
 export const SOURCES = {
   claudeTerms: { url: 'https://www.anthropic.com/news/updates-to-our-consumer-terms', read: MODELS_READ, how: 'summary', what: 'Anthropic, "Updates to Consumer Terms and Privacy Policy", published 2025-08-28' },
   claudePricing: { url: 'https://claude.com/pricing', read: MODELS_READ, how: 'summary', what: 'Claude plans: what the Free plan lists' },
   claudeDownload: { url: 'https://claude.com/download', read: MODELS_READ, how: 'summary', what: 'Claude desktop app: systems offered' },
+  claudeInstall: { url: 'https://support.claude.com/en/articles/10065433', read: MODELS_READ, how: 'summary', what: 'Claude Help Center, installing Claude Desktop: the systems it needs' },
   claudeInjection: { url: 'https://www.anthropic.com/research/prompt-injection-defenses', read: MODELS_READ, how: 'summary', what: 'Anthropic, prompt injection in browser use, published 2025-11-24' },
   agentDojo: { url: 'https://arxiv.org/html/2406.13352v3', read: MODELS_READ, how: 'whole', what: 'AgentDojo (Debenedetti and others, ETH Zurich), v3 of 2024-11-24, Table 3: targeted attack success rate' },
   explosive: { url: 'https://arxiv.org/abs/2609.22510', read: MODELS_READ, how: 'summary', what: 'Szczepaniak and others, "Defusing Explosive Prompts", submitted 2026-09-18 (abstract only)' },
   antigravityTerms: { url: 'https://antigravity.google/terms', read: MODELS_READ, how: 'summary', what: 'Google Antigravity terms, section 5 (the page shows no date)' },
   antigravityPricing: { url: 'https://antigravity.google/pricing', read: MODELS_READ, how: 'summary', what: 'Google Antigravity plans: the $0 plan for individuals' },
+  antigravityDownload: { url: 'https://antigravity.google/download', read: MODELS_READ, how: 'summary', what: 'Google Antigravity downloads: minimum requirements for each system' },
   geminiApiTerms: { url: 'https://aistudio.google.com/docs/terms', read: MODELS_READ, how: 'summary', what: 'Gemini API Additional Terms, effective 2026-03-23: unpaid services' },
   geminiCliQuota: { url: 'https://geminicli.com/docs/resources/quota-and-pricing/', read: MODELS_READ, how: 'summary', what: 'Gemini CLI quotas, last updated 2026-06-18' },
   ollamaQwen3: { url: 'https://ollama.com/library/qwen3', read: MODELS_READ, how: 'whole', what: 'Ollama library: the qwen3 page (tool calling) and its /tags page: sizes and IDs' },
@@ -106,20 +108,20 @@ const local = (o: { id: string; name: string; maker: string; gb: number; sizeWor
 export const OPTIONS: readonly Option[] = [
   { id: 'claude', name: 'Claude', maker: 'Anthropic', group: 'frontier', runs: 'hosted', free: 'There is a free plan with limits set by Anthropic. Paid plans have higher limits.',
     card: {
-      privacy: { text: 'What your AI reads in Haus goes to Anthropic, on your own account. On the Free, Pro and Max plans Anthropic trains new models on your chats when a setting in Privacy Settings is on, and you can switch it at any time. With it on, your data is kept five years; with it off, 30 days.', src: ['claudeTerms'] },
+      privacy: { text: 'What your AI reads in Haus goes to Anthropic, on your own account. On the Free, Pro and Max plans (its page does not name the newer Ultra plan) Anthropic trains new models on your chats when a setting in Privacy Settings is on, and you can switch it at any time. With it on, your data is kept five years; with it off, 30 days.', src: ['claudeTerms'] },
       tricked: { text: `Tested by its maker, and not solved. Anthropic tested Claude in a web browser, giving an attacker 100 tries. Attacks succeeded 1.4% of the time against Opus 4.5 with its newest safeguards, and 8.0% against the model alone. Anthropic says: "No browser agent is immune to prompt injection." ${DOJO} Not tested: the model the free plan gives you today, working with Haus. ${TRICK_ALL}`, src: ['claudeInjection', 'agentDojo'], gap: true },
       licence: { text: 'A service under Anthropic\'s consumer terms, not a download. The plans page lists "Desktop extensions: Yes" and "Connectors: Yes" for Free, and Claude Code on the Pro plan and higher. Claude does not come with Haus, and Haus never signs in for you: your own Claude app starts Haus as a tool.', src: ['claudePricing'] },
-      hardware: { text: 'The model runs on Anthropic\'s computers, so any computer that runs the Claude desktop app will do: it is offered for Windows (x64) and macOS, and for Linux in beta (Ubuntu and Debian).', src: ['claudeDownload'] },
+      hardware: { text: 'The model runs on Anthropic\'s computers, so any computer that runs the Claude desktop app will do: it is offered for Windows 10 or newer and macOS, and for Linux in beta (Ubuntu 22.04 or newer, Debian 12 or newer).', src: ['claudeDownload', 'claudeInstall'] },
       download: { text: 'You download only the Claude desktop app, not a model. We have not checked how big the app is.', src: ['claudeDownload'], gap: true },
       integrity: { text: 'Get the app from claude.com/download or the Microsoft Store. We found no checksum (a code for checking the file) on that page. On Windows, the installer\'s Properties, Digital Signatures tab should show a valid signature.', src: ['claudeDownload'], gap: true },
     },
-    connect: { kind: 'claude-desktop', tried: true, steps: ['The steps are just below. Use Claude Desktop (Haus can set it up for you), or Claude Code if your plan includes it.'], note: 'Tested with Claude.', src: ['claudePricing'] } },
+    connect: { kind: 'claude-desktop', tried: true, steps: ['The steps are just below. Use Claude Desktop (Haus can set it up for you), or Claude Code if your plan includes it.'], note: 'Tested live with Claude API in the room. Claude Desktop and Claude Code: not yet tested in a live run.', src: ['claudePricing'] } },
   { id: 'gemini', name: 'Gemini', maker: 'Google', group: 'frontier', runs: 'hosted', free: 'Google\'s Antigravity app has a $0 plan for individuals with a "Baseline agent quota refreshed weekly". Its page does not say how much that is.',
     card: {
       privacy: { text: 'What your AI reads in Haus goes to Google, on your own account. Antigravity\'s terms say: "We use Interactions to evaluate, develop, and improve Google and Alphabet research", that "Google employees and contractors may access, view, review and use Interactions", and "Please don\'t submit confidential information or any data you wouldn\'t want a reviewer to see". You can turn that use off in a setting, and it is off by default on Gemini\'s business team plans. The free version of the Gemini API has similar terms.', src: ['antigravityTerms', 'geminiApiTerms'] },
       tricked: { text: `Not tested: we found no results for today's Gemini. ${DOJO} A 2026 research paper, not yet peer reviewed, says one kind of hidden instruction worked in 43-83% of cases across nine coding agents, including Gemini CLI, Claude Code and Qwen Code (we read only its summary). ${TRICK_ALL}`, src: ['agentDojo', 'explosive'], gap: true },
       licence: { text: 'A service under Google\'s terms, not a download. Gemini CLI\'s own page says Antigravity CLI replaced it on 2026-06-18. Gemini does not come with Haus, and Haus never signs in for you.', src: ['antigravityTerms', 'antigravityPricing', 'geminiCliQuota'] },
-      hardware: { text: 'The model runs on Google\'s computers. We have not checked which systems the Antigravity app and its `agy` command can be installed on.', src: ['antigravityPricing'], gap: true },
+      hardware: { text: 'The model runs on Google\'s computers. The Antigravity app is offered for Windows 10 (64-bit) or newer, macOS 13 or newer, and Linux (such as Ubuntu 20 or newer, Debian 10 or newer). Its `agy` command runs on the same three.', src: ['antigravityDownload'] },
       download: { text: 'You download only the Antigravity app or command, not a model. We have not checked how big it is.', src: ['antigravityPricing'], gap: true },
       integrity: { text: 'Get it from antigravity.google itself. We found no checksum (a code for checking the file) there.', src: ['antigravityPricing'], gap: true },
     },
@@ -139,7 +141,7 @@ export const OPTIONS: readonly Option[] = [
   { id: 'openrouter-free', name: 'Open models on OpenRouter\'s free tier', maker: 'OpenRouter, and the provider behind each model', group: 'open-hosted', runs: 'hosted',
     free: 'Models with an ID ending in ":free" allow 20 requests a minute and 50 a day, or 1000 a day once you have bought 10 credits.',
     card: {
-      privacy: { text: 'What your AI reads in Haus goes to OpenRouter and on to the provider running the model. OpenRouter says it "does not store your prompts or responses, unless you opt in", and: "We document which providers may capture data for training, and provide settings to control how your own prompts may be used." So it depends on the provider: read the model\'s page and set your privacy settings before you use it.', src: ['openrouterData'] },
+      privacy: { text: 'What your AI reads in Haus goes to OpenRouter and on to the provider running the model. OpenRouter says it "does not store your prompts or responses, unless you opt in" or its checks flag them as child abuse material. For some models, it or the provider may keep them to prevent abuse. It also says: "We document which providers may capture data for training, and provide settings to control how your own prompts may be used." So it depends on the provider: read the model\'s page and set your privacy settings before you use it.', src: ['openrouterData'] },
       tricked: { text: `Not measured: it depends on which model you pick, and we found no test results for these models on this service. ${DOJO} ${TRICK_ALL}`, src: ['agentDojo', 'claudeInjection'], gap: true },
       licence: { text: 'A service under the terms of OpenRouter and of each provider, which we have not read. The models can be downloaded by anyone, each under its own licence. Nothing of it comes with Haus, and Haus holds no OpenRouter key of yours.', src: ['openrouterLimits'], gap: true },
       hardware: { text: 'The model runs on the provider\'s computers. This computer needs only an app that supports MCP (the standard way AI apps connect to tools like Haus) and accepts an OpenRouter key.', src: ['janMcp'] },
@@ -185,7 +187,7 @@ export type Verdict = 'yes' | 'tight' | 'no' | 'unknown';
 export function fit(o: Option, pc: Pc): { verdict: Verdict; why: string } {
   if (o.id === 'claude') return pc.os === 'win32' || pc.os === 'darwin' ? { verdict: 'yes', why: `Yes: the Claude desktop app is offered for ${pc.osName}.` }
     : pc.os === 'linux' ? { verdict: 'tight', why: 'Probably: the Claude desktop app for Linux is in beta (Ubuntu and Debian).' } : { verdict: 'unknown', why: `Unknown: we found no Claude desktop app for ${pc.osName}.` };
-  if (o.runs === 'hosted') return { verdict: 'unknown', why: o.id === 'gemini' ? 'We have not checked whether the Antigravity app can be installed on this computer. The AI itself runs on Google\'s servers.' : 'Unknown: it depends on the app you choose, not on how powerful this computer is.' };
+  if (o.runs === 'hosted') return { verdict: 'unknown', why: o.id === 'gemini' ? 'The Antigravity app is offered for Windows 10 or newer, macOS 13 or newer, and Linux. Haus has not checked this computer\'s version. The AI itself runs on Google\'s servers.' : 'Unknown: it depends on the app you choose, not on how powerful this computer is.' };
   const need = o.local!.gb;
   if (pc.ramGb === null) return { verdict: 'unknown', why: `Unknown: Haus could not read this computer's memory. Our estimate is ${Math.ceil(need + FIT.loadGb)} GB to load the model and ${Math.ceil(need + FIT.comfortGb)} GB to work comfortably.` };
   const disk = pc.diskFreeGb === null ? ' Free disk space is unknown.' : pc.diskFreeGb < need + 1 ? ` Not enough free disk space for the ${need} GB download (${pc.diskFreeGb} GB free).` : '';

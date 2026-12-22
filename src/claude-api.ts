@@ -8,14 +8,16 @@
 //     cost reserved before the call, daily spend cap for each day (UTC), whose count is saved in the room file so a restart keeps it, concurrency capped at 1, and all replies/errors redacted.
 //   - Hardcoded HTTPS endpoint (api.anthropic.com/v1/messages) with redirect: 'error' and strict response size/time
 //     caps, so a key can never be redirected or exfiltrated to another host.
-//   - Model IDs and base prices verified against Anthropic's Models Overview (platform.claude.com/docs/en/models/overview,
-//     read 2026-12-13).
+//   - Model IDs and base prices verified against Anthropic's Models Overview and Pricing (platform.claude.com/docs/en/models/overview and
+//     /docs/en/about-claude/pricing, read 2026-12-22).
 import { readFileSync, statSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { KeyBroker, redact, type Price, type Request, type Send } from './broker.js';
 import { fold, STORE, type Message, type Task } from './store.js';
 
 export const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages';
+// The newest version is 2026-10-21. It removes sampling settings Haus never sends, so nothing here needs it; 2023-06-01
+// is still served (platform.claude.com/docs/en/api/migration-2026-10-21, read 2026-12-22).
 export const ANTHROPIC_VERSION = '2023-06-01';
 export const CLAUDE_API_NAME = 'Claude (API)';
 
@@ -39,13 +41,21 @@ export interface ClaudeModelSpec {
   readonly label: string;
   readonly summary: string;
   readonly price: Price;
+  /** Send a thinking effort with each request. These models always think, and thinking counts toward the longest reply. */
+  readonly effort?: true;
 }
 
+/** The day the names and prices below were compared with Anthropic's own pages. Shown beside the model list. */
+export const CLAUDE_PRICES_READ = '2026-12-22';
+// The first is the default. Older versions stay for as long as Anthropic serves them: a start command may name one, and
+// saved spending from a model that is not listed would be dropped.
 export const CLAUDE_API_MODELS: readonly ClaudeModelSpec[] = [
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', summary: 'Everyday balance ($2 / $10 per MTok)', price: { inPerMTokCents: 200, outPerMTokCents: 1000 } },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', summary: 'Everyday balance ($2 / $10 per MTok)', price: { inPerMTokCents: 200, outPerMTokCents: 1000 }, effort: true },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', summary: 'Fastest & lowest cost ($0.10 / $0.50 per MTok for prompts up to 100K tokens; Haus sends less)', price: { inPerMTokCents: 10, outPerMTokCents: 50 } },
-  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', summary: 'Strong coding & knowledge work ($4 / $20 per MTok)', price: { inPerMTokCents: 400, outPerMTokCents: 2000 } },
-  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', summary: 'Deepest reasoning ($8 / $40 per MTok)', price: { inPerMTokCents: 800, outPerMTokCents: 4000 } },
+  { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', summary: 'Strong coding & knowledge work ($4 / $20 per MTok; only with Anthropic\'s 30-day data retention)', price: { inPerMTokCents: 400, outPerMTokCents: 2000 }, effort: true },
+  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', summary: 'Deepest reasoning ($8 / $40 per MTok; only with Anthropic\'s 30-day data retention)', price: { inPerMTokCents: 800, outPerMTokCents: 4000 }, effort: true },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', summary: 'Older version ($2 / $10 per MTok)', price: { inPerMTokCents: 200, outPerMTokCents: 1000 } },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', summary: 'Older version ($4 / $20 per MTok)', price: { inPerMTokCents: 400, outPerMTokCents: 2000 } },
 ] as const;
 
 export const DEFAULT_CLAUDE_MODEL = CLAUDE_API_MODELS[0].id;
@@ -87,6 +97,7 @@ export interface ClaudeApiStatus {
   source: KeySource;
   model: string;
   models: readonly { id: string; label: string; summary: string; inPerMTokCents: number; outPerMTokCents: number }[];
+  pricesRead: string;
   dailyCapCents: number;
   spentTodayCents: number;
   /** What answers asked for by AIs may use of the daily cap, and have used (v0.4.3). */
@@ -684,10 +695,10 @@ export class ClaudeApi {
       const u = computeUsageCents((res?.body as { usage?: unknown } | undefined)?.usage, model.price);
       return { status: res.status, body: res.body, costCents: res.costCents ?? (u.costCents || undefined) };
     }
-    const fableConfig = model.id === 'claude-fable-5-2'
+    const effortConfig = model.effort
       ? { thinking: { type: 'adaptive' }, output_config: { effort: Number(body.max_tokens) >= 8192 ? 'medium' : 'low' } }
       : {};
-    const payload = { model: model.id, stream: true, ...fableConfig, ...body };
+    const payload = { model: model.id, stream: true, ...effortConfig, ...body };
     const timeoutSignal = AbortSignal.timeout(CLAUDE_API_LIMITS.timeoutMs);
     const signal = this.#activeAbort ? AbortSignal.any([this.#activeAbort.signal, timeoutSignal]) : timeoutSignal;
     const r = await fetch(CLAUDE_API_URL, {
@@ -827,6 +838,7 @@ export class ClaudeApi {
       source: this.#source,
       model: this.#model.id,
       models: CLAUDE_API_MODELS.map(m => ({ id: m.id, label: m.label, summary: m.summary, inPerMTokCents: m.price.inPerMTokCents, outPerMTokCents: m.price.outPerMTokCents })),
+      pricesRead: CLAUDE_PRICES_READ,
       dailyCapCents: this.#dailyCapCents,
       aiCapCents: Math.floor(this.#dailyCapCents * CLAUDE_API_LIMITS.aiShare), aiSpentTodayCents: this.#broker.spentToday('m', 'ais', now),
       spentTodayCents,
@@ -876,6 +888,13 @@ export class ClaudeApi {
         const err = friendlyApiError(res.status, res.body);
         this.#lastError = err;
         return { error: err, status: res.status === 429 ? 429 : 502 };
+      }
+      // Anthropic's safety checks can stop an answer before or partway through (HTTP 200, stop_reason "refusal"). What was
+      // written so far is not an answer, so none of it goes in the room.
+      if ((res.body as { stop_reason?: unknown } | null)?.stop_reason === 'refusal') {
+        const err = 'Anthropic\'s safety checks stopped this answer, so Haus put nothing in the room. It can still count toward your spending. Try asking in another way, or pick another model.';
+        this.#lastError = err;
+        return { error: err, status: 422 };
       }
       const raw = extractReplyText(res.body);
       if (!raw) {
