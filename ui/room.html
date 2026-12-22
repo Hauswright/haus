@@ -113,7 +113,10 @@
       <button type="button" class="ghost small" id="pause" aria-pressed="false">Pause AI access</button>
     </div>
     <section class="token-panel" id="token-panel" aria-label="Claude API use and cost" hidden></section>
-    <div class="here" id="here" aria-label="Who is here" hidden></div>
+    <div class="here" id="here" role="group" aria-label="Who is here" hidden>
+      <button type="button" class="chip fold" id="ais-fold" aria-expanded="true" aria-controls="here-ais" hidden><span class="arrow" aria-hidden="true"></span><span><span id="ais-fold-count"></span><span class="hint" id="ais-fold-doing"></span></span></button>
+      <div class="here-ais" id="here-ais" role="group" aria-label="Your AIs"></div>
+    </div>
     <form class="add me-form" id="me-form" hidden>
       <label class="sr" for="me-name">The name you go by in the room</label>
       <input id="me-name" type="text" maxlength="40" autocomplete="off" placeholder="The name you go by in the room (your AIs see it)">

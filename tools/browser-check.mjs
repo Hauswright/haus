@@ -203,6 +203,26 @@ try {
     await page.waitForFunction(() => !document.querySelector('#here .chip.ai .st'), null, { timeout: 6000 });
     assert.equal((await (await ai('/ai/room')).json()).here.ais[0].status, undefined, 'gone for the AIs too');
   });
+  await step('your AIs fold away under your name: you stay, the closed line says what they are up to, and the choice is kept', async () => {
+    const fold = page.locator('#ais-fold');
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true', 'open until the person closes it');
+    assert.equal((await fold.textContent()).trim(), 'Your AIs (1)');
+    await fold.focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.isHidden('#here-ais'), true); assert.equal(await page.isVisible('#me-chip'), true, 'the person always shows');
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+    assert.equal((await fold.textContent()).trim(), 'Your AIs (1): 1 here');
+    await ai('/ai/status', { text: 'sorting', minutes: 0.04 });
+    await page.waitForFunction(() => document.querySelector('#ais-fold').textContent.trim() === 'Your AIs (1): 1 here, 1 with a status');
+    assert.equal(await page.isHidden('#here-ais'), true, 'news never opens it by itself');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ais-fold', 'a redraw keeps the keyboard\'s place');
+    await page.waitForFunction(() => document.querySelector('#ais-fold').textContent.trim() === 'Your AIs (1): 1 here', null, { timeout: 6000 });
+    assert.equal(await page.locator('.msg:visible').count() > 0, true, 'messages never fold');
+    await page.screenshot({ path: `${SHOTS}/ais-folded.png` });
+    await page.reload(); await page.waitForSelector('#ais-fold');
+    assert.equal(await page.isHidden('#here-ais'), true, 'kept in this browser');
+    await page.click('#ais-fold');
+    assert.equal(await page.isVisible('#here .chip.ai'), true);
+  });
   await step('a question from an AI: its options are buttons; one tap answers, once; the AI is told', async () => {
     const q = await (await ai('/ai/asks', { question: '<i>Which</i> colour for the header?', options: ['Blue', '<b>Green</b>', 'Keep it'], recommended: 2 })).json();
     await page.waitForSelector('.msg.ask button.opt');

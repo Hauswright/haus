@@ -901,17 +901,25 @@ function face(id) {
 const formerly = (k) => { const w = k.was?.[k.was.length - 1]; return w && Date.now() - w.at < FORMERLY_MS ? w : null; };
 
 // ---- who is here: you (and the name you go by), and each connected AI with what it says it is doing ----
+// You always show. Your AIs can be folded away under your name; that choice stays in this browser, and no AI is told of it.
+const FOLD_KEY = 'haus_ais_hidden';   // the preview on the setup page (app.js) uses the same one
+function readAisHidden() { try { return localStorage.getItem(FOLD_KEY) === '1'; } catch { return false; } }
+function keepAisHidden(on) { try { if (on) localStorage.setItem(FOLD_KEY, '1'); else localStorage.removeItem(FOLD_KEY); } catch { /* no storage: the choice lasts until the page closes */ } }
+let aisHidden = readAisHidden();
 function drawHere() {
-  const box = $('#here'), now = Date.now(), list = aisNow?.list ?? [];
-  // Your own chip is made once and kept (so it keeps the keyboard's place); the AIs' chips are drawn again.
+  const now = Date.now(), list = aisNow?.list ?? [];
+  // Your own chip and the button that folds your AIs away are made once and kept (so they keep the keyboard's place);
+  // the AIs' chips are drawn again.
   let me = $('#me-chip');
   if (!me) {
     me = el('button', { type: 'button', class: 'chip me', id: 'me-chip', 'aria-expanded': 'false' });
     me.addEventListener('click', () => { const f = $('#me-form'); f.hidden = !f.hidden; me.setAttribute('aria-expanded', String(!f.hidden)); if (!f.hidden) { $('#me-name').value = personName === 'the person' ? '' : personName; $('#me-name').focus(); } });
+    $('#here').prepend(me);
+    $('#ais-fold').addEventListener('click', () => { aisHidden = !aisHidden; keepAisHidden(aisHidden); drawHere(); });
   }
   me.textContent = personName === 'the person' ? 'You (set the name your AIs see)' : `You: ${personName}`;
   me.setAttribute('aria-expanded', String(!$('#me-form').hidden));
-  let soonest = 0;
+  let soonest = 0, here = 0, statuses = 0;
   const apiChip = claudeApi?.configured && claudeApi?.enabled
     ? el('span', { class: `chip ai${!paused ? ' on' : ''}`, 'data-ai': 'Claude (API)' },
         el('span', { class: 'dot', 'aria-hidden': 'true' }),
@@ -919,9 +927,11 @@ function drawHere() {
         el('span', { class: 'nm', text: 'Claude (API)' }),
         el('span', { class: 'hint seen', text: paused ? ' paused' : claudeApi.inFlight ? ' replying…' : ' ready' }))
     : null;
-  box.replaceChildren(me, ...list.map(k => {
+  $('#here-ais').replaceChildren(...list.map(k => {
     const on = !paused && (k.waiting || (k.usedAt && now - k.usedAt < ONLINE_MS)), st = k.status && k.status.until > now ? k.status : null;
     if (st && (!soonest || st.until < soonest)) soonest = st.until;
+    if (on) here++;
+    if (st) statuses++;
     const was = formerly(k);
     return el('span', { class: `chip ai${on ? ' on' : ''}`, 'data-ai': k.name },
       el('span', { class: 'dot', 'aria-hidden': 'true' }), miniMaskByKey(k.id, k.name) ?? face(k.id), el('span', { class: 'nm', text: k.name }),
@@ -929,6 +939,15 @@ function drawHere() {
       el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
       st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
   }), ...(apiChip ? [apiChip] : []));
+  // Folding is only for the eye: the closed line still says how many AIs there are and what they are up to.
+  const total = list.length + (apiChip ? 1 : 0), replying = apiChip && !paused && claudeApi.inFlight;
+  const renamed = list.filter(formerly).length;
+  const doing = [paused && 'paused', here && `${here} here`, replying ? '1 replying' : apiChip && !paused && '1 ready', statuses && `${statuses} with a status`, renamed && `${renamed} renamed lately`].filter(Boolean);
+  $('#ais-fold').hidden = !total;
+  $('#ais-fold').setAttribute('aria-expanded', String(!aisHidden));
+  $('#ais-fold-count').textContent = `Your AIs (${total})`;
+  $('#ais-fold-doing').textContent = aisHidden ? `: ${doing.join(', ') || 'none here now'}` : '';
+  $('#here-ais').hidden = aisHidden || !total;
   // A status is taken off the chip when its time is up, and "here" fades by itself.
   clearTimeout(hereTimer);
   hereTimer = setTimeout(drawHere, soonest ? Math.min(HERE_REDRAW_MS, Math.max(500, soonest - now + 200)) : HERE_REDRAW_MS);

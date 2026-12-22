@@ -275,6 +275,19 @@ function renderSuggestions() {
   });
 }
 
+// The AIs fold away under your name here as they do in the room, and it is the same choice: kept in this browser only.
+{
+  const FOLD_KEY = 'haus_ais_hidden', b = $('#ais-fold'), list = $('#preview-ais');
+  let hidden = false;
+  try { hidden = localStorage.getItem(FOLD_KEY) === '1'; } catch { /* no storage: start open */ }
+  const draw = () => { b.setAttribute('aria-expanded', String(!hidden)); list.hidden = hidden; $('#ais-fold-doing').textContent = hidden ? '1 working, 1 listening, 1 drafting' : ''; };
+  b.addEventListener('click', () => {
+    hidden = !hidden; draw();
+    try { if (hidden) localStorage.setItem(FOLD_KEY, '1'); else localStorage.removeItem(FOLD_KEY); } catch { /* lasts until the page closes */ }
+  });
+  draw();
+}
+
 $('#undo').addEventListener('click', () => { if (keeper.undo()) paint(); });
 paint();
 $('#undo').disabled = true;

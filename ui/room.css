@@ -144,11 +144,16 @@ button.ghost.confirm { border-color: var(--accent2); color: var(--accent2); }
 .here { display: flex; flex-wrap: wrap; gap: .4rem; padding-bottom: .7rem; }
 .chip { display: inline-flex; align-items: baseline; gap: .3rem; border: 1px solid var(--line); border-radius: 999px; padding: .15rem .65rem; font-size: .92rem; background: var(--surface); color: var(--ink); }
 button.chip { cursor: pointer; font: inherit; font-size: .92rem; }
+.chip.fold { text-align: left; }
 .chip .dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--line); align-self: center; }
 .chip.on .dot { background: var(--accent2); }
 .chip .nm { font-weight: 600; }
 .chip .st { color: var(--accent2); }
 .chip .st::before { content: '· '; color: var(--muted); }
+.here-ais { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .4rem; margin-left: .7rem; padding-left: .7rem; border-left: 2px solid var(--line); }
+.here-ais[hidden], .chip.fold[hidden] { display: none; }
+.arrow { flex: none; align-self: center; width: .45rem; height: .45rem; margin: 0 .15rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+[aria-expanded="true"] > .arrow { transform: translateY(-.1rem) rotate(45deg); }
 .me-form[hidden], .replying[hidden], select[hidden] { display: none; }
 .sys { align-self: center; margin: 0; max-width: 90%; text-align: center; color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
 .msg .foot { display: flex; gap: .6rem; align-items: baseline; margin-top: .2rem; }
