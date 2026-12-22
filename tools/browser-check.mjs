@@ -212,10 +212,20 @@ try {
     assert.equal(await fold.getAttribute('aria-expanded'), 'false');
     assert.equal((await fold.textContent()).trim(), 'Your AIs (1): 1 here');
     await ai('/ai/status', { text: 'sorting', minutes: 0.04 });
-    await page.waitForFunction(() => document.querySelector('#ais-fold').textContent.trim() === 'Your AIs (1): 1 here, 1 with a status');
+    const reads = (t) => page.waitForFunction((x) => document.querySelector('#ais-fold').textContent.trim() === x, t, { timeout: 6000 });
+    await page.waitForFunction(() => document.querySelector('#here-ais .st'));      // the news has arrived
+    assert.equal(await page.locator('#ais-fold.on:not(.warned)').count(), 1, 'lit: one is here');
+    home.room.taint('Claude', 'a test page');
+    await reads('Your AIs (1): 1 here, 1 has read outside text');                   // a fold never hides a warning
+    assert.equal(await page.locator('#ais-fold.warned').count(), 1);
+    assert.equal(await page.locator('#here-ais .chip.ai .tag.taint').textContent(), 'from outside', 'and the open list says which AI');
     assert.equal(await page.isHidden('#here-ais'), true, 'news never opens it by itself');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'ais-fold', 'a redraw keeps the keyboard\'s place');
-    await page.waitForFunction(() => document.querySelector('#ais-fold').textContent.trim() === 'Your AIs (1): 1 here', null, { timeout: 6000 });
+    home.room.clearTaint('Claude');
+    await reads('Your AIs (1): 1 here');
+    // the same words in the readable contrast the look promises (WCAG AA)
+    assert.ok(await page.evaluate(() => { const lum = (c) => { const v = c.match(/[\d.]+/g).slice(0, 3).map(x => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      const a = lum(getComputedStyle(document.querySelector('#ais-fold-doing')).color), b = lum(getComputedStyle(document.body).backgroundColor); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); }) >= 4.5);
     assert.equal(await page.locator('.msg:visible').count() > 0, true, 'messages never fold');
     await page.screenshot({ path: `${SHOTS}/ais-folded.png` });
     await page.reload(); await page.waitForSelector('#ais-fold');

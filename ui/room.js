@@ -707,7 +707,7 @@ async function listen() {
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
   on('routing', () => { fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
-  on('taint', (t) => { taints = t ?? []; for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
+  on('taint', (t) => { taints = t ?? []; drawHere(); for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
   on('permissions', () => { refreshPermissions(); });
   on('masks', (m) => { masksNow = m; drawMasks(); drawHere(); guide(); });
@@ -919,34 +919,44 @@ function drawHere() {
   }
   me.textContent = personName === 'the person' ? 'You (set the name your AIs see)' : `You: ${personName}`;
   me.setAttribute('aria-expanded', String(!$('#me-form').hidden));
-  let soonest = 0, here = 0, statuses = 0;
+  let soonest = 0, here = 0;
+  // Two things a person should act on, said on the AI's own chip and, when the list is folded, on the button.
+  const outside = (n) => taints.some(t => t.ai === n), unmarked = (id) => (masksNow?.targets ?? []).some(t => t.aiKeyId === id && !t.hasMask);
+  const flags = (n, id) => [outside(n) ? el('span', { class: 'tag taint', title: 'It has read text from outside the room, which can hide instructions that trick an AI.', text: 'from outside' }) : null,
+    unmarked(id) ? el('span', { class: 'tag', title: 'It can\'t read or write until you make its key mark, on the Key marks tab.', text: 'needs a key mark' }) : null];
   const apiChip = claudeApi?.configured && claudeApi?.enabled
     ? el('span', { class: `chip ai${!paused ? ' on' : ''}`, 'data-ai': 'Claude (API)' },
         el('span', { class: 'dot', 'aria-hidden': 'true' }),
         miniMaskByKey(masksNow?.claudeApiKeyId, 'Claude (API)'),
         el('span', { class: 'nm', text: 'Claude (API)' }),
-        el('span', { class: 'hint seen', text: paused ? ' paused' : claudeApi.inFlight ? ' replying…' : ' ready' }))
+        el('span', { class: 'hint seen', text: paused ? ' paused' : claudeApi.inFlight ? ' replying…' : ' ready' }), ...flags(CLAUDE, masksNow?.claudeApiKeyId))
     : null;
   $('#here-ais').replaceChildren(...list.map(k => {
     const on = !paused && (k.waiting || (k.usedAt && now - k.usedAt < ONLINE_MS)), st = k.status && k.status.until > now ? k.status : null;
     if (st && (!soonest || st.until < soonest)) soonest = st.until;
     if (on) here++;
-    if (st) statuses++;
     const was = formerly(k);
     return el('span', { class: `chip ai${on ? ' on' : ''}`, 'data-ai': k.name },
       el('span', { class: 'dot', 'aria-hidden': 'true' }), miniMaskByKey(k.id, k.name) ?? face(k.id), el('span', { class: 'nm', text: k.name }),
       was ? el('span', { class: 'hint was', text: ` formerly ${was.name}` }) : null,
       el('span', { class: 'hint seen', text: on ? (k.waiting ? ' listening' : ' here') : k.usedAt ? ` last here ${when(k.usedAt)}` : k.readAt ? ` last read ${when(k.readAt)}` : ' not here yet' }),
-      st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null);
+      st ? el('span', { class: 'st', text: st.text }) : null, st ? el('span', { class: 'hint', text: ` until ${clock(st.until)}` }) : null, ...flags(k.name, k.id));
   }), ...(apiChip ? [apiChip] : []));
   // Folding is only for the eye: the closed line still says how many AIs there are and what they are up to.
+  // An AI's status is its own words, so the button doesn't sum those up.
   const total = list.length + (apiChip ? 1 : 0), replying = apiChip && !paused && claudeApi.inFlight;
-  const renamed = list.filter(formerly).length;
-  const doing = [paused && 'paused', here && `${here} here`, replying ? '1 replying' : apiChip && !paused && '1 ready', statuses && `${statuses} with a status`, renamed && `${renamed} renamed lately`].filter(Boolean);
-  $('#ais-fold').hidden = !total;
-  $('#ais-fold').setAttribute('aria-expanded', String(!aisHidden));
+  const all = [...list.map(k => [k.name, k.id]), ...(apiChip ? [[CLAUDE, masksNow?.claudeApiKeyId]] : [])];
+  const renamed = list.filter(formerly).length, read = all.filter(([n]) => outside(n)).length, bare = all.filter(([, id]) => unmarked(id)).length;
+  const doing = [paused && 'paused', here && `${here} here`, replying ? '1 replying' : apiChip && !paused && '1 ready', renamed && `${renamed} renamed lately`].filter(Boolean);
+  const warn = [read && `${read} ${read === 1 ? 'has' : 'have'} read outside text`, bare && `${bare} ${bare === 1 ? 'needs' : 'need'} a key mark`].filter(Boolean);
+  const fold = $('#ais-fold');
+  fold.hidden = !total;
+  fold.setAttribute('aria-expanded', String(!aisHidden));
+  fold.classList.toggle('on', aisHidden && (here > 0 || !!replying));
+  fold.classList.toggle('warned', aisHidden && warn.length > 0);
   $('#ais-fold-count').textContent = `Your AIs (${total})`;
   $('#ais-fold-doing').textContent = aisHidden ? `: ${doing.join(', ') || 'none here now'}` : '';
+  $('#ais-fold-warn').textContent = aisHidden && warn.length ? `, ${warn.join(', ')}` : '';
   $('#here-ais').hidden = aisHidden || !total;
   // A status is taken off the chip when its time is up, and "here" fades by itself.
   clearTimeout(hereTimer);
