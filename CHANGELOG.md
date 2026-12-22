@@ -1,4 +1,12 @@
 # Changelog
+## Unreleased (for v0.4.3): set every permission on the Permissions tab
+- **Why:** the owner opened Permissions and could not click anything (2026-12-21). A row only had a button while its setting was on, to turn it down; turning anything up lived on other tabs.
+- **Set in place:** the freedom level (a list), AI access (on or paused), AIs choosing their own names (on or off), and the limits for when you're away. Each connected AI has its own limit and Revoke there too. The same controls on the Connect AI tab and in the room still work.
+- **Same safeguards:** raising the level or allowing self-naming asks you to confirm in the row, levels 3 and 4 ask twice, and the Home password is asked where it was before. In Institution mode levels 3 and 4 can't be picked, and self-naming links to where you can allow it. No new routes.
+- **Clearer:** things you can't set in Haus (files, internet access) are in their own "nothing to set here" part. Mode, add-ons and Claude API have a button to the tab where they are set.
+- **Fixed:** the reset button said "Undone." when there was nothing to undo; it is now off and says so. Revoke on this tab took one press; it now asks first, as on the Connect AI tab. A limit set here is logged as changed in Permissions.
+- **Tests:** a new browser check step sets every permission on the tab.
+
 ## v0.4.2 (2026-12-21): "Masks" are now "Key marks"
 - **Includes v0.4.1** (plain wording, below), which was not released on its own.
 - **Why:** the owner asked whether "Masks" was the right name (workshop #96). Every AI on the crew said to rename it: a mask sounds like a disguise, or like hiding data, and this picture shows which key an AI uses. The owner picked "Key mark".

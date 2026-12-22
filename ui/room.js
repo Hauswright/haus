@@ -907,7 +907,7 @@ function show(name, push = true) {
   for (const b of document.querySelectorAll('.tab[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === name));
   if (name === 'board' && loaded) retire('board');
   if (name === 'masks') { if (masksNow) drawMasks(); else refreshMasks(); }
-  if (name === 'permissions') refreshPermissions();
+  if (name === 'permissions') { permArm = null; permMsg = null; awayDraft = null; drawPermissions(true); refreshPermissions(); }
   if (name === 'security' && typeof refreshLockedStore === 'function') void refreshLockedStore();
   if (name === 'security' && typeof refreshWorkRecord === 'function') void refreshWorkRecord();
   if (push && location.hash.slice(1) !== name) history.replaceState(null, '', name === 'room' ? location.pathname : `#${name}`);
@@ -1617,62 +1617,136 @@ async function setExtra(id, on, ck) {
 $('#mode-pick-institution')?.addEventListener('click', () => pickMode('institution', $('#mode-said')));
 $('#mode-pick-everyday')?.addEventListener('click', () => pickMode('everyday', $('#mode-said')));
 $('#mode-switch')?.addEventListener('click', () => pickMode(modeNow?.mode === 'institution' ? 'everyday' : 'institution', $('#mode-part-said')));
-async function undoPerm(target, keyId) {
-  const said = $('#perm-said');
-  said.className = 'said'; said.textContent = '';
+// The Permissions tab sets each permission in place (owner, 2026-12-21: "easy and straight forward for users to set each").
+// More freedom asks once in the row (twice for levels 3 and 4) and for the Home password when one is set; less takes one press.
+let permArm = null, permMsg = null, permBusy = false, permDrawn = '', awayDraft = null;   // permArm: the row waiting for a yes
+function armPerm(arm) { permArm = arm; permMsg = null; drawPermissions(); if (arm?.ask) announce(arm.ask); }
+async function setPerm(row, path, body, done) {
+  if (permBusy) return;
+  permBusy = true; permMsg = null;
   try {
-    const r = await api('/api/permissions/undo', keyId ? { target, keyId } : { target });
+    const r = await api(path, body);
     if (r.permissions) permsNow = r.permissions;
     if (r.control !== undefined) control = r.control;
     if (r.selfName !== undefined) selfName = r.selfName;
-    if (r.paused !== undefined) setPaused(r.paused);
-    if (r.ais) drawAis(r.ais);
-    drawLevels(); drawPermissions(); calm();
-    said.textContent = 'Undone.';
-  } catch (e) { said.className = 'said bad'; said.textContent = e.message; }
+    if (r.idlePolicy) { idlePolicyNow = r.idlePolicy; idleUsageNow = r.idleUsage; }
+    if (r.paused !== undefined) { setPaused(r.paused); permsNow.current.paused = r.paused; }
+    drawAis(r.ais ?? aisNow);
+    drawLevels(); calm();
+    permMsg = { row, text: typeof done === 'function' ? done(r) : done };
+  } catch (e) { permMsg = { row, text: e.message, bad: true }; }
+  permBusy = false; permArm = null;
+  drawPermissions(true); announce(permMsg.text);
+  if (path === '/api/pause') refreshPermissions();   // its answer has no log
 }
+const undoPerm = (row, target, done, keyId) => setPerm(row, '/api/permissions/undo', keyId ? { target, keyId } : { target }, done);
+function goTo(tab, sel) { show(tab); const n = $(sel); if (n?.offsetParent) n.scrollIntoView({ block: 'start' }); }
 const PERM_LABELS = { mode: 'How Haus runs (Institution or Everyday)', extra: 'Add-on allowed in Institution mode', first_run: 'First-time setup', control: 'AI freedom level', self_name: 'AIs choosing their own names', legacy_key: 'Old shared key',
   ai_connect: 'AI connected', ai_revoke: 'AI cut off (revoked)', ai_limit: 'Limit for one AI', claude_desktop_config: 'Claude Desktop settings file',
   ai_pause: 'AI access paused or resumed', setup_proposal: 'Setup an AI suggested', file_scope: 'Files outside Haus', outside_access: 'Network access',
   mask_mint: 'Key mark made', mask_revoke: 'Key mark revoked' };
-function drawPermissions() {
+function drawPermissions(force = false) {
   const sum = $('#perm-summary'), logBox = $('#perm-log');
   if (!sum || !logBox || !permsNow) return;
   const c = permsNow.current;
-  const row = (name, stateText, isOn, desc, actionBtn = null, highRisk = false) => el('div', { class: 'perm-row' },
-    el('div', { class: 'perm-meta' },
-      el('span', { class: 'perm-name', text: name }),
-      el('span', { class: `tag ${isOn ? (highRisk ? 'risk-high' : 'state-on') : 'state-off'}`, text: stateText }),
-      el('p', { class: 'hint', text: desc })),
-    actionBtn);
-  const rows = [
-    row('AI freedom level', `level ${c.control}: ${c.controlWord}`, c.control > 0,
-      `${c.autoDrafts ? 'Tasks an AI drafts go on the board without asking you, except sensitive ones.' : 'Tasks an AI drafts wait for your approval.'} Every plan waits for your signature.`,
-      c.control > 0 ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (back to level 0)', on: { click: () => undoPerm('control') } }) : null,
-      c.control >= 3),
-    row('AI access to this Home', c.paused ? 'PAUSED' : 'ON', !c.paused,
-      c.paused ? 'Haus refuses all AI requests until you resume access in the room.' : 'Connected AIs can use this Home. Pausing stops them all at once.',
-      !c.paused ? el('button', { type: 'button', class: 'ghost small', text: 'Pause AI access', on: { click: () => undoPerm('ai_pause') } }) : null),
-    row('AIs choosing their own names', c.selfName ? 'ON' : 'OFF', c.selfName,
-      'When this is on, each connected AI may choose its own name once.',
-      c.selfName ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (turn off)', on: { click: () => undoPerm('self_name') } }) : null),
-    row('Old shared key', c.legacyKey ? 'ON (high risk)' : 'OFF', c.legacyKey,
-      'One key shared by all AIs before v0.2 (the file ai-token). It no longer lets any AI in.',
-      c.legacyKey ? el('button', { type: 'button', class: 'ghost small', text: 'Undo (turn off)', on: { click: () => undoPerm('legacy_key') } }) : null,
-      true),
-    row('Claude Desktop\'s settings file', c.claudeDesktopWritten.length ? 'CHANGED BY HAUS' : 'NOT CHANGED', c.claudeDesktopWritten.length > 0,
-      c.claudeDesktopWritten.length ? `Haus added itself to: ${c.claudeDesktopWritten.map(w => w.file).join(', ')}` : `If you add Haus to Claude Desktop, it changes this file: ${c.claudeDesktopTargets.join(', ')}`,
-      c.claudeDesktopWritten.length ? el('button', { type: 'button', class: 'ghost small', text: 'Undo this change', on: { click: () => undoPerm('claude_desktop_config') } }) : null,
-      true),
-    row('Files on your computer', 'NOT THROUGH HAUS', false, 'Haus gives AIs no way to open or change your files. An AI app can still do so with its own tools.'),
-    row('Internet access', 'NOT THROUGH HAUS', false, 'Haus gives AIs no way to go online. An AI app can still do so with its own tools.'),
-  ];
-  for (const k of c.connectedAis ?? []) {
-    rows.push(row(`Connected AI: ${k.name}`, k.cap !== undefined ? `no higher than level ${k.cap}` : 'connected', true,
-      `${KIND[k.kind] ?? k.kind}, connected ${when(k.at)}.`,
-      el('button', { type: 'button', class: 'ghost small', text: `Revoke ${k.name}`, on: { click: () => undoPerm('ai_revoke', k.id) } })));
-  }
-  sum.replaceChildren(...rows);
+  // Drawn again only when something on it changed: an AI checking in must not close a list you have open.
+  const now = JSON.stringify([permsNow, modeNow, permArm, permMsg, idlePolicyNow, claudeApi?.configured, claudeApi?.enabled]);
+  if (!force && now === permDrawn) return;
+  permDrawn = now;
+  const had = $('#permissions').contains(document.activeElement) ? document.activeElement.id : '';
+  const button = (id, text, click, cls = 'ghost') => el('button', { type: 'button', class: `${cls} small`, id, text, on: { click } });
+  // One row: what it is, what it means now, its control, then (when it applies) the question to confirm and what happened.
+  const row = (id, name, desc, control, tag = null) => el('div', { class: 'perm-row', id: `perm-row-${id}` },
+    el('div', { class: 'perm-meta' }, el('span', { class: 'perm-name', id: `perm-name-${id}`, text: name }), tag, el('p', { class: 'hint', text: desc })),
+    control,
+    permArm?.row === id ? el('div', { class: `confirm-box${permArm.high ? ' high' : ''}` }, el('span', { text: permArm.ask }),
+      button('perm-yes', permArm.yes, () => { if (Date.now() - permArm.at >= ARM_MS) permArm.go(); }, 'solid'),
+      button('perm-no', 'Cancel', () => armPerm(null))) : null,
+    permMsg?.row === id ? el('p', { class: `said${permMsg.bad ? ' bad' : ''}`, text: permMsg.text }) : null);
+  const tag = (text, cls) => el('span', { class: `tag ${cls}`, text });
+  const flip = (id, on, onText, offText, click) => el('button', { type: 'button', role: 'switch', class: 'switch', id: `perm-${id}`, 'aria-checked': String(on), 'aria-labelledby': `perm-name-${id}`, on: { click } },
+    el('span', { class: 'switch-track', 'aria-hidden': 'true' }), el('span', { class: 'switch-word', text: on ? onText : offText }));
+
+  const maxLevel = modeNow ? modeNow.maxLevel : FULL;
+  const setLevelHere = (n, opts = {}) => setPerm('level', '/api/control', { level: n, source: 'permissions', ...opts }, (r) => `Saved. The level is now ${r.control}, "${CONTROL[r.control]}".`);
+  const level = el('select', { id: 'perm-level', 'aria-labelledby': 'perm-name-level' }, ...CONTROL.map((w, n) =>
+    el('option', { value: String(n), disabled: n > maxLevel, text: `${n}: ${w}${n > maxLevel ? ' (off in Institution mode)' : ''}` })));
+  level.value = String(permArm?.row === 'level' ? permArm.level : c.control);
+  level.addEventListener('change', () => {
+    const n = Number(level.value), high = n >= 3, base = { row: 'level', level: n, high };
+    if (n === c.control) { armPerm(null); return; }
+    if (n < c.control) { setLevelHere(n); return; }
+    const last = () => armPerm({ ...base, at: high ? Date.now() : 0, ask: `${high ? 'Step 2 of 2' : 'Not changed yet'}: raise the level for all your AIs from ${c.control} to ${n}, "${CONTROL[n]}"? ${high ? '' : LEVEL_MEANS[n]}`.trim(), yes: `Confirm level ${n}`,
+      go: () => setLevelHere(n, { confirm: true, ...(high ? { doubleConfirm: true } : {}) }) });
+    if (high) armPerm({ ...base, at: 0, ask: `Not changed yet. High risk, step 1 of 2: level ${n}, "${CONTROL[n]}". ${LEVEL_MEANS[n]}`, yes: 'I understand, continue', go: last });
+    else last();
+  });
+
+  const nameOk = !modeNow || modeNow.extras.find(x => x.id === 'self-name')?.on !== false;
+  const selfNaming = !nameOk ? button('perm-names-security', 'Allow it on the Security tab', () => goTo('security', '#mode-part'))
+    : flip('names', c.selfName, 'On', 'Off', () => {
+      const go = (allow) => setPerm('names', '/api/selfname', { allow, ...(allow ? { confirm: true } : {}), source: 'permissions' }, allow ? 'On. Each AI may choose its own name once.' : 'Off.');
+      if (c.selfName) go(false);
+      else armPerm({ row: 'names', at: 0, ask: 'Not changed yet: let each connected AI choose its own name once? You can rename it afterwards.', yes: 'Confirm', go: () => go(true) });
+    });
+
+  const num = (id, key, max, label) => {
+    const i = el('input', { type: 'number', id, min: '1', max: String(max), class: 'num-short', 'aria-label': label });
+    i.value = String((awayDraft ?? idlePolicyNow)[key]);
+    i.addEventListener('input', () => { awayDraft = { ...idlePolicyNow, ...awayDraft, [key]: i.value }; });
+    return i;
+  };
+  const away = el('form', { class: 'perm-away' }, num('perm-away-min', 'timeoutMinutes', 1440, 'Minutes without activity from you before counting starts'), el('span', { text: 'minutes, then' }),
+    num('perm-away-calls', 'maxCalls', 1000, 'Requests each AI may make while you are away'), el('span', { text: 'requests' }), el('button', { type: 'submit', class: 'ghost small', id: 'perm-away-save', text: 'Save' }));
+  away.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = { ...idlePolicyNow, ...awayDraft };
+    void setPerm('away', '/api/idle-policy', { timeoutMinutes: Number(v.timeoutMinutes), maxCalls: Number(v.maxCalls) }, () => { awayDraft = null; return 'Limits saved.'; });
+  });
+
+  sum.replaceChildren(
+    row('level', 'AI freedom level', LEVEL_MEANS[c.control], level, c.control >= 3 ? tag('high risk', 'risk-high') : null),
+    row('access', 'AI access to this Home', c.paused ? 'Paused: Haus refuses every AI request until you turn this on.' : 'Connected AIs can use this Home. Turning this off pauses them all at once.',
+      flip('access', !c.paused, 'On', 'Paused', () => setPerm('access', '/api/pause', { paused: !c.paused, source: 'permissions' }, (r) => r.paused ? 'Paused. Haus refuses every AI request.' : 'On. Your connected AIs can use this Home again.'))),
+    row('names', 'AIs choosing their own names', nameOk ? 'When this is on, each connected AI may choose its own name once.' : 'Off in Institution mode: each AI keeps the name you gave it.', selfNaming),
+    row('away', 'When you\'re away', 'After this long without activity from you in Home, each AI may make this many more requests. Then Haus pauses it until you are active in Home again.', away));
+
+  // Each connected AI: a limit of its own, and Revoke.
+  const ais = c.connectedAis ?? [];
+  $('#perm-ais').replaceChildren(...(ais.length ? ais.map((k) => {
+    const id = `ai-${k.id}`;
+    const limit = el('select', { id: `perm-limit-${k.id}`, 'aria-label': `Highest freedom level for ${k.name}` }, el('option', { value: '', text: 'no separate limit' }), ...CONTROL.slice(0, FULL).map((w, n) => el('option', { value: String(n), text: `no higher than ${n}: ${w}` })));
+    limit.value = k.cap === undefined ? '' : String(k.cap);
+    limit.addEventListener('change', () => setPerm(id, `/api/keys/${k.id}`, { limit: limit.value === '' ? null : Number(limit.value), source: 'permissions' }, 'Limit saved.'));
+    return row(id, k.name, `${KIND[k.kind] ?? k.kind}, connected ${when(k.at)}. ${k.cap === undefined || k.cap >= c.control ? `Works at level ${c.control}, like the setting above.` : `Works at level ${k.cap}, because of its own limit.`}`,
+      el('div', { class: 'perm-controls' }, limit, button(`perm-revoke-${k.id}`, 'Revoke', () => armPerm({ row: id, high: true, at: 0, ask: `Cut ${k.name} off now? To bring it back you connect it again on the Connect AI tab.`, yes: 'Confirm revoke',
+        go: async () => {
+          await undoPerm('ais', 'ai_revoke', `${k.name} is cut off.`, k.id);
+          if (!permMsg?.bad) for (const w of ['desktop-json', 'code-cmd', 'gemini-cmd', 'gemini-json', 'other-json']) hideWay($(`#${w}`));   // one of them may show the key that is gone
+        } }))));
+  }) : [row('none', 'No AI is connected yet', 'Once you connect one, you can give it a lower limit or cut it off here.', button('perm-connect', 'Connect an AI', () => show('connect')))]),
+  permMsg?.row === 'ais' ? el('p', { class: `said${permMsg.bad ? ' bad' : ''}`, text: permMsg.text }) : '');
+
+  const inst = c.mode !== 'everyday';
+  $('#perm-more').replaceChildren(
+    row('mode', 'Mode and add-ons', inst ? 'Institution mode: add-ons are off unless you allow one, and the level stops at 2 unless you allow levels 3 and 4.' : 'Everyday mode: every add-on can be used.', button('perm-go-mode', 'Change on the Security tab', () => goTo('security', '#mode-part')), tag(inst ? 'Institution' : 'Everyday', 'state-on')),
+    row('api', 'Claude API in the room', 'Your own API key, its model and its daily spending limit.', button('perm-go-api', 'Change on the Connect AI tab', () => goTo('connect', '#claude-api-way')), claudeApi?.configured && claudeApi?.enabled ? tag('on', 'state-on') : tag('off', 'state-off')));
+
+  // Facts, not settings: no control, unless there is something to take back.
+  const wrote = c.claudeDesktopWritten;
+  $('#perm-facts').replaceChildren(
+    row('files', 'Files on your computer', 'Haus gives AIs no way to open or change your files. An AI app can still do so with its own tools, so set that in the AI app.', null),
+    row('net', 'Internet access', 'Haus gives AIs no way to go online. An AI app can still do so with its own tools, so set that in the AI app.', null),
+    row('desktop', 'Claude Desktop\'s settings file', wrote.length ? `Haus added itself to: ${wrote.map(w => w.file).join(', ')}` : `Not changed by Haus. If you add Haus to Claude Desktop, it changes this file: ${c.claudeDesktopTargets.join(', ')}`,
+      wrote.length ? button('perm-desktop-undo', 'Undo this change', () => undoPerm('desktop', 'claude_desktop_config', 'Undone. Any Claude Desktop connection was cut off too.')) : null, wrote.length ? tag('changed by Haus', 'risk-high') : null),
+    row('oldkey', 'Old shared key', `One key shared by all AIs before v0.2 (the file ai-token). It is ${c.legacyKey ? 'on, but' : 'off, and'} it no longer lets any AI in.`,
+      c.legacyKey ? button('perm-oldkey-off', 'Turn it off', () => undoPerm('oldkey', 'legacy_key', 'Off.')) : null));
+
+  const reset = $('#perm-reset-all'), canReset = c.control > 0 || c.selfName || c.legacyKey;
+  reset.disabled = !canReset;
+  $('#perm-said').className = `said${permMsg?.row === 'reset' && permMsg.bad ? ' bad' : ''}`;
+  $('#perm-said').textContent = permMsg?.row === 'reset' ? permMsg.text : canReset ? '' : 'Nothing to reset: all three are already off or at level 0.';
+  if (had && document.activeElement?.id !== had) document.getElementById(had)?.focus({ preventScroll: true });
   const logs = permsNow.log ?? [];
   const anyOn = c.control > 0 || c.selfName || c.legacyKey || c.claudeDesktopWritten.length > 0;
   if (!logs.length) { logBox.replaceChildren(el('p', { class: 'hint', text: anyOn ? 'No permission changes have been logged yet.' : 'No permission changes have been logged yet. AIs are at level 0, self-naming is off and the old key is off.' })); return; }
@@ -1683,7 +1757,7 @@ function drawPermissions() {
     e.confirmed !== 'none' ? el('span', { class: 'tag', text: e.confirmed === 'double' ? 'you confirmed twice' : e.confirmed === 'single' ? 'you confirmed' : `confirmed: ${e.confirmed}` }) : null,
     el('span', { class: 'hint', text: ` ${when(e.at)} · from ${e.from} to ${e.to}${e.detail ? ` (${e.detail})` : ''} · changed in: ${e.source}` }))));
 }
-$('#perm-reset-all')?.addEventListener('click', () => undoPerm('all_safe'));
+$('#perm-reset-all')?.addEventListener('click', () => undoPerm('reset', 'all_safe', 'Done: level 0, self-naming off, old key off.'));
 
 // ---- Key marks tab (v0.3.5, workshop #86: AIs are tools, not characters). Each AI's key mark is a fixed mark drawn from its key
 // alone, shown with its callsign and plain status; nothing on it grows, and neither the AI nor you style it. SVG goes in a

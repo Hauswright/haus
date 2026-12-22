@@ -38,7 +38,7 @@
         <li><strong>An AI in an app is here only while you talk to it there.</strong> It doesn't sit in the room on its own. In Everyday mode, Claude API can answer right in the room when you write.</li>
         <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every plan an AI puts in Haus waits until you press Sign plan and then confirm, even if you give them more freedom later. Your signature is a record, not a lock. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
         <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any online AI you connect sends what it reads here to its own company. A model you run on this computer reads it on this computer.</li>
-        <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Let it continue" on the Connect AI tab, where you can also change both numbers.</li>
+        <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Let it continue" on the Connect AI tab. You can change both numbers there or on the Permissions tab.</li>
         <li><strong>Haus runs only when you start it.</strong> <span class="in-tab">Closing this tab leaves it running: start Haus again to reopen Home, and press "Quit Haus" in the top bar to stop it.</span><span class="in-window" hidden>Closing this window stops it, the same as "Quit Haus" in the top bar. Open Haus from the Start menu to come back.</span></li>
       </ol>
     </details>
@@ -325,11 +325,23 @@
   </main>
   <main id="permissions" class="pane" hidden>
     <h1>Permissions</h1>
-    <p class="lede">AIs start with the least freedom: the settings that give them more start off. The main things you allow are shown here, and most can be undone with one press. Mode and add-ons are on the Security tab. Claude API and the limits for when you're away are on the Connect AI tab.</p>
+    <p class="lede">Set what your AIs may do in Haus. In a new Haus the level is 0 and self-naming is off. Turning either up asks you to confirm; turning it back down is one press.</p>
     <section class="way" id="perm-summary-box">
-      <h2>What is on right now</h2>
+      <h2>For all your AIs</h2>
       <div id="perm-summary"></div>
       <p class="row"><button type="button" class="ghost" id="perm-reset-all">Set freedom to level 0, turn off self-naming and the old key</button> <span id="perm-said" class="said" role="status"></span></p>
+    </section>
+    <section class="way" id="perm-ais-box">
+      <h2>For one AI</h2>
+      <div id="perm-ais"></div>
+    </section>
+    <section class="way" id="perm-more-box">
+      <h2>Set on another tab</h2>
+      <div id="perm-more"></div>
+    </section>
+    <section class="way" id="perm-facts-box">
+      <h2>Good to know (nothing to set here)</h2>
+      <div id="perm-facts"></div>
     </section>
     <section class="way" id="perm-log-box">
       <h2>Permission log</h2>
@@ -454,7 +466,7 @@
       <h2>Your data stays here</h2>
       <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any AI you connect sends what it reads in Home to its own company.</p>
       <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus. Your AI app can't start or restart Haus through its Haus tool.</p>
-      <p class="hint"><strong>When you're away (always on; it gives your AIs a rest):</strong> if you do nothing in Home (or in Home through Remote Mode) for 15 minutes, each AI can make up to 20 more requests. Progress on a plan you signed doesn't count. After that, Haus answers it only with the message <code>idle_paused</code>. The AI can continue once you send or change something in Home, or press <strong>Let it continue</strong> on the Connect AI tab, where you can also change both numbers. Reading, scrolling, or talking to your AI in its own app doesn't count as doing something in Home.</p>
+      <p class="hint"><strong>When you're away (always on; it gives your AIs a rest):</strong> if you do nothing in Home (or in Home through Remote Mode) for 15 minutes, each AI can make up to 20 more requests. Progress on a plan you signed doesn't count. After that, Haus answers it only with the message <code>idle_paused</code>. The AI can continue once you send or change something in Home, or press <strong>Let it continue</strong> on the Connect AI tab. You can change both numbers there or on the Permissions tab. Reading, scrolling, or talking to your AI in its own app doesn't count as doing something in Home.</p>
       <p class="hint">Files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans and key marks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (a key that checks each AI's record of signed work), <code>ai-token</code> (the old shared key, off unless you allow it), <code>master.key.dpapi</code> (the key that opens your Haus data, protected by your Windows account) or <code>master.key</code> (the same key as a plain file, on Linux and macOS or if you chose it), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional private notes, locked with your passphrase), <code>open-home.html</code> (opens Home in your browser), <code>*.v02-backup</code> (a temporary, unencrypted copy made when upgrading; removed the next time Haus starts normally), <code>*.older-plain-*</code> (a backup made if an older Haus was run on this folder), <code>work-record.log</code> and <code>work-record.head</code> (the work record and its latest signature), <code>home-key</code> (the key that signs it), <code>ai-keys.json.unreadable-*</code> (the old file, kept only if Haus can't read it), <code>remote-admin-secret</code> (only with Remote Mode), <code>haus.log</code> (a readable activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). To start Haus without opening a browser tab, run <code>Haus.exe --no-open</code>.</p>
       <p class="hint">Upgrading from v0.2: on your first run in an existing v0.2 folder, Haus encrypts your data files. It keeps temporary, unencrypted <code>*.v02-backup</code> copies, tells you about them, and deletes them the next time it starts normally.</p>
       <p><button type="button" class="ghost" id="guide-again">Show the setup guide</button> <span class="hint">The guide at the top of Home points at each step of connecting your first AI, one at a time.</span></p>
@@ -486,11 +498,11 @@
     </section>
     <section class="way">
       <h2>How freely your AIs act, and sensitive areas</h2>
-      <p>On the Connect AI tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q> (levels 3 and 4 are Everyday add-ons; Institution mode stops at <q>act and tell me</q>). From <q>act and tell me</q> up, tasks an AI drafts from your conversation go on the board right away and you are told. You can take them off again.</p>
+      <p>On the Permissions tab (or the Connect AI tab) you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q> (levels 3 and 4 are Everyday add-ons; Institution mode stops at <q>act and tell me</q>). From <q>act and tell me</q> up, tasks an AI drafts from your conversation go on the board right away and you are told. You can take them off again.</p>
       <p>Every AI plan in Haus waits for your signature at every level, including full freedom — Haus never signs a plan for you. Your signature is a record in Haus; it does not stop an AI app from acting through its own tools. Some early versions of Haus could sign plans for you. If your room has any of those, they are listed under <q>Signed or added for you</q> below, and you can take each one back with one press.</p>
       <p>Haus warns you when a plan or draft touches a sensitive area: security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data. It shows what the AI says about this and what Haus finds in the words. Haus reads only the words: it can't know what an AI means to do.</p>
       <p>Every card that asks you to approve something shows the same things: who is asking, what happens if you say yes, what is likely to follow, the exact text, and the AI's own words, marked as such. Haus writes the lines on what happens and what follows. An AI never does.</p>
-      <p>You can also give one AI less freedom than the rest. Do this on the Connect AI tab, where you read about that AI, or next to its name under Connected AIs. It is optional for every AI, and Haus never sets it for you.</p>
+      <p>You can also give one AI less freedom than the rest. Do this on the Permissions tab, or on the Connect AI tab, where you read about that AI or next to its name under Connected AIs. It is optional for every AI, and Haus never sets it for you.</p>
       <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. If an early version of Haus signed a plan for you, you can still take it back on the plan's card or in the list below.</p>
       <div id="auto-part" hidden><h3 class="sub">Signed or added for you</h3><div id="auto-log"></div></div>
     </section>
@@ -498,7 +510,7 @@
       <h2>Drafts from your conversation, and AI names</h2>
       <p>After you have talked something through in the room, an AI can draft tasks (and a plan) from it. Each draft shows which messages it comes from. You can add them all, choose the ones you want, or dismiss them.</p>
       <p>On its first look at the room in a session, Haus tells each AI plainly what it can do here: its name and where the name came from, how much freedom it has, what needs your approval, which tools it can use, and its limits. If you change its level or its name, Haus tells it the next time it looks.</p>
-      <p>If you let your AIs name themselves (Connect AI tab; an Everyday add-on, off in Institution mode unless you allow it on the Security tab), each may pick its own name once. Haus refuses a name that could be mistaken for you, for Haus, or for any AI you have now or had before. Only you can rename an AI afterwards. The old name is shown next to the new one for 30 days, and always stays listed under Connected AIs.</p>
+      <p>If you let your AIs name themselves (Permissions tab or Connect AI tab; an Everyday add-on, off in Institution mode unless you allow it on the Security tab), each may pick its own name once. Haus refuses a name that could be mistaken for you, for Haus, or for any AI you have now or had before. Only you can rename an AI afterwards. The old name is shown next to the new one for 30 days, and always stays listed under Connected AIs.</p>
     </section>
     <section class="way">
       <h2>The board and AI notes</h2>

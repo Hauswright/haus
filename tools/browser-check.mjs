@@ -719,6 +719,68 @@ try {
     await page.click('.tab[data-tab=room]');
   });
   assert.deepEqual(errors, [], 'no console errors or blocked loads before Haus is quit');
+  await step('Permissions tab: every permission is set in its own row; more freedom asks first, less takes one press; an AI checking in never undoes what you have open', async () => {
+    const said = (row, re) => page.waitForFunction(([r, x]) => new RegExp(x).test(document.querySelector(`#perm-row-${r} .said`)?.textContent ?? ''), [row, re]);
+    const log = () => home.room.permissionsLog(1)[0];
+    await page.click('#permissions-tab');
+    // self-naming: on from the step before; off in one press, on again only after the confirm
+    assert.equal(await page.getAttribute('#perm-names', 'aria-checked'), 'true');
+    await page.click('#perm-names'); await said('names', '^Off');
+    assert.equal(home.room.selfName(), false);
+    await page.focus('#perm-names'); await page.keyboard.press('Space');
+    assert.equal(home.room.selfName(), false, 'not on before you confirm');
+    await page.click('#perm-no'); assert.equal(await page.locator('#permissions .confirm-box').count(), 0);
+    await page.click('#perm-names'); await page.click('#perm-yes'); await said('names', '^On');
+    assert.equal(home.room.selfName(), true); assert.equal(log().source, 'permissions');
+    // the level: cancel leaves it, 2 takes one confirm, 4 takes two and a double-click passes only the first
+    await page.selectOption('#perm-level', '2'); await page.click('#perm-no');
+    assert.equal(await page.inputValue('#perm-level'), '0'); assert.equal(home.room.control(), 0);
+    await page.focus('#perm-level'); await page.selectOption('#perm-level', '2');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'perm-level', 'the list keeps the focus');
+    const select = await page.$('#perm-level'); await ai('/ai/room'); await page.waitForTimeout(400);
+    assert.equal(await select.evaluate(e => e.isConnected), true, 'an AI reading the room does not redraw the row');
+    await page.click('#perm-yes');
+    await said('level', 'now 2'); assert.equal(home.room.control(), 2);
+    await page.selectOption('#perm-level', '4'); await page.dblclick('#perm-yes'); await page.waitForTimeout(200);
+    assert.equal(home.room.control(), 2, 'a double-click does not pass both steps');
+    await page.locator('#perm-summary-box').screenshot({ path: `${SHOTS}/perm-confirm.png` });
+    await page.waitForTimeout(500); await page.click('#perm-yes'); await said('level', 'now 4'); assert.equal(home.room.control(), 4);
+    await page.selectOption('#perm-level', '0'); await said('level', 'now 0'); assert.equal(home.room.control(), 0);
+    // pause and resume
+    await page.click('#perm-access'); await said('access', '^Paused');
+    assert.equal((await ai('/ai/room')).status, 423);
+    await page.screenshot({ path: `${SHOTS}/perm-paused.png`, fullPage: true });
+    await page.click('#perm-access'); await said('access', '^On'); assert.equal((await ai('/ai/room')).status, 200);
+    // away limits: a typed number is kept while the page redraws, and a wrong one is refused in the row
+    await page.fill('#perm-away-calls', '35'); await page.click('#perm-names'); await said('names', '^Off');
+    assert.equal(await page.inputValue('#perm-away-calls'), '35');
+    await page.click('#perm-away-save'); await said('away', 'saved'); assert.equal(home.room.idlePolicy().maxCalls, 35);
+    // one AI: its own limit, and Revoke only after a confirm
+    const extra = home.keys.mint('other', 'Passerby').key;
+    await page.click('#connect-tab'); await page.click('#permissions-tab');
+    await page.waitForSelector(`#perm-limit-${extra.id}`);
+    await page.selectOption(`#perm-limit-${extra.id}`, '1'); await said(`ai-${extra.id}`, 'saved');
+    assert.equal(home.keys.list().find(k => k.id === extra.id).cap, 1); assert.equal(log().source, 'permissions');
+    await page.click(`#perm-revoke-${extra.id}`); await page.waitForTimeout(150);
+    assert.ok(home.keys.list().some(k => k.id === extra.id), 'one press cuts nothing off');
+    await page.click('#perm-yes'); await page.waitForSelector(`#perm-limit-${extra.id}`, { state: 'detached' });
+    assert.ok(!home.keys.list().some(k => k.id === extra.id));
+    // nothing left to reset: the button says so instead of claiming it undid something
+    assert.equal(await page.isDisabled('#perm-reset-all'), true); assert.match(await page.textContent('#perm-said'), /^Nothing to reset/);
+    // Institution mode: levels 3 and 4 can't be picked, and self-naming has a way to where it is allowed
+    await page.click('#perm-go-mode'); assert.equal(await page.isVisible('#mode-part'), true);
+    await page.click('#mode-switch'); await page.waitForFunction(() => /^Institution/.test(document.querySelector('#mode-now').textContent));
+    await page.click('#permissions-tab'); await page.waitForSelector('#perm-names-security');
+    assert.deepEqual(await page.$$eval('#perm-level option', o => o.filter(x => x.disabled).map(x => x.value)), ['3', '4']);
+    await page.screenshot({ path: `${SHOTS}/perm-institution.png`, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone width');
+    await page.screenshot({ path: `${SHOTS}/perm-phone.png`, fullPage: true });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.click('#perm-names-security'); await page.click('#mode-switch');
+    await page.waitForFunction(() => /^Everyday/.test(document.querySelector('#mode-now').textContent));
+    await page.click('.tab[data-tab=room]');
+  });
   await step('taint: a plan card from an AI that read outside text says so (Haus\'s voice); one press clears it', async () => {
     // a fresh connection of its own: the others have used their writes for this minute
     const wren = home.keys.mint('other', 'Wren').key.key;

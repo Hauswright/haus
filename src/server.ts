@@ -1831,7 +1831,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (prev !== undefined && (j.limit === null || (typeof j.limit === 'number' && j.limit > prev)) && !confirmed('ai-limit')) return;
           const r = keys.setCap(kid[1], j.limit);
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
-          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: 'connect', detail: r.name });
+          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: (j as { source?: unknown }).source === 'permissions' ? 'permissions' : 'connect', detail: r.name });
           log('ai-limit-set', { id: r.id, limit: r.cap ?? -1 }); tell('ais', ais());
           json(res, 200, { limited: r.id, limit: r.cap ?? null, ais: ais(), permissions: permissionsView() }); return;
         }

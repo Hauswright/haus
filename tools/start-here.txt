@@ -144,7 +144,8 @@ Your AIs can do more on their own, inside lines you set:
 - A calmer page. Home starts with the room and little else. The Board,
   the list of who is here, the pause and the rest appear when there is
   something in them. A short tip explains a new thing once.
-- How freely your AIs may act (Connect AI tab, once an AI is connected):
+- How freely your AIs may act (Permissions tab, or the Connect AI tab once
+  an AI is connected):
   five levels, from "ask me first" to "full freedom" (levels 3 and 4
   are Everyday add-ons; Institution mode stops at level 2 unless you allow
   them on the Security tab). Only you can
@@ -294,7 +295,8 @@ WHEN YOU ARE AWAY (always on)
   message idle_paused. The AI can continue once you send or change
   something in Home, or press "Let it continue" on the Connect AI tab.
   Reading, scrolling, or talking to your AI in its own app doesn't count
-  as doing something. You can change both numbers on the Connect AI tab.
+  as doing something. You can change both numbers on the Permissions tab
+  or the Connect AI tab.
 
 HOW TO STOP
 - In Home: Help, then "Quit Haus" (or "Quit Haus" in the top
