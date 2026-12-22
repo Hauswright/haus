@@ -163,9 +163,9 @@ const pageState = (x: { text: string; salt?: string; outside?: true; alone?: tru
 const sameState = (x: PageText | Notes, d: Record<string, unknown> | undefined): PageCheck => {
   if (!d) return 'unknown';
   if ((typeof d.outside === 'boolean' && d.outside !== !!x.outside) || (typeof d.private === 'boolean' && d.private !== !!x.alone)) return 'differs';
-  if (d.size === 0) return x.text ? 'differs' : 'match';
-  if (typeof d.digest !== 'string') return 'unknown';
-  return x.text && x.salt && d.digest === pageDigest(x.salt, x.text) ? 'match' : 'differs';
+  if (d.size !== 0 && typeof d.digest !== 'string') return 'unknown';
+  if (d.size === 0 ? x.text : !x.text || !x.salt || d.digest !== pageDigest(x.salt, x.text)) return 'differs';
+  return typeof d.outside === 'boolean' && typeof d.private === 'boolean' ? 'match' : 'unknown';
 };
 const newSalt = () => randomBytes(32).toString('hex');
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
@@ -1193,7 +1193,7 @@ export class Room {
    *  is taken off here: marked text is simply no longer sent. `still`: what is sent anyway and is marked. */
   startClaudeClean(ai: string, still: string[]): Message {
     this.record('you', 'claude-clean-start', { name: ai, upTo: this.lastId() }, 'witnessed');
-    return this.#sys('claude', `The person started ${ai} clean: it isn't sent any message from before this line.${still.length ? ` Still sent, and still marked "from outside": ${still.join(', ')}.` : ''}`, { clean: true });
+    return this.#sys('claude', `The person started ${ai} clean: it isn't sent any message from before this line.${still.length ? ` Still open, still marked "from outside", and it can still be sent: ${still.join(', ')}.` : ''}`, { clean: true });
   }
   /** One entry in the work record for each such request, under the AI that asked. */
   recordAsk(ai: string, on: { message: number } | { task: number }): Message {
@@ -1508,13 +1508,14 @@ export class Room {
   // ---- the page of an AI without tools (v0.4.3): Claude (API). Kept in the room file, so a restart changes nothing. ----
   // Claude only ever proposes: every change waits for the person (Celadon's own ask, workshop #97).
   #page(ai: string): Notes { return this.#s.notes.find(x => x.ai === ai) ?? { ai, text: '', at: 0, page: true }; }
-  #putPage(n: Notes, how?: 'kept' | 'erased'): Notes {
+  #putPage(n: Notes, how?: 'kept' | 'erased' | 'mark'): Notes {
     // The work record keeps who changed the page, how much, and a salted digest of the words, never the words themselves.
     const old = this.#page(n.ai), [added, removed] = lineDiff(old.text, n.text);
     // Erasing is always its own entry, also when the page was saved empty before: the versions and marks go with it.
     let written = true;
     if (how === 'erased') written = this.record('you', 'page-erased', { name: n.ai, removed, versions: old.prev?.length ?? 0, waiting: !!old.held, ...pageState(n) }, 'witnessed');
-    else if (old.text !== n.text || (n.text && old.salt !== n.salt)) written = this.record('you', 'page-changed', { name: n.ai, added, removed, ...pageState(n), ...(how === 'kept' ? { kept: true } : {}) }, 'witnessed');
+    // Every new version has an entry, one with the same words or none too: its marks can be others. Taking a mark off has written its own.
+    else if (old.at !== n.at && how !== 'mark') written = this.record('you', 'page-changed', { name: n.ai, added, removed, ...pageState(n), ...(how === 'kept' ? { kept: true } : {}) }, 'witnessed');
     if (!written) n.unrecorded = true;
     this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
     // Not in the feed of changes other AIs read: they may not be allowed to read the page.
@@ -1540,15 +1541,15 @@ export class Room {
     if (!h || h.unrecorded) return 'unknown';
     try { return sameState(h, this.#lastEntry(['page-proposed'], ai)?.detail); } catch { return 'unknown'; }
   }
-  /** And for an earlier version: some entry must say it was the page once, when the record goes back that far. */
+  /** And for an earlier version: some entry must say it was the page once, when the record goes back that far. The time and `unrecorded` come from the same
+   *  file as the words, so they only ever lead to 'unknown', which stays with the page when it is brought back. */
   #versionCheck(ai: string, v: PageText): PageCheck {
-    if (v.unrecorded || (v.text && !v.salt)) return 'unknown';
     try {
       const w = this.#workRecord();
       if (!w.check().ok) return 'unknown';
       const all = w.tail(Number.MAX_SAFE_INTEGER);
       if (all.some(e => (PAGE_ENTRIES as readonly string[]).includes(e.action) && e.detail?.name === ai && sameState(v, e.detail) === 'match')) return 'match';
-      return all.length && all[0].at <= v.at ? 'differs' : 'unknown';
+      return !v.unrecorded && all.length && all[0].action !== 'record-restarted' && all[0].at <= v.at ? 'differs' : 'unknown';
     } catch { return 'unknown'; }
   }
   /** Notes as the person's page gets them: without the salts, and with the check above for a page that has text. */
@@ -1591,9 +1592,10 @@ export class Room {
     if (act.do === 'back') {
       const [last, ...older] = p.prev ?? [];
       if (!last) return 'there is no earlier version';
-      if (this.#versionCheck(ai, last) === 'differs') return 'that earlier version is not one your work record shows was ever the page: something else changed it, so it can\'t be brought back';
+      const check = this.#versionCheck(ai, last);
+      if (check === 'differs') return 'that earlier version is not one your work record shows was ever the page: something else changed it, so it can\'t be brought back';
       // The one it replaces goes to the end of the list, so pressing it again and again comes round to every version.
-      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...marks(last), prev: [...older, was], ...held });
+      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...marks(last), ...(check === 'match' ? {} : { unrecorded: true as const }), prev: [...older, was], ...held });
     }
     // Two marks the person can take off, each with a press of its own that is on the record: Keep never does it.
     if (act.do === 'share' || act.do === 'trust') {
@@ -1601,18 +1603,25 @@ export class Room {
       if (!p[mark]) return 'the page does not have that mark';
       const { [mark]: _m, ...rest } = p;
       const next: Notes = { ...rest, at: now };
-      if (this.pageCheck(ai) === 'differs') return 'this page is not the one your work record shows you last kept or saved. Read it and save it yourself first';
+      const check = this.pageCheck(ai);
+      if (check === 'differs') return 'this page is not the one your work record shows you last kept or saved. Read it and save it yourself first';
+      // Taking a mark off says nothing about the words: what Haus couldn't compare before, it still can't.
+      if (check !== 'match') next.unrecorded = true;
       if (!this.record('you', 'page-mark-off', { name: ai, mark: act.do === 'share' ? 'private' : 'from outside', ...pageState(next) }, 'witnessed')) next.unrecorded = true;
-      return this.#putPage(next);
+      return this.#putPage(next, 'mark');
     }
     if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you' }, 'erased');
     if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, share, trust or forget';
     const text = plain(act.text, Infinity);
     if (text.length > STORE.maxPage) return `the page holds ${STORE.maxPage} characters at most`;
-    if (text === p.text) return p;
+    const check = this.pageCheck(ai);
+    // The same words again change nothing, unless Haus couldn't match them with the record: then saving them is the person's own word for them.
+    if (text === p.text && (check === 'match' || (!text && check === 'unknown'))) return p;
+    // A mark the record says the page had is put back, when something else took it off.
+    const said = check === 'differs' ? this.#lastEntry(PAGE_ENTRIES, ai)?.detail : undefined;
     // What the person saves may be Claude's proposal in their own words, so it keeps the marks of that one too. An emptied page keeps them as well: only the
     // person's own step (or erasing it all) takes one off.
-    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...marks({ text, at: now, alone: p.alone ?? p.held?.alone, outside: p.outside ?? p.held?.outside, ...(text ? { salt: newSalt() } : {}) }), prev, ...held });
+    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...marks({ text, at: now, alone: p.alone ?? p.held?.alone ?? (said?.private === true || undefined), outside: p.outside ?? p.held?.outside ?? (said?.outside === true || undefined), ...(text ? { salt: newSalt() } : {}) }), prev, ...held });
   }
 
   // ---- what each AI has read ----

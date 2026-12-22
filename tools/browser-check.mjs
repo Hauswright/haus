@@ -830,7 +830,7 @@ try {
     await page.click('.tab[data-tab=room]'); assert.equal(await page.locator('button:text-is("Start Claude clean from here")').count(), 1, 'only under the newest marked answer');
     await page.screenshot({ path: `${SHOTS}/clean.png` });
     await page.click('button:text-is("Start Claude clean from here")'); await page.waitForTimeout(100); assert.ok(!home.room.messages(0, 999).some(m => m.clean), 'one press does nothing');
-    await page.click('button:text-is("Press again: Claude won\'t be sent anything above")'); await page.waitForSelector('.sys:has-text("You started Claude (API) clean: Claude isn\'t sent any message from before this line. Still sent, and still marked")');
+    await page.click('button:text-is("Press again: Claude won\'t be sent anything above")'); await page.waitForSelector('.sys:has-text("You started Claude (API) clean: Claude isn\'t sent any message from before this line. Still open, still marked")');
     assert.equal(await page.locator('button:text-is("Start Claude clean from here")').count(), 0); await page.click('.tab[data-tab=board]');
     await page.click('#claude-page button:text-is(\'Remove the "from outside" mark\')'); await page.waitForTimeout(100); assert.equal(note().outside, true, 'one press leaves it on');
     await page.click('#claude-page button:text-is("Press again: I read every line and trust it")'); await page.waitForSelector('#claude-page summary .taint', { state: 'detached' }); assert.equal(note().outside, undefined);

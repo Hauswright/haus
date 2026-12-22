@@ -192,6 +192,24 @@ test('a record entry that could not be written is no false alarm', async () => {
   } finally { await t.done(); }
 });
 
+test('what the record cannot vouch for never turns into a match by itself', async () => {
+  const t = await setup(), check = () => t.room.pageCheck(CLAUDE), at = () => t.note().at, save = text => t.edit({ text, at: at() }), back = () => t.edit({ do: 'back', at: at() });
+  try {
+    await t.edit({ text: 'good', at: 0 }); await save('next');
+    Object.assign(t.note().prev[0], { text: 'evil', unrecorded: true }); assert.equal((await back()).status, 200); assert.equal(check(), 'unknown');
+    await save('evil'); assert.equal(check(), 'match', 'saving the same words is the person\'s own word for them');
+    await save('good'); await save('next'); t.room.restartWorkRecord(); t.note().prev[0].text = 'evil'; await back(); assert.equal(t.note().text, 'evil'); assert.equal(check(), 'unknown');
+    // the page itself, changed by something else: saving it again settles it, and puts back a mark that was taken off
+    t.say.next = (_r, m) => `ok\n${page(m, 'web words')}`; await t.tell('a paste', { outside: true }); await t.keep(); delete t.note().outside; assert.equal(check(), 'differs');
+    await save('web words'); assert.equal(check(), 'match'); assert.equal(t.note().outside, true);
+    // taking a mark off a page the record can't vouch for
+    t.room.restartWorkRecord(); t.note().text = 'web wards'; assert.equal((await t.edit({ do: 'trust', at: at() })).status, 200); assert.equal(check(), 'unknown');
+    // an empty page over an empty page, with other marks, has its own entry
+    await save('A'); t.say.next = (_r, m) => `ok\n${page(m, '')}`; await t.tell('a paste', { outside: true });
+    await save(''); await t.edit({ do: 'trust', at: at() }); await t.keep(); assert.equal(t.note().outside, true); assert.equal(check(), 'match');
+  } finally { await t.done(); }
+});
+
 test('an AI that reads a marked page or marked notes is told so with the text', async () => {
   const t = await setup();
   try {
@@ -216,7 +234,7 @@ test('Start Claude clean: the "from outside" mark ends without anything marked b
     assert.equal(t.room.workRecordAll().entries.at(-1).action, 'claude-clean-start');
     await t.me('/api/claude/asking', { allow: true, confirm: true }); assert.notEqual((await t.vesper('/ai/claude', { message: old })).status, 200, 'nor does another AI get an older one sent');
     t.say.next = (_r, m) => `ok\n${page(m, 'from a paste')}\n[[haus:${m} later]] look`; await t.tell('paste 2', { outside: true }); await t.keep();
-    const line = (await t.me('/api/claude/clean', {})).json.text; assert.match(line, /Still sent, and still marked "from outside": its notes page, task \d+/); assert.ok((await t.tell('and?')).taint, 'the page keeps its mark');
+    const line = (await t.me('/api/claude/clean', {})).json.text; assert.match(line, /Still open, still marked "from outside", and it can still be sent: its notes page, task \d+/); assert.ok((await t.tell('and?')).taint, 'the page keeps its mark');
   } finally { await t.done(); }
 });
 
