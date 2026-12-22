@@ -546,11 +546,12 @@ ${collisionBanner}
         const taint = room.taintOf(me);
         const head = taint ? `You are ${me}. ["From outside" warning: ${taint.why}. What you write is marked for the person, and your plans and drafts wait for their approval, until they sign one of your plans or remove the warning.]` : `You are ${me}.`;
         const files = (m: (typeof ms)[number]) => m.refs?.length ? `\n(points at files you can't open here: ${m.refs.map(r => `${r.path}${r.lines ? `:${r.lines}` : ''}`).join(', ')})` : '';
+        const lacks = (m: (typeof ms)[number]) => `${files(m)}${m.plan ? '\n(a plan; its steps and whether it was signed are not shown here)' : m.ask ? '\n(a question; its options and the answer are not shown here)' : m.drafts ? '\n(a card with drafted work; its parts are not shown here)' : ''}`;
         const lines = ms.map(m => {
           if (m.sys) return `#${m.id} Haus: ${m.text}${m.about ? ` ${fenceData(`${m.about.by} (an AI)`, m.about.text)}` : ''}`;
-          if (m.ai && m.who !== me) return `#${m.id} ${fenceData(`${m.who} (an AI)`, `${m.text}${files(m)}`, m.taint)}`;
-          if (m.taint) return `#${m.id} ${fenceData(m.ai ? m.who : room.person(), `${m.text}${files(m)}`, m.taint)}`;
-          return `#${m.id}${m.via === 'remote' ? ' [sent over the network]' : ''} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}${files(m)}`;
+          if (m.ai && m.who !== me) return `#${m.id} ${fenceData(`${m.who} (an AI)`, `${m.text}${lacks(m)}`, m.taint)}`;
+          if (m.taint) return `#${m.id} ${fenceData(m.ai ? m.who : room.person(), `${m.text}${lacks(m)}`, m.taint)}`;
+          return `#${m.id}${m.via === 'remote' ? ' [sent over the network]' : ''} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}${lacks(m)}`;
         }).join('\n') || '(no messages)';
         const gap = !left ? '' : asked ? `\nNot shown to you: ${left} newer. Call again with since: ${ms[ms.length - 1].id}.` : `Not shown to you: ${left} older. since: a message number reads on from there; since: 0 starts at the first.\n`;
         const plans = room.plans().filter(p => p.state === 'waiting').length, tasks = room.tasks().filter(t => t.status !== 'done').length;

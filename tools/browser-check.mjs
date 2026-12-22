@@ -821,7 +821,16 @@ try {
     assert.deepEqual(errors.splice(quiet).map(e => /status of 409/.test(e)), [true], 'the one refusal the browser notes');
     assert.match(await page.textContent('#claude-page .said'), /^The page changed since you started typing/); assert.equal(note().text, 'something new'); assert.equal(await page.inputValue('#claude-page-text'), 'typed by me');
     await page.click('text=Save my changes'); await page.waitForFunction(() => /changed by you/.test(document.querySelector('#claude-page summary').textContent)); assert.equal(note().text, 'typed by me');
-    await page.click('text=Erase page and versions'); await page.waitForTimeout(100); assert.equal(note().text, 'typed by me', 'one press erases nothing');
+    // What you type while Save is on its way stays too, and a line moved under another heading shows as a change.
+    await page.route('**/api/notes/claude', async (r) => { await new Promise(d => setTimeout(d, 400)); await r.continue(); });
+    await page.fill('#claude-page-text', 'Ask first:\n- delete\nFine:\n- test'); await page.click('text=Save my changes'); await page.focus('#claude-page-text'); await page.keyboard.press('Control+End'); await page.keyboard.type('s');
+    await page.waitForTimeout(900); assert.equal(note().text, 'Ask first:\n- delete\nFine:\n- test'); assert.equal(await page.inputValue('#claude-page-text'), 'Ask first:\n- delete\nFine:\n- tests');
+    await page.unroute('**/api/notes/claude'); await page.click('text=Save my changes'); await page.waitForTimeout(400); assert.match(note().text, /tests$/);
+    await page.click('.tab[data-tab=room]'); claudeSays = put('Fine:\n- delete\nAsk first:\n- tests');
+    await page.fill('#say', 'swap'); await page.press('#say', 'Enter'); await says(3);
+    assert.equal(await page.locator('.msg .did pre').last().textContent(), '- Ask first:\n- - delete\n  Fine:\n+ - delete\n+ Ask first:\n  - tests');
+    await page.locator('.msg .did button:text-is("Drop it")').last().click(); await page.waitForTimeout(300); await page.click('.tab[data-tab=board]'); assert.match(note().text, /^Ask first/);
+    await page.click('text=Erase page and versions'); await page.waitForTimeout(100); assert.match(note().text, /^Ask first/, 'one press erases nothing');
     await page.click('text=Press again to erase it all'); await page.waitForFunction(() => document.querySelector('#claude-page-text').value === ''); assert.equal(note().prev, undefined);
     claudeSays = () => 'ok'; home.claudeApi.clearKey(); await page.click('.tab[data-tab=room]');
   });

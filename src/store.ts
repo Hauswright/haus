@@ -121,18 +121,31 @@ export interface Notes { ai: string; text: string; at: number; key?: string; /**
   /** v0.4.3: the page of Claude (API), which has no tools: Haus sends it with every answer. The person can change it too. */ page?: true;
   /** the person changed it last */ by?: 'you'; /** may hold what the person wrote to this AI alone: no other AI gets it */ alone?: true;
   /** earlier versions, newest first */ prev?: PageText[]; /** a change this AI proposes: nothing until the person keeps it. `outside`: it had text from outside in front of it */ held?: PageText & { outside?: true } }
-/** How many lines were added and taken away between two versions. */
+/** How many lines were added and taken away between two versions, in order: a line that moved counts as one of each, because
+ *  a line under another heading can mean the opposite. `changedLines` in ui/room.js shows the same difference. */
 export function lineDiff(was: string, now: string): [number, number] {
-  const left = new Map<string, number>(), split = (s: string) => s ? s.split('\n') : [];
-  for (const l of split(was)) left.set(l, (left.get(l) ?? 0) + 1);
-  let add = 0;
-  for (const l of split(now)) { const n = left.get(l) ?? 0; if (n) left.set(l, n - 1); else add++; }
-  return [add, [...left.values()].reduce((a, b) => a + b, 0)];
+  const split = (s: string) => s ? s.split('\n') : [], a = split(was), b = split(now);
+  let row = new Uint16Array(b.length + 1);   // the longest run of lines both have, in order
+  for (const l of a) {
+    const next = new Uint16Array(b.length + 1);
+    for (let k = 0; k < b.length; k++) next[k + 1] = l === b[k] ? row[k] + 1 : Math.max(row[k + 1], next[k]);
+    row = next;
+  }
+  return [b.length - row[b.length], a.length - row[b.length]];
 }
-/** A page read back from the file: versions or a waiting change that are not what Haus writes are left out. */
+/** A page read back from the file: anything that is not what Haus writes (too long, or no usable time) is left out. */
 const cleanPage = (n: Notes): Notes => {
-  const { prev, held, ...rest } = n, ok = (v: unknown): v is PageText => !!v && typeof v === 'object' && typeof (v as PageText).text === 'string' && (v as PageText).text.length <= STORE.maxPage && Number.isFinite((v as PageText).at);
-  return n.page ? { ...rest, at: Number.isFinite(n.at) ? n.at : 1, ...(Array.isArray(prev) && prev.some(ok) ? { prev: prev.filter(ok).slice(0, STORE.maxPageBack) } : {}), ...(ok(held) ? { held } : {}) } : rest;
+  const { prev, held, ...rest } = n, time = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 8.64e15;
+  const ok = (v: unknown): v is PageText => !!v && typeof v === 'object' && typeof (v as PageText).text === 'string' && (v as PageText).text.length <= STORE.maxPage && time((v as PageText).at);
+  return n.page ? { ...rest, text: n.text.length <= STORE.maxPage ? n.text : '', at: time(n.at) ? n.at : 1, ...(Array.isArray(prev) && prev.some(ok) ? { prev: prev.filter(ok).slice(0, STORE.maxPageBack) } : {}), ...(ok(held) ? { held } : {}) } : rest;
+};
+const PAGE_DID: readonly PageDid[] = ['page-waits', 'page-busy', 'page-moved', 'page-long', 'page-cut', 'page-two', 'later', 'later-full', 'later-board', 'later-private'];
+/** What Haus noted on a message about the notes page, read back from the file: only what Haus itself writes there. */
+const cleanDid = (m: Message): Message => {
+  if (!m || typeof m !== 'object' || (m.did === undefined && m.lines === undefined && m.held === undefined)) return m;
+  const { did, lines, held, ...rest } = m, known = Array.isArray(did) ? did.filter(d => PAGE_DID.includes(d)) : [];
+  if (!known.length) return rest;
+  return { ...rest, did: known, ...(Array.isArray(lines) && lines.length === 2 && lines.every(x => Number.isSafeInteger(x) && x >= 0) ? { lines } : {}), ...(Number.isSafeInteger(held) ? { held } : {}) };
 };
 export interface PageText { text: string; at: number; by?: 'you'; alone?: true }
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
@@ -525,6 +538,7 @@ export class Room {
         }
         const j = loaded ? JSON.parse(loaded.text) : null;
         if (j && j.v === 1 && Array.isArray(j.messages) && Array.isArray(j.plans)) {
+          j.messages = j.messages.map(cleanDid);
           if (loaded?.needsMigration) pendingMigrateText = loaded.text;
           const top = j.messages.reduce((n: number, m: Message) => Math.max(n, Number(m?.id) || 0), 0);
           // A room from v0.1 has no board, notes or read marks yet: they start empty.
@@ -1467,10 +1481,10 @@ export class Room {
     this.#save(); this.#emit({ kind: 'notes', data: n });
     return n;
   }
-  /** The AI proposes a whole new page. Too long is refused whole, never cut; so is a second change while one waits, and one
+  /** The AI proposes a whole new page. Its length is checked on the whole text. Too long is refused whole, never cut; so is a second change while one waits, and one
    *  made from a page the person has changed or erased since (`from`: the version it was shown). Nothing counts until kept. */
   writePage(ai: string, text: string, how: { from: number; outside?: boolean; alone?: boolean; key?: string }): { did: PageDid | 'same'; lines?: [number, number]; held?: number } {
-    const p = this.#page(ai), clean = plain(text, STORE.maxPage + 1);
+    const p = this.#page(ai), clean = plain(text, Infinity);
     if (p.at !== how.from) return { did: 'page-moved' };
     if (p.held) return { did: 'page-busy' };
     if (clean.length > STORE.maxPage) return { did: 'page-long' };
@@ -1501,7 +1515,7 @@ export class Room {
     if (act.do === 'share') { const { alone: _a, ...rest } = p; return this.#putPage({ ...rest, at: now }); }
     if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you' }, 'cleared the notes page');
     if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, share or forget';
-    const text = plain(act.text, STORE.maxPage + 1);
+    const text = plain(act.text, Infinity);
     if (text.length > STORE.maxPage) return `the page holds ${STORE.maxPage} characters at most`;
     if (text === p.text) return p;
     return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...(text && p.alone ? { alone: true as const } : {}), prev, ...held }, 'changed the notes page');

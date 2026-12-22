@@ -490,7 +490,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const claudeLeft = () => room.tasks().filter(t => t.by === CLAUDE_API_NAME && t.owner === 'you' && t.status !== 'done');
   const claudeMore = (ask: AskedTurn | undefined): PromptMore => {
     const page = room.notes(CLAUDE_API_NAME), kept = !!ask && !!page?.alone;
-    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}) }, ...(kept ? { pageKept: true } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}),
+    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}) }, ...(kept ? { pageKept: true } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.alone && !ask ? { pageAlone: true } : {}),
       here: keys.list().filter(k => k.name).map(k => k.name), plans: room.plans().filter(p => p.state === 'waiting').length, asks: room.asks().filter(a => a.state === 'waiting').length };
   };
   const claudeTurn = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []) => {
@@ -525,7 +525,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       tell('claudeApi', st);
       return { ok: false as const, status: 403, code: 'ask_off' as const, error: ASK_OFF, claudeApi: st };
     }
-    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint) || (!ask && !!more.left?.some(t => !!t.taint)), hadPrivate = r.included.some(m => !!m.to);
+    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint) || (!ask && !!more.left?.some(t => !!t.taint)), hadPrivate = r.included.some(m => !!m.to) || !!more.pageAlone;   // the page as it was when this answer began
     const apiFp = claudeApi.keyFingerprint() ?? undefined;
     // The page it proposes and a note for the person, after every check above. Nothing it proposes counts until the person
     // keeps it, and a turn another AI asked for proposes nothing (Claude is not even told how then).
@@ -537,7 +537,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (w.did !== 'same') did.push(w.did);
     }
     if (r.later) {
-      // Every AI reads the board, so nothing goes there while a message the person sent to Claude alone is in view.
+      // Every AI reads the board, so nothing goes there while a message the person sent to Claude alone, or a page made from one, is in view.
       const long = r.later.length > STORE.maxTaskTitle || r.later.includes('\n');
       const t = hadPrivate ? 'later-private' : claudeLeft().length >= STORE.maxPageLater ? 'later-full' : room.addTask(CLAUDE_API_NAME, true, long ? `${r.later.replace(/\s+/g, ' ').slice(0, STORE.maxTaskTitle - 20)}... (more below)` : r.later,
         { owner: 'you', notes: [ask ? `Left in an answer that ${ask.who} asked for.` : '', long ? r.later : ''].filter(Boolean).join('\n'), ...(hadTaintedInput ? { taint: `${CLAUDE_API_NAME} had text from outside the room in front of it when it wrote this` } : {}) });
@@ -808,8 +808,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       // What a message is to this AI: new, speaking to it, sent to it alone.
       const got = verified ? room.got(me) : [], seenNow = verified ? room.seen(me) : 0;
-      // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11).
-      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && chainRead(slot, askChain.get(m.id)!), { ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
+      // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11). What Haus noted
+      // about Claude's page stays out: "not saved, because something private was in view" is for the person only.
+      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && chainRead(slot, askChain.get(m.id)!), { ...m, did: undefined, lines: undefined, held: undefined, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
       // Tasks, plans and notes written by a tainted AI taint the AI they are handed to as well (round 12, M1).
       const giveTasks = <T extends { id: number; taint?: string; by?: string }>(l: T[]) => { if (verified) for (const t of l) room.handedRecord(me, t, `task ${t.id}`); return l; };
@@ -948,9 +949,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/ai/notes') {
         const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
         // Claude (API)'s page may hold what the person wrote to it alone: then no other AI is given it (v0.4.3).
-        if (n?.alone) { json(res, 200, { ai: of, own: false, text: '', at: n.at, kept: true, others: [] }); return; }
+        if (n?.alone) { json(res, 200, { ai: of, own: false, text: '', at: 0, kept: true, others: [] }); return; }
         if (verified && n) room.handedRecord(me, n, `${of}'s notes`);
-        json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
+        json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => x.alone ? { ai: x.ai, kept: true } : { ai: x.ai, at: x.at, size: x.text.length }) }); return;
       }
       if (req.method === 'POST') {
         const now = Date.now(), w = aiWrites.get(slot) ?? []; while (w.length && now - w[0] > 60_000) w.shift();

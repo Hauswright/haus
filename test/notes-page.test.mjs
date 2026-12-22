@@ -157,12 +157,44 @@ test('a note for later: outside text in it marks what follows and stays out of t
   } finally { await t.done(); }
 });
 
+test('a page made from private words keeps notes off the Board and out of what other AIs are told', async () => {
+  const t = await setup();
+  try {
+    t.say.next = (_r, m) => `Kept.\n${page(m, 'the code word is zebra')}`;
+    await t.tell('the code word is zebra', { to: CLAUDE }); await t.keep(); t.say.next = () => 'ok';
+    for (let i = 0; i < 34; i++) t.room.post('you', false, `clean ${i}`);
+    t.say.next = (_r, m) => `ok\n[[haus:${m} later]] the code word is zebra`;
+    const a = await t.tell('and now?');
+    assert.ok(!JSON.stringify(t.sent.at(-1).messages).includes('only you'), 'the private message has scrolled away'); assert.match(JSON.stringify(t.sent.at(-1)), /zebra/, 'the page has not');
+    assert.deepEqual(a.did, ['later-private']); assert.ok(!/ later\]\]/.test(t.sent.at(-1).system)); assert.ok(!JSON.stringify(t.room.tasks()).includes('zebra'));
+    const seen = JSON.stringify([(await t.vesper('/ai/room')).json, (await t.vesper('/ai/catchup')).json, (await t.vesper('/ai/search?q=zebra')).json.tasks]);
+    assert.ok(!/later-private|page-waits|"held"/.test(seen), 'other AIs are not told what was private or saved');
+    assert.deepEqual((await t.vesper('/ai/notes')).json.others, [{ ai: CLAUDE, kept: true }]);
+  } finally { await t.done(); }
+});
+
+test('a line that moves is a change; nothing is cut out of a page that is too long; a second page inside the first counts as none', async () => {
+  const was = 'Never without asking:\n- delete backups\nFine to do:\n- run tests', now = 'Fine to do:\n- delete backups\nNever without asking:\n- run tests';
+  const [added, removed] = lineDiff(was, now); assert.ok(added > 0 && added === removed); assert.deepEqual(lineDiff(was, was), [0, 0]); assert.deepEqual(lineDiff('', 'a\nb'), [2, 0]);
+  const t = await setup();
+  try {
+    t.say.next = (_r, m) => `ok\n${page(m, `${'x'.repeat(3000)} \nEXCEPT never do this`)}`; assert.deepEqual((await t.tell('a')).did, ['page-long']);
+    assert.equal((await t.edit({ text: `${'x'.repeat(3000)} \nEXCEPT`, at: 0 })).status, 400);
+    t.say.next = (_r, m) => `ok\n[[haus:${m} page]]\none\n[[haus:${m} page]]\ntwo\n[[haus:${m} end]]`; assert.deepEqual((await t.tell('b')).did, ['page-two']);
+    assert.equal(t.note(), undefined);
+  } finally { await t.done(); }
+});
+
 test('a damaged page in the room file loads without its broken parts', () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-page-bad-'));
   try {
     writeFileSync(join(dir, 'room.json'), JSON.stringify({ v: 1, messages: [], plans: [], next: 1, notes: [{ ai: CLAUDE, page: true, text: 'ok', at: 'x', prev: 7, held: { text: 4 } }] }));
     const r = new Room(dir), n = r.notes(CLAUDE); assert.equal(n.text, 'ok'); assert.equal(n.prev, undefined); assert.equal(n.held, undefined);
     assert.equal(r.writePage(CLAUDE, 'new', { from: n.at }).did, 'page-waits');
+    const msg = (id, x) => ({ id, at: 1, who: CLAUDE, ai: true, text: 'hi', ...x });
+    writeFileSync(join(dir, 'room.json'), JSON.stringify({ v: 1, messages: [msg(1, { did: 'page', lines: 'zz', held: {} }), msg(2, { did: [7, 'later'], lines: [1, 2], held: 5 })], plans: [], next: 3, notes: [{ ai: CLAUDE, page: true, text: 'x'.repeat(2e6), at: 1e300 }] }));
+    const b = new Room(dir), [m1, m2] = b.messages(0, 10); assert.deepEqual([m1.did, m1.lines, m1.held, m2.did, m2.lines, m2.held], [undefined, undefined, undefined, ['later'], [1, 2], 5]);
+    assert.equal(b.notes(CLAUDE).text, ''); assert.equal(b.notes(CLAUDE).at, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -235,7 +267,7 @@ test('what Claude is not shown is said: older messages, files, plans, and never 
   ms.push({ id: 41, who: 'haus', ai: false, sys: 'plan', text: 'The person signed', at }, { id: 42, who: 'you', ai: false, text: 'for Vesper only', to: 'Vesper', at });
   const p = buildRoomPrompt(ms, 'Sam', { now: at + 3 * 3_600_000, here: ['Vesper'], plans: 1 }), all = p.messages.map(m => m.content ?? m.text).join('\n');
   assert.match(all, /10 older messages in this room; 1 line by Haus/);
-  assert.match(all, /Your last answer was #21, 3 h ago; 19 messages since/); assert.match(all, /Waiting for Sam: 1 plan\./); assert.match(all, /Connected AIs: "Vesper"/);
+  assert.match(all, /Your last answer was #21, 3 h ago; 19 messages since/); assert.match(all, /Waiting for Sam: 1 plan\./); assert.match(all, /AIs with a key to this Haus: "Vesper"/);
   assert.match(all, /can't open: src\/app\.ts:3-9/); assert.match(all, /m38\n {4}\(Haus: a plan; its steps/);
   assert.ok(!all.includes('for Vesper only'));
 });
