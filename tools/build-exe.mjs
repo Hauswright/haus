@@ -369,7 +369,8 @@ async function selfTest(exe) {
     const postHdr = { ...hdr, origin: B, 'content-type': 'application/json' };
     for (const [path, name] of Object.entries(ASSETS)) {
       const r = await fetch(B + path, { headers: { cookie } });
-      if (r.status !== 200 || (await r.text()) !== readFileSync(join(ROOT, name), 'utf8')) throw new Error(`${path} is not ${name} (${r.status})`);
+      // the only difference allowed: this start's tag on script and style addresses
+      if (r.status !== 200 || (await r.text()).replace(/\?h=[0-9a-f]{16}/g, '') !== readFileSync(join(ROOT, name), 'utf8')) throw new Error(`${path} is not ${name} (${r.status})`);
     }
     const room = await (await fetch(B + '/api/room', { headers: hdr })).json();
     // the person's Connect action for Claude Desktop ("Do it by hand"): it makes that connection's own key
