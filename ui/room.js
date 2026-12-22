@@ -498,6 +498,9 @@ function didLine(m) {
   box._m = m; fillDid(box);
   return box;
 }
+// What your work record says of the waiting change. Shown wherever you can press Keep.
+const heldSays = (h) => h.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the change your work record shows Claude proposed. Something else changed it, so Haus won\'t keep it. Drop it and ask Claude again.' })
+  : h.check === 'unknown' ? el('p', { class: 'hint', text: 'Haus can\'t compare this change with your work record, so read it with care: the record is new, an entry could not be written, or the record\'s own check fails (Security says which).' }) : null;
 function fillDid(box) {
   const m = box._m, n = notes.get(CLAUDE), says = m.did.map(d => DID[d]).filter(Boolean).join('; ');
   const see = (what) => el('button', { type: 'button', class: 'ghost small', text: what, on: { click: () => seeDid(m) } });
@@ -506,6 +509,7 @@ function fillDid(box) {
   box.replaceChildren(...[
     m.held ? el('p', { class: 'hint', text: waits ? `Haus: ${m.who} wants to change its notes page${counted(m.lines)}. It gets the page with every answer, so read this before you keep it.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Such text can hide instructions, so look for lines you didn\'t ask for. If you keep it, the page stays marked "from outside".' : ''}` : `Haus: ${m.who} proposed a change to its notes page${counted(m.lines)}. It no longer waits for you.` }) : null,
     waits ? el('pre', { text: changedLines(n.text, n.held.text) }) : null,
+    waits ? heldSays(n.held) : null,
     waits ? el('div', { class: 'acts' }, el('button', { type: 'button', class: 'solid small', text: 'Keep it', on: { click: act('keep') } }), el('button', { type: 'button', class: 'ghost small', text: 'Drop it', on: { click: act('drop') } }), see('Open the page')) : null,
     says ? el('p', { class: 'hint' }, el('span', { text: `Haus: ${m.who} ${says}. ` }), see('Open the Board')) : null, said].filter(Boolean));
 }
@@ -1519,8 +1523,7 @@ function claudePageBox(n, open) {
     n.held ? el('div', { class: 'held' },
       el('p', {}, el('b', { text: 'Claude wants to change the page. ' }), el('span', { text: `Read this before you keep it: Claude gets it with every answer from then on.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Such text can hide instructions, so look for lines you didn\'t ask for. If you keep it, the page stays marked "from outside".' : ''}` })),
       el('pre', { text: changedLines(n.text, n.held.text) }),
-      n.held.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the change your work record shows Claude proposed. Something else changed it, so Haus won\'t keep it. Drop it and ask Claude again.' })
-        : n.held.check === 'unknown' ? el('p', { class: 'hint', text: 'Haus can\'t compare this change with your work record, so read it with care: the record is new, an entry could not be written, or the record\'s own check fails (Security says which).' }) : null,
+      heldSays(n.held),
       el('div', { class: 'acts' }, btn('Keep this change', () => send({ do: 'keep', held: n.held.at }), 'solid small'), btn('Drop it', () => send({ do: 'drop', held: n.held.at })))) : null,
     pageDraft && pageDraft.text !== n.text && n.text ? el('div', {}, el('p', { class: 'hint', text: 'The page as it is now:' }), el('pre', { text: n.text })) : null,
     el('label', { for: 'claude-page-text', text: pageDraft ? 'Your changes, not saved yet' : 'The page' }), area, size,

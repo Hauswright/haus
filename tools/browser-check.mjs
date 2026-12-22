@@ -824,7 +824,14 @@ try {
     // The "from outside" mark stays after Keep, and its button takes two presses; a page changed behind your back is said.
     assert.match(await page.textContent('#claude-page'), /This is the text your work record shows/);
     await page.click('.tab[data-tab=room]'); claudeSays = put('from a web page'); home.room.post('you', false, 'pasted', { outside: true });
-    await page.fill('#say', 'note that'); await page.press('#say', 'Enter'); await says(3); await page.locator('.msg .did button:text-is("Keep it")').last().click();
+    await page.fill('#say', 'note that'); await page.press('#say', 'Enter'); await says(3);
+    // What the work record says of the change stands next to Keep in the Room as well: changed behind your back, or a record that is new.
+    const did = page.locator('.msg .did').last(), other = note().held.text; assert.doesNotMatch(await did.textContent(), /work record/);
+    note().held.text = 'swapped'; await page.reload(); await did.locator('.bad:has-text("This is not the change your work record shows Claude proposed")').waitFor();
+    await did.locator('button:text-is("Keep it")').click(); await page.waitForTimeout(300); assert.ok(note().held, 'Haus refuses it'); errors.splice(errors.findIndex(e => /status of 400/.test(e)), 1);
+    note().held.text = other; home.room.restartWorkRecord(); await did.locator('.hint:has-text("Haus can\'t compare this change with your work record")').waitFor();
+    await page.screenshot({ path: `${SHOTS}/room-held.png` });
+    await page.locator('.msg .did button:text-is("Keep it")').last().click();
     await page.click('.tab[data-tab=board]'); await page.waitForSelector('#claude-page summary .taint:text-is("from outside")'); assert.equal(note().outside, true);
     await page.locator('#claude-page').screenshot({ path: `${SHOTS}/page-outside.png` });
     await page.click('.tab[data-tab=room]'); assert.equal(await page.locator('button:text-is("Start Claude clean from here")').count(), 1, 'only under the newest marked answer');
@@ -905,7 +912,7 @@ try {
     // The list shows the newest 40 entries, and the steps above made more than that: one more decision to look for.
     const p = home.room.propose('Wren', 'Sweep the <b>yard</b>', ['sweep']); assert.equal(typeof p, 'object'); home.room.decide(p.id, false);
     await page.click('.tab[data-tab=security]');
-    await page.waitForFunction(() => /^Checked: /.test(document.querySelector('#record-check').textContent));
+    await page.waitForFunction(() => /^Checked: /.test(document.querySelector('#record-check').textContent) && /Sweep the/.test(document.querySelector('#record-list').textContent));
     assert.match(await page.textContent('#record-key'), /This Home's key: [0-9a-f]{8} /);
     const items = await page.locator('#record-list li').allTextContents();
     assert.ok(items.some(t => /^Witnessed/.test(t) && /(signed|declined) plan "/.test(t)), `a plan you decided on is in the record: ${items.slice(0, 6).join(' | ')}`);

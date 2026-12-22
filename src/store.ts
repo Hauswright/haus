@@ -1307,6 +1307,8 @@ export class Room {
     log('work-record-restarted', { moved: r.moved, oldEntries: r.old.entries, oldOk: r.old.ok, newKey: !!r.newKey });
     this.record('you', 'record-restarted', { setAside: r.moved, oldEntries: r.old.entries, oldLastSeq: r.old.seq, oldLastHash: r.old.hash, oldCheckOk: r.old.ok, ...(r.newKey ? { newHomeKey: r.newKey } : {}) }, 'witnessed');
     this.#save();   // where the new record has got to is on disk at once, so putting the old one back shows
+    // The new record can't vouch for a page or a change made before it: an open Home says so at once, not at its next load.
+    for (const n of this.#s.notes) if (n.page) this.#emit({ kind: 'notes', data: this.pageView(n) });
     return { moved: r.moved };
   }
   permissionsLog(limit = 100): PermissionEvent[] { return (this.#s.permissionsLog ?? []).slice(-limit).reverse().map(e => ({ ...e })); }
