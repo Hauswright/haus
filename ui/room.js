@@ -485,7 +485,7 @@ function setDrafts(d) {
 }
 
 // A line Haus wrote speaks of "the person" (it is written for your AIs); here it is said to you.
-const forYou = (t) => t.replace(/^The person /, 'You ').replace(/^You says /, 'You say ').replace(/^You runs /, 'You run ').replace(/ Its steps can be marked now \(haus_plan_step\)\.$/, '').replace(/^(You (?:signed|declined|took back)) plan [a-f0-9]{12} by ([^.:]+)/, "$1 $2's plan").replace(/^You (answered|set aside) question [a-f0-9]{12} from ([^.:]+?)(: option| without)/, "You $1 $2's question$3").replace(/^You set aside /, 'You closed ').replace(/\bthe person's (tap|approval|signature)\b/g, 'your $1').replace(/ for the person\b/g, ' for you').replace(/\bThe person can\b/g, 'You can')
+const forYou = (t) => t.replace(/^The person /, 'You ').replace(/^You says /, 'You say ').replace(/^You runs /, 'You run ').replace(/^You started Claude \(API\) clean: it isn't/, 'You started Claude (API) clean: Claude isn\'t').replace(/ Its steps can be marked now \(haus_plan_step\)\.$/, '').replace(/^(You (?:signed|declined|took back)) plan [a-f0-9]{12} by ([^.:]+)/, "$1 $2's plan").replace(/^You (answered|set aside) question [a-f0-9]{12} from ([^.:]+?)(: option| without)/, "You $1 $2's question$3").replace(/^You set aside /, 'You closed ').replace(/\bthe person's (tap|approval|signature)\b/g, 'your $1').replace(/ for the person\b/g, ' for you').replace(/\bThe person can\b/g, 'You can')
   .replace(/ for them\b/g, ' for you').replace(/\btheir (own )?(tap|approval|signature)\b/g, 'your $1$2').replace(/\bHaus signs nothing for them\b/, 'Haus signs nothing for you');
 // v0.4.3: what Claude (API) did besides answering, said by Haus from what it did. A change it proposes to its notes page
 // is shown right here with what it adds and removes, and counts only once you keep it.
@@ -513,6 +513,17 @@ function seeDid(m) {
   show('board');
   if (m.did.some(d => d.startsWith('page'))) { const d = $('#claude-page'); if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); d.querySelector('summary')?.focus(); } }
 }
+// Under Claude's newest answer marked "from outside": its own marked answers are in what it reads next, so the mark would
+// go on for good. Starting clean ends that without calling anything checked: Claude is no longer sent what came before.
+let cleanFrom = 0, cleanLine = null;
+function drawClean() {
+  const said = el('span', { class: 'bad', role: 'alert' });
+  const b = el('button', { type: 'button', class: 'ghost small', text: 'Start Claude clean from here', on: { click: async () => {
+    if (!b.classList.contains('confirm')) { b.classList.add('confirm'); b.textContent = 'Press again: Claude won\'t be sent anything above'; setTimeout(() => { b.classList.remove('confirm'); b.textContent = 'Start Claude clean from here'; }, 8000); return; }
+    try { await api('/api/claude/clean', {}); } catch (e) { said.textContent = ` ${e.message}`; }
+  } } });
+  return el('div', { class: 'clean' }, el('p', { class: 'hint', text: 'Haus: Claude\'s next answers stay marked "from outside" while a marked message, its own answers included, is in what it reads. If you are done with that text, start clean. The messages stay in the room.' }), b, said);
+}
 function addMessage(m, mine = false) {
   if (!m || shown.has(m.id)) return;
   shown.add(m.id); byId.set(m.id, m); noteMessage(m);
@@ -521,6 +532,7 @@ function addMessage(m, mine = false) {
   const near = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - NEAR_BOTTOM_PX;
   // A line Haus wrote because you decided something: small, in the middle, so you see what your AIs were told.
   if (m.sys) {
+    if (m.clean) { cleanFrom = m.id; cleanLine?.remove(); cleanLine = null; }
     thread.append(el('p', { class: 'sys', 'data-id': String(m.id) }, el('span', { text: forYou(m.text) }), el('time', { class: 'hint', datetime: new Date(m.at).toISOString(), text: ` ${when(m.at)}` })));
     if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
     return;
@@ -532,6 +544,7 @@ function addMessage(m, mine = false) {
   else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.via === 'remote' ? el('span', { class: 'tag', title: 'Sent through Remote Mode over the network', text: 'sent over the network' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
     quoteOf(m), ...foldLong(m, rich(m.text)), refChips(m), didLine(m),
     el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
+  if (m.ai && m.who === CLAUDE && m.taint && m.id > cleanFrom) { cleanLine?.remove(); art.append(cleanLine = drawClean()); }
   thread.append(art);
   unfoldIfShort(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
@@ -1506,6 +1519,7 @@ function claudePageBox(n, open) {
     n.held ? el('div', { class: 'held' },
       el('p', {}, el('b', { text: 'Claude wants to change the page. ' }), el('span', { text: `Read this before you keep it: Claude gets it with every answer from then on.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Such text can hide instructions, so look for lines you didn\'t ask for. If you keep it, the page stays marked "from outside".' : ''}` })),
       el('pre', { text: changedLines(n.text, n.held.text) }),
+      n.held.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the change your work record shows Claude proposed. Something else changed it, so Haus won\'t keep it. Drop it and ask Claude again.' }) : null,
       el('div', { class: 'acts' }, btn('Keep this change', () => send({ do: 'keep', held: n.held.at }), 'solid small'), btn('Drop it', () => send({ do: 'drop', held: n.held.at })))) : null,
     pageDraft && pageDraft.text !== n.text && n.text ? el('div', {}, el('p', { class: 'hint', text: 'The page as it is now:' }), el('pre', { text: n.text })) : null,
     el('label', { for: 'claude-page-text', text: pageDraft ? 'Your changes, not saved yet' : 'The page' }), area, size,
@@ -2263,6 +2277,8 @@ function recordWords(e) {
     case 'drafts-decided': return `decided on drafts from ${d.name} (${d.tasks} task${d.tasks === 1 ? '' : 's'} accepted${d.plan ? ', and the plan' : ''})`;
     case 'claude-asked': return `${d.name} asked Claude (API) to answer ${d.task ? `task ${d.task}` : `message ${d.message}`}, on your API credit`;
     case 'page-proposed': return `proposed a change to its notes page (${d.added} line${d.added === 1 ? '' : 's'} added, ${d.removed} removed)`;
+    case 'page-erased': return `erased the notes page of ${d.name} with its earlier versions (${d.removed} line${d.removed === 1 ? '' : 's'}, ${d.versions} version${d.versions === 1 ? '' : 's'}${d.waiting ? ', a waiting change' : ''})`;
+    case 'claude-clean-start': return `started ${d.name} clean: it isn't sent messages up to #${d.upTo}`;
     case 'page-mark-off': return `took the "${d.mark}" mark off the notes page of ${d.name}`;
     case 'page-changed': return `${d.kept ? 'kept a change to' : 'changed'} the notes page of ${d.name} (${d.added} line${d.added === 1 ? '' : 's'} added, ${d.removed} removed; ${d.size} characters now)`;
     case 'home-paused': return 'paused all AIs';

@@ -129,7 +129,7 @@ h2.sub { font-size: 1.2rem; margin: 1.6rem 0 .2rem; }
 .note textarea { display: block; width: 100%; box-sizing: border-box; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .7rem; margin: .3rem 0; }
 .note .acts, .did .acts { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
 .note .held { border-left: 3px solid var(--accent2); padding-left: .8rem; margin: .6rem 0; }
-.did { margin: .4rem 0 0; }
+.did, .clean { margin: .4rem 0 0; }
 .did pre { margin: .3rem 0; max-height: 16rem; overflow-y: auto; }
 .note pre { max-height: 24rem; overflow-y: auto; }
 /* ---- connections (v0.2.00, review round 10) ---- */

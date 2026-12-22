@@ -827,6 +827,11 @@ try {
     await page.fill('#say', 'note that'); await page.press('#say', 'Enter'); await says(3); await page.locator('.msg .did button:text-is("Keep it")').last().click();
     await page.click('.tab[data-tab=board]'); await page.waitForSelector('#claude-page summary .taint:text-is("from outside")'); assert.equal(note().outside, true);
     await page.locator('#claude-page').screenshot({ path: `${SHOTS}/page-outside.png` });
+    await page.click('.tab[data-tab=room]'); assert.equal(await page.locator('button:text-is("Start Claude clean from here")').count(), 1, 'only under the newest marked answer');
+    await page.screenshot({ path: `${SHOTS}/clean.png` });
+    await page.click('button:text-is("Start Claude clean from here")'); await page.waitForTimeout(100); assert.ok(!home.room.messages(0, 999).some(m => m.clean), 'one press does nothing');
+    await page.click('button:text-is("Press again: Claude won\'t be sent anything above")'); await page.waitForSelector('.sys:has-text("You started Claude (API) clean: Claude isn\'t sent any message from before this line. Still sent, and still marked")');
+    assert.equal(await page.locator('button:text-is("Start Claude clean from here")').count(), 0); await page.click('.tab[data-tab=board]');
     await page.click('#claude-page button:text-is(\'Remove the "from outside" mark\')'); await page.waitForTimeout(100); assert.equal(note().outside, true, 'one press leaves it on');
     await page.click('#claude-page button:text-is("Press again: I read every line and trust it")'); await page.waitForSelector('#claude-page summary .taint', { state: 'detached' }); assert.equal(note().outside, undefined);
     // What you type while Save is on its way stays too, and a line moved under another heading shows as a change.
@@ -897,6 +902,8 @@ try {
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), 'stable');
   });
   await step('work record (v0.4.0): the Security tab shows the check, the Home key, and the plans decided above as witnessed; AI words as text', async () => {
+    // The list shows the newest 40 entries, and the steps above made more than that: one more decision to look for.
+    const p = home.room.propose('Wren', 'Sweep the <b>yard</b>', ['sweep']); assert.equal(typeof p, 'object'); home.room.decide(p.id, false);
     await page.click('.tab[data-tab=security]');
     await page.waitForFunction(() => /^Checked: /.test(document.querySelector('#record-check').textContent));
     assert.match(await page.textContent('#record-key'), /This Home's key: [0-9a-f]{8} /);

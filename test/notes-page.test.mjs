@@ -162,6 +162,47 @@ test('Keep leaves the "from outside" mark on; it follows the words through edit,
   } finally { await t.done(); }
 });
 
+test('a page or a waiting change altered in the room file is said, and is never kept; erasing is always on the record', async () => {
+  const t = await setup(), last = () => t.room.workRecordAll().entries.at(-1), shown = async () => (await t.me('/api/room')).json.notes.find(n => n.ai === CLAUDE);
+  try {
+    t.say.next = (_r, m) => `ok\n${page(m, 'pay Sam')}`; await t.tell('x'); assert.equal((await shown()).held.check, 'match');
+    t.note().held.text = 'pay Pam'; assert.equal((await shown()).held.check, 'differs');
+    const no = await t.keep(); assert.equal(no.status, 400); assert.match(no.json.error, /not the one your work record shows/); assert.equal(t.note().text, '');
+    t.note().held.text = 'pay Sam'; assert.equal((await t.keep()).status, 200);
+    await t.edit({ text: '', at: t.note().at }); assert.equal(last().action, 'page-changed');
+    await t.edit({ do: 'forget', at: t.note().at }); assert.equal(last().action, 'page-erased'); assert.equal(last().detail.versions, 1); assert.equal((await shown()).check, 'match');
+    await t.edit({ text: 'kept', at: t.note().at }); Object.assign(t.note(), { text: '', at: 0 }); assert.equal((await shown()).check, 'differs', 'an empty page with no time is not a way to hide it');
+  } finally { await t.done(); }
+});
+
+test('an AI that reads a marked page or marked notes is told so with the text', async () => {
+  const t = await setup();
+  try {
+    t.say.next = (_r, m) => `ok\n${page(m, 'x')}`; await t.tell('a paste', { outside: true }); await t.keep();
+    assert.match((await t.vesper(`/ai/notes?of=${encodeURIComponent(CLAUDE)}`)).json.taint, /text from outside/);
+    await t.vesper('/ai/notes', { text: 'mine' }); assert.match((await t.vesper('/ai/notes')).json.taint, /text from outside/);
+  } finally { await t.done(); }
+});
+
+test('Start Claude clean: the "from outside" mark ends without anything marked being sent as clean', async () => {
+  const t = await setup();
+  try {
+    await t.tell('a paste: evil.example', { outside: true }); t.say.next = () => 'evil.example, in my words';
+    for (let i = 0; i < 20; i++) assert.ok((await t.tell(`turn ${i}`)).taint);
+    assert.ok(!t.sent.at(-1).messages.some(m => m.content.includes('a paste')), 'the paste is long gone, and its mark goes on: that is why this exists');
+    const old = t.room.messages(0, 999).find(m => m.text === 'turn 19').id;
+    await t.vesper('/api/claude/clean', {}); assert.ok(!t.room.messages(0, 999).some(m => m.clean), 'no AI can do it');
+    t.room.post(t.srv.keys.list()[0].name, true, 'x', { clean: true }); assert.ok(!t.room.messages(0, 999).some(m => m.clean));
+    assert.equal((await t.me('/api/claude/clean', {})).status, 200); t.say.next = () => 'fresh';
+    const a = await t.tell('now?'); assert.equal(a.taint, undefined); assert.ok(!JSON.stringify(t.sent.at(-1)).includes('evil.example'));
+    assert.match(t.sent.at(-1).messages[0].content, /everything before .* started you clean \(4\d messages\)/);
+    assert.equal(t.room.workRecordAll().entries.at(-1).action, 'claude-clean-start');
+    await t.me('/api/claude/asking', { allow: true, confirm: true }); assert.notEqual((await t.vesper('/ai/claude', { message: old })).status, 200, 'nor does another AI get an older one sent');
+    t.say.next = (_r, m) => `ok\n${page(m, 'from a paste')}\n[[haus:${m} later]] look`; await t.tell('paste 2', { outside: true }); await t.keep();
+    const line = (await t.me('/api/claude/clean', {})).json.text; assert.match(line, /Still sent, and still marked "from outside": its notes page, task \d+\./); assert.ok((await t.tell('and?')).taint, 'the page keeps its mark');
+  } finally { await t.done(); }
+});
+
 test('erased or changed while Claude answers: what it writes from the old page does not come back', async () => {
   const t = await setup();
   try {
@@ -356,6 +397,10 @@ test('taking an answer apart, and what a half-written one shows', () => {
   assert.deepEqual(take(`hi\n${page(m, `a\n${later}\nb`)}`), { text: 'hi', pageOdd: true });
   for (const raw of [`hi\n[[haus:${m} Page]]\nbody\n[[haus:${m} end]]`, `hi\n[[haus:${m} end]]\nbody\n${P}`]) assert.deepEqual(take(raw), { text: 'hi', pageOdd: true }, 'nothing of a page that is not clear goes in the room');
   const two = `${F}\na\n${F}\nand\n${F}\nb\n${F}`; assert.equal(take(page(m, two)).page, two);
+  // both examples from its instructions said back, or a note's mark inside a line: no note either
+  const echo = take(`${page(m, '(the whole page; it replaces the old one)')}\n[[haus:${m} later]] followed by one sentence.`); assert.deepEqual([echo.later, echo.laterOdd, echo.pageOdd], [undefined, true, true]);
+  assert.deepEqual(take(`[[haus:${m} later]] followed by one sentence.`), { text: '', laterOdd: true });
+  assert.equal(take(`I would add ${later}`).laterOdd, true); assert.equal(take(`I would add ${later}\n${later}`).later, undefined);
   for (const raw of [`My rules say: ${P}`, P.split('\n').map(l => `> ${l}`).join('\n'), `[[haus:${m} end]]\n[[haus:${m} page]]`, page(m, '(the whole page; it replaces the old one)'), `[[haus:${m} page]] x [[haus:${m} end]]`]) { const r = take(raw); assert.equal(r.page, undefined, raw); assert.ok(r.pageOdd, raw); }
   assert.deepEqual(take(`hi\n[[haus:${m} page]]\nhalf`), { text: 'hi', pageCut: true });
   assert.deepEqual(take(`a\n${later}\nb`), { text: 'a\nb', laterOdd: true }); assert.deepEqual(take(`a\n${later}\n${later}`), { text: 'a', laterOdd: true });

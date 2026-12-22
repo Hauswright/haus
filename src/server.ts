@@ -70,7 +70,7 @@ export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institu
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
 export const EXTRA_ROUTES: Readonly<Record<string, readonly string[]>> = {
-  'claude-api': ['/api/claude', '/api/claude/config', '/api/claude/ask', '/api/claude/asking', '/ai/claude'],
+  'claude-api': ['/api/claude', '/api/claude/config', '/api/claude/ask', '/api/claude/asking', '/api/claude/clean', '/ai/claude'],
   'remote-ai': ['/oauth/register', '/oauth/authorize', '/oauth/token', '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'],
   'self-name': ['/ai/name'],
 };
@@ -952,7 +952,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // Claude (API)'s page may hold what the person wrote to it alone: then no other AI is given it (v0.4.3).
         if (n?.alone) { json(res, 200, { ai: of, own: false, text: '', at: 0, kept: true, others: [] }); return; }
         if (verified && n) room.handedRecord(me, n.outside && n.text ? { ...n, by: of, taint: `${of} had text from outside the room in front of it when it wrote this` } : n, `${of}'s notes`);
-        json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => x.alone ? { ai: x.ai, kept: true } : { ai: x.ai, at: x.at, size: x.text.length }) }); return;
+        json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, ...(n?.text && (n.outside || n.taint) ? { taint: n.outside ? `${of} had text from outside the room in front of it when it wrote this` : n.taint } : {}), others: room.allNotes().filter(x => x.ai !== of).map(x => x.alone ? { ai: x.ai, kept: true } : { ai: x.ai, at: x.at, size: x.text.length }) }); return;
       }
       if (req.method === 'POST') {
         const now = Date.now(), w = aiWrites.get(slot) ?? []; while (w.length && now - w[0] > 60_000) w.shift();
@@ -982,6 +982,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const onTask = (j.message ?? undefined) === undefined;
         const m = onTask ? undefined : room.message(n as number), t = onTask ? room.tasks().find(x => x.id === n) : undefined;
         if (!t && (!m || m.to || m.sys || (m.ai && m.who === CLAUDE_API_NAME))) { refuse(400, 'no_target', `${onTask ? 'No such task' : 'No such message for Claude to answer: it must be one everyone here sees, not Claude\'s own or a line by Haus'}.`); return; }
+        if (m && m.id <= room.cleanFrom()) { refuse(403, 'before_clean', 'The person started Claude clean after that message, so it is not sent to Claude again. Ask about a newer one.'); return; }
         // A mark, not a filter: Haus knows only what an AI says it read, or what Haus itself handed it.
         if ((m ?? t)!.taint) { refuse(403, 'outside_mark', 'That text carries the "from outside" mark, so Claude API is not asked about it for an AI. The person can ask it themselves.'); return; }
         if (room.taintOf(me)) { refuse(403, 'outside_mark', 'You carry the "from outside" mark, so you can\'t ask Claude API until the person removes it in Home. You can still post in the room.'); return; }
@@ -1970,6 +1971,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         log('claude-api-config', { configured: st.configured, enabled: st.enabled, source: st.source, model: st.model, dailyCapCents: st.dailyCapCents });
         tell('claudeApi', st);
         json(res, 200, st); return;
+      }
+      // Start Claude clean: from here on it isn't sent what came before. Takes no mark off, so it needs no password.
+      if (req.method === 'POST' && path === '/api/claude/clean') {
+        if (claudeApi.inFlight()) { json(res, 409, { error: 'Claude is answering. Wait for it to finish, then press again.' }); return; }
+        const more = claudeMore(undefined), marked = [...(more.tasks ?? []), ...(more.left ?? [])].filter(t => t.taint).map(t => `task ${t.id}`);
+        const m = room.startClaudeClean(CLAUDE_API_NAME, [...(more.page?.outside ? ['its notes page'] : []), ...marked]);
+        log('claude-clean-start', {}); json(res, 200, m); return;
       }
       if (req.method === 'POST' && path === '/api/claude/ask') {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
