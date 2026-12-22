@@ -490,7 +490,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const claudeLeft = () => room.tasks().filter(t => t.by === CLAUDE_API_NAME && t.owner === 'you' && t.status !== 'done');
   const claudeMore = (ask: AskedTurn | undefined): PromptMore => {
     const page = room.notes(CLAUDE_API_NAME), kept = !ask ? undefined : page?.alone ? 'private' as const : page?.outside ? 'outside' as const : undefined;
-    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}), ...(page?.outside ? { outside: true } : {}) }, ...(kept ? { pageKept: kept } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.alone && !ask ? { pageAlone: true } : {}),
+    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}), ...(page?.outside && page.text ? { outside: true } : {}) }, ...(kept ? { pageKept: kept } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.alone && page.text && !ask ? { pageAlone: true } : {}),
       here: keys.list().filter(k => k.name).map(k => k.name), plans: room.plans().filter(p => p.state === 'waiting').length, asks: room.asks().filter(a => a.state === 'waiting').length };
   };
   const claudeTurn = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []) => {
@@ -951,7 +951,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
         // Claude (API)'s page may hold what the person wrote to it alone: then no other AI is given it (v0.4.3).
         if (n?.alone) { json(res, 200, { ai: of, own: false, text: '', at: 0, kept: true, others: [] }); return; }
-        if (verified && n) room.handedRecord(me, n.outside ? { ...n, by: of, taint: `${of} had text from outside the room in front of it when it wrote this` } : n, `${of}'s notes`);
+        if (verified && n) room.handedRecord(me, n.outside && n.text ? { ...n, by: of, taint: `${of} had text from outside the room in front of it when it wrote this` } : n, `${of}'s notes`);
         json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => x.alone ? { ai: x.ai, kept: true } : { ai: x.ai, at: x.at, size: x.text.length }) }); return;
       }
       if (req.method === 'POST') {
@@ -1207,7 +1207,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
-          tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
+          tasks: room.tasks(true).map(withPlans), notes: room.notesForPerson(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(), mode: room.modeView(),
           protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],

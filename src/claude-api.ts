@@ -348,32 +348,35 @@ export interface SplitReply { text: string; page?: string; pageCut?: true; pageT
  *  answer (a code fence around the block is allowed: models add those). Anything else is not a proposal, for instance
  *  when some text got Claude to quote its own instructions. */
 export function splitReply(raw: string, mark: string): SplitReply {
-  const tag = (w: string) => `[[haus:${mark} ${w}]]`, count = (w: string) => raw.split(tag(w)).length - 1;
+  const open = `[[haus:${mark}`, tag = (w: string) => `${open} ${w}]]`, count = (s: string) => raw.split(s).length - 1;
   const fence = (l: string | undefined) => l !== undefined && /^\s*(`{3,}|~{3,})\s*\w*\s*$/.test(l), idle = (l: string) => !l.trim() || fence(l), isLater = (l: string) => l.trimStart().startsWith(tag('later'));
-  let lines = raw.replace(/\r\n?/g, '\n').split('\n');
-  const out: Omit<SplitReply, 'text'> = {};
-  if (count('page') > 1 || count('end') > 1) { out.pageTwo = true; lines = raw.slice(0, raw.indexOf(tag('page')) < 0 ? raw.indexOf(tag('end')) : raw.indexOf(tag('page'))).split('\n'); }
-  else if (count('page')) {
-    const from = lines.findIndex(l => l.includes(tag('page'))), to = lines.findIndex(l => l.includes(tag('end')));
-    if (to < 0) { out.pageCut = true; lines = [...lines.slice(0, from), lines[from].slice(0, lines[from].indexOf(tag('page')))]; }
-    else if (to < from) { out.pageOdd = true; lines = lines.slice(0, to); }
-    else {
-      const rest = lines.slice(to + 1), sound = lines[from].trim() === tag('page') && lines[to].trim() === tag('end') && rest.every(l => idle(l) || isLater(l));
-      let body = lines.slice(from + 1, to), before = lines.slice(0, from), after = rest;
-      if (fence(before.at(-1)) && fence(rest.find(l => l.trim() && !isLater(l)))) { before = before.slice(0, -1); after = rest.filter(l => !fence(l)); }
-      if (body.length > 1 && fence(body[0]) && fence(body.at(-1))) body = body.slice(1, -1);
-      const page = body.join('\n').trim();
-      if (sound && page !== PAGE_HERE) out.page = page; else out.pageOdd = true;
-      lines = [...before, ...after];
-    }
+  let text = raw.replace(/\r\n?/g, '\n');
+  const out: Omit<SplitReply, 'text'> = {}, from = text.indexOf(tag('page')), to = text.indexOf(tag('end')), pages = count(tag('page')), ends = count(tag('end'));
+  // When it is not clear where a page starts or stops, nothing from the first mark on goes in the room: every AI reads it.
+  const strange = count(open) !== pages + ends + count(tag('later')) || (to >= 0 && to < from) || (to >= 0 && from < 0);
+  if (strange || pages > 1 || ends > 1) { out[strange ? 'pageOdd' : 'pageTwo'] = true; text = text.slice(0, text.indexOf(open)); }
+  else if (from >= 0 && to < 0) { out.pageCut = true; text = text.slice(0, from); }
+  else if (from >= 0) {
+    // What stands on the lines of the marks themselves is kept as words of the answer.
+    let before = text.slice(0, from).split('\n'), after = text.slice(to + tag('end').length).split('\n'), body = text.slice(from + tag('page').length, to).split('\n');
+    const sound = !before.at(-1)!.trim() && !body[0].trim() && body.length > 1 && !body.at(-1)!.trim() && !after[0].trim() && after.every(l => idle(l) || isLater(l)) && !body.some(l => l.includes(open));
+    if (!before.at(-1)!.trim()) before = before.slice(0, -1);
+    if (!after[0].trim()) after = after.slice(1);
+    if (fence(before.at(-1)) && fence(after.find(l => l.trim() && !isLater(l)))) { before = before.slice(0, -1); const k = after.findIndex(fence); after = after.filter((_, n) => n !== k); }
+    body = body.join('\n').trim().split('\n');
+    if (body.length > 1 && fence(body[0]) && fence(body.at(-1)) && body.filter(fence).length === 2) body = body.slice(1, -1);
+    const page = body.join('\n').trim();
+    if (sound && page !== PAGE_HERE) out.page = page; else out.pageOdd = true;
+    text = [...before, ...after].join('\n');
   }
+  let lines = text.split('\n');
   const notes = lines.filter(isLater);
   if (notes.length) {
     const at = lines.findIndex(isLater), said = notes[0].trimStart().slice(tag('later').length).trim();
     if (notes.length > 1 || !said || !lines.slice(at + 1).every(idle)) out.laterOdd = true; else out.later = said;
     lines = lines.filter(l => !isLater(l));
   }
-  return { text: lines.join('\n').replaceAll(`[[haus:${mark}`, '[[').trim(), ...out };
+  return { text: lines.join('\n').replaceAll(open, '[[').trim(), ...out };
 }
 /** The part of a half-written answer the room may show: nothing from the mark on, not even the start of one. */
 export function shownSoFar(raw: string, mark: string): string {

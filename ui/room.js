@@ -1509,8 +1509,9 @@ function claudePageBox(n, open) {
       el('div', { class: 'acts' }, btn('Keep this change', () => send({ do: 'keep', held: n.held.at }), 'solid small'), btn('Drop it', () => send({ do: 'drop', held: n.held.at })))) : null,
     pageDraft && pageDraft.text !== n.text && n.text ? el('div', {}, el('p', { class: 'hint', text: 'The page as it is now:' }), el('pre', { text: n.text })) : null,
     el('label', { for: 'claude-page-text', text: pageDraft ? 'Your changes, not saved yet' : 'The page' }), area, size,
-    n.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the text your work record shows you last kept or saved. Something other than this page changed it, an older copy of your room was put back, or Haus stopped while saving. Read it before you rely on it.' })
-      : n.check === 'match' && n.text ? el('p', { class: 'hint', text: 'This is the text your work record shows you last kept or saved.' }) : null,
+    n.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the page your work record shows you last kept or saved. Something other than this page changed it, an older copy of your room was put back, or Haus stopped while saving. Read it before you rely on it.' })
+      : n.check === 'match' && n.text ? el('p', { class: 'hint', text: 'This is the text your work record shows you last kept or saved.' })
+      : n.check === 'unknown' && n.text ? el('p', { class: 'hint', text: 'Haus can\'t compare this page with your work record: the record is new, or its own check fails (Security says which).' }) : null,
     said,
     el('div', { class: 'acts' },
       btn('Save my changes', () => send({ text: area.value, at: pageDraft?.at ?? n.at }), 'solid small'),

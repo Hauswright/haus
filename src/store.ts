@@ -1452,6 +1452,12 @@ export class Room {
   // ---- each AI's handoff notes ----
   notes(ai: string): Notes | undefined { const n = name(ai); return this.#s.notes.find(x => x.ai === n); }
   allNotes(): PageView[] { return this.#s.notes.map(n => this.pageView(n)); }
+  /** The same for the person's page, with an empty page where the record says there was one and the room file has none. */
+  notesForPerson(): PageView[] {
+    const all = this.allNotes(); let gone: string | undefined;
+    try { const last = this.#lastKept(); if (last && typeof last.detail?.name === 'string' && last.detail.size !== 0) gone = last.detail.name; } catch { /* the record itself says so on Security */ }
+    return gone && !all.some(n => n.ai === gone) ? [...all, { ai: gone, page: true, text: '', at: 0, check: 'differs' }] : all;
+  }
   /** Replaces the AI's own notes, or adds to their end. Too long is refused whole, never cut: a handoff that lost
    *  its tail without saying so would mislead the next session. Empty text (not appending) clears them. */
   writeNotes(ai: string, text: unknown, append = false, live?: readonly string[]): Notes | string {
@@ -1485,22 +1491,26 @@ export class Room {
     // The work record keeps who changed the page, how much, and a salted digest of the words, never the words themselves.
     const old = this.#page(n.ai), [added, removed] = lineDiff(old.text, n.text);
     this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
-    if (old.text !== n.text) this.record('you', 'page-changed', { name: n.ai, added, removed, size: n.text.length, ...(n.salt ? { digest: pageDigest(n.salt, n.text) } : {}), ...(kept ? { kept: true } : {}) }, 'witnessed');
+    if (old.text !== n.text || (n.text && old.salt !== n.salt)) this.record('you', 'page-changed', { name: n.ai, added, removed, size: n.text.length, ...(n.salt ? { digest: pageDigest(n.salt, n.text) } : {}), ...(kept ? { kept: true } : {}) }, 'witnessed');
     // Not in the feed of changes other AIs read: they may not be allowed to read the page.
     this.#save(); this.#emit({ kind: 'notes', data: this.pageView(n) });
     return n;
+  }
+  #lastKept(ai?: string) {
+    const w = this.#workRecord();
+    if (!w.check().ok) return null;
+    const find = (n: number) => [...w.tail(n)].reverse().find(e => e.action === 'page-changed' && (ai === undefined || e.detail?.name === ai));
+    return find(200) ?? find(Number.MAX_SAFE_INTEGER) ?? null;
   }
   /** Is the page the text the work record says the person last kept or saved? 'unknown' when the record can't tell. */
   pageCheck(ai: string): PageCheck {
     const p = this.#page(ai);
     try {
-      const w = this.#workRecord();
-      if (!w.check().ok) return 'unknown';
-      const find = (n: number) => [...w.tail(n)].reverse().find(e => e.action === 'page-changed' && e.detail?.name === ai);
-      const last = find(200) ?? find(Number.MAX_SAFE_INTEGER);
+      const last = this.#lastKept(ai);
       if (!last) return 'unknown';
-      if (!p.text) return last.detail?.size === 0 ? 'match' : 'differs';
-      return p.salt && typeof last.detail?.digest === 'string' && last.detail.digest === pageDigest(p.salt, p.text) ? 'match' : 'differs';
+      if (last.detail?.size === 0) return p.text ? 'differs' : 'match';
+      if (typeof last.detail?.digest !== 'string') return 'unknown';
+      return p.text && p.salt && last.detail.digest === pageDigest(p.salt, p.text) ? 'match' : 'differs';
     } catch { return 'unknown'; }
   }
   /** Notes as the person's page gets them: without the salts, and with the check above for a page that has text. */
@@ -1520,7 +1530,7 @@ export class Room {
     const lines = lineDiff(p.text, clean), at = Math.max(Date.now(), p.at + 1), salt = clean ? newSalt() : undefined;
     // The same digest is in the entry for Keep, so the record shows that what was kept is what the AI proposed.
     this.record(this.#aiActor(ai, how.key), 'page-proposed', { name: ai, added: lines[0], removed: lines[1], size: clean.length, ...(salt ? { digest: pageDigest(salt, clean) } : {}) }, 'witnessed');
-    this.#putPage({ ...p, held: { text: clean, at, ...(salt ? { salt } : {}), ...(clean && (how.alone || p.alone) ? { alone: true as const } : {}), ...(clean && (how.outside || p.outside) ? { outside: true as const } : {}) } });
+    this.#putPage({ ...p, held: { text: clean, at, ...(salt ? { salt } : {}), ...(how.alone || p.alone ? { alone: true as const } : {}), ...(how.outside || p.outside ? { outside: true as const } : {}) } });
     return { did: 'page-waits', lines, held: at };
   }
   /** What the person does with the page. `at`: the version of the page they were looking at (for keep and drop also `held`:
@@ -1556,8 +1566,9 @@ export class Room {
     const text = plain(act.text, Infinity);
     if (text.length > STORE.maxPage) return `the page holds ${STORE.maxPage} characters at most`;
     if (text === p.text) return p;
-    // What the person saves may be Claude's proposal in their own words, so it keeps the marks of that one too.
-    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...(text ? marks({ text, at: now, alone: p.alone ?? p.held?.alone, outside: p.outside ?? p.held?.outside, salt: newSalt() }) : {}), prev, ...held });
+    // What the person saves may be Claude's proposal in their own words, so it keeps the marks of that one too. An emptied page keeps them as well: only the
+    // person's own step (or erasing it all) takes one off.
+    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...marks({ text, at: now, alone: p.alone ?? p.held?.alone, outside: p.outside ?? p.held?.outside, ...(text ? { salt: newSalt() } : {}) }), prev, ...held });
   }
 
   // ---- what each AI has read ----
