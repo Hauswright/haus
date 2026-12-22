@@ -240,6 +240,7 @@ function fillPlan(card, m) {
       const topEffect = EFFECT_META[fxList[0]] ?? EFFECT_META.unknown;
       const hasMismatch = Array.isArray(p.mismatches) && p.mismatches.length > 0;
       const hasUnknown = fxList.includes('unknown');
+      const foundWords = (hasMismatch ? p.mismatches : []).filter(c => c !== 'unknown').map(c => (EFFECT_META[c]?.label ?? c).toLowerCase()).join(', ');
       const aiOneLiner = String(p.summary || p.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
       const badge = (code) => {
         const meta = EFFECT_META[code] ?? EFFECT_META.unknown;
@@ -253,8 +254,10 @@ function fillPlan(card, m) {
         el('blockquote', { class: 'ai-quote' },
           el('span', { class: 'hint', text: 'AI says (not checked by Haus): ' }),
           el('span', { text: aiOneLiner })),
-        hasMismatch ? el('p', { class: 'said bad', role: 'alert', text: `Be careful: the AI's summary leaves something out. Haus found this in the plan: ${p.mismatches.map(c => (EFFECT_META[c]?.label ?? c).toLowerCase()).join(', ')}. Check the steps before you sign.` }) : null,
-        hasUnknown ? el('p', { class: 'hint', text: "Haus can't tell what some steps do. Check the steps before signing." }) : null,
+        // Says only what Haus found: the tool AIs use sends no summary to compare with, so this never claims one was wrong.
+        hasMismatch ? el('p', { class: 'said bad', role: 'alert', text: [foundWords ? `Be careful. By its words, this plan ${foundWords}.` : '',
+          hasUnknown ? "Haus can't tell what some steps do." : '', 'Check the steps before you sign.'].filter(Boolean).join(' ') })
+          : hasUnknown ? el('p', { class: 'hint', text: "Haus can't tell what some steps do. Check the steps before signing." }) : null,
       );
 
       // Layer 1 (what and why)
@@ -275,7 +278,7 @@ function fillPlan(card, m) {
           return el('li', {},
             el('span', { text: `"${s}" ` }),
             ...se.map(badge),
-            misSteps.has(idx + 1) ? el('span', { class: 'tag risk-high', text: 'Not mentioned in the AI\'s summary' }) : null);
+            misSteps.has(idx + 1) ? el('span', { class: 'tag risk-high', text: 'Check this step' }) : null);
         })));
       layer0.append(layer2);
 

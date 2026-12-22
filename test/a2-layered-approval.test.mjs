@@ -103,3 +103,9 @@ test('A2/A4 end-to-end: POST /ai/plans computes effects + mismatches + planHash;
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('plan card: the warning says what Haus found and never claims the AI left something out of a summary it does not send', async () => {
+  const ui = await (await import('node:fs/promises')).readFile(new URL('../ui/room.js', import.meta.url), 'utf8');
+  assert.ok(!/AI(\\)?'s summary/.test(ui), 'no screen text judges an AI summary');
+  assert.ok(ui.includes('By its words, this plan ${foundWords}'));
+});
