@@ -2,12 +2,14 @@
 // Haus in the Start menu and in "Installed apps" (with an uninstaller), installs Microsoft's WebView2 only if the PC
 // lacks it, and carries Haus.exe unchanged in a "service" folder. Run after `npm run build:exe`.
 //   node tools/build-shell.mjs            -> shell/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+// Its page for a PC that already has Haus is in shell/src-tauri/nsis/; tools/installer-check.ps1 tries it on Windows.
 //   node tools/build-shell.mjs --linux    -> a development build of the window for this Linux machine (no installer)
 // Needs (Linux host): Rust with the x86_64-pc-windows-msvc target, cargo-xwin, tauri-cli 2, NSIS (makensis), clang
 // and lld; tauri-cli also looks for libayatana-appindicator3-dev. See shell/README.md.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { hausIco, drawMark, pngOf } from './icon.mjs';
 
@@ -65,10 +67,13 @@ if (process.argv.includes('--linux')) {
 for (const f of ['Haus.exe', 'haus-mcp.exe', 'Licences.txt', 'Start here.txt']) {
   if (!existsSync(join(RELEASE, f))) throw new Error(`build/release/${VERSION}/${f} is missing: run npm run build:exe first`);
 }
-execFileSync('cargo', ['tauri', 'build', '--runner', 'cargo-xwin', '--target', 'x86_64-pc-windows-msvc'], { cwd: TAURI, stdio: 'inherit' });
+// On Windows itself (the installer check in windows.yml) no cross-compiler is needed; tauri-cli may come from npm there.
+const target = ['--target', 'x86_64-pc-windows-msvc'];
+if (process.platform === 'win32') execFileSync(`npx --yes @tauri-apps/cli@2.13.1 build ${target.join(' ')}`, { cwd: TAURI, stdio: 'inherit', shell: true });
+else execFileSync('cargo', ['tauri', 'build', '--runner', 'cargo-xwin', ...target], { cwd: TAURI, stdio: 'inherit' });
 const name = `Haus_${conf.version}_x64-setup.exe`;
 const built = join(TAURI, 'target', 'x86_64-pc-windows-msvc', 'release', 'bundle', 'nsis', name);
 const out = join(RELEASE, `Haus-${VERSION}-setup.exe`);
 copyFileSync(built, out);
-const sha = execFileSync('sha256sum', [out], { encoding: 'utf8' }).split(' ')[0];
+const sha = createHash('sha256').update(readFileSync(out)).digest('hex');
 say(`BUILT ${out}\nsha256 ${sha}\nNOT code-signed: sign it (docs/SIGNING.md) before it goes on itch.io.`);

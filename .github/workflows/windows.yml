@@ -295,3 +295,48 @@ jobs:
         run: |
           Write-Error "Windows checks failed (npm test: ${{ steps.test.outputs.exit_code }}, build-exe: ${{ steps.exe.outputs.exit_code }}, dpapi: ${{ steps.dpapi.outputs.exit_code }})"
           exit 1
+
+  # Builds the Windows installer and tries it over the last public release with a room in it: upgrade, reinstall,
+  # uninstall. Pictures of each window are kept with the run.
+  installer:
+    name: Installer over an earlier Haus
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node 22.23.5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.5'
+          cache: 'npm'
+
+      - name: Build Haus.exe and the installer
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit 1 }
+          npm run build:exe
+          if ($LASTEXITCODE) { exit 1 }
+          node tools/build-shell.mjs
+          exit $LASTEXITCODE
+
+      - name: Upgrade, reinstall and uninstall over v0.4.2
+        shell: pwsh
+        run: |
+          $old = "$env:RUNNER_TEMP\old-setup.exe"
+          Invoke-WebRequest 'https://github.com/Hauswright/haus/releases/download/v0.4.2/Haus-v0.4.2-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'EA6A825B33C1E9AF4C819BA6CC51EA021A339C5BBF21033176B54FB9EA2BE454') { throw 'the v0.4.2 installer is not the released file' }
+          $v = (Get-Content VERSION).Trim()
+          ./tools/installer-check.ps1 -New "$PWD\build\release\$v\Haus-$v-setup.exe" -Old $old -Shots "$env:RUNNER_TEMP\shots"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-windows
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
