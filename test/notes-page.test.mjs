@@ -161,7 +161,10 @@ test('a page made from private words keeps notes off the Board and out of what o
   const t = await setup();
   try {
     t.say.next = (_r, m) => `Kept.\n${page(m, 'the code word is zebra')}`;
-    await t.tell('the code word is zebra', { to: CLAUDE }); await t.keep(); t.say.next = () => 'ok';
+    await t.tell('the code word is zebra', { to: CLAUDE });
+    await t.edit({ text: 'the code word is zebra, says Avery', at: t.note()?.at ?? 0 }); assert.equal(t.note().alone, true, 'saving the proposal in your own words keeps it private');
+    await t.keep(); t.say.next = () => 'ok';
+    assert.ok(!JSON.stringify((await t.vesper('/ai/changes?since=0')).json).includes('notes page'), 'nor when it changed');
     for (let i = 0; i < 34; i++) t.room.post('you', false, `clean ${i}`);
     t.say.next = (_r, m) => `ok\n[[haus:${m} later]] the code word is zebra`;
     const a = await t.tell('and now?');
@@ -180,7 +183,7 @@ test('a line that moves is a change; nothing is cut out of a page that is too lo
   try {
     t.say.next = (_r, m) => `ok\n${page(m, `${'x'.repeat(3000)} \nEXCEPT never do this`)}`; assert.deepEqual((await t.tell('a')).did, ['page-long']);
     assert.equal((await t.edit({ text: `${'x'.repeat(3000)} \nEXCEPT`, at: 0 })).status, 400);
-    t.say.next = (_r, m) => `ok\n[[haus:${m} page]]\none\n[[haus:${m} page]]\ntwo\n[[haus:${m} end]]`; assert.deepEqual((await t.tell('b')).did, ['page-two']);
+    t.say.next = (_r, m) => `ok\n[[haus:${m} page]]\none\n[[haus:${m} page]]\ntwo\n[[haus:${m} end]]\nand the rest\n[[haus:${m} end]]`; const b = await t.tell('b'); assert.deepEqual(b.did, ['page-two']); assert.equal(b.text, 'ok', 'nothing of it goes in the room');
     assert.equal(t.note(), undefined);
   } finally { await t.done(); }
 });

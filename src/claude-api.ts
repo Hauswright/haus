@@ -348,7 +348,8 @@ export function splitReply(raw: string, mark: string): { text: string; page?: st
   if (from >= 0) {
     const body = from + tag('page').length, to = text.indexOf(tag('end'), body);
     if (to < 0) { pageCut = true; text = text.slice(0, from); }
-    else { page = text.slice(body, to).trim(); if (page.includes(tag('page'))) { page = undefined; pageTwo = true; } text = `${text.slice(0, from).trimEnd()}\n${text.slice(to + tag('end').length).trimStart()}`; }
+    else if (text.slice(body, to).includes(tag('page'))) { pageTwo = true; text = text.slice(0, from); }   // one inside the other: nothing after the first mark is an answer
+    else { page = text.slice(body, to).trim(); text = `${text.slice(0, from).trimEnd()}\n${text.slice(to + tag('end').length).trimStart()}`; }
     const again = text.indexOf(tag('page'));
     if (page !== undefined && again >= 0) { page = undefined; pageTwo = true; text = text.slice(0, again); }
   }

@@ -1472,12 +1472,12 @@ export class Room {
   // ---- the page of an AI without tools (v0.4.3): Claude (API). Kept in the room file, so a restart changes nothing. ----
   // Claude only ever proposes: every change waits for the person (Celadon's own ask, workshop #97).
   #page(ai: string): Notes { return this.#s.notes.find(x => x.ai === ai) ?? { ai, text: '', at: 0, page: true }; }
-  #putPage(n: Notes, says = '', kept = false): Notes {
+  #putPage(n: Notes, kept = false): Notes {
     // The work record keeps that the page changed, who did it and how much, never its words: the person can still erase those.
     const old = this.#page(n.ai), [added, removed] = lineDiff(old.text, n.text);
     this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
     if (old.text !== n.text) this.record('you', 'page-changed', { name: n.ai, added, removed, size: n.text.length, ...(kept ? { kept: true } : {}) }, 'witnessed');
-    if (says) this.#change('you', 'notes', n.ai, `${says} of ${n.ai}`);
+    // Not in the feed of changes other AIs read: they may not be allowed to read the page.
     this.#save(); this.#emit({ kind: 'notes', data: n });
     return n;
   }
@@ -1504,21 +1504,21 @@ export class Room {
     if (act.do === 'keep' || act.do === 'drop') {
       if (!p.held) return 'no change is waiting';
       if (act.do === 'drop') { const { held: _h, ...rest } = p; return this.#putPage(rest); }
-      return this.#putPage({ ai, page: true, text: p.held.text, at: now, ...(p.held.alone ? { alone: true as const } : {}), prev }, 'kept a change to the notes page', true);
+      return this.#putPage({ ai, page: true, text: p.held.text, at: now, ...(p.held.alone ? { alone: true as const } : {}), prev }, true);
     }
     if (act.do === 'back') {
       const [last, ...older] = p.prev ?? [];
       if (!last) return 'there is no earlier version';
       // The one it replaces goes to the end of the list, so pressing it again and again comes round to every version.
-      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...(last.alone ? { alone: last.alone } : {}), prev: [...older, was], ...held }, 'went back to an earlier notes page');
+      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...(last.alone ? { alone: last.alone } : {}), prev: [...older, was], ...held });
     }
     if (act.do === 'share') { const { alone: _a, ...rest } = p; return this.#putPage({ ...rest, at: now }); }
-    if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you' }, 'cleared the notes page');
+    if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you' });
     if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, share or forget';
     const text = plain(act.text, Infinity);
     if (text.length > STORE.maxPage) return `the page holds ${STORE.maxPage} characters at most`;
     if (text === p.text) return p;
-    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...(text && p.alone ? { alone: true as const } : {}), prev, ...held }, 'changed the notes page');
+    return this.#putPage({ ai, page: true, text, at: now, by: 'you', ...(text && (p.alone || p.held?.alone) ? { alone: true as const } : {}), prev, ...held });
   }
 
   // ---- what each AI has read ----

@@ -1484,7 +1484,7 @@ function claudePageBox(n, open) {
     if (box) { const b = $('#claude-page-text'); b?.focus(); b?.setSelectionRange(caret, caret); } else $('#claude-page summary')?.focus();
   };
   const btn = (text, on, cls = 'ghost small') => el('button', { type: 'button', class: cls, text, on: { click: on } });
-  const area = el('textarea', { id: 'claude-page-text', rows: '8', maxlength: String(PAGE_MAX), spellcheck: 'true' });
+  const area = el('textarea', { id: 'claude-page-text', rows: '8', spellcheck: 'true' });
   area.value = pageDraft ? pageDraft.text : n.text;
   const size = el('span', { class: 'hint', text: `${area.value.length} of ${PAGE_MAX} characters` });
   area.addEventListener('input', () => { pageDraft = area.value === n.text ? null : { at: pageDraft?.at ?? n.at, text: area.value }; size.textContent = `${area.value.length} of ${PAGE_MAX} characters`; });
