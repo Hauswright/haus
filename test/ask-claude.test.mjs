@@ -228,6 +228,32 @@ test('reading an old answer after the person acted does not block an AI; asking 
   } finally { await t.done(); }
 });
 
+test('an AI that was already waiting when the answer came is part of the chain too; the same message or task is asked about once', async () => {
+  const t = await setup();
+  try {
+    const b = t.add('other', 'Scout'), c = t.add('other', 'Third'), d = t.add('other', 'Fourth');
+    let go; t.hold(new Promise(r => { go = r; }));
+    const first = t.ask(t.vesper); await until(() => t.sent.length === 1);
+    const w = b(`/ai/wait?from=anyone&since=${t.room.messages(0, 500).at(-1).id}&timeout=5`); await new Promise(r => setTimeout(r, 80));
+    t.hold(null); go(); await first; assert.match(JSON.stringify((await w).json), /answer 1/);
+    assert.equal((await t.ask(b)).json.code, 'ask_limit');
+    await t.act();
+    const id = (await t.me('/api/tasks', { title: 'one task' })).json.id;
+    assert.equal((await c('/ai/claude', { task: id })).status, 200);
+    assert.equal((await d('/ai/claude', { task: id })).json.code, 'ask_limit');
+  } finally { await t.done(); }
+});
+
+test('no amount of AI text pushes out what the person wrote', () => {
+  const flood = (n, text, from = 1) => Array.from({ length: n }, (_, i) => ({ id: from + i, who: 'A', ai: true, text, at: 1 }));
+  const mine = { id: 1, who: 'you', ai: false, text: 'PERSON WAITS', at: 1 };
+  for (const f of [flood(6, 'a\n'.repeat(3999), 2), flood(60, 'z'.repeat(1200), 2)]) {
+    const p = buildRoomPrompt([mine, ...f, { id: 99, who: CLAUDE_API_NAME, ai: true, text: 'an answer', at: 1 }], 'Sam', { waiting: [1] });
+    assert.ok(p.messages.at(-1).text.endsWith('[Sam]: PERSON WAITS')); assert.ok(JSON.stringify(p.messages).length < 40_000);
+    assert.ok(buildRoomPrompt([...f, { ...mine, id: 99 }], 'Sam').messages.at(-1).text.endsWith('[Sam]: PERSON WAITS'));
+  }
+});
+
 test('Home closing with the person\'s message waiting: no new request, nothing thrown', async () => {
   const t = await setup(), bad = []; const on = (e) => bad.push(e); process.on('unhandledRejection', on);
   try {

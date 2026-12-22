@@ -430,7 +430,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   let askedBy = '', personNext: number[] = [], closing = false;
   // Depth 1, kept in memory: the requests and answers of AI-asked turns (and what an AI wrote after reading one), and
   // when each AI last asked or was handed one of them. It ends when the person does something in Home.
-  const askTimes: { slot: string; at: number }[] = [], askChain = new Map<number, number>(), inChain = new Map<string, number>();
+  const askTimes: { slot: string; at: number }[] = [], askChain = new Map<number, number>(), inChain = new Map<string, number>(), askedAbout = new Map<string, number>();
   const chained = (slot: string) => (inChain.get(slot) ?? -1) >= room.lastPersonAt();
   // `at`: when the request it goes back to was made, so the person acting after that ends it, however late it is read.
   const chainMsg = (id: number, at: number) => { askChain.set(id, at); if (askChain.size > 2000) askChain.delete(askChain.keys().next().value!); };
@@ -502,7 +502,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       return { ok: false as const, status: 423, error: PAUSED, paused: true, claudeApi: st };
     }
     if (closing) return { ok: false as const, status: 423, code: 'home-locked' as const, error: 'Home closed before the answer came.', claudeApi: claudeApi.status() };
-    if (ask && !(room.askClaude() && keys.byId(ask.slot))) {   // the person took the permission back, or revoked that AI, while it answered: nothing is posted
+    if (ask && !(room.askClaude() && keys.byId(ask.slot) && room.masks()[ask.slot] && !room.masks()[ask.slot].revokedAt)) {   // the person took the permission back, or revoked that AI or its key mark, while it answered: nothing is posted
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
       tell('claudeApi', st);
@@ -510,7 +510,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     }
     const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint);
     const apiFp = claudeApi.keyFingerprint() ?? undefined;
-    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(ask ? { re: ask.re } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
+    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(ask ? { re: ask.re, first: (id: number) => chainMsg(id, ask.at) } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
     if (typeof msg === 'string') {
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Haus could not put Claude's reply in the room: ${msg}` });
@@ -519,7 +519,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     }
     lastAi = { who: CLAUDE_API_NAME, at: Date.now(), verified: true };
     tell('presence', lastAi);
-    if (ask) chainMsg(msg.id, ask.at);
     const st = claudeApi.status();
     tell('claudeStream', { who: CLAUDE_API_NAME, done: true, messageId: msg.id });
     tell('claudeApi', st);
@@ -923,8 +922,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
-        const said = j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified }) : 'send JSON';
-        if (typeof said !== 'string' && verified && chained(slot)) chainMsg(said.id, inChain.get(slot)!);
+        const said = j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified, ...(verified && chained(slot) ? { first: (id: number) => chainMsg(id, inChain.get(slot)!) } : {}) }) : 'send JSON';
         answer(res, said); return;
       }
       // v0.4.3: ask Claude API for an answer. The request is posted as this AI, and the answer as a reply to it; neither
@@ -953,7 +951,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         while (askTimes.length && now - askTimes[0].at > 3_600_000) askTimes.shift();
         if (askTimes.some(t => t.slot === slot && now - t.at < ASK_CLAUDE.cooldownMs)) { refuse(429, 'ask_limit', `One request a minute from each AI. Wait ${ASK_CLAUDE.cooldownMs / 1000} seconds after your last one.`); return; }
         if (askTimes.length >= ASK_CLAUDE.perHour) { refuse(429, 'ask_limit', `AIs here may ask Claude API ${ASK_CLAUDE.perHour} times an hour, all together, and that is used up. Try later.`); return; }
-        if (m && (askChain.get(m.id) ?? -1) >= room.lastPersonAt()) { refuse(429, 'ask_limit', 'That message was already asked about, or follows from an answer an AI asked for. Wait for the person before you ask about it.'); return; }
+        const about = m ? `message ${m.id}` : `task ${t!.id}`, since = room.lastPersonAt();
+        if ((askedAbout.get(about) ?? -1) >= since || (m && (askChain.get(m.id) ?? -1) >= since)) { refuse(429, 'ask_limit', `That ${m ? 'message' : 'task'} was already asked about, or follows from an answer an AI asked for. Wait for the person before you ask about it.`); return; }
         const callsign = (signatureNamesMap().get(key.id) ?? deriveSignatureName(key.id)).callsign;
         const target = m ? { what: `message #${m.id}`, by: m.ai ? m.who : 'you', text: m.text }
           : { what: `board task ${t!.id}`, by: [...new Set([t!.by, t!.titleBy ?? t!.by, ...(t!.notesBy ?? [])])].join('\n'), text: `${t!.title}${t!.notes ? `\n${t!.notes}` : ''}` };
@@ -961,6 +960,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const over = claudeApi.askOverCap(past, room.person(), { ask: asked, ...claudeTasks(true) });
         if (over) { refuse(429, 'spend_limit', over === 'room' ? 'The person\'s daily Claude API limit is reached. Do not ask again today unless they raise it.' : 'AIs here have used their half of the person\'s daily Claude API limit. Do not ask again today unless they raise it.'); return; }
         askTimes.push({ slot, at: now }); chainRead(slot, now); if (m && room.wrote(m, me)) chainMsg(m.id, now);
+        for (const [k, at] of askedAbout) if (at < since) askedAbout.delete(k);
+        askedAbout.set(about, now);
         const note = room.recordAsk(me, m ? { message: m.id } : { task: t!.id });
         const run = runClaudeReply({ ...asked, re: m?.id ?? note.id, slot, at: now });
         let timer: NodeJS.Timeout | undefined;

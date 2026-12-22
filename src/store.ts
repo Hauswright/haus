@@ -175,7 +175,7 @@ export interface Taint { ai: string; key?: string; why: string; at: number }
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote' }
+export interface PostMore { /** told the message's number before anyone hears of the message */ first?: (id: number) => void; /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote' }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -687,6 +687,7 @@ export class Room {
     const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
       ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}) };
+    more.first?.(m.id);
     this.#push(m);
     return m;
   }
@@ -1304,7 +1305,7 @@ export class Room {
       const st = String(patch.status);
       if (!['open', 'doing', 'blocked', 'done'].includes(st)) return 'status is open, doing, blocked or done';
       const add = patch.notes === undefined ? '' : plain(patch.notes, STORE.maxTaskNotes);
-      if (add) { const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add}`; if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be too long; write shorter`; task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24); }
+      if (add) { const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add.replace(/\n/g, '\n  ')}`; if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be too long; write shorter`; task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24); }
       task.status = st as Task['status']; delete task.suggest;
       task.updatedAt = Date.now(); task.updatedBy = who;
       this.#change(who, 'task', task.id, `status ${st}${add ? ', note added' : ''}`);
@@ -1316,7 +1317,7 @@ export class Room {
       const add = patch.notes === undefined ? '' : plain(patch.notes, STORE.maxTaskNotes);
       if (!add && patch.suggestDone !== true) return `Task ${task.id} ${PERSONS_TASK}`;
       if (add) {
-        const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add}`;
+        const next = `${task.notes ? task.notes + '\n' : ''}${who} (AI): ${add.replace(/\n/g, '\n  ')}`;
         if (next.length > STORE.maxTaskNotes) return `the notes on task ${task.id} would be ${next.length} characters; Haus keeps ${STORE.maxTaskNotes}. Write shorter, or post in the room.`;
         task.notes = next; task.notesBy = [...new Set([...(task.notesBy ?? []), who])].slice(-24);
       }
