@@ -5,7 +5,7 @@
 //   - API key lives ONLY in memory and is never accepted in argv (prevents ps/cmdline leaks) and never written
 //     to disk, room.json, ai-keys.json, exports, diagnostics, or logs.
 //   - Every outbound call goes through KeyBroker (src/broker.ts): write-only key, x-api-key header only, worst-case
-//     cost reserved before the call, daily spend cap enforced in memory (resets each day (UTC) and whenever Haus restarts), concurrency capped at 1, and all replies/errors redacted.
+//     cost reserved before the call, daily spend cap for each day (UTC), whose count is saved in the room file so a restart keeps it, concurrency capped at 1, and all replies/errors redacted.
 //   - Hardcoded HTTPS endpoint (api.anthropic.com/v1/messages) with redirect: 'error' and strict response size/time
 //     caps, so a key can never be redirected or exfiltrated to another host.
 //   - Model IDs and base prices verified against Anthropic's Models Overview (platform.claude.com/docs/en/models/overview,
@@ -121,6 +121,17 @@ export interface ClaudeApiOptions {
   maxOutputTokens?: number;
   /** Tests: mock outbound transport (still goes through KeyBroker). */
   send?: Send;
+  /** What was used before this start, and where to save it (room.json). */
+  used?: ClaudeUsed; saveUsed?: (u: ClaudeUsed) => void;
+}
+/** Today's spending counts and the last day's calls, as kept across restarts. */
+export interface ClaudeUsed { spent: Record<string, number>; calls: ClaudeCallUsage[] }
+/** Reads a saved ClaudeUsed back; anything that is not what Haus writes is left out. */
+export function cleanUsed(v: unknown, now = Date.now()): ClaudeUsed {
+  const j = (v && typeof v === 'object' ? v : {}) as { spent?: unknown; calls?: unknown }, num = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  const spent = Object.fromEntries(Object.entries(j.spent && typeof j.spent === 'object' ? j.spent : {}).filter(([k, x]) => /^\d+\|[mr]:[a-z]+$/.test(k) && num(x)).slice(0, 12)) as Record<string, number>;
+  const calls = (Array.isArray(j.calls) ? j.calls as ClaudeCallUsage[] : []).filter(c => c && claudeModelById(c.model) && [c.inputTokens, c.outputTokens, c.totalTokens, c.costCents, c.chargedCents, c.at].every(num) && c.at > now - DAY_MS).slice(-MAX_CALL_HISTORY);
+  return { spent, calls };
 }
 
 export function claudeModelById(id: unknown): ClaudeModelSpec | undefined {
@@ -540,6 +551,7 @@ export class ClaudeApi {
   #activeAbort: AbortController | null = null;
   #activeOnDelta: ((delta: string, fullText: string) => void) | null = null;
   #calls: ClaudeCallUsage[] = [];
+  #save: () => void = () => {};
   #lastError: string | null = null;
   #keyFp: string | null = null;
   #sendOverride?: Send;
@@ -553,6 +565,8 @@ export class ClaudeApi {
     );
     const cfgErr = this.configure({ model: opts.model, dailyCapCents: opts.dailyCapCents, maxOutputTokens: opts.maxOutputTokens });
     if (cfgErr) throw new Error(cfgErr);
+    if (opts.used) { const u = cleanUsed(opts.used); this.#broker.restoreSpent(u.spent); this.#calls = u.calls; }
+    if (opts.saveUsed) { const save = opts.saveUsed; this.#save = () => save({ spent: this.#broker.spent(), calls: this.#calls }); this.#broker.onSpend = this.#save; }
     const validPreload = validateApiKey(opts.apiKey ?? opts.envKey);
     if (validPreload) {
       this.#broker.setKey('claude', validPreload);
@@ -722,7 +736,7 @@ export class ClaudeApi {
       model: this.#model.id,
       models: CLAUDE_API_MODELS.map(m => ({ id: m.id, label: m.label, summary: m.summary, inPerMTokCents: m.price.inPerMTokCents, outPerMTokCents: m.price.outPerMTokCents })),
       dailyCapCents: this.#dailyCapCents,
-      aiCapCents: Math.floor(this.#dailyCapCents * CLAUDE_API_LIMITS.aiShare), aiSpentTodayCents: this.#broker.spentToday('m', 'ais'),
+      aiCapCents: Math.floor(this.#dailyCapCents * CLAUDE_API_LIMITS.aiShare), aiSpentTodayCents: this.#broker.spentToday('m', 'ais', now),
       spentTodayCents,
       maxOutputTokens: this.#maxOutputTokens,
       inFlight: this.#inFlight,
@@ -835,6 +849,7 @@ export class ClaudeApi {
         while (this.#calls.length > MAX_CALL_HISTORY || (this.#calls.length > 0 && this.#calls[0].at < cutoff)) {
           this.#calls.shift();
         }
+        try { this.#save(); } catch { /* the money was counted and saved before the call; only this line of the usage list is not */ }
       }
       this.#inFlight = false;
       this.#activeModel = null;

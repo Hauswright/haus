@@ -136,7 +136,7 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   /** v0.4.0: where the work record had got to (worklog.ts Anchor), kept here too so a wiped or rolled-back record shows */ recordHead?: { seq: number; hash: string };
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
-  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; askClaude?: boolean; tips?: string[];
+  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; askClaude?: boolean; tips?: string[]; /** v0.4.3: Claude API's limits across restarts */ claudeUse?: ClaudeUse;
   friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[];
   /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
   /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; ai?: string; words?: string[] }>;
@@ -161,6 +161,10 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   autoLockMin?: number;
   /** v0.3.0 (A3, #58): per-AI unprompted idle limit policy and persisted usage (sealed in room.json; survives restarts) */
   idlePolicy?: IdlePolicy; idleUsage?: Record<string, IdleUsage>; lastPersonAt?: number }
+/** What Claude API's limits count, kept so that a restart does not start them again: what was used (claude-api.ts reads
+ *  it back), the person's own daily limit and Off, and the requests AIs made (server.ts: ASK_CLAUDE). */
+export interface ClaudeUse { used?: unknown; cap?: number; off?: true; asks?: ClaudeAsks }
+export interface ClaudeAsks { times: { slot: string; at: number }[]; chain: [number, number][]; read: [string, number][]; about: [string, number][] }
 export interface IdlePolicy { timeoutMinutes: number; maxCalls: number }
 export interface IdleUsage { calls: number; minutes: number; lastUnpromptedAt: number; paused?: boolean; pausedReason?: string }
 export const IDLE_DEFAULT: IdlePolicy = { timeoutMinutes: 15, maxCalls: 20 };
@@ -587,6 +591,7 @@ export class Room {
           if (Number.isInteger(level) && level >= 0 && level <= CONTROL.max) this.#s.control = level; else delete this.#s.control;
           if (j.selfName === true) this.#s.selfName = true; else delete this.#s.selfName;
           if (j.askClaude === true) this.#s.askClaude = true; else delete this.#s.askClaude;
+          if (!j.claudeUse || typeof j.claudeUse !== 'object' || Array.isArray(j.claudeUse)) delete this.#s.claudeUse;
           if (Array.isArray(j.tips)) this.#s.tips = j.tips.filter((t: unknown) => (TIPS as readonly unknown[]).includes(t)); else delete this.#s.tips;
           this.#s.nextChange = Math.max(Number(j.nextChange) || 1, this.#s.changes.reduce((n, c) => Math.max(n, c.seq), 0) + 1);
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
@@ -1113,6 +1118,15 @@ export class Room {
   selfName(): boolean { return this.#s.selfName === true && this.extraOn('self-name'); }
   setSelfName(allow: boolean) { if ((this.#s.selfName === true) === allow) return; if (allow) this.#s.selfName = true; else delete this.#s.selfName; this.#save(); this.#emit({ kind: 'selfname', data: { allow } }); }
   /** v0.4.3: may the person's AIs ask Claude API for an answer (it spends the person's API credit)? Off until they allow it. */
+  claudeUse(): ClaudeUse { return this.#s.claudeUse ?? {}; }
+  /** Saved at once: a limit counts only once it is on disk. */
+  setClaudeUse(patch: { [K in keyof ClaudeUse]: ClaudeUse[K] | undefined }): void { this.#s.claudeUse = { ...this.#s.claudeUse, ...patch } as ClaudeUse; this.#save(); }
+  /** The requests AIs made of Claude API, as last saved; what does not read as Haus wrote it is left out. */
+  claudeAsks(): ClaudeAsks {
+    const a = (this.#s.claudeUse?.asks ?? {}) as Partial<ClaudeAsks>, list = <T>(v: T[] | undefined, ok: (x: any) => boolean): T[] => Array.isArray(v) ? v.filter(ok) : [];
+    const pair = (k: string) => (x: any) => Array.isArray(x) && typeof x[0] === k && Number.isFinite(x[1]);
+    return { times: list(a.times, x => x && typeof x.slot === 'string' && Number.isFinite(x.at)), chain: list(a.chain, pair('number')), read: list(a.read, pair('string')), about: list(a.about, pair('string')) };
+  }
   askClaude(): boolean { return this.#s.askClaude === true && this.extraOn('claude-api'); }
   setAskClaude(allow: boolean) { if ((this.#s.askClaude === true) === allow) return; if (allow) this.#s.askClaude = true; else delete this.#s.askClaude; this.#save(); }
   /** One entry in the work record for each such request, under the AI that asked. */

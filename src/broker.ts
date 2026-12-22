@@ -1,7 +1,7 @@
 // The key broker (T4, T11, review fixes 5 and 13). Note (#34): in v0.2.17 the broker runs in-process inside Haus
 // (separate-process isolation is planned for a later version); the room server talks to it through this boundary
 // and never sees a key. It adds the key to the outbound call itself, works out the worst-case cost itself (never
-// trusting a caller's estimate), reserves it before the call, and refuses a call that could pass a daily cap (in memory; resets each UTC day and on restart).
+// trusting a caller's estimate), reserves it before the call, and refuses a call that could pass a daily cap (each UTC day; `onSpend` lets the host save the counts, so a restart does not start them again).
 import { intIn } from './ids.js';
 
 export type Provider = 'claude' | 'gemini';
@@ -47,6 +47,16 @@ export class KeyBroker {
     for (const v of [caps.perMemberDayCents, caps.perRoomDayCents, caps.maxConcurrent]) intIn(v, 0, 1e9);
     for (const v of Object.values(caps.members ?? {})) intIn(v, 0, 1e9);
     this.#caps = { perMemberDayCents: caps.perMemberDayCents, perRoomDayCents: caps.perRoomDayCents, maxConcurrent: caps.maxConcurrent, members: { ...caps.members } };
+  }
+  /** Told of every change to what was spent, before the call goes out: if it throws, nothing is sent. */
+  onSpend?: () => void;
+  /** Today's counts, to save and give back after a restart. */
+  spent(now = Date.now()): Record<string, number> {
+    const d = `${Math.floor(now / DAY)}|`;
+    return Object.fromEntries([...this.#spent].filter(([k]) => k.startsWith(d)));
+  }
+  restoreSpent(saved: Record<string, number>): void {
+    for (const [k, v] of Object.entries(saved)) if (/^\d+\|[mr]:/.test(k) && Number.isFinite(v) && v > 0) this.#spent.set(k, Math.max(v, this.#spent.get(k) ?? 0));
   }
   toJSON() { return { providers: [...this.#keys.keys()] }; } // a broker never serialises a key
 
@@ -100,8 +110,8 @@ export class KeyBroker {
     if (this.#inFlight >= this.#caps.maxConcurrent) throw new Error('too many AI calls at once');
     if (this.spentToday('m', meta.member, now) + reserve > this.#memberCap(meta.member)) throw new Error('member daily cap reached');
     if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) throw new Error('room daily cap reached');
+    this.#add(meta, reserve, now); // reserved (and saved) before the call, so parallel calls can't all pass the same check
     this.#inFlight++;
-    this.#add(meta, reserve, now); // reserved before the call, so parallel calls can't all pass the same check
     try {
       const header: Record<string, string> = p === 'claude' ? { 'x-api-key': key } : { 'x-goog-api-key': key };
       const res = await this.#send(p, body, header);
@@ -117,6 +127,7 @@ export class KeyBroker {
   #add(meta: CallMeta, cents: number, now: number) {
     const d = Math.floor(now / DAY);
     for (const k of [`${d}|m:${meta.member}`, `${d}|r:${meta.room}`]) this.#spent.set(k, (this.#spent.get(k) ?? 0) + cents);
+    this.onSpend?.();
   }
 }
 

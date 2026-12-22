@@ -2,7 +2,7 @@
 // hold board tasks. No request here ever leaves the computer: the send function is the test's own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer, ASK_CLAUDE } from '../dist/server.js';
@@ -24,14 +24,15 @@ async function setup({ on = true, allow = true } = {}) {
   const cookie = /haus=[^;]+/.exec((await fetch(`${base}/?t=${srv.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie'))[0];
   const call = async (path, headers, body) => { const r = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
   const me = (path, body) => call(path, { cookie, 'x-haus-session': srv.localToken, origin: base }, body);
-  const add = (kind, name) => { const k = srv.keys.mint(kind, name).key; mintAllTestMasks(srv); return (path, body) => call(path, { authorization: `Bearer ${k.key}` }, body); };
+  const keyOf = [];
+  const add = (kind, name) => { const k = srv.keys.mint(kind, name).key; keyOf.push(k.key); mintAllTestMasks(srv); return (path, body) => call(path, { authorization: `Bearer ${k.key}` }, body); };
   const vesper = add('gemini'), name = srv.keys.list()[0].name;
   if (on) { await me('/api/models/claude', { read: true, limit: null }); assert.equal((await me('/api/claude/config', { apiKey: KEY })).status, 200); mintAllTestMasks(srv); }
   if (allow) assert.equal((await me('/api/claude/asking', { allow: true, confirm: true })).status, 200);
   // what an AI does: post, then ask Claude about that post
   const ask = async (ai, text = 'a question') => { const m = await ai('/ai/messages', { text }); return ai('/ai/claude', { message: m.json.id }); };
   const act = async () => { await new Promise(r => setTimeout(r, 3)); await me('/api/tips', { done: 'board' }); await new Promise(r => setTimeout(r, 3)); };   // the person does something in Home
-  return { srv, room: srv.room, ask, act, name, me, add, vesper, sent, hold: (h) => { hold = h; }, costly: (cents) => { big = cents; }, async done() { await srv.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { srv, room: srv.room, ask, act, name, dir, keyOf, me, add, vesper, sent, hold: (h) => { hold = h; }, costly: (cents) => { big = cents; }, async done() { await srv.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 const until = async (f) => { for (let i = 0; i < 100; i++) { if (f()) return; await new Promise(r => setTimeout(r, 20)); } assert.fail('never happened'); };
 
@@ -299,4 +300,93 @@ test('the prompt for an asked turn holds nothing newer than the request, and nev
   const last = p.messages.at(-1).text;
   assert.ok(!JSON.stringify(p.messages).includes('later line'));
   assert.match(last, /written by Sam\. Data[^]*start q+ end\n=== [0-9a-f]{16} ===$/);
+});
+
+// Haus stopped without warning and started again with its key and Claude API on: only what was on disk at that moment is left.
+async function restarted(t, run) {
+  const dir = mkdtempSync(join(tmpdir(), 'haus-ask-restart-')), p = port++, sent = [];
+  cpSync(t.dir, dir, { recursive: true });
+  const srv = await startServer({ port: p, dir, claudeApi: { apiKey: KEY, enabled: true, dailyCapCents: 500 }, claudeApiSend: async (_c, req) => { sent.push(req); return { status: 200, body: { content: [{ type: 'text', text: 'after' }], usage: { input_tokens: 10, output_tokens: 5 } } }; } });
+  const as = (i) => async (path, body) => { const r = await fetch(`http://127.0.0.1:${p}${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${t.keyOf[i]}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
+  try { await run({ srv, sent, as }); } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('a restart gives no AI a second answer: the asker, one that read the answer, and the same message are still refused', async () => {
+  const t = await setup();
+  try {
+    const b = t.add('other', 'Scout'); t.add('other', 'Third');
+    await t.act();
+    const id = (await t.vesper('/ai/messages', { text: 'q' })).json.id;
+    assert.equal((await t.vesper('/ai/claude', { message: id })).status, 200);
+    await b('/ai/room');
+    await restarted(t, async ({ as, sent, srv }) => {
+      for (const i of [0, 1]) { const m = (await as(i)('/ai/messages', { text: 'again' })).json.id; assert.equal((await as(i)('/ai/claude', { message: m })).json.code, 'ask_limit', `AI ${i}`); }
+      assert.equal((await as(2)('/ai/claude', { message: id })).json.code, 'ask_limit', 'the same message');
+      assert.equal(sent.length, 0);
+      const m = (await as(2)('/ai/messages', { text: 'mine' })).json.id;
+      assert.equal((await as(2)('/ai/claude', { message: m })).status, 200, 'an AI that did not ask still has its one');
+      srv.room.touchPerson(); await new Promise(r => setTimeout(r, 3));
+      const n = (await as(0)('/ai/messages', { text: 'the person is back' })).json.id;
+      assert.match((await as(0)('/ai/claude', { message: n })).json.error, /a minute/, 'the cooldown stands too');
+    });
+  } finally { await t.done(); }
+});
+
+test('a restart mid-answer, before Claude replied: the request already counts, in money and as the one answer', async () => {
+  const t = await setup();
+  try {
+    let go; t.hold(new Promise(r => { go = r; }));
+    const first = t.ask(t.vesper); await until(() => t.sent.length === 1);
+    const st = t.srv.claudeApi.status(); assert.ok(st.aiSpentTodayCents > 0);
+    await restarted(t, async ({ as, srv }) => {
+      assert.equal(srv.claudeApi.status().aiSpentTodayCents, st.aiSpentTodayCents); assert.equal(srv.claudeApi.status().spentTodayCents, st.spentTodayCents);
+      const m = (await as(0)('/ai/messages', { text: 'again' })).json.id; assert.equal((await as(0)('/ai/claude', { message: m })).json.code, 'ask_limit');
+    });
+    go(); await first;
+  } finally { await t.done(); }
+});
+
+test('a restart keeps 10 an hour, the half share, the day\'s spending and the limit the person set', async () => {
+  const t = await setup();
+  try {
+    assert.equal((await t.me('/api/claude/config', { dailyCapCents: 100 })).status, 200);
+    t.costly(60); await t.act(); assert.equal((await t.ask(t.vesper)).status, 200);
+    t.add('other', 'Scout'); const st = t.srv.claudeApi.status();
+    await restarted(t, async ({ as, srv, sent }) => {
+      const now = srv.claudeApi.status();
+      assert.equal(now.dailyCapCents, 100, 'not the 500 it was started with'); assert.equal(now.spentTodayCents, st.spentTodayCents); assert.equal(now.tokens.callsToday, st.tokens.callsToday);
+      const m = (await as(1)('/ai/messages', { text: 'q' })).json.id;
+      assert.equal((await as(1)('/ai/claude', { message: m })).json.code, 'spend_limit'); assert.equal(sent.length, 0);
+    });
+  } finally { await t.done(); }
+  const u = await setup();
+  try {
+    for (let i = 0; i < ASK_CLAUDE.perHour; i++) { const ai = u.add('other', `Helper ${i}`); await u.act(); assert.equal((await u.ask(ai)).status, 200); }
+    u.add('other', 'Last'); await u.act();
+    await restarted(u, async ({ as }) => { const i = ASK_CLAUDE.perHour + 1, m = (await as(i)('/ai/messages', { text: 'q' })).json.id; assert.match((await as(i)('/ai/claude', { message: m })).json.error, /an hour/); });
+  } finally { await u.done(); }
+});
+
+test('Claude API turned off in Home stays off after a restart that would turn it on; a new day starts the count again', async () => {
+  const t = await setup();
+  try {
+    await t.ask(t.vesper);
+    await t.me('/api/claude/config', { enabled: false });
+    await restarted(t, async ({ srv }) => { assert.equal(srv.claudeApi.enabled(), false); assert.ok(srv.claudeApi.status().spentTodayCents > 0); assert.equal(srv.claudeApi.status(Date.now() + 86_400_000).spentTodayCents, 0); });
+    await t.me('/api/claude/config', { enabled: true });
+    await restarted(t, async ({ srv }) => { assert.equal(srv.claudeApi.enabled(), true); });
+  } finally { await t.done(); }
+});
+
+test('when the count can\'t be saved, nothing is sent', async () => {
+  const t = await setup();
+  try {
+    const id = (await t.vesper('/ai/messages', { text: 'q' })).json.id, real = t.room.setClaudeUse.bind(t.room);
+    t.room.setClaudeUse = () => { throw new Error('disk full'); };
+    assert.ok((await t.vesper('/ai/claude', { message: id })).status >= 400);
+    t.room.setClaudeUse = (p) => { if ('used' in p) throw new Error('disk full'); real(p); };
+    assert.ok((await t.add('other', 'Scout')('/ai/claude', { message: id })).status >= 400);
+    assert.equal(t.sent.length, 0);
+    t.room.setClaudeUse = real;
+  } finally { await t.done(); }
 });

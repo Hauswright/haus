@@ -1040,7 +1040,7 @@ function drawTokens() {
   const adjust = el('button', { type: 'button', class: 'ghost small', text: 'Change the model or limit' });
   adjust.addEventListener('click', () => { show('connect'); $('#claude-api-way')?.scrollIntoView({ block: 'nearest' }); });
   const trajWords = over
-    ? 'You reached your daily limit. Raise the limit, wait until the next day (UTC), or restart Haus.'
+    ? 'You reached your daily limit. Raise the limit, or wait until the next day (UTC).'
     : t.lastHourCalls === 0
       ? 'Not used in the last hour.'
       : t.hoursToCapAtPace !== null
@@ -1052,7 +1052,7 @@ function drawTokens() {
   const kids = [
     el('div', { class: 'row' }, el('strong', { text: 'Claude API use and cost' }), adjust),
     el('progress', { value: String(Math.min(st.spentTodayCents, st.dailyCapCents)), max: String(Math.max(1, st.dailyCapCents)) }),
-    el('p', { text: `Counted against your daily limit: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left).${estBit} The count starts again each day (UTC) and whenever Haus restarts.` }),
+    el('p', { text: `Counted against your daily limit: ${fmtCents(st.spentTodayCents)} of ${fmtCents(st.dailyCapCents)} (${fmtCents(t.remainingCents)} left).${estBit} The count starts again each day (UTC). Restarting Haus does not reset it.` }),
     el('p', { text: `Last hour: ${t.lastHourTotal.toLocaleString()} tokens (${t.lastHourInput.toLocaleString()} read, ${t.lastHourOutput.toLocaleString()} written) in ${t.lastHourCalls} ${t.lastHourCalls === 1 ? 'request' : 'requests'}, counted as ${fmtCents(t.lastHourCents)}. ${trajWords}` }),
     el('p', { text: `Today: ${t.todayTotal.toLocaleString()} tokens (${t.todayInput.toLocaleString()} read, ${t.todayOutput.toLocaleString()} written) in ${t.callsToday} ${t.callsToday === 1 ? 'request' : 'requests'}.` }),
   ];

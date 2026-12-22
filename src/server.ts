@@ -33,7 +33,7 @@ import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
-import { ClaudeApi, type AskedTurn, PROMPT_TASKS, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
+import { ClaudeApi, type AskedTurn, type ClaudeUsed, PROMPT_TASKS, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
 import { verifyFrozenMask, renderKeyMark, deriveSignatureName, type SignatureNameDNA } from './masks.js';
 
@@ -172,7 +172,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     ...opts.claudeApi,
     ...(opts.anthropicApiKey !== undefined ? { apiKey: opts.anthropicApiKey } : {}),
     ...(opts.claudeApiSend ? { send: opts.claudeApiSend } : {}),
+    used: room.claudeUse().used as ClaudeUsed | undefined, saveUsed: used => room.setClaudeUse({ used }),
   });
+  // What the person set in Home stands after a restart: their daily limit, over the one Haus is started with, and Off.
+  { const { cap, off } = room.claudeUse(); if (cap !== undefined) claudeApi.configure({ dailyCapCents: cap }); if (off) claudeApi.setEnabled(false); }
   let localSession = randomBytes(24).toString('hex');
   // Per-start 256-bit launch secret (#29): bare GET / never gets a cookie. Single use (outside review, 2026-12-17,
   // finding 1): the first GET /?t= that carries it spends it and open-home.html is deleted, so a program that reads
@@ -428,13 +431,18 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // The AI whose request Claude API is answering now, if it was an AI's; and whether the person wrote meanwhile (their
   // message is answered next: an AI's request never costs the person their answer).
   let askedBy = '', personNext: number[] = [], closing = false;
-  // Depth 1, kept in memory: the requests and answers of AI-asked turns (and what an AI wrote after reading one), and
+  // Depth 1, kept in the room file so a restart changes nothing: the requests and answers of AI-asked turns (and what an AI wrote after reading one), and
   // when each AI last asked or was handed one of them. It ends when the person does something in Home.
-  const askTimes: { slot: string; at: number }[] = [], askChain = new Map<number, number>(), inChain = new Map<string, number>(), askedAbout = new Map<string, number>();
+  const kept = room.claudeAsks();
+  const askTimes = kept.times, askChain = new Map(kept.chain), inChain = new Map(kept.read), askedAbout = new Map(kept.about);
+  const saveAsks = () => {   // only what still counts
+    const since = room.lastPersonAt(), live = <K>(m: Map<K, number>) => [...m].filter(([, at]) => at >= since);
+    room.setClaudeUse({ asks: { times: askTimes, chain: live(askChain), read: live(inChain), about: live(askedAbout) } });
+  };
   const chained = (slot: string) => (inChain.get(slot) ?? -1) >= room.lastPersonAt();
   // `at`: when the request it goes back to was made, so the person acting after that ends it, however late it is read.
-  const chainMsg = (id: number, at: number) => { askChain.set(id, at); if (askChain.size > 2000) askChain.delete(askChain.keys().next().value!); };
-  const chainRead = (slot: string, at: number) => { if (at > (inChain.get(slot) ?? -1)) inChain.set(slot, at); };
+  const chainMsg = (id: number, at: number) => { askChain.set(id, at); if (askChain.size > 2000) askChain.delete(askChain.keys().next().value!); saveAsks(); };
+  const chainRead = (slot: string, at: number) => { if (at > (inChain.get(slot) ?? -1)) { inChain.set(slot, at); if (at >= room.lastPersonAt()) saveAsks(); } };
   // Home can lock or quit while an answer is on its way: then nothing is written, and nothing is thrown at nobody.
   const answerPerson = (waiting: number[] = []) => { runClaudeReply(undefined, waiting).catch(e => log('claude-reply-failed', { error: String((e as Error)?.message ?? e).slice(0, 200) })); };
   const runClaudeReply = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []): Promise<Awaited<ReturnType<typeof claudeTurn>>> => {
@@ -962,6 +970,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         askTimes.push({ slot, at: now }); chainRead(slot, now); if (m && room.wrote(m, me)) chainMsg(m.id, now);
         for (const [k, at] of askedAbout) if (at < since) askedAbout.delete(k);
         askedAbout.set(about, now);
+        saveAsks();   // on disk before anything is sent
         const note = room.recordAsk(me, m ? { message: m.id } : { task: t!.id });
         const run = runClaudeReply({ ...asked, re: m?.id ?? note.id, slot, at: now });
         let timer: NodeJS.Timeout | undefined;
@@ -1896,6 +1905,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const cfgErr = claudeApi.configure({ model: j.model, dailyCapCents: j.dailyCapCents, maxOutputTokens: j.maxOutputTokens });
           if (cfgErr) { json(res, /wait for the current/.test(cfgErr) ? 409 : 400, { error: cfgErr }); return; }
         }
+        if (j.dailyCapCents !== undefined) room.setClaudeUse({ cap: claudeApi.status().dailyCapCents });
         const prevFp = claudeApi.keyFingerprint();
         if (j.apiKey !== undefined) {
           const keyErr = claudeApi.setKey(j.apiKey, 'session');
@@ -1908,6 +1918,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const enErr = claudeApi.setEnabled(j.enabled);
           if (enErr) { json(res, 400, { error: enErr }); return; }
         }
+        // Turned off in Home stays off after a restart, also when Haus is started with a key and told to turn it on.
+        if (j.enabled !== undefined || j.apiKey !== undefined || j.clearKey === true) room.setClaudeUse({ off: claudeApi.enabled() ? undefined : true });
         if (prevFp && prevFp !== claudeApi.keyFingerprint()) {
           room.revokeMask(prevFp);
           tell('masks', masksView());
