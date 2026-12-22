@@ -5,7 +5,8 @@
 import { intIn } from './ids.js';
 
 export type Provider = 'claude' | 'gemini';
-export interface Caps { perMemberDayCents: number; perRoomDayCents: number; maxConcurrent: number }
+/** `members`: a lower daily cap for one member, inside the room's (v0.4.3: AIs that ask Claude API share one). */
+export interface Caps { perMemberDayCents: number; perRoomDayCents: number; maxConcurrent: number; members?: Record<string, number> }
 // Prices in cents per million tokens, set by the host from the provider's price page.
 export interface Price { inPerMTokCents: number; outPerMTokCents: number }
 export interface CallMeta { member: string; room: string }
@@ -30,7 +31,8 @@ export class KeyBroker {
       if (!pr) continue;
       for (const v of [pr.inPerMTokCents, pr.outPerMTokCents]) if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`bad ${p} price (must be above 0, or caps would be off)`);
     }
-    this.#caps = { ...caps }; this.#prices = structuredClone(prices); this.#send = send;
+    for (const v of Object.values(caps.members ?? {})) intIn(v, 0, 1e9);
+    this.#caps = { ...caps, members: { ...caps.members } }; this.#prices = structuredClone(prices); this.#send = send;
   }
 
   setKey(p: Provider, key: string): void { if (typeof key !== 'string' || key.length < 8) throw new Error('bad key'); this.#keys.set(p, key); } // write-only
@@ -43,7 +45,8 @@ export class KeyBroker {
   }
   setCaps(caps: Caps): void {
     for (const v of [caps.perMemberDayCents, caps.perRoomDayCents, caps.maxConcurrent]) intIn(v, 0, 1e9);
-    this.#caps = { perMemberDayCents: caps.perMemberDayCents, perRoomDayCents: caps.perRoomDayCents, maxConcurrent: caps.maxConcurrent };
+    for (const v of Object.values(caps.members ?? {})) intIn(v, 0, 1e9);
+    this.#caps = { perMemberDayCents: caps.perMemberDayCents, perRoomDayCents: caps.perRoomDayCents, maxConcurrent: caps.maxConcurrent, members: { ...caps.members } };
   }
   toJSON() { return { providers: [...this.#keys.keys()] }; } // a broker never serialises a key
 
@@ -80,6 +83,14 @@ export class KeyBroker {
   }
   worstCaseCents(p: Provider, r: Request): number { const body = this.build(p, r); return this.#worstCase(p, body, outOf(p, body)); }
 
+  #memberCap(member: string): number { const own = this.#caps.members; return own && Object.hasOwn(own, member) ? Math.min(own[member], this.#caps.perMemberDayCents) : this.#caps.perMemberDayCents; }
+  /** Which daily cap a call would pass, priced at its worst case, or null when it fits. Sends and reserves nothing. */
+  overCap(p: Provider, req: Request, meta: CallMeta, now = Date.now()): 'member' | 'room' | null {
+    const reserve = this.worstCaseCents(p, req);
+    if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) return 'room';
+    return this.spentToday('m', meta.member, now) + reserve > this.#memberCap(meta.member) ? 'member' : null;
+  }
+
   async call(p: Provider, req: Request, meta: CallMeta, now = Date.now()) {
     const key = this.#keys.get(p);
     if (!key) throw new Error(`no ${p} key set`);
@@ -87,7 +98,7 @@ export class KeyBroker {
     const body = this.build(p, req); // built once: the same plain copy is priced and sent
     const reserve = this.#worstCase(p, body, outOf(p, body));
     if (this.#inFlight >= this.#caps.maxConcurrent) throw new Error('too many AI calls at once');
-    if (this.spentToday('m', meta.member, now) + reserve > this.#caps.perMemberDayCents) throw new Error('member daily cap reached');
+    if (this.spentToday('m', meta.member, now) + reserve > this.#memberCap(meta.member)) throw new Error('member daily cap reached');
     if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) throw new Error('room daily cap reached');
     this.#inFlight++;
     this.#add(meta, reserve, now); // reserved before the call, so parallel calls can't all pass the same check

@@ -30,6 +30,7 @@
   <section class="guide" id="guide" aria-label="Setup guide" hidden>
     <ol class="guide-dots" id="guide-dots" aria-hidden="true"></ol>
     <p class="guide-line"><span class="guide-count" id="guide-count"></span> <strong id="guide-label"></strong></p>
+    <p class="hint" id="guide-skipped" hidden></p>
     <p class="guide-say" id="guide-say"></p>
     <details class="guide-expect" id="guide-expect"><summary>What to expect</summary>
       <ol>
@@ -159,10 +160,12 @@
   </main>
   <main id="board" class="pane" hidden>
     <h1>Board</h1>
-    <p class="lede">The tasks you and your AIs share. Your AIs add tasks, take them on and finish them. A task you add, or one given to you, is yours: an AI can add a note or say it looks done, but only you can close it. You can add, close and reopen tasks here.</p>
+    <p class="lede">The tasks you and your AIs share. Your AIs add tasks, take them on and finish them. A task you add, or one given to you, is yours: an AI can add a note or say it looks done, but only you can close it. You can add, close and reopen tasks here. A task for Claude (API) is shown to it the next time it answers in the room; it has no tools, so you or another AI marks the task done.</p>
     <form class="add" id="task-form">
       <label class="sr" for="task-title">A new task</label>
       <input id="task-title" type="text" maxlength="200" autocomplete="off" placeholder="Add a task for the board">
+      <label class="sr" for="task-owner">Who the task is for</label>
+      <select id="task-owner"></select>
       <button type="submit" class="solid" id="task-add">Add task</button>
     </form>
     <p class="said bad" id="task-note" role="alert"></p>
@@ -222,7 +225,7 @@
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
       <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an add-on, and it is off in Institution mode: Haus refuses Claude API requests, and once you pick Institution it forgets any key it was started with. You can allow it on the Security tab, under "How Haus runs"; then paste the key here, or start Haus again.</p>
-      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
+      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. For each answer Haus sends Anthropic recent messages from your room (yours and your AIs') and the board tasks given to Claude (API). Your other AIs can ask it questions only if you allow that on the Permissions tab. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
       <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key added).</p>
       <form class="add" id="claude-api-key-form">
@@ -329,7 +332,7 @@
     <section class="way" id="perm-summary-box">
       <h2>For all your AIs</h2>
       <div id="perm-summary"></div>
-      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Set freedom to level 0, turn off self-naming and the old key</button> <span id="perm-said" class="said" role="status"></span></p>
+      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Set freedom to level 0, turn off self-naming, asking Claude API and the old key</button> <span id="perm-said" class="said" role="status"></span></p>
     </section>
     <section class="way" id="perm-ais-box">
       <h2>For one AI</h2>
@@ -399,7 +402,7 @@
       <h2>Home password</h2>
       <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password (or your recovery key) too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running under your account while Home is unlocked.</p>
       <p class="hint" id="pw-why"><strong>Why it matters:</strong> without a Home password, a program running under your account on this computer (such as an AI app that can read files and run commands) could open Home the way Haus does and act as you: sign plans, give AIs more freedom, or replace your recovery key. When it opens Home, your own Home page stops working, so you would notice, but only after it happened.</p>
-      <p class="hint" id="pw-asks" hidden>Haus asks for the password again, every time, before you sign a plan, give your AIs or one AI more freedom, let paused AIs back in, remove a "from outside" warning, allow the old shared key, give AIs more time or requests while you're away, make Home lock later or never, let AIs name themselves, let Claude API spend more, make a recovery key, start a new work record, accept a setup that gives your AIs more freedom, switch to Everyday mode, or allow an add-on. (It does not ask when you press "Let it continue" for one AI.)</p>
+      <p class="hint" id="pw-asks" hidden>Haus asks for the password again, every time, before you sign a plan, give your AIs or one AI more freedom, let paused AIs back in, remove a "from outside" warning, allow the old shared key, give AIs more time or requests while you're away, make Home lock later or never, let AIs name themselves, let your AIs ask Claude API, let Claude API spend more, make a recovery key, start a new work record, accept a setup that gives your AIs more freedom, switch to Everyday mode, or allow an add-on. (It does not ask when you press "Let it continue" for one AI.)</p>
       <p class="hint" id="pw-need-recovery" hidden>First create a recovery key (above, on this tab) and type its last 4 characters to confirm you saved it. It is the only way back if you forget the password.</p>
       <form id="pw-set" class="lock-form" autocomplete="off" hidden>
         <label for="pw-set-new">New password (at least 12 characters; a few words in a row works well)</label>

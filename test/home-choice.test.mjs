@@ -85,7 +85,8 @@ test('Remote Mode sign-in and a Claude API key given at start wait for the choic
     // Claude API with a key from the start: turning it on, and asking it, wait
     assert.equal(srv.claudeApi.configured(), true);
     assert.match(src, /path === '\/api\/claude\/ask'[^]{0,600}!room\.homeChoiceMade\(\)/);
-    assert.match(src, /const runClaudeReply = async \(\) => \{[^]{0,300}!room\.homeChoiceMade\(\)/);
+    assert.match(src, /const claudeRefusal = \(\) => \{[^]{0,300}!room\.homeChoiceMade\(\)/);
+    assert.match(src, /const claudeTurn = async \([^)]*\) => \{\s*const refused = claudeRefusal\(\);\s*if \(refused\) return refused;/);
   } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
   // turning on through Home, in a local Home
   const dir2 = mkdtempSync(join(tmpdir(), 'haus-choice-api-'));

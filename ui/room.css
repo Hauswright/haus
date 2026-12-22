@@ -108,6 +108,9 @@ button.solid.confirm { background: var(--accent2); }
 .board-line[hidden] { display: none; }
 h2.sub { font-size: 1.2rem; margin: 1.6rem 0 .2rem; }
 .add { display: flex; gap: .5rem; margin: .4rem 0 .6rem; }
+.add select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .5rem; max-width: 12rem; }
+#task-form { flex-wrap: wrap; }
+#task-form input { flex: 1 1 14rem; }
 .add input { flex: 1; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .7rem; }
 .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .6rem; align-items: start; }
 .col { border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem; background: var(--surface); }

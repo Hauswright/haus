@@ -62,7 +62,7 @@ test('initialize: protocol version echoed, tools offered, named as Haus', async 
 
 test('tools/list: the room, plans, setup, the board, handoff notes, diagnostics; and no tool that signs, pauses or quits', async () => {
   const { tools } = (await c.ask('tools/list')).result;
-  assert.deepEqual(tools.map(t => t.name).sort(), ['haus_ask', 'haus_changes', 'haus_check_plan', 'haus_choose_name', 'haus_diagnostics', 'haus_draft_from_talk', 'haus_friction', 'haus_notes_read', 'haus_notes_write', 'haus_plan_step', 'haus_plans', 'haus_post', 'haus_propose_plan', 'haus_propose_setup', 'haus_read_room', 'haus_route', 'haus_search', 'haus_status', 'haus_task_add', 'haus_task_update', 'haus_tasks', 'haus_wait_for_message']);
+  assert.deepEqual(tools.map(t => t.name).sort(), ['haus_ask', 'haus_ask_claude', 'haus_changes', 'haus_check_plan', 'haus_choose_name', 'haus_diagnostics', 'haus_draft_from_talk', 'haus_friction', 'haus_notes_read', 'haus_notes_write', 'haus_plan_step', 'haus_plans', 'haus_post', 'haus_propose_plan', 'haus_propose_setup', 'haus_read_room', 'haus_route', 'haus_search', 'haus_status', 'haus_task_add', 'haus_task_update', 'haus_tasks', 'haus_wait_for_message']);
   for (const t of tools) { assert.equal(t.inputSchema.type, 'object'); assert.ok(t.description.length > 20); }
   assert.ok(!tools.some(t => /sign|decide|approve|pause|resume|quit|connect/i.test(t.name)));
 });

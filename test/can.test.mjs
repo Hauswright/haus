@@ -166,8 +166,9 @@ test('it names every tool the program offers; an unverified connection is told o
   await open();
   const all = Object.values(CAN_TOOLS).flat().map(w => `haus_${w}`);
   assert.deepEqual([...all].sort(), [...TOOL_NAMES].sort(), 'the groups in the text are the tools in the program, no more and no fewer');
-  const text = canText({ ...base, canName: true });
-  for (const name of TOOL_NAMES) assert.ok(new RegExp(`[ (]${name.slice(5)}[,.;) ]`).test(text), `${name} is named`);
+  const text = canText({ ...base, canName: true, askClaude: true });
+  assert.ok(!canText({ ...base }).includes('ask_claude'), 'not offered while the person has not allowed it');
+  for (const name of TOOL_NAMES) assert.ok(new RegExp(`[ (]${name.slice(5)}[,.;:) ]`).test(text), `${name} is named`);
   assert.ok(!canText({ ...base }).includes('choose_name'));
   assert.match(text, /^[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*\nTools \(haus_ \+ word\)\. Read: read_room, wait_for_message, changes, search, route\. Speak: post\. /m);
   // mandatory mask gate (#28): unverified legacy connection has no minted mask and is refused all room tools

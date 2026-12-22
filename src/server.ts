@@ -33,7 +33,7 @@ import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
-import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
+import { ClaudeApi, type AskedTurn, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
 import { verifyFrozenMask, renderKeyMark, deriveSignatureName, type SignatureNameDNA } from './masks.js';
 
@@ -70,12 +70,20 @@ export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institu
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
 export const EXTRA_ROUTES: Readonly<Record<string, readonly string[]>> = {
-  'claude-api': ['/api/claude', '/api/claude/config', '/api/claude/ask'],
+  'claude-api': ['/api/claude', '/api/claude/config', '/api/claude/ask', '/api/claude/asking', '/ai/claude'],
   'remote-ai': ['/oauth/register', '/oauth/authorize', '/oauth/token', '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'],
   'self-name': ['/ai/name'],
 };
+/** v0.4.3: an AI may ask Claude API for an answer, only while the person allows it. On top of the daily spend limit (AIs
+ *  share half of it, CLAUDE_API_LIMITS.aiShare) and the idle limits:
+ *   - depth 1: one answer for each AI, and none for an AI that has read an answer another AI asked for, until the person
+ *     does something in Home. AIs that answer each other therefore stop by themselves, however long the chain;
+ *   - `perHour` for all AIs together, and `cooldownMs` between two requests from one AI, also while the person is here;
+ *   - one at a time, and never for an AI with a "from outside" mark. */
+export const ASK_CLAUDE = { perHour: 10, cooldownMs: 60_000, waitMs: 40_000 };
+export const ASK_OFF = 'The person has not allowed AIs to ask Claude API here. They can, in Home: Permissions, "AIs asking Claude API". Do not ask again until they do; you can still write to them in the room.';
 export function extraFor(path: string, _remote = false): 'claude-api' | 'remote-ai' | 'self-name' | null {
-  if (path === '/api/claude' || path.startsWith('/api/claude/')) return 'claude-api';
+  if (path === '/api/claude' || path.startsWith('/api/claude/') || path === '/ai/claude' || path.startsWith('/ai/claude/')) return 'claude-api';
   if (path.startsWith('/oauth/') || path === '/mcp' || path.startsWith('/mcp/') || path.startsWith('/.well-known/oauth-')) return 'remote-ai';
   if (path === '/ai/name' || path.startsWith('/ai/name/')) return 'self-name';
   return null;
@@ -297,7 +305,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     current: {
       control: room.control(), controlWord: CONTROL_WORDS[room.control()] ?? String(room.control()),
       autoDrafts: room.control() >= CONTROL.actAndTell, autoSign: false,   // Haus signs no plan at any level since v0.3.0 (A1); kept so older readers of this view see the truth
-      selfName: room.selfName(), legacyKey: keys.legacyAllowed(), paused: room.paused(), mode: room.mode(), modeChosen: room.modeChosen(),
+      selfName: room.selfName(), askClaude: room.askClaude(), legacyKey: keys.legacyAllowed(), paused: room.paused(), mode: room.mode(), modeChosen: room.modeChosen(),
       connectedAis: keys.list().map(k => ({ id: k.id, name: k.name, kind: k.kind, at: k.at, ...(k.cap !== undefined ? { cap: k.cap } : {}) })),
       fileScope: [] as string[], outsideAccess: false,
       claudeDesktopTargets: (opts.claudeConfigs ?? claudeDesktopConfigs()).map(tidy),
@@ -305,6 +313,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     },
     log: room.permissionsLog(100),
   });
+  const setAskClaude = (allow: boolean, source: 'permissions' | null) => {
+    const was = room.askClaude();
+    if (was === allow) return;
+    room.setAskClaude(allow);
+    if (!allow && askedBy) claudeApi.abort();   // an answer an AI asked for stops with the permission
+    if (source) room.logPermission({ perm: 'ask_claude', action: allow ? 'grant' : 'revoke', from: was ? 'allowed' : 'off', to: allow ? 'allowed' : 'off', risk: allow ? 'high' : 'normal', confirmed: allow ? 'single' : 'none', source });
+    log(allow ? 'ask-claude-allowed' : 'ask-claude-off'); tell('permissions', {});
+  };
   const maskTargets = () => {
     const out: { aiKeyId: string; name: string; kind: string; connected: boolean; canWrite: boolean }[] = keys.list().map(k => ({
       aiKeyId: k.id, name: k.name, kind: k.kind, connected: true, canWrite: !room.paused() && room.levelFor(k.name) >= CONTROL.actAndTell,
@@ -409,7 +425,26 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const allNames = [...keys.names(), ...(apiOn() ? [CLAUDE_API_NAME] : [])];
     return k ? { name: k.name } : `no connected AI reads as "${s.slice(0, 40)}". ${allNames.length ? `Connected: ${allNames.join(', ')}` : 'No AI is connected yet'}.`;
   };
-  const runClaudeReply = async () => {
+  // The AI whose request Claude API is answering now, if it was an AI's; and whether the person wrote meanwhile (their
+  // message is answered next: an AI's request never costs the person their answer).
+  let askedBy = '', personNext = false;
+  // Depth 1, kept in memory: the requests and answers of AI-asked turns (and what an AI wrote after reading one), and
+  // when each AI last asked or was handed one of them. It ends when the person does something in Home.
+  const askTimes: { slot: string; at: number }[] = [], askChain = new Set<number>(), inChain = new Map<string, number>();
+  const chained = (slot: string) => (inChain.get(slot) ?? -1) >= room.lastPersonAt();
+  const chainMsg = (id: number) => { askChain.add(id); if (askChain.size > 2000) askChain.delete(askChain.values().next().value!); };
+  const runClaudeReply = async (ask?: AskedTurn & { re: number }): Promise<Awaited<ReturnType<typeof claudeTurn>>> => {
+    if (ask) askedBy = ask.who;
+    try { return await claudeTurn(ask); }
+    finally {
+      if (ask) {
+        askedBy = '';
+        if (personNext) { personNext = false; if (apiOn() && !room.paused() && !claudeApi.inFlight()) void runClaudeReply(); }
+      }
+    }
+  };
+  // What must hold before Claude API may answer anyone. Asked before an AI's request is put in the room, and again at the turn.
+  const claudeRefusal = () => {
     // v0.3.2: Claude API (even one turned on at start) answers only once the person has chosen how Home is protected.
     if (!room.homeChoiceMade()) return { ok: false as const, status: 409, code: 'HOME_CHOICE' as const, retryable: false as const, error: HOME_CHOICE, claudeApi: claudeApi.status() };
     // v0.3.3: and only while it is on (Institution mode turns it off).
@@ -428,8 +463,16 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         claudeApi: st,
       };
     }
+    return null;
+  };
+  const claudeTasks = (asked: boolean) => room.tasks().filter(t => t.owner === CLAUDE_API_NAME && t.status !== 'done' && !(asked && t.taint)).slice(-10);
+  const claudeTurn = async (ask?: AskedTurn & { re: number }) => {
+    const refused = claudeRefusal();
+    if (refused) return refused;
+    const mine = claudeTasks(!!ask);
     tell('claudeStream', { who: CLAUDE_API_NAME, text: '', done: false });
     const pending = claudeApi.reply(room.messages(0, 300), room.person(), {
+      more: { ...(ask ? { ask } : {}), tasks: mine },
       onDelta: (_delta, fullText) => {
         if (!room.paused()) tell('claudeStream', { who: CLAUDE_API_NAME, text: fullText, done: false });
       },
@@ -448,9 +491,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       tell('claudeApi', st);
       return { ok: false as const, status: 423, error: PAUSED, paused: true, claudeApi: st };
     }
-    const hadTaintedInput = r.included.some(m => !!m.taint);
+    if (ask && !room.askClaude()) {   // the person took the permission back while it answered: nothing is posted
+      const st = claudeApi.status();
+      tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
+      tell('claudeApi', st);
+      return { ok: false as const, status: 403, code: 'ask_off' as const, error: ASK_OFF, claudeApi: st };
+    }
+    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint);
     const apiFp = claudeApi.keyFingerprint() ?? undefined;
-    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
+    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(ask ? { re: ask.re } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
     if (typeof msg === 'string') {
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Haus could not put Claude's reply in the room: ${msg}` });
@@ -459,10 +508,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     }
     lastAi = { who: CLAUDE_API_NAME, at: Date.now(), verified: true };
     tell('presence', lastAi);
+    if (ask) chainMsg(msg.id);
     const st = claudeApi.status();
     tell('claudeStream', { who: CLAUDE_API_NAME, done: true, messageId: msg.id });
     tell('claudeApi', st);
-    log('claude-api-reply', { model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, spentTodayCents: st.spentTodayCents });
+    log('claude-api-reply', { ...(ask ? { askedByAi: true } : {}), model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, spentTodayCents: st.spentTodayCents });
     return { ok: true as const, message: msg, usage: r.usage, claudeApi: st };
   };
   const isPerson = (s: string) => /^(you|me|the person|person|owner)$/i.test(s) || fold(s) === fold(room.person());
@@ -709,13 +759,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!n) return { owner: '' };
         if (fold(n) === 'me' || fold(n) === fold(me)) return { owner: me };
         if (/^(you|the person|person|owner)$/i.test(n) || fold(n) === fold(room.person())) return { owner: 'you' };
+        if (apiOn() && fold(n) === fold(CLAUDE_API_NAME)) return { owner: CLAUDE_API_NAME };
         const k = keys.byName(n);
-        return k ? { owner: k.name } : `no connected AI reads as "${n.slice(0, 40)}". owner is "me", "person", "" (nobody) or one of: ${keys.list().map(x => x.name).join(', ')} (letter case does not matter)`;
+        return k ? { owner: k.name } : `no connected AI reads as "${n.slice(0, 40)}". owner is "me", "person", "" (nobody) or one of: ${[...keys.list().map(x => x.name), ...(apiOn() ? [CLAUDE_API_NAME] : [])].join(', ')} (letter case does not matter)`;
       };
       // What a message is to this AI: new, speaking to it, sent to it alone.
       const got = verified ? room.got(me) : [], seenNow = verified ? room.seen(me) : 0;
       // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11).
-      const flag = (m: Message) => (verified && room.handed(me, m), { ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
+      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && inChain.set(slot, Date.now()), { ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
       // Tasks, plans and notes written by a tainted AI taint the AI they are handed to as well (round 12, M1).
       const giveTasks = <T extends { id: number; taint?: string; by?: string }>(l: T[]) => { if (verified) for (const t of l) room.handedRecord(me, t, `task ${t.id}`); return l; };
@@ -736,7 +787,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // the level it acts under (the person's level for all, or this connection's own lower limit), the caps.
       const can = (): Can => { const last = key?.was?.[key.was.length - 1], was = key ? formerly(key) : undefined;
         return { version: VERSION, name: me, verified, named: !key ? 'said' : last ? (last.by === 'person' ? 'person' : 'self') : key.chose ? 'self' : key.kind === 'other' ? 'typed' : 'haus', app: key ? KIND_APP[key.kind] ?? '' : '',
-          ...(was ? { formerly: was.name } : {}), canName: canName(), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
+          ...(was ? { formerly: was.name } : {}), canName: canName(), ...(verified && room.askClaude() && claudeApi.enabled() ? { askClaude: true } : {}), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       // Pause, revoke or a mask revoked while the body was still arriving wins (outside review finding 9): asked again now.
@@ -750,7 +801,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // only progress updates on a plan the person already signed (/ai/plans/:id/steps) are exempt.
       const isSignedPlanStep = req.method === 'POST' && /^\/ai\/plans\/[^/]+\/steps$/.test(path);
       if (!isSignedPlanStep) {
-        const forcedUnprompted = Boolean(req.headers['x-haus-unprompted'] === '1' || req.headers['x-haus-unprompted'] === 'true' || (b && typeof b === 'object' && (b as { unprompted?: unknown }).unprompted === true));
+        const forcedUnprompted = Boolean(path === '/ai/claude' || req.headers['x-haus-unprompted'] === '1' || req.headers['x-haus-unprompted'] === 'true' || (b && typeof b === 'object' && (b as { unprompted?: unknown }).unprompted === true));
         const idleCheck = room.checkIdleCall(slot, me, { forcedUnprompted });
         if (!idleCheck.ok) { json(res, 429, { error: idleCheck.error, code: idleCheck.code, usage: idleCheck.usage, policy: idleCheck.policy }); return; }
       }
@@ -861,7 +912,53 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
-        answer(res, j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified }) : 'send JSON'); return;
+        const said = j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified }) : 'send JSON';
+        if (typeof said !== 'string' && verified && chained(slot)) chainMsg(said.id);
+        answer(res, said); return;
+      }
+      // v0.4.3: ask Claude API for an answer. The request is posted as this AI, and the answer as a reply to it; neither
+      // is ever the person's words. It spends the person's API credit, so it waits for their permission, and every
+      // check that can refuse it comes before anything is posted.
+      if (req.method === 'POST' && path === '/ai/claude') {
+        const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : null) as { message?: unknown; task?: unknown } | null;
+        const n = j?.message ?? j?.task;
+        if (!j || !Number.isInteger(n) || (j.message ?? undefined) !== undefined && (j.task ?? undefined) !== undefined || Object.keys(j).some(k => k !== 'message' && k !== 'task')) { json(res, 400, { error: 'send message: the number of a room message, or task: the number of a board task, and nothing else. Post what you want answered in the room first.' }); return; }
+        if (!room.askClaude()) { json(res, 403, { error: ASK_OFF, code: 'ask_off' }); return; }
+        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is not on in this Home right now. Only the person can turn it on (Connect AI tab).', code: 'claude_off' }); return; }
+        const refuse = (status: number, code: string, error: string) => json(res, status, { error, code });
+        if (!key) { refuse(403, 'own_key', 'Only an AI with a connection of its own can ask Claude API. The person can reconnect you (Connect AI tab).'); return; }
+        const no = claudeRefusal();
+        if (no) { refuse(no.status, no.code, no.error); return; }
+        // The request only points: at a message everyone here sees, or a board task. Claude is never sent words the person can't read in Home.
+        const onTask = (j.message ?? undefined) === undefined;
+        const m = onTask ? undefined : room.message(n as number), t = onTask ? room.tasks().find(x => x.id === n) : undefined;
+        if (!t && (!m || m.to || m.sys || (m.ai && m.who === CLAUDE_API_NAME))) { refuse(400, 'no_target', `${onTask ? 'No such task' : 'No such message for Claude to answer: it must be one everyone here sees, not Claude\'s own or a line by Haus'}.`); return; }
+        // A mark, not a filter: Haus knows only what an AI says it read, or what Haus itself handed it.
+        if ((m ?? t)!.taint) { refuse(403, 'outside_mark', 'That text carries the "from outside" mark, so Claude API is not asked about it for an AI. The person can ask it themselves.'); return; }
+        if (room.taintOf(me)) { refuse(403, 'outside_mark', 'You carry the "from outside" mark, so you can\'t ask Claude API until the person removes it in Home. You can still post in the room.'); return; }
+        if (claudeApi.inFlight()) { refuse(429, 'busy', 'Claude API is answering another message. Try again in a moment.'); return; }
+        if (chained(slot)) { refuse(429, 'ask_limit', 'You already asked Claude API, or read an answer another AI asked for, since the person last did something in Home. Wait for the person before you ask.'); return; }
+        const now = Date.now();
+        while (askTimes.length && now - askTimes[0].at > 3_600_000) askTimes.shift();
+        if (askTimes.some(t => t.slot === slot && now - t.at < ASK_CLAUDE.cooldownMs)) { refuse(429, 'ask_limit', `One request a minute from each AI. Wait ${ASK_CLAUDE.cooldownMs / 1000} seconds after your last one.`); return; }
+        if (askTimes.length >= ASK_CLAUDE.perHour) { refuse(429, 'ask_limit', `AIs here may ask Claude API ${ASK_CLAUDE.perHour} times an hour, all together, and that is used up. Try later.`); return; }
+        const callsign = (signatureNamesMap().get(key.id) ?? deriveSignatureName(key.id)).callsign;
+        const target = m ? { what: `message #${m.id}`, by: m.ai ? m.who : 'you', text: m.text }
+          : { what: `board task ${t!.id}`, by: [...new Set([t!.by, t!.titleBy ?? t!.by, ...(t!.notesBy ?? [])])].join('\n'), text: `${t!.title}${t!.notes ? `\n${t!.notes}` : ''}` };
+        const past = room.messages(0, 300), asked: AskedTurn = { who: me, callsign, upTo: past[past.length - 1]?.id ?? 0, target };
+        const over = claudeApi.askOverCap(past, room.person(), { ask: asked, tasks: claudeTasks(true) });
+        if (over) { refuse(429, 'spend_limit', over === 'room' ? 'The person\'s daily Claude API limit is reached. Do not ask again today unless they raise it.' : 'AIs here have used their half of the person\'s daily Claude API limit. Do not ask again today unless they raise it.'); return; }
+        askTimes.push({ slot, at: now }); inChain.set(slot, now); if (m && room.wrote(m, me)) chainMsg(m.id);
+        const note = room.recordAsk(me, m ? { message: m.id } : { task: t!.id });
+        const run = runClaudeReply({ ...asked, re: m?.id ?? note.id });
+        let timer: NodeJS.Timeout | undefined;
+        const out = await Promise.race([run, new Promise<null>(done => { timer = setTimeout(() => done(null), ASK_CLAUDE.waitMs); })]);
+        clearTimeout(timer);
+        if (!out) { run.catch(() => {}); json(res, 200, { asked: note.id, pending: true }); return; }
+        if (!out.ok) { json(res, out.status, { error: out.error, asked: note.id }); return; }
+        const reply = flag(out.message);
+        room.sawThrough(me, [out.message.id]);
+        json(res, 200, { asked: note.id, reply }); return;
       }
       if (req.method === 'POST' && path === '/ai/plans') {
         // `vault`: what of the vault the AI says the plan touches. Whether it is signed for the person (full freedom,
@@ -1411,8 +1508,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const changed: string[] = [];
           if (room.control() !== 0) { const was = room.control(); room.setControl(0); changed.push(`from level ${was} to level 0`); log('control-set', { level: 0 }); }
           if (room.selfName()) { room.setSelfName(false); changed.push('AIs choosing their own names: off'); log('self-names-off'); }
+          if (room.askClaude()) { setAskClaude(false, null); changed.push('AIs asking Claude API: off'); }
           if (keys.legacyAllowed()) { keys.setLegacy(false); for (const w of [...waiters]) if (w.slot === 'legacy') w.drop(); changed.push('old shared key off'); log('old-key-off'); tell('ais', ais()); }
-          if (changed.length) room.logPermission({ perm: 'control', action: 'undo', from: changed.join('; '), to: 'level 0, AIs do not choose their own names, old shared key off', risk: 'normal', confirmed: 'none', source: 'undo' });
+          if (changed.length) room.logPermission({ perm: 'control', action: 'undo', from: changed.join('; '), to: 'level 0, AIs do not choose their own names or ask Claude API, old shared key off', risk: 'normal', confirmed: 'none', source: 'undo' });
           json(res, 200, { undone: 'all_safe', changed, control: room.control(), selfName: room.selfName(), ais: ais(), permissions: permissionsView() }); return;
         }
         json(res, 400, { error: 'target is control, self_name, legacy_key, ai_pause, ai_revoke, claude_desktop_config, or all_safe' }); return;
@@ -1478,8 +1576,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;
         const posted = !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs, outside: j.outside, ...(remote ? { via: 'remote' as const } : {}) });
         answer(res, posted);
-        if (typeof posted !== 'string' && apiOn() && !room.paused() && !claudeApi.inFlight() && (!to || typeof to !== 'string' && fold(to.name) === fold(CLAUDE_API_NAME))) {
-          void runClaudeReply();
+        if (typeof posted !== 'string' && apiOn() && !room.paused() && (!to || typeof to !== 'string' && fold(to.name) === fold(CLAUDE_API_NAME))) {
+          if (!claudeApi.inFlight()) void runClaudeReply(); else if (askedBy) personNext = true;
         }
         return;
       }
@@ -1744,7 +1842,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, reused: !m.made, ...connectInfo(opts.exePath, k.key) }); return;
       }
       // Direct Claude API (session-only key in memory or preloaded via env/file/stdin; starts OFF by default).
-      // Browser-only: no /ai/* route can read, set, configure, clear, toggle, or trigger outbound Claude API calls.
+      // Browser-only: no /ai/* route can read, set, configure, clear or toggle Claude API. One can ask it for an answer
+      // (/ai/claude, v0.4.3), only while the person allows that here.
+      if (req.method === 'POST' && path === '/api/claude/asking') {
+        const j = b as { allow?: unknown; confirm?: unknown } | undefined;
+        if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
+        const was = room.askClaude();
+        if (j.allow && !was && j.confirm !== true) { json(res, 400, { error: 'Letting AIs ask Claude API spends your API credit, so it requires confirmation (confirm: true).', needsConfirm: true }); return; }
+        if (j.allow && !was && !confirmed('ask-claude')) return;
+        setAskClaude(j.allow, 'permissions');
+        json(res, 200, { askClaude: room.askClaude(), permissions: permissionsView() }); return;
+      }
       if (req.method === 'GET' && path === '/api/claude') { json(res, 200, claudeApi.status()); return; }
       if (req.method === 'POST' && path === '/api/claude/config') {
         if (!b || typeof b !== 'object' || Array.isArray(b)) { json(res, 400, { error: 'send JSON' }); return; }

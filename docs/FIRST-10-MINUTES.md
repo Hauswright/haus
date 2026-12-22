@@ -24,7 +24,7 @@ You can switch modes later on the **Security** tab.
 Your signature is a record, not a lock. Haus gives an AI no way to click, type, or run anything on your computer, but your AI app can still do so with its own tools. Leave its "ask before acting" prompts on.
 
 ## Minute 10: Know where your controls live
-- **Permissions:** set what your AIs may do: how freely they act (they start at level 0, "ask me first"), a lower limit for one AI, or pause them all.
+- **Permissions:** set what your AIs may do: how freely they act (they start at level 0, "ask me first"), whether they may ask Claude API (it spends your credit), a lower limit for one AI, or pause them all.
 - **Security:** change your mode, manage your Home password, or check your **Work record**.
 - **Help:** diagnostics, your data folder, and anything your AIs found slow or confusing in Haus.
 - **Quit Haus** (top right) stops Haus. If you installed Haus on Windows, closing its window does the same. If Home is a tab in your browser, closing the tab leaves Haus running.

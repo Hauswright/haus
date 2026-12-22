@@ -36,7 +36,7 @@ export interface Ref { path: string; lines?: string }
 // A line Haus writes itself (v0.2.10) when the person decides something: who 'haus', `sys` says about what. `actor` is
 // always the person. `for`: the AI it concerns. `about`: words an AI wrote that the line is about (a plan's title),
 // kept apart from `text` so the tool can hand them over as data when another AI wrote them.
-export type SysKind = 'plan' | 'setup' | 'task' | 'ask' | 'drafts' | 'control' | 'name';
+export type SysKind = 'plan' | 'setup' | 'task' | 'ask' | 'drafts' | 'control' | 'name' | 'claude';
 // `to`: a message from the person to one AI only; no other AI is given it. `re`: the message it answers.
 export interface Message { id: number; who: Who; ai: boolean; text: string; at: number; plan?: string; ask?: string; drafts?: string;
   to?: string; re?: number; refs?: Ref[]; sys?: SysKind; for?: string; about?: { by: string; text: string };
@@ -115,7 +115,7 @@ export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, st
 export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string }
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
-export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke' | 'mode' | 'extra';
+export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke' | 'mode' | 'extra' | 'ask_claude';
 export interface PermissionEvent { id: string; at: number; perm: PermKind; action: 'grant' | 'revoke' | 'change' | 'skip' | 'undo'; from: string; to: string;
   risk: 'normal' | 'high'; confirmed: 'single' | 'double' | 'none' | 'password'; source: 'first_run' | 'permissions' | 'connect' | 'room' | 'setup_proposal' | 'undo' | 'masks' | 'security'; detail?: string;
   /** who made the change, as the work record names actors; left out = the person in Home ("you"). No caller sets it yet: every change comes from a person-only route. */ by?: string }
@@ -136,7 +136,7 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   /** v0.4.0: where the work record had got to (worklog.ts Anchor), kept here too so a wiped or rolled-back record shows */ recordHead?: { seq: number; hash: string };
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
-  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; tips?: string[];
+  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; askClaude?: boolean; tips?: string[];
   friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[];
   /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
   /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; ai?: string; words?: string[] }>;
@@ -586,6 +586,7 @@ export class Room {
           const level = Number(j.control);
           if (Number.isInteger(level) && level >= 0 && level <= CONTROL.max) this.#s.control = level; else delete this.#s.control;
           if (j.selfName === true) this.#s.selfName = true; else delete this.#s.selfName;
+          if (j.askClaude === true) this.#s.askClaude = true; else delete this.#s.askClaude;
           if (Array.isArray(j.tips)) this.#s.tips = j.tips.filter((t: unknown) => (TIPS as readonly unknown[]).includes(t)); else delete this.#s.tips;
           this.#s.nextChange = Math.max(Number(j.nextChange) || 1, this.#s.changes.reduce((n, c) => Math.max(n, c.seq), 0) + 1);
           if (typeof j.person === 'string' && plain(j.person, STORE.maxPersonName)) this.#s.person = plain(j.person, STORE.maxPersonName); else delete this.#s.person;
@@ -1088,6 +1089,7 @@ export class Room {
     let did = false;
     if (!this.extraOn('high-freedom') && (this.#s.control ?? 0) > INSTITUTION_MAX_LEVEL) { this.#s.control = INSTITUTION_MAX_LEVEL; this.#emit({ kind: 'control', data: { control: INSTITUTION_MAX_LEVEL } }); did = true; }
     if (!this.extraOn('self-name') && this.#s.selfName) { delete this.#s.selfName; this.#emit({ kind: 'selfname', data: { allow: false } }); did = true; }
+    if (!this.extraOn('claude-api') && this.#s.askClaude) { delete this.#s.askClaude; did = true; }
     return did;
   }
   /** Only the person sets how freely their AIs act (the browser route checks that). It holds from this moment: a
@@ -1109,6 +1111,14 @@ export class Room {
   /** May a connected AI choose its own name (once)? The person's switch. */
   selfName(): boolean { return this.#s.selfName === true && this.extraOn('self-name'); }
   setSelfName(allow: boolean) { if ((this.#s.selfName === true) === allow) return; if (allow) this.#s.selfName = true; else delete this.#s.selfName; this.#save(); this.#emit({ kind: 'selfname', data: { allow } }); }
+  /** v0.4.3: may the person's AIs ask Claude API for an answer (it spends the person's API credit)? Off until they allow it. */
+  askClaude(): boolean { return this.#s.askClaude === true && this.extraOn('claude-api'); }
+  setAskClaude(allow: boolean) { if ((this.#s.askClaude === true) === allow) return; if (allow) this.#s.askClaude = true; else delete this.#s.askClaude; this.#save(); }
+  /** One entry in the work record for each such request, under the AI that asked. */
+  recordAsk(ai: string, on: { message: number } | { task: number }): Message {
+    this.record(this.#aiActor(ai, this.#kid(ai)), 'claude-asked', { name: ai, ...on }, 'witnessed');
+    return this.#sys('claude', `${ai} asked Claude (API) to answer ${'message' in on ? `#${on.message}` : `task ${on.task}`}, on the person's API credit.`, { for: ai, actor: ai });
+  }
   /** Tips the page has retired because their feature was used. Only names from TIPS are kept. */
   tips(): string[] { return [...(this.#s.tips ?? [])]; }
   tipDone(tip: unknown): string[] | string {

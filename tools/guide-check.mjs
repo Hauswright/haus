@@ -137,6 +137,12 @@ await step('4: connect it; Claude Desktop\'s two presses are each pointed at in 
   await page.click('#desktop-step2');
   g = await until(page, 'Make its key mark');
   assert.equal(g.count, 'Setup, step 5 of 7:'); assert.deepEqual(g.ring, ['masks-tab']);
+  assert.equal(await page.isHidden('#guide-skipped'), true, 'steps done in front of you are not called "already done"');
+});
+await step('opened again partway: the guide says which steps are already done, and only until the next one', async () => {
+  await page.reload(); await until(page, 'Make its key mark');
+  await page.waitForFunction(() => document.querySelector('#guide-skipped').textContent === 'Steps 1 to 4 are already done, so the guide starts at step 5.');
+  await page.screenshot({ path: `${SHOTS}/5-partway.png` });
 });
 await step('5: make its key mark; the pointer follows to "Make this key mark"', async () => {
   await page.click('#guide-go'); await page.waitForTimeout(GUIDE_TICK);

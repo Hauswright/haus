@@ -86,7 +86,7 @@ async function api(path, body) {
 const STEP_UP_WHAT = { sign: 'sign this plan', level: 'raise how freely your AIs may act', resume: 'let your AIs back in', taint: 'remove this AI\'s "from outside" warning',
   'recovery-key': 'make a new recovery key', 'ai-limit': 'raise this AI\'s limit', 'model-limit': 'raise this model\'s limit', 'legacy-key': 'allow the old shared key', 'setup-level': 'approve a setup that gives your AIs more freedom',
   'idle-limit': 'let your AIs do more while you\'re away', 'self-name': 'let your AIs name themselves', 'claude-api': 'let Claude API spend more of your money', 'auto-lock': 'make Home lock itself later, or never',
-  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an add-on in Institution mode', 'record-restart': 'start a new work record' };
+  'mode-everyday': 'switch Haus to Everyday mode', extra: 'allow an add-on in Institution mode', 'ask-claude': 'let your AIs spend your Claude API credit', 'record-restart': 'start a new work record' };
 window.hausAskPassword = (what) => askPassword(what);
 function askPassword(what) {
   return new Promise((resolve) => {
@@ -1078,6 +1078,10 @@ function syncToOptions() {
   const to = $('#to'), was = to.value;
   to.replaceChildren(el('option', { value: '', text: 'To everyone' }), ...names.map(n => el('option', { value: n, text: `Only ${n}` })));
   to.value = names.includes(was) ? was : '';
+  // The same names on the Board: who a new task is for.
+  const own = $('#task-owner'), had = own.value;
+  own.replaceChildren(el('option', { value: '', text: 'For nobody yet' }), el('option', { value: 'me', text: 'For me' }), ...names.map(n => el('option', { value: n, text: `For ${n}` })));
+  own.value = had === 'me' || names.includes(had) ? had : '';
   if (to.value !== was) to.dispatchEvent(new Event('change'));
 }
 function drawClaudeStream(d) {
@@ -1408,7 +1412,7 @@ $('#task-form').addEventListener('submit', async (e) => {
   const input = $('#task-title'), title = input.value.trim();
   if (!title) return;
   $('#task-add').disabled = true;
-  try { const t = await api('/api/tasks', { title }); tasks.set(t.id, t); drawBoard(); input.value = ''; $('#task-note').textContent = ''; }
+  try { const t = await api('/api/tasks', { title, ...($('#task-owner').value ? { owner: $('#task-owner').value } : {}) }); tasks.set(t.id, t); drawBoard(); input.value = ''; $('#task-note').textContent = ''; }
   catch (err) { $('#task-note').textContent = err.message; }
   $('#task-add').disabled = false; input.focus();
 });
@@ -1641,7 +1645,7 @@ async function setPerm(row, path, body, done) {
 }
 const undoPerm = (row, target, done, keyId) => setPerm(row, '/api/permissions/undo', keyId ? { target, keyId } : { target }, done);
 function goTo(tab, sel) { show(tab); const n = $(sel); if (n?.offsetParent) n.scrollIntoView({ block: 'start' }); }
-const PERM_LABELS = { mode: 'How Haus runs (Institution or Everyday)', extra: 'Add-on allowed in Institution mode', first_run: 'First-time setup', control: 'AI freedom level', self_name: 'AIs choosing their own names', legacy_key: 'Old shared key',
+const PERM_LABELS = { mode: 'How Haus runs (Institution or Everyday)', extra: 'Add-on allowed in Institution mode', first_run: 'First-time setup', control: 'AI freedom level', self_name: 'AIs choosing their own names', ask_claude: 'AIs asking Claude API', legacy_key: 'Old shared key',
   ai_connect: 'AI connected', ai_revoke: 'AI cut off (revoked)', ai_limit: 'Limit for one AI', claude_desktop_config: 'Claude Desktop settings file',
   ai_pause: 'AI access paused or resumed', setup_proposal: 'Setup an AI suggested', file_scope: 'Files outside Haus', outside_access: 'Network access',
   mask_mint: 'Key mark made', mask_revoke: 'Key mark revoked' };
@@ -1650,7 +1654,7 @@ function drawPermissions(force = false) {
   if (!sum || !logBox || !permsNow) return;
   const c = permsNow.current;
   // Drawn again only when something on it changed: an AI checking in must not close a list you have open.
-  const now = JSON.stringify([permsNow, modeNow, permArm, permMsg, idlePolicyNow, claudeApi?.configured, claudeApi?.enabled]);
+  const now = JSON.stringify([permsNow, modeNow, permArm, permMsg, idlePolicyNow, claudeApi?.configured, claudeApi?.enabled, claudeApi?.dailyCapCents]);
   if (!force && now === permDrawn) return;
   permDrawn = now;
   const had = $('#permissions').contains(document.activeElement) ? document.activeElement.id : '';
@@ -1704,12 +1708,21 @@ function drawPermissions(force = false) {
     void setPerm('away', '/api/idle-policy', { timeoutMinutes: Number(v.timeoutMinutes), maxCalls: Number(v.maxCalls) }, () => { awayDraft = null; return 'Limits saved.'; });
   });
 
-  sum.replaceChildren(
+  // v0.4.3: only where Claude API itself may be used; its own part below says how to allow that in Institution mode.
+  const askOk = !modeNow || modeNow.extras.find(x => x.id === 'claude-api')?.on !== false;
+  const asking = flip('askclaude', c.askClaude, 'On', 'Off', () => {
+    const go = (allow) => setPerm('askclaude', '/api/claude/asking', { allow, ...(allow ? { confirm: true } : {}) }, allow ? 'On. Your AIs can ask Claude API.' : 'Off. No AI can ask Claude API.');
+    if (c.askClaude) go(false);
+    else armPerm({ row: 'askclaude', at: 0, ask: 'Not changed yet: let your AIs spend your Claude API credit, up to half of your daily limit, by asking Claude (API) questions?', yes: 'Confirm', go: () => go(true) });
+  });
+
+  sum.replaceChildren(...[
     row('level', 'AI freedom level', LEVEL_MEANS[c.control], level, c.control >= 3 ? tag('high risk', 'risk-high') : null),
     row('access', 'AI access to this Home', c.paused ? 'Paused: Haus refuses every AI request until you turn this on.' : 'Connected AIs can use this Home. Turning this off pauses them all at once.',
       flip('access', !c.paused, 'On', 'Paused', () => setPerm('access', '/api/pause', { paused: !c.paused, source: 'permissions' }, (r) => r.paused ? 'Paused. Haus refuses every AI request.' : 'On. Your connected AIs can use this Home again.'))),
     row('names', 'AIs choosing their own names', nameOk ? 'When this is on, each connected AI may choose its own name once.' : 'Off in Institution mode: each AI keeps the name you gave it.', selfNaming),
-    row('away', 'When you\'re away', 'After this long without activity from you in Home, each AI may make this many more requests. Then Haus pauses it until you are active in Home again.', away));
+    askOk ? row('askclaude', 'AIs asking Claude API', `When this is on, your other AIs can ask Claude (API) to answer a message or board task you can see. Each answer spends your API credit, inside your daily limit. All AIs together can use at most half of that limit${claudeApi ? ` ($${(claudeApi.aiCapCents / 100).toFixed(2)} of $${(claudeApi.dailyCapCents / 100).toFixed(2)})` : ''}, so the rest stays yours. Each AI gets one answer, then waits until you do something in Home.${claudeApi?.enabled ? '' : ' Claude API itself is off right now.'}`, asking) : null,
+    row('away', 'When you\'re away', 'After this long without activity from you in Home, each AI may make this many more requests. Then Haus pauses it until you are active in Home again.', away)].filter(Boolean));
 
   // Each connected AI: a limit of its own, and Revoke.
   const ais = c.connectedAis ?? [];
@@ -1742,13 +1755,13 @@ function drawPermissions(force = false) {
     row('oldkey', 'Old shared key', `One key shared by all AIs before v0.2 (the file ai-token). It is ${c.legacyKey ? 'on, but' : 'off, and'} it no longer lets any AI in.`,
       c.legacyKey ? button('perm-oldkey-off', 'Turn it off', () => undoPerm('oldkey', 'legacy_key', 'Off.')) : null));
 
-  const reset = $('#perm-reset-all'), canReset = c.control > 0 || c.selfName || c.legacyKey;
+  const reset = $('#perm-reset-all'), canReset = c.control > 0 || c.selfName || c.askClaude || c.legacyKey;
   reset.disabled = !canReset;
   $('#perm-said').className = `said${permMsg?.row === 'reset' && permMsg.bad ? ' bad' : ''}`;
-  $('#perm-said').textContent = permMsg?.row === 'reset' ? permMsg.text : canReset ? '' : 'Nothing to reset: all three are already off or at level 0.';
+  $('#perm-said').textContent = permMsg?.row === 'reset' ? permMsg.text : canReset ? '' : 'Nothing to reset: they are all off, and the level is 0.';
   if (had && document.activeElement?.id !== had) document.getElementById(had)?.focus({ preventScroll: true });
   const logs = permsNow.log ?? [];
-  const anyOn = c.control > 0 || c.selfName || c.legacyKey || c.claudeDesktopWritten.length > 0;
+  const anyOn = c.control > 0 || c.selfName || c.askClaude || c.legacyKey || c.claudeDesktopWritten.length > 0;
   if (!logs.length) { logBox.replaceChildren(el('p', { class: 'hint', text: anyOn ? 'No permission changes have been logged yet.' : 'No permission changes have been logged yet. AIs are at level 0, self-naming is off and the old key is off.' })); return; }
   logBox.replaceChildren(...logs.map(e => el('div', { class: 'perm-log-item' },
     el('strong', { text: PERM_LABELS[e.perm] ?? e.perm }),
@@ -1757,7 +1770,7 @@ function drawPermissions(force = false) {
     e.confirmed !== 'none' ? el('span', { class: 'tag', text: e.confirmed === 'double' ? 'you confirmed twice' : e.confirmed === 'single' ? 'you confirmed' : `confirmed: ${e.confirmed}` }) : null,
     el('span', { class: 'hint', text: ` ${when(e.at)} · from ${e.from} to ${e.to}${e.detail ? ` (${e.detail})` : ''} · changed in: ${e.source}` }))));
 }
-$('#perm-reset-all')?.addEventListener('click', () => undoPerm('reset', 'all_safe', 'Done: level 0, self-naming off, old key off.'));
+$('#perm-reset-all')?.addEventListener('click', () => undoPerm('reset', 'all_safe', 'Done: level 0; self-naming, asking Claude API and the old key are off.'));
 
 // ---- Key marks tab (v0.3.5, workshop #86: AIs are tools, not characters). Each AI's key mark is a fixed mark drawn from its key
 // alone, shown with its callsign and plain status; nothing on it grows, and neither the AI nor you style it. SVG goes in a
@@ -2137,6 +2150,7 @@ function recordWords(e) {
     case 'handoff-checked': return `checked the work ${q(d.task)} handed over by ${d.name}`;
     case 'drafts-accepted': return `added ${d.tasks} drafted task${d.tasks === 1 ? '' : 's'}${d.plan ? ' and a plan' : ''} from ${d.name} without asking you, as level ${d.level} allows`;
     case 'drafts-decided': return `decided on drafts from ${d.name} (${d.tasks} task${d.tasks === 1 ? '' : 's'} accepted${d.plan ? ', and the plan' : ''})`;
+    case 'claude-asked': return `${d.name} asked Claude (API) to answer ${d.task ? `task ${d.task}` : `message ${d.message}`}, on your API credit`;
     case 'home-paused': return 'paused all AIs';
     case 'home-resumed': return 'let the AIs back in';
     case 'ai-idle-paused': return `paused an AI after it made ${d.calls} of ${d.limit} requests while you were away`;
@@ -2259,9 +2273,11 @@ $('#locked-add-form')?.addEventListener('submit', async (ev) => {
 // knows (the mode choice, the recovery offer, which cards were read, connections, key marks, messages); it sends
 // nothing anywhere. Hiding it, or finishing it, retires it like a tip ('guide' in the room file): it does not return
 // on its own. "Show the setup guide" (Help) brings it back on this page.
-const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8;
-let expectTouched = false, expectTooTall = false, expectMeasured = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
+const GUIDE_TALL = 0.95, GUIDE_TICK_MS = 600, GUIDE_GAP_PX = 12, GUIDE_EDGE_PX = 8, GUIDE_SETTLE_MS = 2000;
+let guideStart = -1, guideSettled = 0, expectTouched = false, expectTooTall = false, expectMeasured = false, cardsRead = null, aiFirstAt = 0, personLastAt = 0, guideForced = false, guideKey = '', guideTimer = 0, guideTarget = null, guideFinished = false, guideChecked = false;
 document.addEventListener('haus:cards', (e) => { cardsRead = Array.isArray(e.detail?.read) ? e.detail.read : []; guide(); });
+// Once the person acts, a step that gets done is their doing, not one that was "already done".
+document.addEventListener('click', () => { guideSettled = 1; }, { capture: true, once: true });
 const shownNow = (n) => !!n && n.offsetParent !== null && !n.closest('[hidden]') && !n.disabled;
 const firstShown = (sels) => { for (const s of sels) for (const n of document.querySelectorAll(s)) if (shownNow(n)) return n; return null; };
 const tabNow = () => TABS.find(t => !$(`#${t}`).hidden) ?? 'room';
@@ -2358,6 +2374,13 @@ function guide() {
   $('#guide-count').textContent = `Setup, step ${now + 1} of ${steps.length}:`;
   $('#guide-label').textContent = s.label;
   $('#guide-say').textContent = elsewhere ? `Open the "${$(`.tab[data-tab="${s.tab}"]`)?.textContent.replace(/\s*\(start here\)\s*/, '').replace(/•/, '').trim()}" tab above. ${s.say()}` : s.say();
+  // The guide can start partway (an AI is connected already, say): it then says why, on that first step only. The page
+  // learns what is done over its first moments, so the starting step counts once that has settled.
+  if (!guideSettled) guideSettled = Date.now() + GUIDE_SETTLE_MS;
+  if (Date.now() < guideSettled) guideStart = now;
+  const skipped = $('#guide-skipped');
+  skipped.hidden = !(now > 0 && now === guideStart);
+  skipped.textContent = skipped.hidden ? '' : now === 1 ? 'Step 1 is already done, so the guide starts at step 2.' : `Steps 1 to ${now} are already done, so the guide starts at step ${now + 1}.`;
   $('#guide-hide').textContent = 'Hide the guide';
   // Measured once, with this step's texts in place: if the open fold would push the guide's own buttons below the
   // first screen (page top), it starts folded instead.

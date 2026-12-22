@@ -288,6 +288,7 @@ try {
     assert.match(await page.textContent('.col.doing .task .who'), /^Claude · #1 · /);
     assert.match(await page.textContent('.col.blocked .task .who'), /^You · #2 · /);
     assert.equal(await page.locator('#board img, #board .task b').count(), 0, 'no markup was made from an AI\'s text');
+    assert.deepEqual((await page.locator('#task-owner option').allTextContents()).slice(0, 2), ['For nobody yet', 'For me'], 'you can say who a task is for');
     await page.fill('#task-title', 'Buy paper'); await page.press('#task-title', 'Enter');
     await page.waitForSelector('.col.open .task');
     assert.equal(await page.textContent('.col.open .task .title'), 'Buy paper'); await page.waitForFunction(() => document.querySelector('#task-title').value === '');
@@ -746,6 +747,12 @@ try {
     await page.locator('#perm-summary-box').screenshot({ path: `${SHOTS}/perm-confirm.png` });
     await page.waitForTimeout(500); await page.click('#perm-yes'); await said('level', 'now 4'); assert.equal(home.room.control(), 4);
     await page.selectOption('#perm-level', '0'); await said('level', 'now 0'); assert.equal(home.room.control(), 0);
+    // AIs asking Claude API: off, asks first and names the cost, off again in one press
+    assert.equal(await page.getAttribute('#perm-askclaude', 'aria-checked'), 'false');
+    await page.click('#perm-askclaude'); assert.match(await page.textContent('#perm-row-askclaude .confirm-box'), /spend your Claude API credit/);
+    assert.equal(home.room.askClaude(), false);
+    await page.click('#perm-yes'); await said('askclaude', '^On'); assert.equal(home.room.askClaude(), true);
+    await page.click('#perm-askclaude'); await said('askclaude', '^Off'); assert.equal(home.room.askClaude(), false);
     // pause and resume
     await page.click('#perm-access'); await said('access', '^Paused');
     assert.equal((await ai('/ai/room')).status, 423);

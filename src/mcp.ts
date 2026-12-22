@@ -106,6 +106,8 @@ const TOOLS = [
         border: { type: 'number', minimum: 0, maximum: 3 }, font: { type: 'string', enum: ['grotesk', 'humanist', 'serif', 'geometric', 'rounded', 'condensed'] },
         scale: { type: 'number', minimum: 0.85, maximum: 1.35 }, motion: { type: 'integer', minimum: 0, maximum: 2 }, glow: { type: 'number', minimum: 0, maximum: 1 } } },
       control: { type: 'integer', minimum: 0, maximum: 4 }, why: { type: 'string', maxLength: 400 } }, required: ['look', 'control', 'why'] } },
+  { name: 'haus_ask_claude', description: 'Ask Claude (API), the AI that answers inside this room, to answer one message or one board task: a second opinion, a review, a draft. Post what you want answered with haus_post first (or put it on the board), then give its number here; there is no other text to send, so the person sees all that was asked. Only while the person allows it (haus_read_room says so under "What you can do here"), because each answer spends their API credit. Claude sees recent room messages and its own board tasks, and has no tools. You get one answer until the person does something in Home again. Refused while you, or that text, carry the "from outside" mark. If the answer takes longer than 40 seconds, wait for it with haus_wait_for_message, from "anyone".',
+    inputSchema: { type: 'object', properties: { message: { type: 'integer', minimum: 1, description: 'a room message everyone sees (#)' }, task: { type: 'integer', minimum: 1, description: 'or a board task' } } } },
   { name: 'haus_tasks', description: 'The task board the person and all their AIs share: tasks that are open, doing or blocked, and those done in the last day, each with its owner, notes and when it last changed. Look before you start work, so two AIs don\'t do the same thing. done: true lists every finished task too.',
     inputSchema: { type: 'object', properties: { done: { type: 'boolean' } } } },
   { name: 'haus_task_add', description: 'Add a task to the shared board. status: open (default), doing, blocked or done. owner: "me" (you take it), "person" (it needs the person; from then on it is theirs and only they change it), the name of another connected AI as haus_read_room lists it (letter case does not matter), or leave it out for nobody yet. notes: what done looks like, or why it is blocked.',
@@ -306,6 +308,10 @@ async function useTool(name: string, a: any): Promise<any> {
       if (a?.withdraw !== undefined && a?.withdraw !== null) { const q = await call('/ai/asks', { method: 'POST', body: { withdraw: String(a.withdraw) } }); return text(`question ${q.id} is withdrawn${news()}`); }
       const q = await call('/ai/asks', { method: 'POST', body: { question: a?.question, options: a?.options, ...(a?.recommended !== undefined && a?.recommended !== null ? { recommended: a.recommended } : {}) } });
       return text(`question ${q.id} is waiting for the person's answer in Haus (${BASE}/): ${q.options.map((o: string, i: number) => `${i + 1} ${o}${q.recommended === i + 1 ? ' (your pick)' : ''}`).join(' | ')}. Their answer comes back as a line in the room; haus_wait_for_message wakes on it.${news()}`);
+    }
+    case 'haus_ask_claude': {
+      const r = await call('/ai/claude', { method: 'POST', body: { ...(a?.message !== undefined && a?.message !== null ? { message: a.message } : {}), ...(a?.task !== undefined && a?.task !== null ? { task: a.task } : {}) } });
+      return text(r.pending ? `asked; Claude (API) is still answering. Wait for its reply with haus_wait_for_message, from "anyone". Do not ask again.${news()}` : `The answer:\n${line(r.reply, newFence())}${news()}`);
     }
     case 'haus_tasks': {
       const r = await call(`/ai/tasks${a?.done === true ? '?done=1' : ''}`);

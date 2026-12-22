@@ -29,7 +29,7 @@ test('the start screen says exactly these six things (a new claim needs its own 
   assert.deepEqual(claims, [
     "Haus runs only on this computer. Other computers can't reach your Home.",
     'Haus has no account and sends nothing over the internet on its own.',
-    "If you turn on Claude API, Haus sends recent messages from your room (yours and your AIs') to Anthropic, the company that makes Claude.",
+    "If you turn on Claude API, Haus sends recent messages from your room (yours and your AIs') and the board tasks you or your AIs give it to Anthropic, the company that makes Claude.",
     "Your room (chats, tasks and your AIs' keys) is saved in %APPDATA%\\Haus. Uninstalling Haus leaves it there for you.",
     "Closing this window stops Haus. Nothing keeps running in the background, and your AI apps can't reach Haus until you open it again.",
     "This window uses Windows' own web view, Microsoft Edge WebView2. Microsoft keeps it updated, and it follows your Windows privacy settings. If your PC didn't have it, the Haus installer downloaded it from Microsoft.",
