@@ -454,7 +454,7 @@ function fillDrafts(card, m) {
       named ? `${named} more mention${named === 1 ? 's' : ''} something Haus can't check (such as a file, a command or a message number) or work outside Haus. Haus adds ${named === 1 ? 'it' : 'them'} only if you approve.` : '',
       toYou ? `${toYou} would be for you to do, and only you could close ${toYou === 1 ? 'it' : 'them'}.` : '',
       d.plan ? (d.plan.state === 'accepted' ? 'The plan now has its own card in the room.' : 'If you add the plan, it gets its own card in the room and waits there for your signature.') : '',
-      'A task on the board is a note of work to do. It does not let an AI change anything outside Haus: that takes a plan you sign.'].filter(Boolean);
+      'A task on the board is a note of work to do. It gives an AI no new power on your computer, and neither does a signed plan: what an AI app can do there is set in that app.'].filter(Boolean);
     const ticked = () => ({ accept: boxes.filter(([n, b]) => n !== 'plan' && b.checked).map(([n]) => n), plan: boxes.some(([n, b]) => n === 'plan' && b.checked) });
     const exact = el('div', {}, list, open && boxes.length > 1 ? el('button', { type: 'button', class: 'ghost pick', text: 'Add the selected ones', on: { click: () => send(ticked())() } }) : null);
     card.append(approval({ who: d.by, key: d.key, taint: d.taint, asks: `drafted ${count(all)} from your conversation (messages #${d.from} to #${d.to}).`,
@@ -622,7 +622,7 @@ function setPaused(on) {
 }
 $('#pause').addEventListener('click', async () => {
   const b = $('#pause'); b.disabled = true;
-  try { setPaused((await api('/api/pause', { paused: !paused })).paused); } catch (e) { $('#say-note').textContent = e.message; }
+  try { const r = await api('/api/pause', { paused: !paused }); setPaused(r.paused); if (r.unsaved) $('#say-note').textContent = 'Paused, but Haus could not save it: is the disk full? It counts until Haus closes.'; } catch (e) { $('#say-note').textContent = e.message; }
   b.disabled = false;
 });
 
@@ -1480,7 +1480,7 @@ function drawBoard() {
       el('h2', { text: `${label} ${mine.length}` }),
       ...shownNow.map(t => el('article', { class: 'task', 'data-id': String(t.id) },
         el('p', { class: 'title', text: t.title }),
-        el('p', { class: 'who' }, el('span', { text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }), t.taint ? el('span', { class: 'tag taint', title: t.taint, text: 'from outside' }) : null),
+        el('p', { class: 'who' }, el('span', { text: `${holder(t.owner)} · #${t.id} · ${when(t.updatedAt)}` }), t.via === 'remote' ? el('span', { class: 'tag', title: 'Sent through Remote Mode over the network', text: 'sent over the network' }) : null, t.taint ? el('span', { class: 'tag taint', title: t.taint, text: 'from outside' }) : null),
         t.notes ? el('p', { class: 'tnotes', text: t.notes }) : null,
         // Plans an AI put up for this task: each a button to its card in the room.
         t.planStates?.length ? el('p', { class: 'hint tplans' }, el('span', { text: 'Plans for it: ' }), ...t.planStates.flatMap((x, i) => [i ? el('span', { text: ', ' }) : null,
@@ -2060,7 +2060,7 @@ async function openMintStep(target) {
     el('div', { class: 'mask-forge-layout' },
       el('div', { class: 'mask-preview-box' }, stage),
       el('div', {},
-        el('p', { text: `Haus draws this key mark from ${target.name}'s key and your Home's key, and nothing else. The key mark is this AI's ID picture. Its shape never changes; only small signs on it change, to show whether the AI may write, is paused, or is revoked. The callsign ${target.callsign} is always shown with it, so you can see which AI's key was used.` }),
+        el('p', { text: `Haus draws this key mark from ${target.name}'s key and your Home's key, and nothing else. The key mark is this AI's ID picture. Its shape never changes; only small signs on it change, to show whether its drafts wait for you, and whether it is paused or revoked. The callsign ${target.callsign} is always shown with it, so you can see which AI's key was used.` }),
         el('p', { class: 'hint', text: `Until it has a key mark, ${target.name} can't read or write in the room. To get a new key mark later, revoke its key and connect it again.` }),
         el('div', { class: 'mask-actions' }, mintBtn, cancelBtn, statusEl))));
   forge.hidden = false;

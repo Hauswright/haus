@@ -15,11 +15,11 @@
      - **12 AI Glyphs** (72 bits) — unique to that AI's signing key.
      - Drawn from a **64-glyph 3×3 grid alphabet** where every glyph is connected (4–7 strokes) and **every pair of glyphs differs by ≥ 5 strokes** (stronger than the ≥ 4 spec; exhaustively checked across all 2,016 pairs in `test/masks.test.mjs`).
    - **Orange (`#f97316`) belongs ONLY to the single Write Mark:**
-     - `filled` = may write · `outline` = read-only (`!canWrite`, tainted, or `key_changed`) · `dark` = paused or revoked.
+     - `filled` = its drafted tasks can go on the board without asking (level 2 and up) · `outline` = its drafts wait for you (or it is marked "from outside", or its key changed); it can still post and add tasks · `dark` = paused or revoked.
      - `renderMaskView` always returns a plain-word `label` matching actual enforced write permissions alongside the SVG.
    - **Haus Verdicts override every style:**
      - `new_to_you`: dashed outer ring.
-     - `key_changed`: mask splits vertically and offsets halves off-center with a red divider (always forced to read-only outline).
+     - `key_changed`: mask splits vertically and offsets halves off-center with a red divider (always the outline).
      - `revoked`: jagged red crack across the mask, all light and patina stripped immediately.
 3. **Cool-Spectrum Emotive States Only:**
    - Teammate emotive lights & micro-sigils (`ready`, `thinking`, `listening`, `deepwork`, `unsure`, `idea`, `waiting`, `shipped`) are strictly cool-spectrum (`#22d3ee`..`#818cf8`) — never orange, never red, never touching the key glyphs.

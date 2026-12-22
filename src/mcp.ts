@@ -165,7 +165,7 @@ const fmt = (ms: any[], f: string) => ms.map(m => line(m, f)).join('\n') || '(no
 const day = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC (${ago(at)})`;
 const holder = (o: string) => !o ? 'nobody' : o === 'you' ? 'the person' : mine(o) ? 'you' : o;
 const task = (t: any, f: string, time = false) => {
-  const head = `${time ? `[${ago(t.updatedAt)}] ` : ''}task ${t.id} [${t.status}]`, tail = `(owner: ${holder(t.owner)}${t.suggest ? `; ${mine(t.suggest.by) ? 'you suggest' : `${t.suggest.by} suggests`} it is done, the person decides` : ''}${t.planStates?.length ? `; plans for it: ${t.planStates.map((x: any) => `${x.id} ${x.state}`).join(', ')}` : ''})`;
+  const head = `${time ? `[${ago(t.updatedAt)}] ` : ''}task ${t.id} [${t.status}]${t.via === 'remote' ? ' [sent over the network]' : ''}`, tail = `(owner: ${holder(t.owner)}${t.suggest ? `; ${mine(t.suggest.by) ? 'you suggest' : `${t.suggest.by} suggests`} it is done, the person decides` : ''}${t.planStates?.length ? `; plans for it: ${t.planStates.map((x: any) => `${x.id} ${x.state}`).join(', ')}` : ''})`;
   const others = taskAuthors(t).filter(n => n !== 'you' && !mine(n));
   if (!others.length) return `${head} ${t.title} ${tail}${t.notes ? `\n    notes: ${t.notes.replace(/\n/g, '\n    ')}` : ''}`;
   const also = taskAuthors(t).length > others.length ? `, with ${taskAuthors(t).includes('you') ? 'the person' : 'you'}${taskAuthors(t).includes('you') && taskAuthors(t).some(mine) ? ' and you' : ''}` : '';
@@ -184,19 +184,21 @@ const planHead = (p: any) => {
 // The reasons are Haus's; where they quote a word, it is one word of the plan.
 const lineName = (at: number) => at === 0 ? 'the title' : `step ${at}`;
 const heldLines = (held: Held[] | undefined) => (held ?? []).map(h => `    ${lineName(h.at)}: ${h.why.join('; ')}`).join('\n');
-const readingOf = (p: any, level?: number): string => {
+// `quote` false: only Haus's own words, for a plan another AI wrote; the lines with its words go inside the fence.
+const readingOf = (p: any, level?: number, quote = true): string => {
   const cats = p.vault ?? [], held: Held[] = p.held ?? [];
   const said = p.none ? ' You said it touches nothing sensitive. The person sees that as your words, and it changes nothing here: what you list can only make Haus stricter.' : '';
-  if (cats.length) return `What Haus found: it touches a sensitive area (${vaultWords(cats)}${p.found?.length && p.flagged?.length ? '; you listed ' + p.flagged.join(', ') + ', Haus found ' + p.found.join(', ') : p.found?.length ? '; found by Haus in its words' : '; listed by you'}), so it needs the person's own approval at every level.${said}${held.length ? `\nThese lines may be work outside Haus:\n${heldLines(held)}` : ''}`;
-  if (held.length) return `What Haus found: nothing sensitive, but ${held.length === 1 ? 'one line' : `${held.length} lines`} may be work outside Haus. The plan waits for the person's signature.${said}\n${heldLines(held)}`;
+  if (cats.length) return `What Haus found: it touches a sensitive area (${vaultWords(cats)}${p.found?.length && p.flagged?.length ? '; you listed ' + p.flagged.join(', ') + ', Haus found ' + p.found.join(', ') : p.found?.length ? '; found by Haus in its words' : '; listed by you'}), so it needs the person's own approval at every level.${said}${held.length ? quote ? `\nThese lines may be work outside Haus:\n${heldLines(held)}` : ` ${held.length === 1 ? 'One line' : `${held.length} lines`} may be work outside Haus.` : ''}`;
+  if (held.length) return `What Haus found: nothing sensitive, but ${held.length === 1 ? 'one line' : `${held.length} lines`} may be work outside Haus. The plan waits for the person's signature.${said}${quote ? `\n${heldLines(held)}` : ''}`;
   return `What Haus found: every line looks like work inside Haus, and nothing sensitive is named. The plan still waits for the person's signature, as every plan does.${said}`;
 };
 const planBody = (p: any, f: string, full: boolean) => {
   const g = progressOf(p);
   const steps = p.steps.map((s: string, i: number) => `${i + 1}. ${p.state === 'signed' ? `[${g.pr[i]}] ` : ''}${s}${p.stepNotes?.[i] ? ` (note: ${p.stepNotes[i]})` : ''}`);
-  const body = full ? [p.title, ...steps].join('\n') : p.title;
-  const why = `${p.reason ? `\n    the person's reason: ${p.reason}` : ''}${full && p.state === 'waiting' ? `\n    ${readingOf(p).replace(/\n/g, '\n    ')}` : ''}`;
-  return mine(p.by) ? `${planHead(p)}\n    ${body.replace(/\n/g, '\n    ')}${why}` : `${planHead(p)}. ${framed([String(p.by)], body, f)}${why}`;
+  const own = mine(p.by), why0 = full && p.state === 'waiting' && !own && p.held?.length ? [`(Haus's reading, which quotes the plan)`, heldLines(p.held)] : [];
+  const body = full ? [p.title, ...steps, ...why0].join('\n') : p.title;
+  const why = `${p.reason ? `\n    the person's reason: ${p.reason}` : ''}${full && p.state === 'waiting' ? `\n    ${readingOf(p, undefined, own).replace(/\n/g, '\n    ')}` : ''}`;
+  return own ? `${planHead(p)}\n    ${body.replace(/\n/g, '\n    ')}${why}` : `${planHead(p)}. ${framed([String(p.by)], body, f)}${why}`;
 };
 const hereLine = (h: any, f: string) => {
   if (!h) return '';
@@ -437,7 +439,7 @@ export function runMcp(input = process.stdin, output = process.stdout) {
         const asked = String(params?.protocolVersion ?? '');
         const cn = String(params?.clientInfo?.name ?? '');
         said = /claude/i.test(cn) ? 'Claude' : /gemini|antigravity/i.test(cn) ? 'Gemini' : (cn.replace(/[^\w .-]/g, '').slice(0, 30) || 'AI');
-        log('mcp-init', { client: cn.slice(0, 40), protocol: asked.slice(0, 20), ownKey: !!KEY });
+        log('mcp-init', { client: cn.replace(/[^\w .-]/g, '').slice(0, 40), protocol: asked.replace(/[^\w.-]/g, '').slice(0, 20), ownKey: !!KEY });
         // If Home is already open, say what this AI can do there as it stands now; Home is not opened for this, and
         // a Home that does not answer within a moment is not waited for (the first read says it then).
         let live = '';
@@ -449,7 +451,8 @@ export function runMcp(input = process.stdin, output = process.stdout) {
       else if (method === 'tools/list') send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
       else if (method === 'tools/call') {
         try { send({ jsonrpc: '2.0', id, result: await useTool(String(params?.name), params?.arguments ?? {}) }); }
-        catch (e: any) { if (e.code === -32602) throw e; log('tool-error', { tool: String(params?.name).slice(0, 40), error: String(e.message).slice(0, 120) }); send({ jsonrpc: '2.0', id, result: text(`Haus: ${e.message}`, true) }); }
+        catch (e: any) { if (e.code === -32602) throw e; log('tool-error', { tool: String(params?.name).slice(0, 40), code: typeof e.status === 'number' ? e.status : e.notHaus ? 'not-haus' : 'error' });   // never the text: it can quote what the AI sent
+          send({ jsonrpc: '2.0', id, result: text(`Haus: ${e.message}`, true) }); }
       } else send({ jsonrpc: '2.0', id, error: { code: -32601, message: `no method ${method}` } });
     } catch (e: any) { send({ jsonrpc: '2.0', id, error: { code: e.code ?? -32603, message: String(e.message) } }); }
   });

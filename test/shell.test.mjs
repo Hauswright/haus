@@ -29,7 +29,7 @@ test('the start screen says exactly these six things (a new claim needs its own 
   assert.deepEqual(claims, [
     "Haus runs only on this computer. Other computers can't reach your Home.",
     'Haus has no account and sends nothing over the internet on its own.',
-    "If you turn on Claude API, Haus sends Anthropic, the company that makes Claude, recent messages from your room (yours and your AIs'), the names of your connected AIs, Claude's notes page, and the board tasks given to Claude or left by it for you.",
+    "If you turn on Claude API, Haus sends Anthropic, the company that makes Claude, recent messages from your room (yours and your AIs') with the names of files they point at, the name you go by, the time, how many plans and questions wait for you, the names of your connected AIs, Claude's notes page, and the board tasks given to Claude or left by it for you.",
     "Your room (chats, tasks and your AIs' keys) is saved in %APPDATA%\\Haus. Uninstalling Haus leaves it there for you.",
     "Closing this window stops Haus. Nothing keeps running in the background, and your AI apps can't reach Haus until you open it again.",
     "This window uses Windows' own web view, Microsoft Edge WebView2. Microsoft keeps it updated, and it follows your Windows privacy settings. If your PC didn't have it, the Haus installer downloaded it from Microsoft.",
@@ -39,7 +39,7 @@ test('the start screen says exactly these six things (a new claim needs its own 
 test("\"Other computers can't reach your Home\": the window starts Haus without remote mode, and Haus listens on 127.0.0.1 only", async () => {
   assert.deepEqual(rsList('HAUS_ARGS'), ['--no-open']);
   const clean = rsList('CLEAN_ENV');
-  for (const k of ['HAUS_PUBLIC_URL', 'HAUS_BIND', 'HAUS_TRUST_PROXY', 'HAUS_REMOTE_SECRET', 'HAUS_REMOTE_REDIRECTS', 'HAUS_PORT']) assert.ok(clean.includes(k), `${k} is not removed`);
+  for (const k of ['HAUS_PUBLIC_URL', 'HAUS_BIND', 'HAUS_TRUST_PROXY', 'HAUS_REMOTE_SECRET', 'HAUS_REMOTE_REDIRECTS', 'HAUS_PORT', 'ANTHROPIC_API_KEY_FILE', 'HAUS_ALLOW_KEYFILE_FALLBACK', 'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS']) assert.ok(clean.includes(k), `${k} is not removed`);
   assert.doesNotMatch(RS, /"--remote|"--bind|"--public-url/);
   process.env.HAUS_HOME = mkdtempSync(join(tmpdir(), 'haus-shell-'));
   const { startServer } = await import('../dist/server.js');

@@ -97,7 +97,7 @@ export function addToClaudeDesktop(file: string, entry: McpEntry, now = Date.now
     else mkdirSync(dirname(file), { recursive: true });
     config.mcpServers = { ...(isObject(servers) ? servers : {}), haus: entry };
     const tmp = `${file}.haus-tmp`;
-    writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n');
+    writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });   // it holds this connection's key
     renameSync(tmp, file);
     return { ok: true, file, created: !had, unchanged: false, ...(backup ? { backup } : {}) };
   } catch (e) {
@@ -125,7 +125,7 @@ export function undoClaudeDesktop(file: string, _backup?: string, created = fals
     }
     const next = { ...j, mcpServers: rest };
     const tmp = `${file}.haus-undo-${process.pid}-${Date.now()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
     renameSync(tmp, file);
     return { ok: true, file, restored: 'removed-entry' };
   } catch (e) {

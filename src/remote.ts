@@ -9,6 +9,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { VERSION } from './version.js';
 import type { AiKeys, AiKey } from './keys.js';
+import { KINDS, skel } from './keys.js';
 import { taskAuthors, STORE, type Room } from './store.js';
 
 export interface RemoteOptions {
@@ -125,6 +126,10 @@ export const REMOTE_HTML_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
 } as const;
+
+/** The name the consent page starts from: a web AI that calls itself by the name Haus gives an app on this computer
+ *  (claude.ai says "Claude") starts as "Claude web", so the person can approve it as shown. */
+export const suggestedName = (name: string): string => Object.values(KINDS).some(n => skel(n) === skel(name)) ? `${name} web` : name;
 
 export class RemoteGate {
   readonly publicOrigin: string;
@@ -375,7 +380,10 @@ ${error ? `<p style="color:#b91c1c">${escHtml(error)}</p>` : ''}
     if (typeof v === 'string') return { status: 400, html: `<!doctype html><meta charset="utf-8"><p>${escHtml(v)}</p>` };
     const redirectOrigin = new URL(v.redirectUri).origin;
     const existing = !v.client.keyId && keys ? keys.byName(v.client.name) : undefined;
-    const collisionBanner = existing
+    const bound = v.client.keyId && keys ? keys.byId(v.client.keyId) : undefined;
+    const collisionBanner = bound
+      ? `<p style="padding:10px;border:1px solid #b91c1c;background:#fef2f2;color:#991b1b;font-size:13px"><strong>This app will act as "${escHtml(bound.name)}",</strong> an AI already in your Haus, with its notes and messages, whatever name is in the box below. An app signed in as it now is signed out.</p>`
+      : existing
       ? `<p style="padding:10px;border:1px solid #b91c1c;background:#fef2f2;color:#991b1b;font-size:13px"><strong>This name is already used:</strong> "${escHtml(existing.name)}" is already an AI in your Haus. To protect its key mark, notes and history, Haus won't connect this app as "${escHtml(existing.name)}" unless you check the box below. Or give this app a new name in the box below.</p>`
       : '';
     const html = `<!doctype html><meta charset="utf-8"><title>Connect to Haus</title>
@@ -393,7 +401,7 @@ ${collisionBanner}
 <input type="hidden" name="code_challenge" value="${escHtml(v.challenge)}">
 <input type="hidden" name="code_challenge_method" value="S256">
 <input type="hidden" name="state" value="${escHtml(v.state)}">
-<label>AI name in Haus: <input name="ai_name" value="${escHtml(v.client.name)}" maxlength="40"></label>
+<label>AI name in Haus: <input name="ai_name" value="${escHtml(suggestedName(v.client.name))}" maxlength="40"></label>
 <label style="display:block;margin-top:10px;font-size:13px;color:#444"><input type="checkbox" name="link_existing" value="1"> If this name is already connected, let this app act as that same AI</label>
 <div style="margin-top:16px"><button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button></div>
@@ -401,7 +409,8 @@ ${collisionBanner}
     return { status: 200, html, redirectOrigin };
   }
 
-  approveAuthorize(params: URLSearchParams): { redirect: string } | { error: string; status: number } {
+  /** `isPerson`: does this name read as the person's own name in the room? */
+  approveAuthorize(params: URLSearchParams, isPerson: (name: string) => boolean = () => false): { redirect: string } | { error: string; status: number } {
     const v = this.validateAuthorize(params);
     if (typeof v === 'string') return { error: v, status: 400 };
     const u = new URL(v.redirectUri);
@@ -411,7 +420,9 @@ ${collisionBanner}
       return { redirect: u.toString() };
     }
     // Defer key minting until token exchange so abandoned/expired codes never leave orphan keys (H4).
-    const aiName = (params.get('ai_name') || v.client.name || 'Remote AI').trim();
+    const aiName = (params.get('ai_name') || suggestedName(v.client.name) || 'Remote AI').trim();
+    // A web AI never goes by the name Haus gives an app on this computer, connected yet or not, nor by the person's (v0.4.3).
+    if (!v.client.keyId && (Object.values(KINDS).some(n => skel(n) === skel(aiName)) || isPerson(aiName))) return { error: `"${aiName.slice(0, 40)}" is kept for ${isPerson(aiName) ? 'you' : 'an app on this computer'}. Go back and give this AI another name, such as "${aiName.slice(0, 30)} web".`, status: 400 };
     const allowLinkExisting = params.get('link_existing') === '1';
     if (this.#codes.size >= MAX_CODES) {
       const oldest = this.#codes.keys().next().value;
@@ -569,11 +580,11 @@ ${collisionBanner}
           // Every author of the title and notes, not the task's creator alone (outside review finding 4): another AI's
           // words added to this AI's own task come fenced, as the local tool does (mcp.ts, taskAuthors).
           const others = taskAuthors(t).filter(n => n !== 'you' && n !== me);
-          const bodyLine = `[${t.status}] ${t.title}${t.notes ? `\nnotes: ${t.notes}` : ''}`;
-          if (!others.length && !t.taint) return `#${t.id} ${bodyLine}`;
+          const net = t.via === 'remote' ? ' [sent over the network]' : '', bodyLine = `[${t.status}] ${t.title}${t.notes ? `\nnotes: ${t.notes}` : ''}`;
+          if (!others.length && !t.taint) return `#${t.id}${net} ${bodyLine}`;
           const all = taskAuthors(t), ais = [...others.map(n => `${n} (an AI)`), ...(all.includes(me) ? [`${me} (AI, you)`] : [])];
           const who = [...ais, ...(all.includes('you') || !ais.length ? [room.person()] : [])].join(' and ');
-          return `#${t.id} ${fenceData(who, bodyLine, t.taint)}`;
+          return `#${t.id}${net} ${fenceData(who, bodyLine, t.taint)}`;
         }).join('\n') || '(no tasks)');
       }
       if (name === 'haus_task_add') {

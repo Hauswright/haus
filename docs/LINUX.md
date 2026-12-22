@@ -22,7 +22,7 @@ Preview the generated unit file without writing anything:
 bash tools/install-linux.sh --print-service
 ```
 
-Install, enable, and start/restart it for your normal user account (do not run with `sudo`; propagates `HAUS_HOME` if set and hardens with `UMask=0077`, `NoNewPrivileges=yes`, `PrivateTmp=yes`):
+Install, enable, and start/restart it for your normal user account (do not run with `sudo`; propagates `HAUS_HOME` if set and hardens with `UMask=0077` and `NoNewPrivileges=yes`):
 
 ```bash
 bash tools/install-linux.sh --install-service

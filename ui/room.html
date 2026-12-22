@@ -126,7 +126,7 @@
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
     <div class="banner" id="seal-notices" role="status" hidden></div>
     <p class="banner bad" id="recovery-unsaved" role="status" hidden>Haus can't tell whether your recovery key was ever saved: it was made before Haus asked you to type part of it back. If you forget your Home password, that key is the only way back. Make a new one now and type its last 4 characters to confirm you saved it. (If you just used this key to get back in, it still works. To set a Home password, make a new key first.) <button type="button" class="solid small" id="recovery-unsaved-go">Make a new recovery key</button></p>
-    <p class="banner bad" id="recovery-replaced" role="status" hidden>Your recovery key was replaced (<span id="recovery-replaced-at"></span>). The key you had before no longer works. If you did not do this, something on this computer used your open Home: make a new recovery key and type its last 4 characters to confirm you saved it, then set a Home password on the Security tab. <button type="button" class="ghost small" id="recovery-replaced-ok">I did this</button></p>
+    <p class="banner bad" id="recovery-replaced" role="status" hidden>Your recovery key was replaced (<span id="recovery-replaced-at"></span>). The key you had before no longer opens the files in your Haus folder; it still opens copies made earlier. If you did not do this, something on this computer used your open Home: make a new recovery key and type its last 4 characters to confirm you saved it, then set a Home password on the Security tab. <button type="button" class="ghost small" id="recovery-replaced-ok">I did this</button></p>
     <section class="banner" id="recovery-offer" role="region" aria-label="Recovery key offer" hidden>
       <p><strong>Save a recovery key for your Haus folder.</strong> Your data is protected by your Windows account. Copying this folder to another PC, another Windows account, reinstalling Windows, or having an administrator reset your Windows password means the folder can't be opened without a recovery key.</p>
       <p><button type="button" class="solid small" id="recovery-offer-create">Create recovery key</button></p>
@@ -229,7 +229,7 @@
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
       <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an add-on, and it is off in Institution mode: Haus refuses Claude API requests, and once you pick Institution it forgets any key it was started with. You can allow it on the Security tab, under "How Haus runs"; then paste the key here, or start Haus again.</p>
-      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. For each answer Haus sends Anthropic recent messages from your room (yours and your AIs'), the names of your connected AIs, Claude's notes page, and the board tasks given to Claude (API) or left by it for you. Your other AIs can ask it questions only if you allow that on the Permissions tab. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
+      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. For each answer Haus sends Anthropic recent messages from your room (yours and your AIs') with the names of files they point at, the name you go by, the time, how many plans and questions wait for you, the names of your connected AIs, Claude's notes page, and the board tasks given to Claude (API) or left by it for you. Your other AIs can ask it questions only if you allow that on the Permissions tab. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
       <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key added).</p>
       <form class="add" id="claude-api-key-form">
@@ -354,7 +354,7 @@
     </section>
     <section class="way" id="perm-log-box">
       <h2>Permission log</h2>
-      <p class="hint">Everything you allowed, changed, skipped or undid, newest first. Kept on this computer only.</p>
+      <p class="hint">What you allowed, changed, skipped or undid, newest first. Kept on this computer only. Not listed here: the limit for when you're away, letting an AI continue after it, removing a "from outside" warning, a model card's limit, a new recovery key, and how you chose to protect Home.</p>
       <div id="perm-log"></div>
     </section>
   </main>
@@ -373,7 +373,7 @@
     </section>
     <section class="way" id="record-part">
       <h2>Work record</h2>
-      <p class="hint">A history of what happened in this Haus: plans proposed, signed or declined, steps and tasks, work AIs handed over, and changes to permissions (levels, mode, add-ons, connections, key marks). Haus only adds to it and never shortens or rewrites it. Each entry is linked to the one before, and the newest is signed with this Home's own key. If an entry is removed, changed or cut off, the check below shows it.</p>
+      <p class="hint">A history of what happened in this Haus: plans proposed, signed or declined, steps and tasks, work AIs handed over, and changes to permissions (levels, mode, add-ons, connections, key marks). Haus only adds to it and never shortens or rewrites it. Each entry is linked to the one before, and the newest is signed with this Home's own key. If an entry is removed, changed or cut off, the check below shows it, unless someone put back older copies of the record and your room together, or holds this Home's keys. An export you keep elsewhere shows that too.</p>
       <p class="hint"><strong>Witnessed</strong>: Haus saw it happen (a request to Haus, a button you pressed, or something Haus did). <strong>Reported</strong>: an AI says it did work that Haus did not see. This is a record, not a lock: what an AI does outside Haus appears here only if the AI reports it.</p>
       <p class="record-check" id="record-check" role="status">Checking…</p>
       <p class="hint" id="record-key"></p>

@@ -60,7 +60,7 @@ test('Issue #29 + #43: bare GET / fails, file:// cross-site ?t= succeeds -> /#s=
       headers: { 'sec-fetch-site': 'cross-site' },
     });
     assert.equal(launch.status, 200, 'valid ?t= must succeed even with Sec-Fetch-Site: cross-site (file:// open-home.html)');
-    assert.match(await launch.text(), new RegExp(`url=/#s=${srv.localToken}`));
+    assert.match(await launch.text(), new RegExp(`url=/\\?h=[0-9a-f]{16}#s=${srv.localToken}`));
     const setCookie = launch.headers.get('set-cookie') ?? '';
     assert.match(setCookie, /^haus=[a-f0-9]+; HttpOnly; SameSite=Strict; Path=\/$/);
     const cookie = setCookie.split(';')[0];

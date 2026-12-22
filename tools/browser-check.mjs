@@ -180,7 +180,7 @@ try {
     const card = page.locator('#masks-roster .mask-card').first();
     await card.locator('img.mask-img').waitFor();
     assert.match(await card.locator('.mask-callsign').textContent(), /^ · [A-Z][a-z]+ [A-Z][a-z]+-[0-9A-F]{2}$/, 'the callsign is always shown beside the name');
-    assert.match(await card.locator('.mask-tags .tag').first().textContent(), /^(May write|Read-only|Paused|Revoked)/, 'plain status leads');
+    assert.match(await card.locator('.mask-tags .tag').first().textContent(), /^(Drafts wait for you|Drafts can go on the board|Paused|Revoked)/, 'plain status leads');
     assert.match(await card.textContent(), /\d+ signed actions?: \d+ plans? you signed|No signed work yet\./);
     const words = (await page.evaluate(() => document.body.innerText)).toLowerCase();
     for (const w of ['patina', 'crew', 'aura', 'perspective', 'vibe', 'key-born', 'mint together']) assert.ok(!words.includes(w), `"${w}" is not on the page`);

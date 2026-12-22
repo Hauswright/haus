@@ -33,9 +33,10 @@ const PORT: u16 = 4317;
 const START_LIMIT: Duration = Duration::from_secs(45);
 /// Settings Haus.exe reads that would let it be reached from other computers, talk to the internet at start, or
 /// listen somewhere the window doesn't look. They are removed for the copy this window starts.
-const CLEAN_ENV: [&str; 12] = [
+const CLEAN_ENV: [&str; 16] = [
   "HAUS_PORT", "HAUS_PUBLIC_URL", "HAUS_BIND", "HAUS_TRUST_PROXY", "HAUS_REMOTE_REDIRECTS", "HAUS_REMOTE_SECRET",
   "ANTHROPIC_API_KEY", "HAUS_CLAUDE_API", "HAUS_CLAUDE_MODEL", "HAUS_CLAUDE_CAP_CENTS", "NODE_OPTIONS", "NODE_PATH",
+  "ANTHROPIC_API_KEY_FILE", "HAUS_ALLOW_KEYFILE_FALLBACK", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_EXTRA_CA_CERTS",
 ];
 /// Exactly the switches the window starts Haus.exe with: no browser tab of its own. Nothing else.
 const HAUS_ARGS: [&str; 1] = ["--no-open"];
@@ -177,11 +178,15 @@ fn start(app: AppHandle, win: WebviewWindow) {
     Some(p) => p,
     None => { trouble(&win, "Haus's service is missing", "This copy of Haus is incomplete: its service, Haus.exe, is missing from the service folder where Haus is installed. Uninstall Haus and install it again."); return; }
   };
-  let child = match spawn_haus(&exe) {
-    Ok(c) => c,
-    Err(e) => { trouble(&win, "Windows did not start Haus", &format!("Windows said: {e}. Some security programs stop new programs the first time; if yours asked, allow Haus and press Try again.")); return; }
-  };
-  *shell.child.lock().unwrap() = Some(child);
+  // The lock is held from the check to the store: a window closed meanwhile either stops this start here, or waits and
+  // then ends the copy it finds (security review, v0.4.3).
+  let mut slot = shell.child.lock().unwrap();
+  if shell.quitting.load(Ordering::SeqCst) { return; }
+  match spawn_haus(&exe) {
+    Ok(c) => { *slot = Some(c); }
+    Err(e) => { drop(slot); trouble(&win, "Windows did not start Haus", &format!("Windows said: {e}. Some security programs stop new programs the first time; if yours asked, allow Haus and press Try again.")); return; }
+  }
+  drop(slot);
   let began = Instant::now();
   loop {
     // Haus.exe checks who holds the address before it says yes: if another program has it, Haus.exe stops with an

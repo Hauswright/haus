@@ -12,7 +12,7 @@
 // secret is left in memory; Haus never says it does.
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { startServer, asset, MAX_BODY, type HausServer, type ServerOptions } from './server.js';
+import { startServer, asset, freshTag, freshNames, DROP_CACHE, MAX_BODY, type HausServer, type ServerOptions } from './server.js';
 import { RemoteGate, isLoopbackIp, NO_STORE, type RemoteOptions } from './remote.js';
 import { CSP } from './safe.js';
 import { helloProof, NONCE, HOME_LOCKED, HOME_LOCKED_CODE } from './hello.js';
@@ -75,6 +75,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
   let unlockedAt = 0;
   let lockSecret = fresh(), lockSession = fresh(), lockToken = fresh();
   let quitting = false;
+  const tag = freshTag();
   // open-home.html is only written once this program holds the address: a second start that fails to listen must
   // never overwrite the running Haus's launch file with a secret nothing answers to.
   let listening = false;
@@ -88,10 +89,12 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
 
   const quit = () => { if (quitting) return; quitting = true; o.onQuit?.(); };
 
+  // A key Haus was started with is for the first Home: once Home removes, replaces or drops it, unlocking never brings it back.
+  let claudeStart = o.serverOpts?.claudeApi;
   const openHome = async (keyInfo: OpenedInstallKey): Promise<HausServer> => {
     let h0: HausServer | null = null;
     const h = h0 = await startServer({
-      ...(o.serverOpts ?? {}), port, dir, listen: false, keyInfo, passwordTries: tries,
+      ...(o.serverOpts ?? {}), ...(claudeStart ? { claudeApi: claudeStart } : {}), onClaudeKeyGone: () => { if (claudeStart) claudeStart = { ...claudeStart, apiKey: null, envKey: null, enabled: false }; }, port, dir, listen: false, keyInfo, passwordTries: tries,
       ...(remoteGate ? { remoteGate, remote: o.remote } : {}),
       onLock: () => { void lock('person'); },
       onLaunch: (secret) => { if (home === h0) launch(remoteGate ? null : secret); },
@@ -156,15 +159,15 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
         const t = url.searchParams.get('t') ?? '';
         if (t && same(t, lockSecret)) {
           lockSecret = fresh(); launch(null);                         // single use, as Home's (outside review finding 1)
-          res.writeHead(200, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': `haus=${lockSession}; HttpOnly; SameSite=Strict; Path=/` }).end(
-            `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/#s=${lockToken}"><title>Opening Haus…</title><body><p>Opening Haus…</p></body>`);
+          res.writeHead(200, { ...base, ...NO_STORE, ...DROP_CACHE, 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': `haus=${lockSession}; HttpOnly; SameSite=Strict; Path=/` }).end(
+            `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/?h=${tag}#s=${lockToken}"><title>Opening Haus…</title><body><p>Opening Haus…</p></body>`);
           return;
         }
         if (!signedIn) {
-          res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end('<!doctype html><meta charset="utf-8"><title>Haus</title><body><p>Start Haus again to open your Home.</p></body>');
+          res.writeHead(401, { ...base, ...NO_STORE, ...DROP_CACHE, 'Content-Type': 'text/html; charset=utf-8' }).end('<!doctype html><meta charset="utf-8"><title>Haus</title><body><p>Start Haus again to open your Home.</p></body>');
           return;
         }
-        res.writeHead(200, { ...base, 'Content-Type': 'text/html; charset=utf-8' }).end(req.method === 'HEAD' ? undefined : asset('ui/lock.html')); return;
+        res.writeHead(200, { ...base, 'Content-Type': 'text/html; charset=utf-8' }).end(req.method === 'HEAD' ? undefined : freshNames(asset('ui/lock.html'), 'ui/lock.html', tag)); return;
       }
       const files: Record<string, [string, string]> = { '/lock.js': ['ui/lock.js', 'text/javascript; charset=utf-8'], '/room.css': ['ui/room.css', 'text/css; charset=utf-8'], '/icon.svg': ['ui/icon.svg', 'image/svg+xml'] };
       if (files[path]) { res.writeHead(200, { ...base, 'Content-Type': files[path][1] }).end(req.method === 'HEAD' ? undefined : asset(files[path][0])); return; }

@@ -3,7 +3,7 @@
 // file. Nothing leaves the machine.
 import { DEFAULT_TABLE, TIERS, advise, escalate, suggestions, cleanTable, higher, KINDS, CONFIDENT, learn, unlearn, tally, wordsOf, type Table, type Move, type Tier, type Kind, type Advice, type Learned, type Outcome } from './route.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync, unlinkSync } from 'node:fs';
-import { hasHomePassword, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { hasHomePassword, openInstallKey, readSealedText, isSealedBuffer, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, hasRecoveryKey, generateRecoveryKey, writeRecoveryKeyFile, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 import { WorkRecord, WORK_RECORD_FILE, RECORD, type RecordCheck } from './worklog.js';
 /** How many of its own reports an AI may add to the work record in an hour (see Room.record). */
@@ -11,7 +11,7 @@ export const RECORD_CAP = { reported: 120, windowMs: 3_600_000 } as const;
 import type { Entry, How, Checkpoint } from './audit.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, randomInt, timingSafeEqual, createHash } from 'node:crypto';
 import { vaultCheck, readPlan, verdict, labelHeld, classifyPlanEffects, type VaultCat, type Held, type Verdict, type EffectClass } from './vault.js';
 import { EXPERIENCE_TAIL_MAX, EXPERIENCE_FOLD_BATCH, verifyFrozenMask, keyMark, appendExperienceLink, verifyExperienceChain, foldExperienceCheckpoint, parseSafeBigInt, type FrozenMask, type ExperienceKind, type ExperienceLink, type ExperienceCheckpoint, type ExperienceChainVerification } from './masks.js';
 
@@ -103,7 +103,7 @@ export type TaskStatus = typeof TASK_STATES[number];
 // `titleBy`, `notesBy`: who wrote the title and the notes as they stand, so the tool can tell an AI which text came
 // from another AI (review round 10, L6).
 // `suggest`: an AI thinks one of the person's tasks is done; only the person closes it (review round 10, M2).
-export interface Task { /** text in it came from a tainted AI (round 12, M1) */ taint?: string; /** the AIs whose marked text it holds */ taintBy?: string[]; id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
+export interface Task { /** text in it came from a tainted AI (round 12, M1) */ taint?: string; /** the AIs whose marked text it holds */ taintBy?: string[]; /** the person wrote in it through Remote Mode */ via?: 'remote'; id: number; title: string; status: TaskStatus; owner: string; notes: string; by: string; at: number; updatedAt: number; updatedBy: string;
   titleBy?: string; notesBy?: string[]; suggest?: { by: string; at: number };
   /** the draft it came from, and the messages that draft named for it */ from?: { draft: string; source: number[] };
   /** the key id behind `owner`, when an AI holds it (round 11, H1) */ ownerKey?: string;
@@ -325,9 +325,10 @@ export function dataDir(): string {
   return base;
 }
 
+const UNSAVED = 'Haus could not save your room, most likely because the disk is full. What you did still counts until Haus closes. Make some room on the disk; Haus tries again every half minute.';
 // Text from anyone is kept as plain text: control characters (except new lines and tabs) and bidi overrides removed.
 export function plain(s: unknown, max: number): string {
-  return String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, '').slice(0, max).trim();
+  return String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]|\p{Cf}/gu, '').slice(0, max).replace(/\p{Cs}/gu, '').trim();
 }
 // An AI can't take a name that reads as the person or as Haus itself (review round 9: an AI posting as "you").
 const RESERVED = /^(you|me|i|haus|owner|the person|person|admin|system)$/i;
@@ -661,11 +662,11 @@ export class Room {
           if (Array.isArray(j.extrasAllowed)) { const ok = [...new Set(j.extrasAllowed.filter((x: unknown) => (EXTRA_IDS as readonly unknown[]).includes(x)))] as ExtraId[]; if (ok.length) this.#s.extrasAllowed = ok; else delete this.#s.extrasAllowed; } else delete this.#s.extrasAllowed;
         } else if (wasSealed) {
           throw new SealedStoreError('BAD_CONTENT', 'Haus opened room.json, but it does not hold a valid Haus room. Nothing was changed on disk. Put back a backup of your Haus folder.');
-        } else this.#backup();
+        } else this.#setAside(dir);
       } catch (e) {
         if (e instanceof SealedStoreError) throw e;
         if (wasSealed) throw new SealedStoreError('BAD_CONTENT', 'Haus opened room.json, but its contents are damaged. Nothing was changed on disk. Put back a backup of your Haus folder.');
-        this.#backup();
+        this.#setAside(dir);
       }
       // M2/M5: migrate validated plain room.json AFTER state is safely loaded, outside the parse try/catch.
       // Never silent: logs seal-plain-adopted and surfaces a standing Home notice.
@@ -697,10 +698,31 @@ export class Room {
       this.#sys('control', 'Haus now asks the person how it runs (Institution or Everyday). Until they pick, Institution rules apply: AI freedom is at level 2 ("act and tell me") at most, and AIs keep the names they have.');
     }
   }
+  // A room.json that is empty or not a room, next to files this Home encrypted, is a damaged room and not a new one: opening
+  // an empty room would drop the pause, the limits and every key mark without a word (security review, v0.4.3).
+  #setAside(dir: string) {
+    if (['ai-keys.json', 'work-record.head', 'home-key'].some(f => { try { return isSealedBuffer(readFileSync(join(dir, f))); } catch { return false; } }))
+      throw new SealedStoreError('BAD_CONTENT', 'room.json is empty or damaged, and other files here show this Haus was in use. Nothing was changed on disk. Put back a backup of your Haus folder. To start with an empty room instead, move room.json somewhere else, then start Haus again.');
+    this.#backup();
+  }
   #backup() { try { renameSync(this.#file, this.#file + '.unreadable-' + Date.now()); } catch { /* ignore */ } }
   #save() {
     if (this.#later) { clearTimeout(this.#later); this.#later = null; }
     writeSealedText(this.#file, JSON.stringify(this.#s), this.#keyInfo.imk, 'room');
+  }
+  // For what makes Haus stricter, and for "the person was here": it holds in this run even when the disk is full. Home says
+  // it is not saved yet, and Haus tries again every half minute (security review, v0.4.3).
+  #unsaved = false;
+  unsaved(): boolean { return this.#unsaved; }
+  #saveOrSay() {
+    try { this.#save(); this.#unsaved = false; }
+    catch (e) {
+      if (e instanceof SealedStoreError) throw e;
+      if (!this.#unsaved) log('save-failed', { file: 'room.json', code: String((e as NodeJS.ErrnoException).code ?? 'error') });
+      this.#unsaved = true;
+      if (!this.#sealNotices.includes(UNSAVED)) this.#sealNotices.push(UNSAVED);
+      setTimeout(() => { if (this.#unsaved) { try { this.#saveOrSay(); } catch { /* Home is closed or locked */ } } }, 30_000).unref();
+    }
   }
   /** Writes what is still waiting (read marks). Called when the service closes and when the program ends. */
   flush() { if (this.#later) this.#save(); }
@@ -748,7 +770,7 @@ export class Room {
     if (ai && more.outside === true) this.taint(by, 'this AI marked one of its posts as using text from outside the room');
     const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
-      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}), ...(more.did?.length ? { did: more.did } : {}), ...(more.lines ? { lines: more.lines } : {}), ...(more.held ? { held: more.held } : {}) };
+      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' || !ai && this.overNetwork ? { via: 'remote' as const } : {}), ...(more.did?.length ? { did: more.did } : {}), ...(more.lines ? { lines: more.lines } : {}), ...(more.held ? { held: more.held } : {}) };
     more.first?.(m.id);
     this.#push(m);
     return m;
@@ -760,6 +782,8 @@ export class Room {
     this.#push(m);
     return m;
   }
+  /** Remote Mode: what the person writes comes over the network, and says so (messages, questions to Claude, tasks). */
+  overNetwork = false;
   /** The name the person goes by in the room ("the person" until they set one). */
   person(): string { return this.#s.person || PERSON; }
   /** Set by the person in the browser only. Empty goes back to "the person". A name that reads like a connected AI's,
@@ -1180,6 +1204,8 @@ export class Room {
     const was = this.control(), now = level as number;
     if (was === now) return now;
     this.#s.control = now;
+    // Lower holds at once; higher needs the save first.
+    if (now < was) this.#saveOrSay(); else { try { this.#save(); } catch (e) { this.#s.control = was; throw e; } }
     this.#emit({ kind: 'control', data: { control: now } });
     // Coming down from full freedom changes what happens next, not what was done: plans Haus already signed stay
     // signed. The line says so and names them, so the person can take back the ones they do not want (round 11, Low a).
@@ -1229,7 +1255,8 @@ export class Room {
   }
   /** The AI pause (kill switch): while it is on, the service answers no AI request. Kept across restarts. */
   paused(): boolean { return this.#s.paused === true; }
-  setPaused(on: boolean) { if (this.paused() === on) return; this.#s.paused = on; this.#save(); this.record('you', on ? 'home-paused' : 'home-resumed', {}, 'witnessed'); this.#emit({ kind: 'pause', data: { paused: on } }); }
+  // Pausing counts at once, also when it can't be saved; letting AIs back in needs the save first.
+  setPaused(on: boolean) { if (this.paused() === on) return; this.#s.paused = on; if (on) this.#saveOrSay(); else { try { this.#save(); } catch (e) { this.#s.paused = true; throw e; } } this.record('you', on ? 'home-paused' : 'home-resumed', {}, 'witnessed'); this.#emit({ kind: 'pause', data: { paused: on } }); }
   /** Safe-by-default first-launch setup state (v0.2.12). Pending on a fresh install until completed or skipped. */
   firstRun(): FirstRunState { return this.#s.firstRun ? { ...this.#s.firstRun } : { state: 'pending' }; }
   finishFirstRun(action: 'done' | 'skipped'): FirstRunState {
@@ -1245,7 +1272,7 @@ export class Room {
     list.push(entry);
     if (list.length > STORE.maxPermLog) list.splice(0, list.length - STORE.maxPermLog);
     this.#s.permissionsLog = list;
-    this.#save();
+    this.#saveOrSay();
     const { id: _i, at: _a, by, ...rest } = entry;
     this.record(by ?? 'you', 'permission', rest, 'witnessed');
     this.#emit({ kind: 'permissions', data: { firstRun: this.firstRun(), log: this.permissionsLog(100) } });
@@ -1352,7 +1379,9 @@ export class Room {
     if (!t) return 'a task needs a title';
     const status = more.status === undefined ? 'open' : more.status;
     if (!TASK_STATES.includes(status as TaskStatus)) return `status is one of: ${TASK_STATES.join(', ')}`;
-    if (this.#s.tasks.length >= STORE.maxTasks) {
+    // One AI holds at most half the board with unfinished tasks, and AIs' tasks never keep the person from adding one (v0.4.3).
+    if (ai && status !== 'done' && this.#s.tasks.filter(x => x.by === name(by) && x.status !== 'done').length >= STORE.maxTasks / 2) return `${STORE.maxTasks / 2} of your tasks are not finished: finish some before you add more`;
+    if (this.#s.tasks.length >= STORE.maxTasks && (ai || this.#s.tasks.filter(x => x.by === 'you').length >= STORE.maxTasks || this.#s.tasks.some(x => x.status === 'done'))) {
       let old = this.#s.tasks.findIndex(x => x.status === 'done' && !personsTask(x));
       if (old < 0 && !ai) old = this.#s.tasks.findIndex(x => x.status === 'done');     // the person makes room among their own
       if (old < 0) return ai ? `the board is full (${STORE.maxTasks} tasks) and no finished AI task is left to drop: finish one of the AIs' tasks, or ask the person to make room. Haus never drops the person's tasks for an AI's.`
@@ -1364,6 +1393,7 @@ export class Room {
     if (ai && owner === 'you' && status !== 'done') { const full = this.#personTasksFull(who); if (full) return full; }
     const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who, titleBy: who, notesBy: [who] };
     this.#setOwner(task, owner);
+    if (!ai && this.overNetwork) task.via = 'remote';
     if (ai && (more.taint || this.taintOf(who))) this.#markTask(task, who, more.taint ?? `${who} wrote it after reading text from outside the room`);
     this.#s.tasks.push(task);
     this.#emit({ kind: 'task', data: task });
@@ -1460,6 +1490,7 @@ export class Room {
     if (patch.owner !== undefined) this.#setOwner(task, taskOwner(patch.owner));
     else if (patch.takeover === true || (patch.status === 'doing' && !task.owner)) this.#setOwner(task, who);
     task.updatedAt = Date.now(); task.updatedBy = who;
+    if (!ai && this.overNetwork && (patch.title !== undefined || notes !== undefined)) task.via = 'remote';
     if (ai && this.taintOf(who) && (patch.title !== undefined || notes !== undefined)) this.#markTask(task, who);
     this.#emit({ kind: 'task', data: task });
     if (ai) {
@@ -1589,7 +1620,9 @@ export class Room {
     if (p.held) return { did: 'page-busy' };
     if (clean.length > STORE.maxPage) return { did: 'page-long' };
     if (clean === p.text) return { did: 'same' };
-    const lines = lineDiff(p.text, clean), at = Math.max(Date.now(), p.at + 1), salt = clean ? newSalt() : undefined;
+    const lines = lineDiff(p.text, clean), now = Date.now(), salt = clean ? newSalt() : undefined;
+    // With the clock behind the page's own time, two waiting changes in a row must still differ: an old tab's Keep names one by its time.
+    const at = now > p.at ? now : p.at + 1 + randomInt(1, 60_000);
     // The same digest is in the entry for Keep, so the record shows that what was kept is what the AI proposed.
     const held: PageText = { text: clean, at, ...(salt ? { salt } : {}), ...(how.alone || p.alone ? { alone: true as const } : {}), ...(how.outside || p.outside ? { outside: true as const } : {}) };
     if (!this.record(this.#aiActor(ai, how.key), 'page-proposed', { name: ai, added: lines[0], removed: lines[1], ...pageState(held) }, 'witnessed')) held.unrecorded = true;
@@ -2062,6 +2095,7 @@ export class Room {
     const rec = all[aiKeyId];
     if (rec.revokedAt) return JSON.parse(JSON.stringify(rec));
     rec.revokedAt = Date.now();
+    this.#saveOrSay();
     this.logPermission({ perm: 'mask_revoke', action: 'revoke', from: `key mark (${rec.aiName})`, to: 'revoked (its signed-work count no longer shows)', risk: 'normal', confirmed: 'none', source: 'masks', detail: aiKeyId });
     this.#save();
     this.#emit({ kind: 'masks', data: this.masks() });
@@ -2249,7 +2283,7 @@ export class Room {
         if (u.paused) { u.paused = false; delete u.pausedReason; }
       }
     }
-    this.#save();
+    this.#saveOrSay();
   }
   setIdlePolicy(patch: { timeoutMinutes?: unknown; maxCalls?: unknown }): IdlePolicy | string {
     const cur = this.idlePolicy();
@@ -2291,7 +2325,8 @@ export class Room {
     const prev = this.#s.idleUsage[aiKeyId] ?? { calls: 0, minutes: 0, lastUnpromptedAt: 0 };
     const clockBase = this.#s.lastPersonAt && this.#s.lastPersonAt > 0 ? this.#s.lastPersonAt : this.#startedAt;
     const idleMinutes = now > clockBase ? Math.floor((now - clockBase) / 60_000) : 0;
-    const isPersonAway = idleMinutes >= policy.timeoutMinutes;
+    // A clock set back must not hide that nobody is there: a last visit in the future counts as away (v0.4.3).
+    const isPersonAway = idleMinutes >= policy.timeoutMinutes || now < clockBase - 60_000;
     const shouldCount = isPersonAway || opts.forcedUnprompted === true;
 
     if (!prev.paused && !shouldCount) {
