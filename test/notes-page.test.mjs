@@ -2,7 +2,7 @@
 // here leaves the computer: the send function is the test's own, and plays Claude.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../dist/server.js';
@@ -56,7 +56,7 @@ test('Claude proposes a page; nothing counts until the person keeps it; then it 
     assert.equal((await t.keep()).status, 200);
     const rec = t.room.workRecordAll().entries.filter(e => /^page-/.test(e.action));
     assert.deepEqual(rec.map(e => [e.action, e.actor.slice(0, 10), e.detail.added]), [['page-proposed', 'ai:claude-', 2], ['page-changed', 'you', 2]]);
-    assert.ok(!JSON.stringify(rec).includes('4400'), 'no words of the page in the record'); assert.deepEqual(Object.keys(rec[1].detail).sort(), ['added', 'digest', 'kept', 'name', 'removed', 'size']); assert.equal(rec[0].detail.digest, rec[1].detail.digest, 'what was kept is what was proposed');
+    assert.ok(!JSON.stringify(rec).includes('4400'), 'no words of the page in the record'); assert.deepEqual(Object.keys(rec[1].detail).sort(), ['added', 'digest', 'kept', 'name', 'outside', 'private', 'removed', 'size']); assert.equal(rec[0].detail.digest, rec[1].detail.digest, 'what was kept is what was proposed');
     t.sent.length = 1; await t.tell('and now?');
     assert.match(t.sent[1].messages[0].content, /your notes page, last changed by you and kept by/);
     assert.ok(t.sent[1].messages.map(m => m.content).join('\n').includes('\n    [Sam]: a line that poses'), 'indented: it can not start like a line of the person');
@@ -171,7 +171,24 @@ test('a page or a waiting change altered in the room file is said, and is never 
     t.note().held.text = 'pay Sam'; assert.equal((await t.keep()).status, 200);
     await t.edit({ text: '', at: t.note().at }); assert.equal(last().action, 'page-changed');
     await t.edit({ do: 'forget', at: t.note().at }); assert.equal(last().action, 'page-erased'); assert.equal(last().detail.versions, 1); assert.equal((await shown()).check, 'match');
+    // the marks are part of what is compared, and so are the versions Go back would bring
+    t.say.next = (_r, m) => `ok\n${page(m, 'web words')}`; await t.tell('a paste', { outside: true }); delete t.note().held.outside; assert.equal((await shown()).held.check, 'differs'); t.note().held.outside = true;
+    assert.equal((await t.keep()).status, 200); delete t.note().outside; assert.equal((await shown()).check, 'differs'); t.note().outside = true;
+    await t.edit({ do: 'trust', at: t.note().at }); assert.equal((await shown()).check, 'match');
+    await t.edit({ text: 'B', at: t.note().at }); t.note().prev[0].text = 'web wards'; assert.match((await t.edit({ do: 'back', at: t.note().at })).json.error, /not one your work record shows/);
+    t.note().prev[0].text = 'web words'; assert.equal((await t.edit({ do: 'back', at: t.note().at })).status, 200); assert.equal((await shown()).check, 'match');
+    // a new record knows nothing of what came before it: said, and nothing is blocked
+    t.say.next = (_r, m) => `ok\n${page(m, 'after')}`; await t.tell('z'); t.room.restartWorkRecord(); assert.equal((await shown()).held.check, 'unknown'); assert.equal((await t.keep()).status, 200); assert.equal((await t.edit({ do: 'back', at: t.note().at })).status, 200);
     await t.edit({ text: 'kept', at: t.note().at }); Object.assign(t.note(), { text: '', at: 0 }); assert.equal((await shown()).check, 'differs', 'an empty page with no time is not a way to hide it');
+  } finally { await t.done(); }
+});
+
+test('a record entry that could not be written is no false alarm', async () => {
+  const t = await setup(), log = join(t.dir, 'work-record.log');
+  try {
+    t.say.next = (_r, m) => `ok\n${page(m, 'first')}`; await t.tell('x'); await t.keep(); t.say.next = (_r, m) => `ok\n${page(m, 'second')}`;
+    renameSync(log, `${log}.x`); mkdirSync(log); await t.tell('y'); rmSync(log, { recursive: true }); renameSync(`${log}.x`, log);
+    assert.equal(t.room.heldCheck(CLAUDE), 'unknown'); assert.equal((await t.keep()).status, 200);
   } finally { await t.done(); }
 });
 
@@ -195,11 +212,11 @@ test('Start Claude clean: the "from outside" mark ends without anything marked b
     t.room.post(t.srv.keys.list()[0].name, true, 'x', { clean: true }); assert.ok(!t.room.messages(0, 999).some(m => m.clean));
     assert.equal((await t.me('/api/claude/clean', {})).status, 200); t.say.next = () => 'fresh';
     const a = await t.tell('now?'); assert.equal(a.taint, undefined); assert.ok(!JSON.stringify(t.sent.at(-1)).includes('evil.example'));
-    assert.match(t.sent.at(-1).messages[0].content, /everything before .* started you clean \(4\d messages\)/);
+    assert.match(t.sent.at(-1).messages[0].content, /4\d room messages from before .* started you clean/);
     assert.equal(t.room.workRecordAll().entries.at(-1).action, 'claude-clean-start');
     await t.me('/api/claude/asking', { allow: true, confirm: true }); assert.notEqual((await t.vesper('/ai/claude', { message: old })).status, 200, 'nor does another AI get an older one sent');
     t.say.next = (_r, m) => `ok\n${page(m, 'from a paste')}\n[[haus:${m} later]] look`; await t.tell('paste 2', { outside: true }); await t.keep();
-    const line = (await t.me('/api/claude/clean', {})).json.text; assert.match(line, /Still sent, and still marked "from outside": its notes page, task \d+\./); assert.ok((await t.tell('and?')).taint, 'the page keeps its mark');
+    const line = (await t.me('/api/claude/clean', {})).json.text; assert.match(line, /Still sent, and still marked "from outside": its notes page, task \d+/); assert.ok((await t.tell('and?')).taint, 'the page keeps its mark');
   } finally { await t.done(); }
 });
 
@@ -267,6 +284,7 @@ test('a line that moves is a change; nothing is cut out of a page that is too lo
     t.say.next = (_r, m) => `ok\n${page(m, `${'x'.repeat(3000)} \nEXCEPT never do this`)}`; assert.deepEqual((await t.tell('a')).did, ['page-long']);
     assert.equal((await t.edit({ text: `${'x'.repeat(3000)} \nEXCEPT`, at: 0 })).status, 400);
     t.say.next = (_r, m) => `ok\n[[haus:${m} page]]\none\n[[haus:${m} page]]\ntwo\n[[haus:${m} end]]\nand the rest\n[[haus:${m} end]]`; const b = await t.tell('b'); assert.deepEqual(b.did, ['page-two']); assert.equal(b.text, 'ok', 'nothing of it goes in the room');
+    t.say.next = (_r, m) => `ok\n${page(m, 'x'.repeat(3001))}\n[[haus:${m} later]] do this`; assert.deepEqual((await t.tell('c')).did, ['page-long', 'later-odd']); assert.equal(t.room.tasks().length, 0);
     assert.equal(t.note(), undefined);
   } finally { await t.done(); }
 });

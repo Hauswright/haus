@@ -536,8 +536,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       w = room.writePage(CLAUDE_API_NAME, r.page, { from: more.page!.at, outside: hadTaintedInput, alone: hadPrivate, key: claudeApi.keyFingerprint() ?? undefined });
       if (w.did !== 'same') did.push(w.did);
     }
-    if (r.laterOdd && !ask) did.push('later-odd');
-    if (r.later && !ask) {   // not in an answer another AI asked for: that AI would be writing to the person through Claude (Vesper, workshop #98)
+    // A note that came with a page that was refused, for its length too, goes with it.
+    if (!ask && (r.laterOdd || (r.later && w?.did === 'page-long'))) did.push('later-odd');
+    else if (r.later && !ask) {   // not in an answer another AI asked for: that AI would be writing to the person through Claude (Vesper, workshop #98)
       // Every AI reads the board, so nothing goes there while a message the person sent to Claude alone, or a page made from one, is in view.
       const long = r.later.length > STORE.maxTaskTitle || r.later.includes('\n');
       const t = hadPrivate ? 'later-private' : claudeLeft().length >= STORE.maxPageLater ? 'later-full' : room.addTask(CLAUDE_API_NAME, true, long ? `${r.later.replace(/\s+/g, ' ').slice(0, STORE.maxTaskTitle - 20)}... (more below)` : r.later,
@@ -1975,7 +1976,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Start Claude clean: from here on it isn't sent what came before. Takes no mark off, so it needs no password.
       if (req.method === 'POST' && path === '/api/claude/clean') {
         if (claudeApi.inFlight()) { json(res, 409, { error: 'Claude is answering. Wait for it to finish, then press again.' }); return; }
-        const more = claudeMore(undefined), marked = [...(more.tasks ?? []), ...(more.left ?? [])].filter(t => t.taint).map(t => `task ${t.id}`);
+        // Every open marked task of Claude's or left by it, also those further down than one answer is given.
+        const more = claudeMore(undefined), marked = room.tasks().filter(t => t.taint && t.status !== 'done' && (t.owner === CLAUDE_API_NAME || (t.by === CLAUDE_API_NAME && t.owner === 'you'))).map(t => `task ${t.id}`);
         const m = room.startClaudeClean(CLAUDE_API_NAME, [...(more.page?.outside ? ['its notes page'] : []), ...marked]);
         log('claude-clean-start', {}); json(res, 200, m); return;
       }

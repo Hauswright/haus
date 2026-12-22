@@ -121,7 +121,7 @@ export interface Notes { ai: string; text: string; at: number; key?: string; /**
   /** v0.4.3: the page of Claude (API), which has no tools: Haus sends it with every answer. The person can change it too. */ page?: true;
   /** the person changed it last */ by?: 'you'; /** may hold what the person wrote to this AI alone: no other AI gets it */ alone?: true;
   /** earlier versions, newest first */ prev?: PageText[]; /** a change this AI proposes: nothing until the person keeps it. `outside`: it had text from outside in front of it */ held?: PageText;
-  /** Claude had text from outside in front of it when it wrote this: stays until the person takes it off */ outside?: true; /** random, for the digest in the work record; erased with the text */ salt?: string }
+  /** Claude had text from outside in front of it when it wrote this: stays until the person takes it off */ outside?: true; /** random, for the digest in the work record; erased with the text */ salt?: string; unrecorded?: true }
 /** How many lines were added and taken away between two versions, in order: a line that moved counts as one of each, because
  *  a line under another heading can mean the opposite. `changedLines` in ui/room.js shows the same difference. */
 export function lineDiff(was: string, now: string): [number, number] {
@@ -149,14 +149,24 @@ const cleanDid = (m: Message): Message => {
   if (!known.length) return rest;
   return { ...rest, did: known, ...(Array.isArray(lines) && lines.length === 2 && lines.every(x => Number.isSafeInteger(x) && x >= 0) ? { lines } : {}), ...(Number.isSafeInteger(held) ? { held } : {}) };
 };
-export interface PageText { text: string; at: number; by?: 'you'; alone?: true; outside?: true; salt?: string }
+export interface PageText { text: string; at: number; by?: 'you'; alone?: true; outside?: true; salt?: string; /** its entry could not be written to the work record, so there is nothing to compare it with */ unrecorded?: true }
 /** What the person's own page gets: no salt, and whether the text is the one the work record says was last kept or saved. */
 export type PageCheck = 'match' | 'differs' | 'unknown';
 export type PageView = Notes & { check?: PageCheck; held?: PageText & { check?: PageCheck } };
 /** Ties an entry in the work record to the exact words without holding them. The salt (32 random bytes) is kept only with
  *  the text in the room file, so once both are erased the words can't be guessed from the digest (Vigil's review). */
 export const pageDigest = (salt: string, text: string): string => createHash('sha256').update(Buffer.from(salt, 'hex')).update(text, 'utf8').digest('hex');
-const PAGE_ENTRIES = ['page-changed', 'page-erased'] as const;
+const PAGE_ENTRIES = ['page-changed', 'page-mark-off', 'page-erased'] as const;
+/** What an entry about the page says it was from then on: its length, a digest of its words, and its marks. */
+const pageState = (x: { text: string; salt?: string; outside?: true; alone?: true }) => ({ size: x.text.length, ...(x.text && x.salt ? { digest: pageDigest(x.salt, x.text) } : {}), outside: !!x.outside, private: !!x.alone });
+/** Compares words and marks with such an entry. */
+const sameState = (x: PageText | Notes, d: Record<string, unknown> | undefined): PageCheck => {
+  if (!d) return 'unknown';
+  if ((typeof d.outside === 'boolean' && d.outside !== !!x.outside) || (typeof d.private === 'boolean' && d.private !== !!x.alone)) return 'differs';
+  if (d.size === 0) return x.text ? 'differs' : 'match';
+  if (typeof d.digest !== 'string') return 'unknown';
+  return x.text && x.salt && d.digest === pageDigest(x.salt, x.text) ? 'match' : 'differs';
+};
 const newSalt = () => randomBytes(32).toString('hex');
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
@@ -1241,7 +1251,7 @@ export class Room {
   // that they are counted, and one entry says how many were left out when the hour is up. Haus's own entries and the
   // person's are never capped.
   #reportedCount = new Map<string, { since: number; n: number; skipped: number }>();
-  record(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): void {
+  record(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): boolean {
     if (how === 'reported') {
       // The old shared key names nobody: whatever name it gives, its reports share one count.
       const bucket = actor.startsWith('ai-unverified:') ? 'ai-unverified' : actor;
@@ -1249,7 +1259,7 @@ export class Room {
       if (c && now - c.since < RECORD_CAP.windowMs) {
         if (c.n >= RECORD_CAP.reported) {
           if (!c.skipped) this.#appendRecord(actor, 'reports-capped', { perHour: RECORD_CAP.reported }, 'witnessed');
-          c.skipped++; return;
+          c.skipped++; return false;
         }
         c.n++;
       } else {
@@ -1257,14 +1267,15 @@ export class Room {
         this.#reportedCount.set(bucket, { since: now, n: 1, skipped: 0 });
       }
     }
-    this.#appendRecord(actor, action, detail, how, about);
+    return this.#appendRecord(actor, action, detail, how, about);
   }
-  #appendRecord(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): void {
-    try { this.#workRecord().append(actor, action, detail, how, about); }
+  #appendRecord(actor: string, action: string, detail: Record<string, unknown>, how: How, about?: string): boolean {
+    try { this.#workRecord().append(actor, action, detail, how, about); return true; }
     catch (e) {
       log('work-record-failed', { action, error: String((e as Error)?.message ?? e).slice(0, 200) });
       const notice = 'Something that happened could not be added to the work record (work-record.log). See haus.log.';
       if (!this.#sealNotices.includes(notice)) this.#sealNotices.push(notice);
+      return false;
     }
   }
   /** The work record, newest first (at most `limit`), with the check of the whole file. */
@@ -1500,10 +1511,12 @@ export class Room {
   #putPage(n: Notes, how?: 'kept' | 'erased'): Notes {
     // The work record keeps who changed the page, how much, and a salted digest of the words, never the words themselves.
     const old = this.#page(n.ai), [added, removed] = lineDiff(old.text, n.text);
-    this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
     // Erasing is always its own entry, also when the page was saved empty before: the versions and marks go with it.
-    if (how === 'erased') this.record('you', 'page-erased', { name: n.ai, removed, versions: old.prev?.length ?? 0, waiting: !!old.held, size: 0 }, 'witnessed');
-    else if (old.text !== n.text || (n.text && old.salt !== n.salt)) this.record('you', 'page-changed', { name: n.ai, added, removed, size: n.text.length, ...(n.salt ? { digest: pageDigest(n.salt, n.text) } : {}), ...(how === 'kept' ? { kept: true } : {}) }, 'witnessed');
+    let written = true;
+    if (how === 'erased') written = this.record('you', 'page-erased', { name: n.ai, removed, versions: old.prev?.length ?? 0, waiting: !!old.held, ...pageState(n) }, 'witnessed');
+    else if (old.text !== n.text || (n.text && old.salt !== n.salt)) written = this.record('you', 'page-changed', { name: n.ai, added, removed, ...pageState(n), ...(how === 'kept' ? { kept: true } : {}) }, 'witnessed');
+    if (!written) n.unrecorded = true;
+    this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
     // Not in the feed of changes other AIs read: they may not be allowed to read the page.
     this.#save(); this.#emit({ kind: 'notes', data: this.pageView(n) });
     return n;
@@ -1518,23 +1531,24 @@ export class Room {
   pageCheck(ai: string): PageCheck {
     const p = this.#page(ai);
     try {
-      const last = this.#lastEntry(PAGE_ENTRIES, ai);
-      if (!last) return 'unknown';
-      if (last.detail?.size === 0) return p.text ? 'differs' : 'match';
-      if (typeof last.detail?.digest !== 'string') return 'unknown';
-      return p.text && p.salt && last.detail.digest === pageDigest(p.salt, p.text) ? 'match' : 'differs';
+      return p.unrecorded ? 'unknown' : sameState(p, this.#lastEntry(PAGE_ENTRIES, ai)?.detail);
     } catch { return 'unknown'; }
   }
   /** The same for the waiting change, against the entry made when the AI proposed it. */
   heldCheck(ai: string): PageCheck {
     const h = this.#page(ai).held;
-    if (!h) return 'unknown';
+    if (!h || h.unrecorded) return 'unknown';
+    try { return sameState(h, this.#lastEntry(['page-proposed'], ai)?.detail); } catch { return 'unknown'; }
+  }
+  /** And for an earlier version: some entry must say it was the page once, when the record goes back that far. */
+  #versionCheck(ai: string, v: PageText): PageCheck {
+    if (v.unrecorded || (v.text && !v.salt)) return 'unknown';
     try {
-      const last = this.#lastEntry(['page-proposed'], ai);
-      if (!last) return 'unknown';
-      if (last.detail?.size === 0) return h.text ? 'differs' : 'match';
-      if (typeof last.detail?.digest !== 'string') return 'unknown';
-      return h.text && h.salt && last.detail.digest === pageDigest(h.salt, h.text) ? 'match' : 'differs';
+      const w = this.#workRecord();
+      if (!w.check().ok) return 'unknown';
+      const all = w.tail(Number.MAX_SAFE_INTEGER);
+      if (all.some(e => (PAGE_ENTRIES as readonly string[]).includes(e.action) && e.detail?.name === ai && sameState(v, e.detail) === 'match')) return 'match';
+      return all.length && all[0].at <= v.at ? 'differs' : 'unknown';
     } catch { return 'unknown'; }
   }
   /** Notes as the person's page gets them: without the salts, and with the check above for a page that has text. */
@@ -1554,8 +1568,9 @@ export class Room {
     if (clean === p.text) return { did: 'same' };
     const lines = lineDiff(p.text, clean), at = Math.max(Date.now(), p.at + 1), salt = clean ? newSalt() : undefined;
     // The same digest is in the entry for Keep, so the record shows that what was kept is what the AI proposed.
-    this.record(this.#aiActor(ai, how.key), 'page-proposed', { name: ai, added: lines[0], removed: lines[1], size: clean.length, ...(salt ? { digest: pageDigest(salt, clean) } : {}) }, 'witnessed');
-    this.#putPage({ ...p, held: { text: clean, at, ...(salt ? { salt } : {}), ...(how.alone || p.alone ? { alone: true as const } : {}), ...(how.outside || p.outside ? { outside: true as const } : {}) } });
+    const held: PageText = { text: clean, at, ...(salt ? { salt } : {}), ...(how.alone || p.alone ? { alone: true as const } : {}), ...(how.outside || p.outside ? { outside: true as const } : {}) };
+    if (!this.record(this.#aiActor(ai, how.key), 'page-proposed', { name: ai, added: lines[0], removed: lines[1], ...pageState(held) }, 'witnessed')) held.unrecorded = true;
+    this.#putPage({ ...p, held });
     return { did: 'page-waits', lines, held: at };
   }
   /** What the person does with the page. `at`: the version of the page they were looking at (for keep and drop also `held`:
@@ -1564,7 +1579,7 @@ export class Room {
     const p = this.#page(ai), now = Math.max(Date.now(), p.at + 1), stale = 'the page changed while you were looking at it; read it again first';
     // The marks and the salt belong to the words, so they go wherever that version goes: kept, put aside, brought back.
     const marks = (x: PageText) => ({ ...(x.alone ? { alone: true as const } : {}), ...(x.outside ? { outside: true as const } : {}), ...(x.salt ? { salt: x.salt } : {}) });
-    const was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...marks(p) }, held = p.held ? { held: p.held } : {};
+    const was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...marks(p), ...(p.unrecorded ? { unrecorded: true as const } : {}) }, held = p.held ? { held: p.held } : {};
     const prev = [...(p.at ? [was] : []), ...(p.prev ?? [])].slice(0, STORE.maxPageBack);
     if (at !== p.at || ((act.do === 'keep' || act.do === 'drop') && p.held && act.held !== p.held.at)) return stale;
     if (act.do === 'keep' || act.do === 'drop') {
@@ -1576,6 +1591,7 @@ export class Room {
     if (act.do === 'back') {
       const [last, ...older] = p.prev ?? [];
       if (!last) return 'there is no earlier version';
+      if (this.#versionCheck(ai, last) === 'differs') return 'that earlier version is not one your work record shows was ever the page: something else changed it, so it can\'t be brought back';
       // The one it replaces goes to the end of the list, so pressing it again and again comes round to every version.
       return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...marks(last), prev: [...older, was], ...held });
     }
@@ -1584,8 +1600,10 @@ export class Room {
       const mark = act.do === 'share' ? 'alone' : 'outside';
       if (!p[mark]) return 'the page does not have that mark';
       const { [mark]: _m, ...rest } = p;
-      this.record('you', 'page-mark-off', { name: ai, mark: act.do === 'share' ? 'private' : 'from outside', ...(p.salt ? { digest: pageDigest(p.salt, p.text) } : {}) }, 'witnessed');
-      return this.#putPage({ ...rest, at: now });
+      const next: Notes = { ...rest, at: now };
+      if (this.pageCheck(ai) === 'differs') return 'this page is not the one your work record shows you last kept or saved. Read it and save it yourself first';
+      if (!this.record('you', 'page-mark-off', { name: ai, mark: act.do === 'share' ? 'private' : 'from outside', ...pageState(next) }, 'witnessed')) next.unrecorded = true;
+      return this.#putPage(next);
     }
     if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you' }, 'erased');
     if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, share, trust or forget';

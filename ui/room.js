@@ -490,7 +490,7 @@ const forYou = (t) => t.replace(/^The person /, 'You ').replace(/^You says /, 'Y
 // v0.4.3: what Claude (API) did besides answering, said by Haus from what it did. A change it proposes to its notes page
 // is shown right here with what it adds and removes, and counts only once you keep it.
 const DID = { 'page-busy': 'wrote another change to its notes page while one waits for you, so this one was not saved', 'page-moved': 'wrote a change to its notes page, but you changed the page meanwhile, so it was not saved', 'page-long': 'wrote a notes page that is too long, so it was not saved', 'page-cut': 'ran out of room while writing its notes page, so it was not saved', 'page-two': 'wrote two notes pages in one answer, so neither was saved', 'page-odd': 'wrote a notes page that was not one clean block at the end of its answer, so it was not saved',
-  later: 'left you a note on the Board', 'later-odd': 'wanted to leave you a note, but it was not one line at the end of its answer, so it was not saved', 'later-full': 'wanted to leave you a note, but three of its notes are still open', 'later-board': 'wanted to leave you a note, but the Board has no room for it', 'later-private': 'wanted to leave you a note, but the Board is read by every AI and Claude could see something only for it (a message or its notes page), so it was not saved' };
+  later: 'left you a note on the Board', 'later-odd': 'wanted to leave you a note, but it was not one line at the end of its answer, or it came with a notes page that was refused, so it was not saved', 'later-full': 'wanted to leave you a note, but three of its notes are still open', 'later-board': 'wanted to leave you a note, but the Board has no room for it', 'later-private': 'wanted to leave you a note, but the Board is read by every AI and Claude could see something only for it (a message or its notes page), so it was not saved' };
 const counted = (l) => l ? ` (${l[0]} line${l[0] === 1 ? '' : 's'} added, ${l[1]} removed)` : '';
 function didLine(m) {
   if (!m.did?.length) return null;
@@ -1519,13 +1519,14 @@ function claudePageBox(n, open) {
     n.held ? el('div', { class: 'held' },
       el('p', {}, el('b', { text: 'Claude wants to change the page. ' }), el('span', { text: `Read this before you keep it: Claude gets it with every answer from then on.${n.held.outside ? ' Text from outside the room was in front of it when it wrote this. Such text can hide instructions, so look for lines you didn\'t ask for. If you keep it, the page stays marked "from outside".' : ''}` })),
       el('pre', { text: changedLines(n.text, n.held.text) }),
-      n.held.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the change your work record shows Claude proposed. Something else changed it, so Haus won\'t keep it. Drop it and ask Claude again.' }) : null,
+      n.held.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the change your work record shows Claude proposed. Something else changed it, so Haus won\'t keep it. Drop it and ask Claude again.' })
+        : n.held.check === 'unknown' ? el('p', { class: 'hint', text: 'Haus can\'t compare this change with your work record, so read it with care: the record is new, an entry could not be written, or the record\'s own check fails (Security says which).' }) : null,
       el('div', { class: 'acts' }, btn('Keep this change', () => send({ do: 'keep', held: n.held.at }), 'solid small'), btn('Drop it', () => send({ do: 'drop', held: n.held.at })))) : null,
     pageDraft && pageDraft.text !== n.text && n.text ? el('div', {}, el('p', { class: 'hint', text: 'The page as it is now:' }), el('pre', { text: n.text })) : null,
     el('label', { for: 'claude-page-text', text: pageDraft ? 'Your changes, not saved yet' : 'The page' }), area, size,
     n.check === 'differs' ? el('p', { class: 'said bad', role: 'alert', text: 'This is not the page your work record shows you last kept or saved. Something other than this page changed it, an older copy of your room was put back, or Haus stopped while saving. Read it before you rely on it.' })
       : n.check === 'match' && n.text ? el('p', { class: 'hint', text: 'This is the text your work record shows you last kept or saved.' })
-      : n.check === 'unknown' && n.text ? el('p', { class: 'hint', text: 'Haus can\'t compare this page with your work record: the record is new, or its own check fails (Security says which).' }) : null,
+      : n.check === 'unknown' && n.text ? el('p', { class: 'hint', text: 'Haus can\'t compare this page with your work record: the record is new, an entry could not be written, or its own check fails (Security says which).' }) : null,
     said,
     el('div', { class: 'acts' },
       btn('Save my changes', () => send({ text: area.value, at: pageDraft?.at ?? n.at }), 'solid small'),
