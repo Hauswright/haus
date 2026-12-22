@@ -29,6 +29,8 @@ export const STORE = { maxMessages: 5000, maxText: 8000, maxPlans: 500, maxSteps
   // a search reads at most this many characters of messages, newest first (M2); an AI's own reading of its plan
   maxPlansWaiting: 10, maxAutoUnseen: 20, maxPersonTasks: 20, maxTaskPlans: 10, searchChars: 12_000_000, maxReading: 300,
   // v0.2.12: safe-by-default permission grant log; v0.2.15: owner-minted AI masks, experience chain, and structured AI handoffs
+  // v0.4.3: the page Claude (API) keeps, how many earlier versions of it stay, and how many open notes it may leave for the person
+  maxPage: 3000, maxPageBack: 5, maxPageLater: 3,
   maxPermLog: 500, maxMasks: 64, maxExperienceLinks: 2000, maxHandoffs: 100 } as const;
 export type Who = 'you' | string;            // 'you' = the person at this computer; otherwise an AI's display name
 /** A file or a place in one that a post points at. Shown as a chip; never opened or read by Haus. */
@@ -44,7 +46,9 @@ export interface Message { id: number; who: Who; ai: boolean; text: string; at: 
   /** the key ids behind `to` and `for` (round 11, H1): a later connection under the same name is not that AI */ toKey?: string; forKey?: string;
   /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
   /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string;
-  /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote' }
+  /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote';
+  /** v0.4.3: what Claude (API) did besides answering, as Haus did it (never its own claim) */ did?: PageDid[]; /** lines its page change added and took away */ lines?: [number, number] }
+export type PageDid = 'page' | 'page-waits' | 'page-long' | 'page-cut' | 'later' | 'later-full';
 export type PlanState = 'waiting' | 'signed' | 'declined';
 // `progress` (one entry per step) exists only on a signed plan: its author marks steps as it works (v0.2.10).
 export const STEP_STATES = ['todo', 'doing', 'done', 'blocked'] as const;
@@ -104,6 +108,7 @@ export interface Task { /** text in it came from a tainted AI (round 12, M1) */ 
   /** the key id behind `owner`, when an AI holds it (round 11, H1) */ ownerKey?: string;
   /** plans an AI put up for this task, oldest first (v0.2.10: a plan can name its task) */ plans?: string[] }
 export interface TaskPatch { title?: unknown; status?: unknown; owner?: unknown; notes?: unknown; takeover?: unknown; suggestDone?: unknown;
+  /** set by Haus itself: why this text may carry instructions from outside the room */ taint?: string;
   /** an AI's notes are added to the end of the task's notes; this replaces them instead (v0.2.10) */ replaceNotes?: unknown }
 /** A task is the person's when they made it or it is theirs to do. An AI can't change its title, status or owner. */
 export const personsTask = (t: Task) => t.by === 'you' || t.owner === 'you';
@@ -112,7 +117,20 @@ export const taskAuthors = (t: Task): string[] => [...new Set(t.titleBy !== unde
 export const PERSONS_TASK = 'is the person\'s: an AI can\'t change its title, status or owner. Send notes (they are added under your name) or suggestDone: true (the person confirms it in Haus).';
 // An AI's handoff notes (v0.2): a scratchpad each AI keeps for its own next session. Only that AI writes it; the
 // person and the other AIs can read it.
-export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string }
+export interface Notes { ai: string; text: string; at: number; key?: string; /** written while its AI was tainted (round 12, M1) */ taint?: string;
+  /** v0.4.3: the page of Claude (API), which has no tools: Haus sends it with every answer. The person can change it too. */ page?: true;
+  /** the person changed it last */ by?: 'you'; /** may hold what the person wrote to this AI alone: no other AI gets it */ alone?: true;
+  /** every change this AI makes waits for the person */ ask?: true;
+  /** earlier versions, newest first */ prev?: PageText[]; /** a change made after reading text from outside: it waits for the person */ held?: PageText & { why: string } }
+/** How many lines were added and taken away between two versions. */
+export function lineDiff(was: string, now: string): [number, number] {
+  const left = new Map<string, number>(), split = (s: string) => s ? s.split('\n') : [];
+  for (const l of split(was)) left.set(l, (left.get(l) ?? 0) + 1);
+  let add = 0;
+  for (const l of split(now)) { const n = left.get(l) ?? 0; if (n) left.set(l, n - 1); else add++; }
+  return [add, [...left.values()].reduce((a, b) => a + b, 0)];
+}
+export interface PageText { text: string; at: number; by?: 'you'; alone?: true }
 // Safe-by-default first run & permission grant log (v0.2.12). Every permission grant, change, skip, or undo is logged.
 export interface FirstRunState { state: 'pending' | 'done' | 'skipped'; at?: number }
 export type PermKind = 'first_run' | 'control' | 'self_name' | 'legacy_key' | 'ai_connect' | 'ai_revoke' | 'ai_limit' | 'claude_desktop_config' | 'ai_pause' | 'setup_proposal' | 'file_scope' | 'outside_access' | 'mask_mint' | 'mask_revoke' | 'mode' | 'extra' | 'ask_claude';
@@ -179,7 +197,7 @@ export interface Taint { ai: string; key?: string; why: string; at: number }
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
 export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
 export const PERSON = 'the person';
-export interface PostMore { /** told the message's number before anyone hears of the message */ first?: (id: number) => void; /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote' }
+export interface PostMore { /** told the message's number before anyone hears of the message */ first?: (id: number) => void; /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote'; did?: PageDid[]; lines?: [number, number] }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
 // know you customize your setup"). Nothing applies until you approve it in the browser.
 export interface SetupProposal { id: string; by: string; look: Record<string, unknown>; control: number; why: string; at: number; state: 'waiting' | 'approved' | 'declined'; key?: string }
@@ -691,7 +709,7 @@ export class Room {
     if (ai && more.outside === true) this.taint(by, 'this AI marked one of its posts as using text from outside the room');
     const senderKey = ai && !more.unverified ? (more.key ?? this.#kid(by)) : undefined;
     const m: Message = { id: this.#s.next++, who: by, ai, text: t, at: Date.now(), ...(senderKey ? { key: senderKey } : {}), ...(more.plan ? { plan: more.plan } : {}), ...(more.ask ? { ask: more.ask } : {}), ...(more.drafts ? { drafts: more.drafts } : {}),
-      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}) };
+      ...(more.to ? { to: more.to, ...(this.#kid(more.to) ? { toKey: this.#kid(more.to) } : {}) } : {}), ...(re !== undefined ? { re } : {}), ...(refs.length ? { refs } : {}), ...(tw ? { taint: tw } : {}), ...(more.via === 'remote' ? { via: 'remote' as const } : {}), ...(more.did?.length ? { did: more.did } : {}), ...(more.lines ? { lines: more.lines } : {}) };
     more.first?.(m.id);
     this.#push(m);
     return m;
@@ -1277,7 +1295,7 @@ export class Room {
     if (ai && owner === 'you' && status !== 'done') { const full = this.#personTasksFull(who); if (full) return full; }
     const task: Task = { id: this.#s.nextTask++, title: t, status: status as TaskStatus, owner, notes: plain(more.notes, STORE.maxTaskNotes), by: who, at: now, updatedAt: now, updatedBy: who, titleBy: who, notesBy: [who] };
     this.#setOwner(task, owner);
-    if (ai && this.taintOf(who) && !task.taint) task.taint = `${who} wrote it after reading text from outside the room`;
+    if (ai && (more.taint || this.taintOf(who)) && !task.taint) task.taint = more.taint ?? `${who} wrote it after reading text from outside the room`;
     this.#s.tasks.push(task);
     this.#emit({ kind: 'task', data: task });
     if (ai) { this.#change(who, 'task', task.id, `added (${task.status}${task.owner ? `, owner ${task.owner === 'you' ? PERSON : task.owner}` : ''})`); this.#save(); this.#handed(task, who); }
@@ -1418,10 +1436,10 @@ export class Room {
     const next = append && had?.text ? `${had.text}\n${clean}` : clean;
     if (next.length > STORE.maxNotes) return `your notes would be ${next.length} characters; Haus keeps ${STORE.maxNotes} per AI. ${append ? 'Rewrite them shorter (write without append).' : 'Shorten them.'}`;
     if (!had && !next) return { ai: n, text: '', at: 0 };
-    if (!had && this.#s.notes.length >= STORE.maxNotebooks) {
+    if (!had && this.#s.notes.filter(x => !x.page).length >= STORE.maxNotebooks) {
       // Notebooks follow the connections the person made: with `live` (their names), the oldest one left behind by a
       // connection that is gone makes room. Without it, or with none left behind, the new one is refused.
-      const gone = live ? this.#s.notes.filter(x => !live.includes(x.ai)).sort((a, b) => a.at - b.at)[0] : undefined;
+      const gone = live ? this.#s.notes.filter(x => !x.page && !live.includes(x.ai)).sort((a, b) => a.at - b.at)[0] : undefined;
       if (!gone) return `Haus keeps notes for ${STORE.maxNotebooks} AI names at most`;
       this.#s.notes = this.#s.notes.filter(x => x !== gone);
     }
@@ -1431,6 +1449,64 @@ export class Room {
     this.#change(n, 'notes', n, next ? 'saved its handoff notes' : 'cleared its handoff notes');
     this.#save(); this.#emit({ kind: 'notes', data: note });
     return note;
+  }
+
+  // ---- the page of an AI without tools (v0.4.3): Claude (API). Kept in the room file, so a restart changes nothing. ----
+  #page(ai: string): Notes { return this.#s.notes.find(x => x.ai === ai) ?? { ai, text: '', at: 0, page: true }; }
+  /** Puts `next` on the page. The version before stays, so the person can go back to it. */
+  #setPage(p: Notes, next: PageText, says: string, actor = 'you'): Notes {
+    const { held, ask } = p, was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...(p.alone ? { alone: p.alone } : {}) };
+    const prev = [...(p.at ? [was] : []), ...(p.prev ?? [])].slice(0, STORE.maxPageBack);
+    return this.#putPage({ ai: p.ai, page: true, ...next, prev, ...(held ? { held } : {}), ...(ask ? { ask } : {}) }, says, actor);
+  }
+  #putPage(n: Notes, says: string, actor = 'you'): Notes {
+    // The work record keeps that the page changed, who did it and how much, never its words: the person can still erase those.
+    const old = this.#page(n.ai), [added, removed] = lineDiff(old.text, n.text);
+    if (added || removed) this.record(actor, 'page-changed', { name: n.ai, added, removed, size: n.text.length }, 'witnessed');
+    this.#s.notes = [...this.#s.notes.filter(x => x.ai !== n.ai), n];
+    if (says) this.#change(actor === 'you' ? 'you' : n.ai, 'notes', n.ai, says);
+    this.#save(); this.#emit({ kind: 'notes', data: n });
+    return n;
+  }
+  /** The AI's own change, the whole page each time. Too long is refused whole, never cut. `outside`: it had read text from
+   *  outside, so the change waits for the person. `alone`: it could see what the person wrote to it alone. */
+  writePage(ai: string, text: string, how: { outside?: boolean; alone?: boolean; key?: string } = {}): { did: 'page' | 'page-waits' | 'page-long' | 'same'; lines?: [number, number] } {
+    const p = this.#page(ai), clean = plain(text, STORE.maxPage + 1);
+    if (clean.length > STORE.maxPage) return { did: 'page-long' };
+    if (clean === p.text) return { did: 'same' };
+    const lines = lineDiff(p.text, clean);
+    const next: PageText = { text: clean, at: Date.now(), ...(clean && (how.alone || p.alone) ? { alone: true as const } : {}) };
+    if (how.outside || p.ask) { this.#putPage({ ...p, held: { ...next, why: how.outside ? `${ai} had text from outside the room in front of it when it wrote this` : 'you asked to see every change first' } }, ''); return { did: 'page-waits', lines }; }
+    this.#setPage(p, next, next.text ? 'changed its notes page' : 'cleared its notes page', this.#aiActor(ai, how.key));
+    return { did: 'page', lines };
+  }
+  /** What the person does with the page. `at`: the version they were looking at; anything newer refuses, so nobody presses
+   *  Keep or Save on words they have not seen. */
+  editPage(ai: string, act: { text?: unknown; do?: unknown }, at: unknown): Notes | string {
+    const p = this.#page(ai), now = Date.now(), stale = 'the page changed while you were looking at it; read it again first';
+    if (act.do === 'keep' || act.do === 'drop') {
+      if (!p.held) return 'no change is waiting';
+      if (at !== p.held.at) return stale;
+      const { held, ...rest } = p;
+      if (act.do === 'drop') return this.#putPage(rest, '');
+      return this.#setPage(rest, { text: held.text, at: now, ...(held.alone || held.text && p.alone ? { alone: true as const } : {}) }, 'approved a change to the notes page of Claude (API)');
+    }
+    if (at !== p.at) return stale;
+    if (act.do === 'back') {
+      const [last, ...older] = p.prev ?? [];
+      if (!last) return 'there is no earlier version';
+      // The one it replaces goes to the end of the list, so pressing it again and again comes round to every version.
+      const was: PageText = { text: p.text, at: p.at, ...(p.by ? { by: p.by } : {}), ...(p.alone ? { alone: p.alone } : {}) };
+      return this.#putPage({ ai, page: true, text: last.text, at: now, ...(last.by ? { by: last.by } : {}), ...(last.alone ? { alone: last.alone } : {}), prev: [...older, was], ...(p.held ? { held: p.held } : {}), ...(p.ask ? { ask: p.ask } : {}) }, 'went back to an earlier notes page of Claude (API)');
+    }
+    if (act.do === 'ask' || act.do === 'free') { const { ask: _w, ...rest } = p; return this.#putPage(act.do === 'ask' ? { ...rest, ask: true } : rest, ''); }
+    if (act.do === 'share') { const { alone: _a, ...rest } = p; return this.#putPage({ ...rest, at: now }, ''); }
+    if (act.do === 'forget') return this.#putPage({ ai, page: true, text: '', at: now, by: 'you', ...(p.ask ? { ask: p.ask } : {}) }, 'cleared the notes page of Claude (API)');
+    if (act.do !== undefined || typeof act.text !== 'string') return 'send text, or do: keep, drop, back, ask, free, share or forget';
+    const text = plain(act.text, STORE.maxPage + 1);
+    if (text.length > STORE.maxPage) return `the page holds ${STORE.maxPage} characters at most`;
+    if (text === p.text) return p.at ? p : 'nothing to save';
+    return this.#setPage(p, { text, at: now, by: 'you', ...(text && p.alone ? { alone: true as const } : {}) }, 'changed the notes page of Claude (API)');
   }
 
   // ---- what each AI has read ----

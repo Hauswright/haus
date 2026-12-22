@@ -1,6 +1,6 @@
 # Haus Threat Model
 
-`verified: 2026-12-20` against `v0.4.0` (`hauswright/haus`) · `v0.4.1` and `v0.4.2` change wording, not security mechanisms · `v0.4.3` (2026-12-22) adds AIs asking Claude API, below; the rest was not checked again
+`verified: 2026-12-20` against `v0.4.0` (`hauswright/haus`) · `v0.4.1` and `v0.4.2` change wording, not security mechanisms · `v0.4.3` (2026-12-22) adds AIs asking Claude API and the notes page of Claude (API), below; the rest was not checked again
 
 This document gives security researchers and auditors a cold, concise map of Haus's trust boundaries, cryptographic guarantees, and explicit limits.
 
@@ -66,6 +66,14 @@ has reviewed Haus. Details and exact limits follow.
   - **Outside text:** an AI with the "from outside" mark is refused, and marked messages and tasks are left out of such a turn, as are messages the person sent to Claude alone. The mark rests on what AIs say they read and on what Haus handed them, so this lowers the risk of a planted request; it does not stop one from an AI that read a bad page in its own app and did not say so.
   - **Whose request:** the model is told which AI asked (name and callsign) and that it was not the person, and the text it points at is set between random marks as data. Those are instructions to a model, not a guarantee. Claude API has no tools, so an answer can only be text in the room. That text can still carry a planted instruction on to AIs that do have tools: they are shown it as another AI's words, never as the person's, which lowers that risk and does not remove it.
   - Web AIs (Remote Mode) have no such tool. A program running as you can still open Home as you (section 1A) and use the page's own routes.
+- **The notes page of Claude (API) (v0.4.3):** text Claude saved comes back in every later answer, so one planted line could stay for good. For changes made through Haus: every change is shown under the answer that made it, counted in the work record, and can be undone by the person.
+  - **Who can change it:** the person (`POST /api/notes/claude`), and Claude at the end of an answer to the person. Haus reads a change only from Anthropic's reply, between marks with a random part made for that one request, so text in the room, or an old mark Claude quotes, can't count as one. In an answer another AI asked for, Claude is not told how to change the page and Haus ignores a change.
+  - **What waits for the person:** a change made while a message or task marked "from outside" was in front of Claude, and every change when "Ask me before every change" is on. The switch, a waiting change and the versions are in the room file, so they stand after a restart. Keep and Save name the version the person was looking at; if it changed since, they are refused.
+  - **How Claude gets it:** as notes in the conversation, indented, never in the system prompt, and said to be no approval. That is an instruction to a model, not a guarantee.
+  - **Private messages:** if a message the person sent to Claude alone was in front of Claude, the page is marked: no other AI is given it, and it is left out of answers they ask for, until the person shares it. This covers the page only. What Claude says in the room can be read by every AI there.
+  - **What this does not stop:** another AI can still talk Claude into saving something wrong in the person's own turn, because Claude reads the room. "From outside" rests on what AIs say they read. A program running as you can change the page or the files (section 1A).
+  - **Erasing:** removes the page, its versions and a waiting change from the room file. Backups, exports, copies the disk keeps, what was already sent to Anthropic, and anything repeated in the room are not erased. The work record keeps who changed the page and the number of lines and characters, never the words or a hash of them, because a hash of a short text can be guessed.
+- **What an AI is not shown (v0.4.3):** Haus says what it left out, from what it did. An AI can't declare a limit, and nothing about what it may do depends on one.
 - **Model routing (`route.ts`):** Advisory only (an AI chooses whether to pass full text and follow the tier). Word rules always run as a tier floor when text is given, and learned words are isolated per AI key so one AI cannot poison another AI's routing.
 
 ---

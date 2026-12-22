@@ -28,9 +28,10 @@ const { startServer } = await import('../dist/server.js');
 const { canText } = await import('../dist/can.js');       // the service gives the facts; the Haus tool words them for the AI with this
 let quits = 0;
 import { pathToFileURL } from 'node:url';
-import { autoMintKeys } from '../test/_mask-helper.mjs';
+import { autoMintKeys, mintAllTestMasks } from '../test/_mask-helper.mjs';
+let claudeSays = () => 'ok';    // plays Claude (API): nothing leaves this computer
 
-const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], onQuit: () => { quits++; void home.close(); } }));
+const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], claudeApiSend: async (_c, req) => ({ status: 200, body: { content: [{ type: 'text', text: claudeSays(/\[\[haus:([0-9a-f]{12}) /.exec(req.system)[1]) }], usage: { input_tokens: 10, output_tokens: 5 } } }), onQuit: () => { quits++; void home.close(); } }));
 // The AI here is a connection the person makes after the first look at the empty room (Claude Desktop): it carries
 // that connection's own key.
 let token = '';
@@ -787,6 +788,35 @@ try {
     await page.click('#perm-names-security'); await page.click('#mode-switch');
     await page.waitForFunction(() => /^Everyday/.test(document.querySelector('#mode-now').textContent));
     await page.click('.tab[data-tab=room]');
+  });
+  await step('Claude (API)\'s notes page: the room says it changed; you read, edit, go back, keep or drop a waiting change, and erase it', async () => {
+    home.claudeApi.setKey('sk-ant-api03-TEST-browser-0000000000'); home.claudeApi.setEnabled(true); mintAllTestMasks(home);
+    const note = () => home.room.notes('Claude (API)'), put = (text) => (m) => `Kept.\n[[haus:${m} page]]\n${text}\n[[haus:${m} end]]`;
+    const says = async (n) => page.waitForFunction((k) => document.querySelectorAll('.msg .did').length === k, n);
+    await page.reload(); await page.waitForSelector('#say');
+    claudeSays = put('<b>Tests</b> run on port 4400\nAvery likes short answers');
+    await page.fill('#say', 'keep this'); await page.press('#say', 'Enter'); await says(1);
+    assert.match(await page.textContent('.msg .did'), /^Haus: Claude \(API\) changed its notes page \(2 lines added, 0 removed\)\. See it$/);
+    await page.screenshot({ path: `${SHOTS}/page-room.png` });
+    await page.click('.msg .did button'); await page.waitForSelector('#claude-page[open]');
+    assert.match(await page.inputValue('#claude-page-text'), /^<b>Tests<\/b> run on port 4400/); assert.equal(await page.locator('#claude-page b').count(), 0, 'text only');
+    await page.fill('#claude-page-text', 'Avery likes long answers'); await page.click('text=Save my changes');
+    await page.waitForFunction(() => /changed by you/.test(document.querySelector('#claude-page summary').textContent)); assert.equal(note().by, 'you');
+    await page.click('text=Go back one version'); await page.waitForFunction(() => /4400/.test(document.querySelector('#claude-page-text').value));
+    await page.click('text=Ask me before every change'); await page.waitForSelector('text=Let Claude change it without asking');
+    await page.click('.tab[data-tab=room]'); claudeSays = put('something new');
+    await page.fill('#say', 'and this'); await page.press('#say', 'Enter'); await says(2);
+    await page.locator('.msg .did button').last().click();
+    assert.match(await page.textContent('#claude-page .held pre'), /\+ something new$/); assert.match(note().text, /4400/);
+    await page.screenshot({ path: `${SHOTS}/page-board.png`, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone width');
+    await page.screenshot({ path: `${SHOTS}/page-phone.png`, fullPage: true });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.click('text=Keep this change'); await page.waitForSelector('#claude-page .held', { state: 'detached' }); assert.equal(note().text, 'something new');
+    await page.click('text=Erase page and versions'); await page.waitForTimeout(100); assert.equal(note().text, 'something new', 'one press erases nothing');
+    await page.click('text=Press again to erase it all'); await page.waitForFunction(() => document.querySelector('#claude-page-text').value === ''); assert.equal(note().prev, undefined);
+    claudeSays = () => 'ok'; home.claudeApi.clearKey(); await page.click('.tab[data-tab=room]');
   });
   await step('taint: a plan card from an AI that read outside text says so (Haus\'s voice); one press clears it', async () => {
     // a fresh connection of its own: the others have used their writes for this minute

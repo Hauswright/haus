@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode, type PageDid } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { openInstallKey, SealedStoreError, setHomePassword, turnOffHomePassword, unlockWithPassword, hasHomePassword, type OpenedInstallKey } from './seal.js';
 import { PasswordTries } from './tries.js';
@@ -33,7 +33,7 @@ import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
-import { ClaudeApi, type AskedTurn, type ClaudeUsed, PROMPT_TASKS, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
+import { ClaudeApi, type AskedTurn, type PromptMore, type ClaudeUsed, PROMPT_TASKS, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
 import { verifyFrozenMask, renderKeyMark, deriveSignatureName, type SignatureNameDNA } from './masks.js';
 
@@ -485,13 +485,21 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const list = [...all.filter(t => t.by === 'you'), ...all.filter(t => t.by !== 'you')];
     return { tasks: list.slice(0, PROMPT_TASKS), tasksLeft: Math.max(0, list.length - PROMPT_TASKS) };
   };
+  // What goes with every answer (v0.4.3): its tasks, its notes page, and where things stand. The page stays out of a turn
+  // another AI asked for when it may hold what the person wrote to Claude alone.
+  const claudeLeft = () => room.tasks().filter(t => t.by === CLAUDE_API_NAME && t.owner === 'you' && t.status !== 'done');
+  const claudeMore = (ask: AskedTurn | undefined): PromptMore => {
+    const page = room.notes(CLAUDE_API_NAME), kept = !!ask && !!page?.alone;
+    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}) }, ...(kept ? { pageKept: true } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.ask ? { pageAsk: true } : {}),
+      here: keys.list().filter(k => k.name).map(k => k.name), plans: room.plans().filter(p => p.state === 'waiting').length, asks: room.asks().filter(a => a.state === 'waiting').length };
+  };
   const claudeTurn = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []) => {
     const refused = claudeRefusal();
     if (refused) return refused;
-    const { tasks: mine, tasksLeft } = claudeTasks(!!ask);
+    const more = claudeMore(ask), mine = more.tasks ?? [];
     tell('claudeStream', { who: CLAUDE_API_NAME, text: '', done: false });
-    const pending = claudeApi.reply(room.messages(0, 300), room.person(), {
-      more: { ...(ask ? { ask } : {}), tasks: mine, tasksLeft, waiting },
+    const pending = claudeApi.reply(room.messages(0, STORE.maxMessages), room.person(), {
+      more: { ...more, waiting },
       onDelta: (_delta, fullText) => {
         if (!room.paused()) tell('claudeStream', { who: CLAUDE_API_NAME, text: fullText, done: false });
       },
@@ -519,7 +527,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     }
     const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint);
     const apiFp = claudeApi.keyFingerprint() ?? undefined;
-    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(ask ? { re: ask.re, first: (id: number) => chainMsg(id, ask.at) } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
+    // Its notes page and a note for the person, after every check above. A turn another AI asked for never changes the page
+    // (Claude is not even told how then), so no AI writes into what Claude reads later.
+    let lines: [number, number] | undefined;
+    const did: PageDid[] = [], outside = `${CLAUDE_API_NAME} had text from outside the room in front of it when it wrote this`;
+    if (!ask && r.pageCut) did.push('page-cut');
+    if (!ask && r.page !== undefined) { const w = room.writePage(CLAUDE_API_NAME, r.page, { outside: hadTaintedInput, alone: r.included.some(m => !!m.to), key: claudeApi.keyFingerprint() ?? undefined }); if (w.did !== 'same') did.push(w.did); lines = w.lines; }
+    if (r.later) {
+      const t = claudeLeft().length >= STORE.maxPageLater ? 'full' : room.addTask(CLAUDE_API_NAME, true, r.later, { owner: 'you', ...(ask ? { notes: `Left in an answer that ${ask.who} asked for.` } : {}), ...(hadTaintedInput ? { taint: outside } : {}) });
+      did.push(typeof t === 'string' ? 'later-full' : 'later');
+    }
+    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(did.length ? { did } : {}), ...(lines ? { lines } : {}), ...(ask ? { re: ask.re, first: (id: number) => chainMsg(id, ask.at) } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
     if (typeof msg === 'string') {
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Haus could not put Claude's reply in the room: ${msg}` });
@@ -828,18 +846,21 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // With no `since`: what is new since this AI last read; nothing new, the last few for context; a first
         // visit, the last 30. Each message says whether it is new to this AI and whether it calls it by name.
         const asked = url.searchParams.get('since'), seen = seenNow, was = unreadNow();
-        let list = asked !== null ? room.messages(Math.max(0, Number(asked) || 0), 100, me) : seen === 0 ? room.messages(0, 30, me) : room.messages(seen, 100, me);
+        // At most 100 lines come at once. What is left out is said, and since (a number) reads on from there, oldest first (v0.4.3).
+        const from = asked !== null ? Math.max(0, Number(asked) || 0) : seen, all = room.messages(from, STORE.maxMessages, me);
+        let list = asked !== null ? all.slice(0, 100) : all.slice(seen === 0 ? -30 : -100);
+        const left = all.length - list.length;
         if (asked === null && !list.length) list = room.messages(0, 5, me);
         const notes = verified ? room.notes(me) : undefined;
         const out = { you: me, verified, ...(verified ? {} : { notice: RECONNECT }), here: here(),
-          messages: list.map(flag),
+          messages: list.map(flag), ...(left ? { left: { count: left, since: asked !== null ? list[list.length - 1].id : from, newer: asked !== null } } : {}),
           plans: givePlans(room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000)), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
           control: room.levelFor(me), canName: canName(), can: can(), canNews: canNews(can()),
           ...(verified && room.taintOf(me) ? { taint: room.taintOf(me) } : {}),
           board: room.board(me), notes: notes && room.notesMine(me) ? { at: notes.at, size: notes.text.length } : null };
-        if (verified) room.markSeen(me, room.lastId());           // written a moment later, together (store.ts)
+        if (verified) room.markSeen(me, asked !== null && left ? list[list.length - 1].id : room.lastId());           // written a moment later, together (store.ts)
         json(res, 200, out); return;
       }
       // Picking up where it left off (v0.2.10): a small answer for an AI joining. What changed since it last looked,
@@ -920,6 +941,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Handoff notes: its own, or (read only) another AI's with ?of=Name. `others` lists who else keeps notes.
       if (req.method === 'GET' && path === '/ai/notes') {
         const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
+        // Claude (API)'s page may hold what the person wrote to it alone: then no other AI is given it (v0.4.3).
+        if (n?.alone) { json(res, 200, { ai: of, own: false, text: '', at: n.at, kept: true, others: [] }); return; }
         if (verified && n) room.handedRecord(me, n, `${of}'s notes`);
         json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
       }
@@ -965,8 +988,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const callsign = (signatureNamesMap().get(key.id) ?? deriveSignatureName(key.id)).callsign;
         const target = m ? { what: `message #${m.id}`, by: m.ai ? m.who : 'you', text: m.text }
           : { what: `board task ${t!.id}`, by: [...new Set([t!.by, t!.titleBy ?? t!.by, ...(t!.notesBy ?? [])])].join('\n'), text: `${t!.title}${t!.notes ? `\n${t!.notes}` : ''}` };
-        const past = room.messages(0, 300), asked: AskedTurn = { who: me, callsign, upTo: past[past.length - 1]?.id ?? 0, target };
-        const over = claudeApi.askOverCap(past, room.person(), { ask: asked, ...claudeTasks(true) });
+        const past = room.messages(0, STORE.maxMessages), asked: AskedTurn = { who: me, callsign, upTo: past[past.length - 1]?.id ?? 0, target };
+        const over = claudeApi.askOverCap(past, room.person(), claudeMore(asked));
         if (over) { refuse(429, 'spend_limit', over === 'room' ? 'The person\'s daily Claude API limit is reached. Do not ask again today unless they raise it.' : 'AIs here have used their half of the person\'s daily Claude API limit. Do not ask again today unless they raise it.'); return; }
         askTimes.push({ slot, at: now }); inChain.set(slot, now); if (m && room.wrote(m, me)) askChain.set(m.id, now);
         for (const [k, at] of askedAbout) if (at < since) askedAbout.delete(k);
@@ -1869,6 +1892,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Direct Claude API (session-only key in memory or preloaded via env/file/stdin; starts OFF by default).
       // Browser-only: no /ai/* route can read, set, configure, clear or toggle Claude API. One can ask it for an answer
       // (/ai/claude, v0.4.3), only while the person allows that here.
+      // v0.4.3: the notes page of Claude (API), from the person's side: change it, keep or drop a change that waits, go back,
+      // let other AIs read it, or forget it with every earlier version. It works while the add-on is off too.
+      if (req.method === 'POST' && path === '/api/notes/claude') {
+        const j = b as { text?: unknown; do?: unknown; at?: unknown } | undefined;
+        const r = j && typeof j === 'object' ? room.editPage(CLAUDE_API_NAME, { text: j.text, do: j.do }, j.at) : 'send JSON';
+        if (typeof r !== 'string') log('claude-page', { by: 'you', what: typeof j!.do === 'string' ? j!.do : 'save' });
+        answer(res, r, typeof r === 'string' && r.startsWith('the page changed') ? 409 : 400); return;
+      }
       if (req.method === 'POST' && path === '/api/claude/asking') {
         const j = b as { allow?: unknown; confirm?: unknown } | undefined;
         if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }

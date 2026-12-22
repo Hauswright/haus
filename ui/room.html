@@ -178,7 +178,7 @@
     </section>
     <section id="notes-part" hidden>
       <h2 class="sub">Notes your AIs keep for themselves</h2>
-      <p class="lede">Each AI keeps notes for its own next session, so it can pick up where it stopped. You can read them here, but only that AI can change them.</p>
+      <p class="lede">Each AI keeps notes for its own next session, so it can pick up where it stopped. You can read them here, but only that AI can change them. The page of Claude (API) is different: you can change it too.</p>
       <div id="notes"></div>
     </section>
   </main>
@@ -225,7 +225,7 @@
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
       <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an add-on, and it is off in Institution mode: Haus refuses Claude API requests, and once you pick Institution it forgets any key it was started with. You can allow it on the Security tab, under "How Haus runs"; then paste the key here, or start Haus again.</p>
-      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. For each answer Haus sends Anthropic recent messages from your room (yours and your AIs') and the board tasks given to Claude (API). Your other AIs can ask it questions only if you allow that on the Permissions tab. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
+      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. For each answer Haus sends Anthropic recent messages from your room (yours and your AIs'), the names of your connected AIs, Claude's notes page, and the board tasks given to Claude (API) or left by it for you. Your other AIs can ask it questions only if you allow that on the Permissions tab. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
       <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key added).</p>
       <form class="add" id="claude-api-key-form">
