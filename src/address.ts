@@ -5,7 +5,8 @@
 //
 // Browsers built on Chromium, Firefox from version 84 and WebKitGTK never ask the network where *.localhost is. A
 // browser that asks the system can be sent elsewhere by a hostile network, so two more things hold:
-// - on macOS Home opens only from version 26 on (macKeepsNames), and only if the system answers with this computer (namesStayHere);
+// - on a Mac Haus does not start (main.ts), until a run on a real one has shown that macOS never asks the network. For that run,
+//   HAUS_MAC_TRIAL=1 lets it start from macOS 26 on (macKeepsNames), if the system answers with this computer (namesStayHere);
 // - Haus listens on 127.0.0.1 and on ::1, because a browser may try either for such a name (listenHere).
 import { randomBytes, createHmac } from 'node:crypto';
 import { lookup } from 'node:dns/promises';

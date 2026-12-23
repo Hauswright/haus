@@ -233,6 +233,6 @@ test('on a Mac, Home opens only if the system answers names like Home\'s with th
   // Before macOS 26 the answer comes from the network, so a right one proves nothing.
   for (const [r, yes] of [['24.6.0', false], ['23.0.0', false], ['', false], ['25.0.0', true], ['25.3.0', true], ['26.0.0', true]]) assert.equal(macKeepsNames(r), yes, r);
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8');
-  const check = main.indexOf("process.platform === 'darwin' && !remote && !(macKeepsNames(release()) && await namesStayHere())");
+  const check = main.indexOf("process.platform === 'darwin' && !remote && !(process.env.HAUS_MAC_TRIAL === '1' && macKeepsNames(release()) && await namesStayHere())");
   assert.ok(check > 0 && check < main.indexOf('gate = await openHomeGate('), 'asked before anything listens or a launch file is written');
 });

@@ -313,7 +313,7 @@ jobs:
         include:
           - { name: 'Edge, Chrome and Firefox on Windows', os: windows-latest, run: 'edge chrome firefox' }
           - { name: 'Safari, Chrome and Firefox on macOS 26', os: macos-26, run: 'safari chrome firefox' }
-          - { name: 'Safari on macOS 15, where Home must not open', os: macos-15, run: 'refused' }
+          - { name: 'a Mac, where Haus must not start (macOS 15)', os: macos-15, run: 'refused' }
           - { name: 'Chrome and Firefox on Linux with IPv6', os: ubuntu-latest, run: 'chrome firefox' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -339,6 +339,8 @@ jobs:
 
       - name: Browsers
         if: matrix.run != 'refused'
+        env:
+          HAUS_MAC_TRIAL: '1'             # on a Mac Haus starts for this test only; elsewhere this does nothing
         shell: bash
         run: |
           if [ "$RUNNER_OS" = macOS ]; then sudo safaridriver --enable; fi
@@ -349,6 +351,8 @@ jobs:
       # Someone on the network who answers for every name: does the system still keep *.localhost to itself?
       - name: The same with a false name server (macOS)
         if: runner.os == 'macOS'
+        env:
+          HAUS_MAC_TRIAL: '1'
         shell: bash
         run: |
           sudo "$(command -v node)" tools/false-dns.mjs > "$RUNNER_TEMP/dns.txt" 2>&1 &

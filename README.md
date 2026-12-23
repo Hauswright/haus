@@ -38,7 +38,7 @@
 
 **This build is not code-signed yet.** Windows SmartScreen may say "Windows protected your PC" (unknown publisher). If the file's SHA-256 matches `SHA256.txt`, click **More info → Run anyway**. A signed build will replace it once Microsoft approves the signing certificate.
 
-Linux and macOS: build from source (below).
+Linux: build from source (below). macOS: not yet.
 
 ---
 
@@ -49,9 +49,9 @@ Linux and macOS: build from source (below).
 | **Windows 10 (installer + app window)** | **Tested** on a v0.3.0 release candidate (owner, real Windows 10 PC, 2026-12-16/17). A fresh v0.3.5 install run by the owner on 2026-12-19 (clean log). v0.4.2 and a build of v0.4.3 just before the last one were opened on the owner's Windows PC on 2026-12-22 (the log shows a start, an unlock and no errors; which Windows it runs was not recorded). | Installer, Home in its own window, setup guide, key mark made, recovery key, Home password (set, quit, unlock), restart keeps messages, Claude API live (`Celadon`). Windows Server 2025 (`windows-latest` CI) also runs `npm test` + `Haus.exe` self-test (3 tests skipped on Windows: `linux-install`, `vps-install`, `review10 L5`). |
 | **Windows 11** | **Untested** | Nobody has run Haus on Windows 11 yet. |
 | **Linux (from source)** | **Tested** | Ubuntu 24.04 LTS, Node `v22.23.5`, `555` tests pass on v0.4.3 (`1` Windows-only DPAPI test skipped) + real Chrome `check:session` + attack checks (Vesper & Lathe). |
-| **macOS** | **Untested by people** | Needs macOS 26 or newer: on an older one Haus does not start. |
+| **macOS** | **Does not start yet** | A Mac may ask the network where Home is, so this waits for a test on a real Mac (`docs/THREAT_MODEL.md`, section 1A). Remote Mode is not affected, and is untested there. |
 | **Node.js (source builds)** | `>= 22.5` declared; **only `v22.23.5` tested** | Declared in `package.json` `engines`; Windows EXE bundles Node `v22.23.5` inside. |
-| **Browser** | Not needed on Windows (Home opens in its own window). From source: opening Home was checked by an automated run (2026-12-23) in **Chrome, Edge and Firefox** on Windows, Chrome and Firefox on Linux, and GNOME Web's engine; Safari untested. | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session` and `node tools/address-check.mjs`. |
+| **Browser** | Not needed on Windows (Home opens in its own window). From source: opening Home was checked by an automated run (2026-12-23) in **Chrome, Edge and Firefox** on Windows, Chrome and Firefox on Linux, and GNOME Web's engine; Safari untested (Haus does not start on a Mac yet). | The source build opens Home in your browser via `open-home.html`; tested with `npm run check:session` and `node tools/address-check.mjs`. |
 | **Disk space** | Installer `~47 MB`; installed `~176 MB` | `Haus.exe` and `haus-mcp.exe` are `~84 MB` each (self-contained Node SEA). |
 | **RAM & CPU** | **Unmeasured** | Not benchmarked on low-spec hardware yet. |
 | **Ports & network** | Listens on this computer only: port 4317 on `127.0.0.1` and `::1` (`HAUS_PORT` overrides). Home itself is at `http://<random>.localhost:4317`, new at each start. | Zero outbound calls unless you opt in to Claude API (`api.anthropic.com`) or `--remote`. |
@@ -126,7 +126,7 @@ Most data stays in one user-private folder (`%APPDATA%\Haus` on Windows, `~/.hau
 ## Updating and Uninstalling
 
 - **Update (Windows 10/11):** Close the Haus window (that quits Haus) → run the new `Haus-vX.Y.ZZ-setup.exe` and pick **Upgrade**. The installer never touches `%APPDATA%\Haus`, where your room, keys and settings are. **Reinstall** (removes the program first) and **Uninstall** are on the same page.
-- **Update (Linux/macOS):** Click **Quit Haus** → `git pull && npm ci && npm run build` → start Haus again. `~/.haus` is untouched.
+- **Update (Linux):** Click **Quit Haus** → `git pull && npm ci && npm run build` → start Haus again. `~/.haus` is untouched.
 - **Clean Uninstall (Windows):** Close the Haus window (and **Undo** any Claude Desktop config edit under *Permissions* first) → Settings → Installed apps → Haus → Uninstall → delete `%APPDATA%\Haus` (uninstalling keeps your room there on purpose). Verify in Task Manager that zero `Haus.exe` / `haus-mcp.exe` processes remain.
 
 ---

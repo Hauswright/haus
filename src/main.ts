@@ -154,9 +154,9 @@ async function main() {
   const claudeStartup = await loadClaudeStartup(argv, startEnv);
   if ('error' in claudeStartup) { fail(claudeStartup.error); return; }
   const url = `http://127.0.0.1:${PORT}/`;          // the fixed address: the AI tools' door, and all of Home in Remote Mode
-  // Home gets an address of its own at each start (address.ts). A Mac that asks the network for such names is not used.
-  if (process.platform === 'darwin' && !remote && !(macKeepsNames(release()) && await namesStayHere())) {
-    fail('This Mac asks the network where Home\'s own address is, and someone on that network could answer in Haus\'s place. Haus needs macOS 26 or newer. Haus did not start.'); return;
+  // Home gets an address of its own at each start (address.ts). A Mac may ask the network where that is: not measured yet, so not used.
+  if (process.platform === 'darwin' && !remote && !(process.env.HAUS_MAC_TRIAL === '1' && macKeepsNames(release()) && await namesStayHere())) {
+    fail('Haus does not start on a Mac yet. A Mac may ask the network where Home is, and then someone on that network could answer in Haus\'s place. This waits for a test on a real Mac.'); return;
   }
   let gate: HomeGate;
   let launchFile = join(dataDir(), 'open-home.html');
