@@ -12,6 +12,7 @@ const busy = (btn, on) => { btn.disabled = on; btn.setAttribute('aria-busy', on 
 
 post('/api/lock-state').then(({ ok, j }) => {
   if (ok && j.hasRecoveryKey === false) { $('#reset-form').hidden = true; $('#no-recovery').hidden = false; }
+  if (ok) $('#lock-unsaved').hidden = !j.unsaved;
   if (ok && j.wait > 0) $('#unlock-said').textContent = `Too many wrong tries. Wait ${j.wait} seconds, then try again.`;
 }).catch(() => {});
 $('#unlock-password').focus();

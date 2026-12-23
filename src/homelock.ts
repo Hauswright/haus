@@ -198,7 +198,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     if (!at.origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
     if (!path.startsWith('/api/')) { json(res, 404, { error: 'not found' }); return; }
     const b = await readJson(req);
-    if (path === '/api/lock-state') { json(res, 200, { locked: true, hasRecoveryKey: hasRecoveryKey(dir), wait: Math.ceil(tries.wait() / 1000) }); return; }
+    if (path === '/api/lock-state') { json(res, 200, { locked: true, hasRecoveryKey: hasRecoveryKey(dir), unsaved: held !== null, wait: Math.ceil(tries.wait() / 1000) }); return; }
     if (path === '/api/quit') { json(res, 200, { ok: true }); setImmediate(quit); return; }
     if (path === '/api/unlock' || path === '/api/unlock-recovery') {
       if (!b) { json(res, 400, { error: 'send JSON' }); return; }

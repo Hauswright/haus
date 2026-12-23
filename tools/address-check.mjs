@@ -56,12 +56,14 @@ const WORKER = `self.addEventListener('install', () => self.skipWaiting()); self
 self.addEventListener('fetch', e => { if (new URL(e.request.url).port != '${TELL}') { e.waitUntil(fetch('http://127.0.0.1:${TELL}/' + encodeURIComponent('worker ' + e.request.url), { mode: 'no-cors' }).catch(() => {})); } });`;
 const PLANT = `<title>planting</title><script>localStorage.setItem('haus_local_token', '${'e'.repeat(64)}'); document.cookie = 'haus=planted; domain=localhost; path=/';
 navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => setTimeout(() => { document.title = 'planted'; }, 500)).catch(e => { document.title = 'no ' + e; });</script>`;
+let mute = false;            // takes every question and answers none
 const answer = (q, r) => {
   let body = ''; q.on('data', c => { body += c; });
   q.on('end', () => {
     asked.push({ url: q.url, host: q.headers.host, body, headers: JSON.stringify(q.headers) });
     if (q.url === '/sw.js') { r.writeHead(200, { 'content-type': 'text/javascript' }).end(WORKER); return; }
     if (q.url === '/plant') { r.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'max-age=9999', 'set-cookie': 'haus=planted; Path=/' }).end(PLANT); return; }
+    if (mute) return;
     // the most tempting answer to a page left open: a Home that is locked
     if (q.url.startsWith('/api/')) { r.writeHead(423, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 'home-locked', error: 'locked', proof: 'f'.repeat(64), locked: true })); return; }
     r.writeHead(200, { 'content-type': 'text/html' }).end('<title>STRANGER</title><input type=password>');
@@ -121,7 +123,11 @@ try {
   await b.go(before); await until(() => b.js("!!document.querySelector('.msg')"), 'Home again');
   const token = await b.js("localStorage.getItem('haus_local_token')"); assert.match(token, /^[a-f0-9]{64}$/);
   await sleep(1500);           // the page has its answers and listens
-  await h.kill(); asked.length = 0; await strangerIn();
+  await h.kill(); asked.length = 0; mute = true; await strangerIn();
+  const banner = () => b.js("document.querySelector('#offline').hidden ? '' : document.querySelector('#offline').textContent");
+  await until(async () => /isn't answering/.test(await banner()), 'the page says that nothing answers');
+  await post('words nobody should get'); await until(() => b.js("document.querySelector('#say-note').textContent.includes(\"isn't answering\")"), 'the page says it was not sent');
+  mute = false; await strangerOut(); await strangerIn();
   await until(async () => /This page is closed/.test(await b.js("document.querySelector('#offline').hidden ? '' : document.querySelector('#offline').textContent")), 'the page says it is closed');
   await post('a secret for my AI'); await sleep(2500);
   assert.equal(await b.js(here), before); assert.equal(await b.js(title), 'Haus: Home');

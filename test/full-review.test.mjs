@@ -217,12 +217,14 @@ test('on a full disk, Pause and Revoke also hold through Lock and Unlock', async
       if (full) back = noSaving(dir);
       if (full) { assert.equal((await call('/api/pause', me, { paused: true })).status, 200); assert.equal((await call(`/api/keys/${gone.id}`, me, { revoke: true })).status, 200); assert.equal((await call(`/api/keys/${low.id}`, me, { limit: 0 })).status, 200); }
       await gate.lock('test'); if (!full) { back(); back = null; }
+      assert.equal((await (await call('/api/lock-state', await sign(), {})).json()).unsaved, true, 'the lock page says to unlock before closing Haus');
       me = await unlock(); const h = gate.home();
       assert.equal(h.room.paused(), true); assert.deepEqual(h.keys.list().map(k => [k.name, k.cap]), [['Second', 0]]);
       assert.equal((await call('/ai/room', { authorization: `Bearer ${gone.key}` })).status, 401);
       assert.equal(h.room.unsaved(), full); assert.equal(h.keys.unsaved, full);
     }
     assert.equal(new Room(dir, gate.home().keyInfo).paused(), true, 'and it is saved once there is room');
+    await gate.lock('test'); assert.equal((await (await call('/api/lock-state', await sign(), {})).json()).unsaved, false);
   } finally { back?.(); await gate.close(); wipe(dir); }
 });
 

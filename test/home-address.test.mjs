@@ -14,7 +14,7 @@ process.env.HAUS_HOME = tmp();
 const { startServer, ASSETS } = await import('../dist/server.js');
 const { openHomeGate } = await import('../dist/homelock.js');
 const { openInstallKey, setHomePassword, createRecoveryKeyFile } = await import('../dist/seal.js');
-const { namesStayHere, listenHere, pageProof, AddressTaken } = await import('../dist/address.js');
+const { namesStayHere, macKeepsNames, listenHere, pageProof, AddressTaken } = await import('../dist/address.js');
 const { renewLaunch, whoAnswers } = await import('../dist/hello.js');
 const { aiToken } = await import('../dist/store.js');
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), MAIN = join(ROOT, 'dist', 'main.js');
@@ -230,7 +230,9 @@ test('on a Mac, Home opens only if the system answers names like Home\'s with th
   const says = (...list) => async (name) => { assert.match(name, /^[a-f0-9]{32}\.localhost$/); return list.map(address => ({ address })); };
   assert.equal(await namesStayHere(says('127.0.0.1')), true); assert.equal(await namesStayHere(says('::1', '127.0.0.1')), true);
   for (const bad of [says('192.0.2.1'), says('127.0.0.1', '192.0.2.1'), says('::ffff:192.0.2.1'), says(), async () => { throw new Error('ENOTFOUND'); }]) assert.equal(await namesStayHere(bad), false);
+  // Before macOS 26 the answer comes from the network, so a right one proves nothing.
+  for (const [r, yes] of [['24.6.0', false], ['23.0.0', false], ['', false], ['25.0.0', true], ['25.3.0', true], ['26.0.0', true]]) assert.equal(macKeepsNames(r), yes, r);
   const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8');
-  const check = main.indexOf("process.platform === 'darwin' && !remote && !await namesStayHere()");
+  const check = main.indexOf("process.platform === 'darwin' && !remote && !(macKeepsNames(release()) && await namesStayHere())");
   assert.ok(check > 0 && check < main.indexOf('gate = await openHomeGate('), 'asked before anything listens or a launch file is written');
 });

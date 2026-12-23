@@ -3,6 +3,7 @@
 // still talks to the Haus that opened it: Haus answers with a proof only it can make (src/address.ts, pageProof), and
 // the question shows nothing. No proof: nothing is sent, and the page says it is closed. It never goes elsewhere by itself.
 const KEY = 'haus_local_token';
+const ANSWER_MS = 5000;      // a program that takes the question and never answers counts as no answer
 function readToken() {
   try {
     const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
@@ -39,7 +40,7 @@ export async function still() {
   if (!token) return 'open';
   const nonce = hex(crypto.getRandomValues(new Uint8Array(16)));
   let j;
-  try { j = await (await fetch(`/api/still?nonce=${nonce}`, { credentials: 'omit', cache: 'no-store', redirect: 'error' })).json().catch(() => null); }
+  try { j = await (await fetch(`/api/still?nonce=${nonce}`, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) })).json().catch(() => null); }
   catch { return 'silent'; }
   const enc = new TextEncoder(), key = await crypto.subtle.importKey('raw', enc.encode(token), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   if (j?.proof === hex(await crypto.subtle.sign('HMAC', key, enc.encode(`haus-page:${nonce}`)))) return j.locked === true ? 'locked' : 'open';

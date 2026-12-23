@@ -5,7 +5,7 @@
 //
 // Browsers built on Chromium, Firefox from version 84 and WebKitGTK never ask the network where *.localhost is. A
 // browser that asks the system can be sent elsewhere by a hostile network, so two more things hold:
-// - on macOS Haus asks the system first and does not open Home unless the answer is this computer only (namesStayHere);
+// - on macOS Home opens only from version 26 on (macKeepsNames), and only if the system answers with this computer (namesStayHere);
 // - Haus listens on 127.0.0.1 and on ::1, because a browser may try either for such a name (listenHere).
 import { randomBytes, createHmac } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -42,6 +42,9 @@ export const isVisit = (h: Record<string, string | string[] | undefined>) => h['
 export const pageProof = (sessionToken: string, nonce: string) => createHmac('sha256', sessionToken).update(`haus-page:${nonce}`).digest('hex');
 
 const LOOPBACK = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1)$/;
+/** macOS answers *.localhost by itself from version 26 (Darwin 25). Before that the answer comes from the network, which can say
+ *  "this computer" once and something else later, so asking is not enough. */
+export const macKeepsNames = (release: string) => Number(release.split('.')[0]) >= 25;
 /** Does this computer keep *.localhost names to itself? Asked with a made-up name, so the real one never leaves. */
 export async function namesStayHere(ask: (name: string) => Promise<{ address: string }[]> = (n) => lookup(n, { all: true })): Promise<boolean> {
   try { const got = await ask(`${newLabel()}.localhost`); return got.length > 0 && got.every(a => LOOPBACK.test(a.address)); } catch { return false; }

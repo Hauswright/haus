@@ -4,7 +4,7 @@
 // it again while it runs only opens Home in the browser.
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { release, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { PORT, isExe } from './server.js';
 import { openHomeGate, type HomeGate } from './homelock.js';
@@ -15,7 +15,7 @@ import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
 import { log } from './log.js';
 import { dataDir, aiToken, atomicWriteSync } from './store.js';
-import { namesStayHere } from './address.js';
+import { macKeepsNames, namesStayHere } from './address.js';
 import { winSystemExe, parseWhoamiSid, windowsOpenWays } from './connect.js';
 import { recoverInstallKey } from './seal.js';
 
@@ -155,7 +155,7 @@ async function main() {
   if ('error' in claudeStartup) { fail(claudeStartup.error); return; }
   const url = `http://127.0.0.1:${PORT}/`;          // the fixed address: the AI tools' door, and all of Home in Remote Mode
   // Home gets an address of its own at each start (address.ts). A Mac that asks the network for such names is not used.
-  if (process.platform === 'darwin' && !remote && !await namesStayHere()) {
+  if (process.platform === 'darwin' && !remote && !(macKeepsNames(release()) && await namesStayHere())) {
     fail('This Mac asks the network where Home\'s own address is, and someone on that network could answer in Haus\'s place. Haus needs macOS 26 or newer to open Home. Nothing was opened.'); return;
   }
   let gate: HomeGate;
