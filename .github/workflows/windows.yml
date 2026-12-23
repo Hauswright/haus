@@ -5,9 +5,15 @@ on:
     branches:
       - master
   workflow_dispatch:
+    inputs:
+      only:
+        description: One job, or all of them. A run of one job doesn't stop a run of another.
+        type: choice
+        options: [all, windows-test, browsers, installer]
+        default: all
 
 concurrency:
-  group: windows-gate-${{ github.ref }}
+  group: windows-gate-${{ github.ref }}-${{ inputs.only || 'all' }}
   cancel-in-progress: true
 
 # Read-only (outside review, 2026-12-17): the job runs npm ci and third-party build steps, so it gets no write token.
@@ -17,6 +23,7 @@ permissions:
 
 jobs:
   windows-test:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'windows-test' }}
     name: Windows Suite & EXE Self-Test
     runs-on: windows-latest
     timeout-minutes: 15
@@ -298,6 +305,7 @@ jobs:
 
   # Home's own address (src/address.ts) in the browsers people have, against another program on the port.
   browsers:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'browsers' }}
     name: Home's address in ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -366,6 +374,7 @@ jobs:
   # Builds the Windows installer and tries it over the last public release with a room in it: upgrade, reinstall,
   # uninstall. Pictures of each window are kept with the run.
   installer:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'installer' }}
     name: Installer over an earlier Haus
     runs-on: windows-latest
     timeout-minutes: 40

@@ -125,14 +125,22 @@ $now = node "$PSScriptRoot/installer-room.mjs" read | Select-Object -Last 1
 Ok 'the room holds the same messages and tasks' ($now -eq $room)
 
 Write-Host "== The Haus window: Home opens in it at the address made for this start, and closing it stops Haus"
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
-$win = Start-Process "$prog\Haus.exe" -PassThru; $page = $null
-for ($i = 0; $i -lt 90; $i++) {
-  Start-Sleep 1
-  try { $page = (Invoke-RestMethod 'http://127.0.0.1:9333/json/list' -TimeoutSec 2) | Where-Object { $_.type -eq 'page' -and $_.title -like 'Haus: Home*' }; if ($page) { break } } catch { }
+# The address is read the way a screen reader reads it (UI Automation): the window has no address bar, and its web view
+# opens no debugging port.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$win = Start-Process "$prog\Haus.exe" -PassThru; $url = ''; $said = ''
+$isPage = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Document)
+for ($i = 0; $i -lt 60 -and $url -notmatch ':4317/'; $i++) {
+  Start-Sleep 1; $win.Refresh(); if (-not [int64]$win.MainWindowHandle) { continue }
+  try {
+    foreach ($d in [Windows.Automation.AutomationElement]::FromHandle($win.MainWindowHandle).FindAll('Descendants', $isPage)) {
+      $v = $null; if ($d.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$v)) { $url = $v.Current.Value }
+      $now = "$($d.Current.Name) at $($url -replace '[a-f0-9]{32}', '<32 hex>' -replace '[?#].*', '')"; if ($now -ne $said) { $said = $now; Write-Host "     the window shows: $now" }
+    }
+  } catch { Write-Host "     not readable yet: $($_.Exception.Message)" }
 }
 Start-Sleep 3; Shot 'window'
-Ok 'Home is what the window shows' ($page -and $page.url -match '^http://[a-f0-9]{32}\.localhost:4317/')
+Ok 'Home is what the window shows' ($said -like 'Haus: Home at *' -and $url -match '^http://[a-f0-9]{32}\.localhost:4317/')
 Ok 'the launch file was used once and is gone' (-not (Test-Path "$data\open-home.html"))
 $win.Refresh(); [W]::PostMessage($win.MainWindowHandle, 0x10, 0, 0) | Out-Null
 Ok 'the window ends' ($win.WaitForExit(20000)); Start-Sleep 2
