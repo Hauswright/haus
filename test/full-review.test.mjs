@@ -63,6 +63,11 @@ async function localHome(opts = {}, dir = tmp()) {
   const add = (name) => { const k = h.keys.mint('other', name).key; mintAllTestMasks(h); return Object.assign((path, body) => call(path, { authorization: `Bearer ${k.key}` }, body), { id: k.id }); };
   return { h, dir, base, launch, page, cookie, call, me, add, async done() { await h.close(); wipe(dir); } };
 }
+test('what could not be saved is said above the tabs\' pages, so it shows wherever Pause was pressed', () => {
+  const page = fs.readFileSync(new URL('../ui/room.html', import.meta.url), 'utf8');
+  assert.ok(page.indexOf('id="seal-notices"') > 0 && page.indexOf('id="seal-notices"') < page.indexOf('id="room"'));
+});
+
 /** Writing under `dir` fails from here on, as on a full disk, until the function returned is called. */
 function noSaving(dir) {
   const real = fs.writeFileSync;

@@ -17,6 +17,8 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 
+const NOTICE_AGAIN_MS = 35_000;
+let noticeTimer = 0;
 const RETRY_MIN_MS = 1500, RETRY_MAX_MS = 20000, NEAR_BOTTOM_PX = 160, COPIED_MS = 1600;
 // Signing takes two presses: the second within CONFIRM_MS, and not sooner than ARM_MS (a double-click is one slip, not two decisions).
 const CONFIRM_MS = 5000, ARM_MS = 500;
@@ -2118,6 +2120,9 @@ function drawProtection(p, notices) {
     if (list.length) {
       noticesEl.replaceChildren(...list.map(n => el('p', { text: n })));
     }
+    // Haus tries again by itself: look after a while whether it still has to be said.
+    clearTimeout(noticeTimer);
+    if (list.length) noticeTimer = setTimeout(() => { api('/api/room').then(x => drawProtection(x.protection, x.sealNotices)).catch(() => {}); }, NOTICE_AGAIN_MS);
   }
   drawPassword(p);
   const replaced = $('#recovery-replaced');

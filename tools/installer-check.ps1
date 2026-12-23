@@ -1,5 +1,6 @@
 # Tries Haus's installer on Windows over an earlier Haus with a real room: upgrade, reinstall, uninstall, a newer Haus
 # already there, and the uninstaller on its own. After each, the room's files must be byte for byte what they were.
+# Last, the installed Haus window opens that room and is closed again.
 #   pwsh tools/installer-check.ps1 -New <setup.exe> -Old <v0.4.2 setup.exe> -Shots <folder>
 # It installs and removes Haus for this Windows user and writes to %APPDATA%\Haus: only for a throwaway machine.
 param([Parameter(Mandatory)][string]$New, [Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$Shots, [switch]$ThrowawayMachine)
@@ -122,4 +123,18 @@ $p = Start-Process $New -PassThru; $h = Find 'Welcome to Haus Setup'; Go $h; $h 
 Ok 'installed' ((Installed) -eq $ver); Same 'after installing again'
 $now = node "$PSScriptRoot/installer-room.mjs" read | Select-Object -Last 1
 Ok 'the room holds the same messages and tasks' ($now -eq $room)
+
+Write-Host "== The Haus window: Home opens in it at the address made for this start, and closing it stops Haus"
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+$win = Start-Process "$prog\Haus.exe" -PassThru; $page = $null
+for ($i = 0; $i -lt 90; $i++) {
+  Start-Sleep 1
+  try { $page = (Invoke-RestMethod 'http://127.0.0.1:9333/json/list' -TimeoutSec 2) | Where-Object { $_.type -eq 'page' -and $_.title -like 'Haus: Home*' }; if ($page) { break } } catch { }
+}
+Start-Sleep 3; Shot 'window'
+Ok 'Home is what the window shows' ($page -and $page.url -match '^http://[a-f0-9]{32}\.localhost:4317/')
+Ok 'the launch file was used once and is gone' (-not (Test-Path "$data\open-home.html"))
+$win.Refresh(); [W]::PostMessage($win.MainWindowHandle, 0x10, 0, 0) | Out-Null
+Ok 'the window ends' ($win.WaitForExit(20000)); Start-Sleep 2
+Ok 'Haus was asked to quit, and nothing is left running' ((Get-Content "$data\haus.log" -Raw) -match 'quit-by-person' -and -not (Get-Process Haus -ErrorAction SilentlyContinue))
 Write-Host 'PASS'

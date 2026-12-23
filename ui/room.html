@@ -46,6 +46,7 @@
     <p class="guide-row"><button type="button" class="solid small" id="guide-go" hidden></button> <button type="button" class="ghost small" id="guide-hide">Hide the guide</button></p>
     <p class="guide-important" id="guide-important" role="note"><strong>Important:</strong> an AI app that controls your screen can press Haus buttons as you, even Sign plan. While one is running, quit Haus, or lock it if you set a Home password.</p>
   </section>
+  <div class="banner" id="seal-notices" role="status" hidden></div>
   <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again to open Home.</p>
   <p class="sr" id="appeared" role="status" aria-live="polite"></p>
   <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Tasks your AIs draft go on the board right away, and you can take them off. Every plan still waits for your signature: Haus never signs one for you.</span>
@@ -124,7 +125,6 @@
     </form>
     <p class="said bad" id="me-note" role="alert"></p>
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
-    <div class="banner" id="seal-notices" role="status" hidden></div>
     <p class="banner bad" id="recovery-unsaved" role="status" hidden>Haus can't tell whether your recovery key was ever saved: it was made before Haus asked you to type part of it back. If you forget your Home password, that key is the only way back. Make a new one now and type its last 4 characters to confirm you saved it. (If you just used this key to get back in, it still works. To set a Home password, make a new key first.) <button type="button" class="solid small" id="recovery-unsaved-go">Make a new recovery key</button></p>
     <p class="banner bad" id="recovery-replaced" role="status" hidden>Your recovery key was replaced (<span id="recovery-replaced-at"></span>). The key you had before no longer opens the files in your Haus folder; it still opens copies made earlier. If you did not do this, something on this computer used your open Home: make a new recovery key and type its last 4 characters to confirm you saved it, then set a Home password on the Security tab. <button type="button" class="ghost small" id="recovery-replaced-ok">I did this</button></p>
     <section class="banner" id="recovery-offer" role="region" aria-label="Recovery key offer" hidden>

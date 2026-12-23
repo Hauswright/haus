@@ -10,7 +10,7 @@ npm run build
 node dist/main.js
 ```
 
-- **Address:** `http://127.0.0.1:4317/` (loopback only — never exposed to LAN or internet). Note: on multi-user Linux servers, loopback is shared across local OS users, so run Haus only on a trusted user account (or keep the OS user isolated).
+- **Address:** new at each start, `http://<random>.localhost:4317/`; Haus opens it for you, or open `~/.haus/open-home.html` (loopback only — never exposed to LAN or internet; AI apps use `127.0.0.1:4317`). Note: on multi-user Linux servers, loopback is shared across local OS users, so run Haus only on a trusted user account (or keep the OS user isolated).
 - **Data folder:** `~/.haus` (override with `HAUS_HOME=/path/to/dir`; directory created `0700` and state files written `0600`).
 - **Headless / server start:** `node dist/main.js --no-open` (skips `xdg-open`).
 
