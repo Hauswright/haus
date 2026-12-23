@@ -62,7 +62,7 @@ const AI_POSTS = [
   ['/ai/name', { name: 'Rook' }], ['/ai/claude', { message: 1 }], ['/ai/route/up', { kind: 'code', evidence: 'failed' }], ['/ai/route/done', { task: 1 }],
   ['/ai/react', { message: 1, emoji: 'x' }], ['/ai/a-route-that-does-not-exist-yet', {}],
 ];
-const AI_GETS = ['/ai/room', '/ai/room?since=0', '/ai/catchup', '/ai/wait?timeout=1000&since=999999', '/ai/can', '/ai/friction', '/ai/ping', '/ai/plans', '/ai/changes', '/ai/route?text=fix%20a%20typo', '/ai/search?q=hello', '/ai/tasks', '/ai/notes'];
+const AI_GETS = ['/ai/room', '/ai/room?since=0', '/ai/catchup', '/ai/wait?timeout=1000&since=999999', '/ai/can', '/ai/friction', '/ai/ping', '/ai/plans', '/ai/changes', '/ai/route?text=fix%20a%20typo', '/ai/route?task=1&kind=fix', '/ai/search?q=hello', '/ai/tasks', '/ai/notes'];
 
 for (const everyday of [false, true]) {
   test(`${everyday ? 'Everyday' : 'Institution'} mode: a new AI reads and talks, and every other call of its is refused and changes nothing`, async () => {
@@ -89,8 +89,15 @@ for (const everyday of [false, true]) {
         assert.equal(r.status, 403, `POST ${path}`); assert.equal(j.code, 'talk_only'); assert.equal(j.error, TALK_ONLY_REFUSED);
       }
       const r = t.srv.room;
-      assert.equal(r.tasks(true).length, 0, 'no task'); assert.equal(r.plans().length, 0, 'no plan'); assert.equal(r.asks().length, 0, 'no question');
+      assert.equal(r.tasks(true).length, 0, 'no task'); assert.equal(r.handoffs().length, 0, 'no handoff card'); assert.equal(r.plans().length, 0, 'no plan'); assert.equal(r.asks().length, 0, 'no question');
       assert.equal(r.drafts().length, 0, 'no draft'); assert.equal(r.friction(30).length, 0, 'no friction entry'); assert.equal(r.notes('Scout')?.text ?? '', '', 'no notes');
+      assert.equal((await (await ai('/ai/room')).json()).here.ais.find(a => a.name === 'Scout').status, undefined, 'no status line'); assert.equal(r.setup(), undefined, 'no setup suggestion');
+      // The one read that kept something: asking for a task's routing. On this step nothing is kept, so the task is
+      // still open to the AI that takes it (review, 2026-12-23: it used to lock others out of that task's routing).
+      { const other = await t.connect('Worker'); assert.equal((await t.me(`/api/keys/${other.id}`, { limit: null })).status, 200);
+        const w = aiOf(t.base, other.key); assert.equal((await w('/ai/tasks', { title: 'Fix the typo' })).status, 200);
+        assert.equal((await ai('/ai/route?task=1&kind=fix')).status, 200); assert.equal((await w('/ai/route?task=1&kind=fix')).status, 200, 'the new AI\'s question kept nothing'); }
+      assert.equal(r.tasks(true).length, 1, 'only the raised AI\'s task');
       assert.equal(t.srv.keys.byId(k.id).name, 'Scout', 'no new name'); assert.equal(r.control(), 2, 'the level for all is as the person set it');
       assert.deepEqual(r.messages(0, 50).filter(m => m.ai).map(m => m.text), ['hello, I am new here', 'a reply'], 'only its two messages are in the room');
     } finally { await t.close(); wipe(t.dir); }
@@ -213,6 +220,19 @@ test('Lock and Unlock keep it; on a full disk a raise is refused, and a lowering
   } finally { back?.(); await gate.close(); wipe(dir); }
 });
 
+test('a stored limit that can\'t be read loads as the lowest step, never as "no limit"', () => {
+  for (const bad of [-2, 4, 1.5, '-1', true, {}]) {
+    const dir = tmp(), kk = openInstallKey(dir);
+    try {
+      const keys = new AiKeys(dir, kk), id = keys.mint('other', 'Scout').key.id; keys.flush();
+      const real = JSON.parse; let hit = false;
+      JSON.parse = (t, ...r) => { const j = real(t, ...r); if (j && Array.isArray(j.keys) && j.keys[0]?.id === id) { j.keys[0].cap = bad; hit = true; } return j; };
+      try { assert.equal(new AiKeys(dir, kk).byId(id).cap, TALK_ONLY, `cap ${JSON.stringify(bad)}`); } finally { JSON.parse = real; }
+      assert.ok(hit, 'the stored value was the bad one');
+    } finally { kk.imk.fill(0); wipe(dir); }
+  }
+});
+
 test('connections from before v0.5.0 keep the level they had (a key file in the v0.4.3 shape)', async () => {
   const dir = tmp();
   // v0.4.3 wrote a connection with no `cap`, or with the person's limit of 0 to 3. Made here the way v0.4.3 left them.
@@ -258,7 +278,10 @@ test('what the AI is told on the lowest step is short, true to the gate, and nam
   const all = Object.values(CAN_TOOLS).flat(), line = text.split('\n').find(l => l.startsWith('Tools you can use'));
   for (const w of all) if (!TALK_ONLY_TOOLS.includes(w)) assert.ok(!new RegExp(`\\b${w}\\b`).test(line), `${w} is not offered`);
   assert.doesNotMatch(text, /choose_name|ask_claude|Level \d of/);
-  // Every tool it is offered is a read or the post: in the tool's code each calls only GET routes, or /ai/messages.
-  const mcp = SRC('mcp.ts');
-  for (const w of TALK_ONLY_TOOLS) { const at = mcp.indexOf(`case 'haus_${w}':`); assert.ok(at > 0, w); }
+  assert.match(line, /route \(advice only\)/);
+  // Every tool it is offered only reads, or posts a message: in the tool's code (the lines of its `case`), the only
+  // POST is to /ai/messages. `route` is the exception the text names: its two POSTs are refused by the service.
+  const mcp = SRC('mcp.ts'), body = (w) => { const at = mcp.indexOf(`case 'haus_${w}':`); assert.ok(at > 0, w); const next = mcp.indexOf("\n    case '", at + 10), end = mcp.indexOf('\n    default:', at); return mcp.slice(at, next > 0 ? next : end); };
+  for (const w of TALK_ONLY_TOOLS) { const posts = [...body(w).matchAll(/call\((['`])([^'`?$]+)[^)]*?method: 'POST'/g)].map(m => m[2]); assert.deepEqual(posts, w === 'post' ? ['/ai/messages'] : w === 'route' ? ['/ai/route/up', '/ai/route/done'] : [], w); }
+  assert.ok(body('task_add').includes("method: 'POST'"), 'the check does find a POST where there is one');
 });

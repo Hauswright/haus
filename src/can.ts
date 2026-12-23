@@ -49,7 +49,7 @@ export function canText(c: Can): string {
   if (c.talkOnly) return [`${CAN_HEAD} (Haus ${c.version}, now):`, who,
     `You are on the lowest step, "${TALK_ONLY_WORDS}", as every newly connected AI is. Haus answers your reads and takes your messages in the room. It refuses every other call of yours: tasks, plans, drafts, questions, notes, status and the rest.`,
     `Only the person raises this, in Haus (Permissions tab). No tool does. If you need more, say so in the room.`,
-    `Tools you can use (haus_ + word): ${TALK_ONLY_TOOLS.join(', ')}.`,
+    `Tools you can use (haus_ + word): ${TALK_ONLY_TOOLS.join(', ').replace('route,', 'route (advice only),')}.`,
     `Limits: ${c.writes} writes, ${c.reads} reads${c.searches ? `, ${c.searches} searches` : ''} a minute; post ${STORE.maxText} characters.`].join('\n');
   const tap = `Needs the person: signing a plan, answering your question, approving your setup, their own tasks, and anything sensitive (security, permissions/keys/connections, money, deleting data, anything outside Haus: list it under vault). No tool changes the level, the pause or a connection.`;
   const t = CAN_TOOLS;

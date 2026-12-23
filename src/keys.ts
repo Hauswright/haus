@@ -31,7 +31,8 @@ export type Kind = keyof typeof KINDS | 'other';
 export interface Former { name: string; at: number; by: 'ai' | 'person' }
 // `cap` (owner, 2026-12-13): the freedom level the person limits this one connection to (0 to 3), whatever level
 // they set for all. Only the person changes it. v0.5.0: Haus sets it once, to TALK_ONLY (-1, read and talk only),
-// when it makes a new connection; nothing in Haus but the person's own action raises it from there.
+// when it makes a new connection; nothing in Haus but the person's own action raises it from there. A stored limit
+// that can't be read as one (not a whole number from -1 to 3) loads as TALK_ONLY, never as "no limit".
 // `model`: the model card (models.ts) the person connected it from, if they did.
 export interface AiKey { id: string; name: string; kind: Kind; key: string; at: number; chose?: number; was?: Former[]; cap?: number; model?: string }
 /** A connection the person revoked: its id, the names it had (the last one first), and when. Kept for good. */
@@ -137,7 +138,7 @@ export class AiKeys {
         seen.add(k.id); seen.add(skel(k.name));
         const was = Array.isArray(k.was) ? k.was.filter(w => w && typeof w.name === 'string' && !!w.name && w.name.length <= KEYS.maxName && Number.isFinite(w.at) && (w.by === 'ai' || w.by === 'person')).slice(-KEYS.maxWas).map(w => ({ name: w.name, at: w.at, by: w.by })) : [];
         this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0, ...(Number.isFinite(k.chose) ? { chose: k.chose } : {}), ...(was.length ? { was } : {}),
-          ...(validCap(k.cap) ? { cap: k.cap } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
+          ...(validCap(k.cap) ? { cap: k.cap } : k.cap !== undefined && k.cap !== null ? { cap: TALK_ONLY } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
       }
       this.#legacy = j.legacy === true;
       if (Array.isArray(j.retired)) for (const r of j.retired as Retired[]) {

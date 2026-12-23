@@ -91,7 +91,7 @@ has reviewed Haus. Details and exact limits follow.
 ---
 
 ### New AIs start at "read and talk only" (from v0.5.0)
-- **What it is:** a new connection (an app on this computer or a web AI) is made with its own limit set to the lowest step. On it Haus answers that AI's reads and takes its messages in the room, and refuses every other request it makes: one check in front of all AI write routes (`src/server.ts`) and one in front of the web tools (`src/remote.ts`). Both name what is allowed, so a route or tool added later is refused on this step until someone allows it there.
+- **What it is:** a new connection (an app on this computer or a web AI) is made with its own limit set to the lowest step. On it Haus answers that AI's reads and takes its messages in the room, and refuses every other request it makes: one check in front of every AI `POST` route (`src/server.ts`) and one in front of the web tools (`src/remote.ts`). Both name what is allowed, so a `POST` route or tool added later is refused on this step until someone allows it there. Reads are not behind that check: the one read that kept something (which AI asked for a task's routing) keeps nothing on this step, and a read added later that changes something would need its own check. A read still leaves the AI's read mark, when it was last here, its request count, and its own "from outside" mark.
 - **Who changes it:** only the person's own route (`/api/keys/<id>`), with the Home password when one is set. No AI route or tool reaches it. Changing a model card's limit does not raise such an AI.
 - **Where it lives:** in `ai-keys.json`, written in the same save as the new key. It is the same after a restart and after Lock and Unlock; on a full disk a raise is refused and a lowering is carried through Lock and Unlock.
 - **Known limits:**
@@ -99,7 +99,9 @@ has reviewed Haus. Details and exact limits follow.
   - Talk is not harmless: an AI on this step can post any text, to the person and to other AIs, including text that tries to instruct them. The marks and framing in this section apply to it as to any AI.
   - Connections made before v0.5.0 keep the level they had.
   - Without a Home password, anything that holds the person's session can raise it, as with every other setting.
-  - A v0.4.3 or older Haus opened on the same data does not know this step and reads such a connection as having no limit of its own.
+  - A v0.4.3 or older Haus opened on the same data does not know this step and reads such a connection as having no limit of its own; if that version saves `ai-keys.json`, the step is lost for good.
+  - A web AI that the person links to an existing connection (`link_existing`) uses that connection and its level.
+  - A stored limit that can't be read loads as the lowest step, not as "no limit".
   - Claude (API) is not a connection with a key and is not on this step; it has no tools. Besides its answer it can propose a change to its notes page, which waits for the person, and leave up to three tasks for the person (section 3).
 
 ## 4. Known Limits & Unverified Items (`verified: 2026-12-17`)

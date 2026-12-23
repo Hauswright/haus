@@ -969,7 +969,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Which model for which work (v0.2.11, route.ts): advice from the person's table, then what Haus learned here.
       if (req.method === 'GET' && path === '/ai/route') {
         const q = url.searchParams, task = q.get('task');
-        const r = room.route({ kind: q.get('kind') ?? undefined, text: q.get('text') ?? undefined, sorted: q.get('sorted') ?? undefined, confidence: q.get('confidence') ?? undefined, task: task === null ? undefined : Number(task) }, verified && !room.taintOf(me), verified ? slot : '');
+        const r = room.route({ kind: q.get('kind') ?? undefined, text: q.get('text') ?? undefined, sorted: q.get('sorted') ?? undefined, confidence: q.get('confidence') ?? undefined, task: task === null ? undefined : Number(task) }, verified && !room.taintOf(me) && !room.talkOnly(me), verified ? slot : '');   // on the lowest step it is advice only: nothing is kept for the task
         if (typeof r === 'string') { json(res, r.startsWith('only the AI that routed') ? 403 : 400, { error: r }); return; }
         json(res, 200, { you: me, ...r }); return;
       }
@@ -996,9 +996,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const bad = aiRefused.get(slot) ?? []; while (bad.length && now - bad[0] > 60_000) bad.shift();
         if (bad.length >= LIMITS.aiRefusedPerMinute) { json(res, 429, { error: `slow down: ${LIMITS.aiRefusedPerMinute} of your calls this minute were refused for what they sent. Read the tool's description, then try again in a moment` }); return; }
       }
-      // v0.5.0: an AI on the lowest step reads and talks, nothing else. Everything it could change besides the talk in
-      // the room is a POST, and a message in the room is the one POST it has. Said here once, for every route below
-      // and any added later: a new route is refused for such an AI unless it is named in this line.
+      // v0.5.0: an AI on the lowest step reads and talks, nothing else. A message in the room is the one POST it has.
+      // Said here once, for every POST route below and any added later: a new one is refused for such an AI unless
+      // it is named in this line. Of the reads, only /ai/route kept something (which AI routed a task), and it keeps
+      // nothing for such an AI. What a read still leaves: its read mark, when it was last here, its count of
+      // requests, and its own "from outside" mark if it was handed marked text.
       if (req.method === 'POST' && path !== '/ai/messages' && room.talkOnly(me)) { json(res, 403, { error: TALK_ONLY_REFUSED, code: 'talk_only', retryable: false }); return; }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
@@ -1805,7 +1807,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // A change on the card reaches every connection made from it (raising, with a Home password, asked above),
         // except one that still reads and talks only: that one is raised by its own control, never by its card.
         if (j.limit !== undefined) { let any = false; for (const k of keys.list()) if (k.model === mo[1] && k.cap !== TALK_ONLY) { keys.setCap(k.id, r.limit ?? null); any = true; } if (any) tell('ais', ais()); }
-        log('model-card-read', { model: mo[1], limit: r.limit ?? -1 });
+        log('model-card-read', { model: mo[1], limit: r.limit ?? 'none' });
         json(res, 200, { model: mo[1], ...r, acks: room.modelAcks() }); return;
       }
       // You take entries out of the friction log: one ({ remove: its number }) or all ({ clear: true }).
