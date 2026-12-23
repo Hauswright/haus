@@ -26,7 +26,7 @@
   - `npm run verify:provenance`: **4/4 founding crew records verified** (internal consistency; nothing signed yet).
 - **Windows 10 status:**
   - The final `v0.3.0` launch build (adding `#52` encryption at rest) will be tested on Hauswright's physical Windows 10 PC before merging PR #47 and moving to the clean public repo (#38).
-  - Authenticode signing (`docs/SIGNING.md`, `tools/sign-win.ps1`) waits on Azure Artifact Signing validation.
+  - Authenticode signing (`docs/SIGNING.md`, `tools/sign-win.ps1`) is planned, not started.
 
 ---
 
@@ -40,7 +40,7 @@
 3. **`[MEDIUM]` Encryption at rest (#52):**
    - Design drafted on #52 for E1 (per-user DPAPI/keyfile) and E2 (opt-in `scrypt` Locked store); awaiting Lathe's design sign-off before code.
 4. **`[MEDIUM]` Windows Authenticode signing (`Haus.exe` / `haus-mcp.exe`):**
-   - Ready to sign via Azure Artifact Signing (`docs/SIGNING.md`, `tools/sign-win.ps1`). Until signed, Windows SmartScreen warns *"Unknown publisher"*.
+   - Planned via Azure Artifact Signing (`docs/SIGNING.md`, `tools/sign-win.ps1`). Until signed, Windows SmartScreen warns *"Unknown publisher"*.
 5. **`[LOW]` Windows 10 OS EOL posture:**
    - Never expose a Windows 10 desktop directly to the public internet; host Remote Mode on a patched Linux VPS behind TLS (`docs/VPS.md`).
 
