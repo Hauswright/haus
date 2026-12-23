@@ -53,7 +53,7 @@ test('E1 Step 2: no silent fallback to master.key when DPAPI fails (e.g. PowerSh
 
 test('E1 Step 2 item #2 + #7 + M7: recovery key API, replace confirmation gate, WRONG_RECOVERY_KEY message, restore flow, and honest Home wording', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-recovery-api-'));
-  const srv = await startServer({ port: 4397, dir });
+  const srv = await startServer({ plainAddressForTests: true, port: 4397, dir });
   try {
     const base = 'http://127.0.0.1:4397';
     const launchRes = await fetch(`${base}/?t=${srv.launchSecret}`, { redirect: 'manual' });

@@ -120,7 +120,7 @@ test('#68 gate: starts locked, AIs told "Haus is locked", unlock opens Home, Loc
     setHomePassword(dir, k.imk, PW);
     k.imk.fill(0);
   }
-  const gate = await openHomeGate({ port, dir, onLaunch: (s) => launches.push(s), tickMs: 50, now: () => now });
+  const gate = await openHomeGate({ plainAddressForTests: true, port, dir, onLaunch: (s) => launches.push(s), tickMs: 50, now: () => now });
   try {
     assert.ok(gate.locked());
     assert.equal(launches.at(-1), gate.launchSecret(), 'open-home.html gets the lock page secret');
@@ -201,7 +201,7 @@ test('#68 gate: starts locked, AIs told "Haus is locked", unlock opens Home, Loc
 test('#68 gate without a password opens Home at once; Lock now says to set a password first', async () => {
   const dir = fresh('nopw');
   const port = 4689, base = `http://127.0.0.1:${port}`;
-  const gate = await openHomeGate({ port, dir });
+  const gate = await openHomeGate({ plainAddressForTests: true, port, dir });
   try {
     assert.ok(!gate.locked());
     const h = await launch(base, gate.launchSecret());
@@ -233,7 +233,7 @@ test('#68 Remote Mode with a password: through the tunnel everything is locked; 
   await everydayDir(dir);   // v0.3.3: web AIs through Remote Mode are an extra
   { const k = openInstallKey(dir); createRecoveryKeyFile(dir, k.imk); setHomePassword(dir, k.imk, PW); k.imk.fill(0); }
   const launches = [];
-  const gate = await openHomeGate({ port, dir, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'a'.repeat(40) }, onLaunch: (s) => launches.push(s) });
+  const gate = await openHomeGate({ plainAddressForTests: true, port, dir, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'a'.repeat(40) }, onLaunch: (s) => launches.push(s) });
   try {
     assert.ok(gate.locked());
     assert.equal(launches.at(-1), gate.launchSecret(), 'a local launch file leads to the lock page in Remote Mode too');
@@ -274,7 +274,7 @@ test('#68 review fixes: patina secret opens with a password (M1); a too-short ne
     const w = tr.wait(); assert.ok(w > 0);
     t += w; assert.equal(tr.begin(), null); tr.cancel();
     assert.equal(tr.wrongTries(), 8, 'cancel keeps the count');
-    const gate = await openHomeGate({ port, dir });
+    const gate = await openHomeGate({ plainAddressForTests: true, port, dir });
     try {
       assert.equal(await whoAnswers(base, port, aiToken(dir), '', 4000, { lockedIsLocked: true }), 'locked');
       assert.equal(await whoAnswers(base, port, aiToken(dir)), 'haus');

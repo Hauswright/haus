@@ -27,7 +27,7 @@ function walkFiles(dir) {
 test('E1 plaintext grep: zero canary plaintext or keys anywhere in dataDir, haus.log, or /api/diagnostics', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-e1-grep-'));
   const port = 4489;
-  const home = autoMintKeys(await startServer({ port, dir }));
+  const home = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir }));
   const base = `http://127.0.0.1:${port}`;
   try {
     // Launch browser session

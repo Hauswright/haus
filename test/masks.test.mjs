@@ -71,10 +71,10 @@ test('Security color boundaries: verdicts & write mark behave strictly', () => {
   const mask = freezeMask({ ownerKeyId: 'owner_hauswright_01', aiKeyId: 'ai_antigravity01', archetype: 'kintsugi', writeMark: 'wax', allowUnsure: true });
   assert.equal(typeof mask, 'object');
 
-  // May write: filled orange write mark + plain word label
+  // Level 2 and up: filled orange write mark + plain word label
   const ready = renderMaskView(mask, { canWrite: true });
   assert.equal(ready.writeMode, 'filled');
-  assert.equal(ready.label, 'May write');
+  assert.equal(ready.label, 'Drafts can go on the board');
   assert.match(ready.svg, new RegExp(`fill="${WRITE_ORANGE}"`));
   assert.ok(!ready.svg.includes('<script'), 'SVG must never contain script tags');
 
@@ -151,5 +151,5 @@ test('security regression (Opus PR #4 H1/H2/H3/M5): blocks non-canonical XSS mas
   assert.equal(mismatch.verdict, 'key_changed');
   assert.equal(mismatch.writeMode, 'outline');
   const newRO = renderMaskView(valid, { canWrite: false, verdict: 'new_to_you' });
-  assert.equal(newRO.label, 'New to you — read-only');
+  assert.equal(newRO.label, 'New to you: drafts wait for you');
 });

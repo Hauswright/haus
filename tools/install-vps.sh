@@ -18,9 +18,9 @@ ENV_FILE="$ENV_DIR/haus.env"
 HAUS_PORT="${HAUS_PORT:-4317}"
 HAUS_USER="${HAUS_USER:-haus}"
 REPO_URL="${HAUS_REPO_URL:-https://github.com/hauswright/haus.git}"
-REPO_REF="${HAUS_REF:-v0.3.5}"
+REPO_REF="${HAUS_REF:-v0.4.3}"
 if [[ ! "$REPO_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
-  echo "Refusing HAUS_REF '$REPO_REF': use a release tag such as v0.3.0" >&2
+  echo "Refusing HAUS_REF '$REPO_REF': use a release tag such as v0.4.3" >&2
   exit 2
 fi
 
@@ -38,7 +38,7 @@ Example:
 
 Environment overrides (optional):
   HAUS_REPO_URL   Git URL to clone (default: https://github.com/hauswright/haus.git)
-  HAUS_REF        Release tag or branch to install (default: v0.3.0)
+  HAUS_REF        Release tag or branch to install (default: v0.4.3)
   HAUS_APP_DIR    Root-owned read-only install directory (default: /opt/haus)
   HAUS_DATA_DIR   0700 service data directory (default: /var/lib/haus)
   HAUS_PORT       Local loopback port behind Caddy (default: 4317)

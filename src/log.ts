@@ -25,6 +25,6 @@ export function logTail(n = 40, noWords = false): string[] {
   try {
     if (!file) file = join(dataDir(), 'haus.log');
     const lines = readFileSync(file, 'utf8').trim().split('\n').slice(-n);
-    return noWords ? lines.map(l => / auto-signed \{/.test(l) ? l.replace(/,"title":.*\}$/, ',"words":"left out: the person sees them in Haus"}') : l) : lines;
+    return noWords ? lines.map(l => / mcp-init \{/.test(l) ? l.replace(/"client":"(?:[^"\\]|\\.)*",?/, '') : / tool-error \{/.test(l) ? l.replace(/,"error":.*\}$/, '}') : / auto-signed \{/.test(l) ? l.replace(/,"title":.*\}$/, ',"words":"left out: the person sees them in Haus"}') : l) : lines;
   } catch { return []; }
 }

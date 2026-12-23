@@ -2,15 +2,14 @@
 
 Every file in `src/` that is **not** imported from `src/main.ts` (the `Haus.exe` entry point) is tracked here and enforced in both directions by `test/unwired-reachability.test.mjs` in `npm test`.
 
-If a module is listed in Section 2, **it is NOT loaded by `Haus.exe`** (this list is for v0.4.2, the same as v0.4.0 and v0.4.1; `v0.3.5` and earlier also left `audit.ts` unloaded). No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
+If a module is listed in Section 2, **it is NOT loaded by `Haus.exe`** (this list is for v0.4.3, the same as v0.4.0 to v0.4.2; `v0.3.5` and earlier also left `audit.ts` unloaded). No doc, website copy, or UI text may present any library in Section 2 as an active `Haus.exe` feature until it is wired into `src/main.ts` with a live test and removed from this list.
 
 ---
 
-## 1. Standalone Entry Points & CLI Tools (Not Dead Code — 2 files)
+## 1. Standalone Entry Points & CLI Tools (Not Dead Code — 1 file)
 
 | File | Role | Entry Point |
 |---|---|---|
-| `src/serve.ts` | Standalone Home prototype server | `npm run home` (`package.json`) |
 | `src/provenance.ts` | Zero-dependency public provenance & key mark verifier library | `tools/verify-provenance.mjs` (`npm run verify:provenance`) |
 
 ---

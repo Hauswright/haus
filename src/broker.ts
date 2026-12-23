@@ -1,11 +1,12 @@
 // The key broker (T4, T11, review fixes 5 and 13). Note (#34): in v0.2.17 the broker runs in-process inside Haus
 // (separate-process isolation is planned for a later version); the room server talks to it through this boundary
 // and never sees a key. It adds the key to the outbound call itself, works out the worst-case cost itself (never
-// trusting a caller's estimate), reserves it before the call, and refuses a call that could pass a daily cap (in memory; resets each UTC day and on restart).
+// trusting a caller's estimate), reserves it before the call, and refuses a call that could pass a daily cap (each UTC day; `onSpend` lets the host save the counts, so a restart does not start them again).
 import { intIn } from './ids.js';
 
 export type Provider = 'claude' | 'gemini';
-export interface Caps { perMemberDayCents: number; perRoomDayCents: number; maxConcurrent: number }
+/** `members`: a lower daily cap for one member, inside the room's (v0.4.3: AIs that ask Claude API share one). */
+export interface Caps { perMemberDayCents: number; perRoomDayCents: number; maxConcurrent: number; members?: Record<string, number> }
 // Prices in cents per million tokens, set by the host from the provider's price page.
 export interface Price { inPerMTokCents: number; outPerMTokCents: number }
 export interface CallMeta { member: string; room: string }
@@ -30,7 +31,8 @@ export class KeyBroker {
       if (!pr) continue;
       for (const v of [pr.inPerMTokCents, pr.outPerMTokCents]) if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`bad ${p} price (must be above 0, or caps would be off)`);
     }
-    this.#caps = { ...caps }; this.#prices = structuredClone(prices); this.#send = send;
+    for (const v of Object.values(caps.members ?? {})) intIn(v, 0, 1e9);
+    this.#caps = { ...caps, members: { ...caps.members } }; this.#prices = structuredClone(prices); this.#send = send;
   }
 
   setKey(p: Provider, key: string): void { if (typeof key !== 'string' || key.length < 8) throw new Error('bad key'); this.#keys.set(p, key); } // write-only
@@ -43,7 +45,15 @@ export class KeyBroker {
   }
   setCaps(caps: Caps): void {
     for (const v of [caps.perMemberDayCents, caps.perRoomDayCents, caps.maxConcurrent]) intIn(v, 0, 1e9);
-    this.#caps = { perMemberDayCents: caps.perMemberDayCents, perRoomDayCents: caps.perRoomDayCents, maxConcurrent: caps.maxConcurrent };
+    for (const v of Object.values(caps.members ?? {})) intIn(v, 0, 1e9);
+    this.#caps = { perMemberDayCents: caps.perMemberDayCents, perRoomDayCents: caps.perRoomDayCents, maxConcurrent: caps.maxConcurrent, members: { ...caps.members } };
+  }
+  /** Told of every change to what was spent, before the call goes out: if it throws, nothing is sent. */
+  onSpend?: () => void;
+  /** The counts of the last days, to save and give back after a restart. More than today, so a clock set wrong and put right loses nothing. */
+  spent(): Record<string, number> { return Object.fromEntries([...this.#spent].slice(-12)); }
+  restoreSpent(saved: Record<string, number>): void {
+    for (const [k, v] of Object.entries(saved)) if (/^\d+\|[mr]:/.test(k) && Number.isFinite(v) && v > 0) this.#spent.set(k, Math.max(v, this.#spent.get(k) ?? 0));
   }
   toJSON() { return { providers: [...this.#keys.keys()] }; } // a broker never serialises a key
 
@@ -80,6 +90,14 @@ export class KeyBroker {
   }
   worstCaseCents(p: Provider, r: Request): number { const body = this.build(p, r); return this.#worstCase(p, body, outOf(p, body)); }
 
+  #memberCap(member: string): number { const own = this.#caps.members; return own && Object.hasOwn(own, member) ? Math.min(own[member], this.#caps.perMemberDayCents) : this.#caps.perMemberDayCents; }
+  /** Which daily cap a call would pass, priced at its worst case, or null when it fits. Sends and reserves nothing. */
+  overCap(p: Provider, req: Request, meta: CallMeta, now = Date.now()): 'member' | 'room' | null {
+    const reserve = this.worstCaseCents(p, req);
+    if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) return 'room';
+    return this.spentToday('m', meta.member, now) + reserve > this.#memberCap(meta.member) ? 'member' : null;
+  }
+
   async call(p: Provider, req: Request, meta: CallMeta, now = Date.now()) {
     const key = this.#keys.get(p);
     if (!key) throw new Error(`no ${p} key set`);
@@ -87,25 +105,26 @@ export class KeyBroker {
     const body = this.build(p, req); // built once: the same plain copy is priced and sent
     const reserve = this.#worstCase(p, body, outOf(p, body));
     if (this.#inFlight >= this.#caps.maxConcurrent) throw new Error('too many AI calls at once');
-    if (this.spentToday('m', meta.member, now) + reserve > this.#caps.perMemberDayCents) throw new Error('member daily cap reached');
+    if (this.spentToday('m', meta.member, now) + reserve > this.#memberCap(meta.member)) throw new Error('member daily cap reached');
     if (this.spentToday('r', meta.room, now) + reserve > this.#caps.perRoomDayCents) throw new Error('room daily cap reached');
+    try { this.#add(meta, reserve, now); } catch (e) { this.#add(meta, -reserve, now, false); throw new Error(`could not save the count: ${String((e as Error)?.message ?? e)}`); } // reserved (and saved) before the call, so parallel calls can't all pass the same check
     this.#inFlight++;
-    this.#add(meta, reserve, now); // reserved before the call, so parallel calls can't all pass the same check
     try {
       const header: Record<string, string> = p === 'claude' ? { 'x-api-key': key } : { 'x-goog-api-key': key };
       const res = await this.#send(p, body, header);
       // A missing or nonsense cost is charged at the reserve; a larger real cost is charged in full; never refunded.
       const c = res?.costCents;
-      if (typeof c === 'number' && Number.isFinite(c) && c > reserve) this.#add(meta, Math.ceil(c - reserve), now);
+      if (typeof c === 'number' && Number.isFinite(c) && c > reserve) { try { this.#add(meta, Math.ceil(c - reserve), now); } catch { /* counted in memory; the next save carries it, and the paid answer is kept */ } }
       return { status: Number(res?.status) || 0, body: redact(res?.body, key) };
     } catch (e) {
       throw new Error(String(redact(String((e as Error)?.message ?? e), key)));
     } finally { this.#inFlight--; }
   }
 
-  #add(meta: CallMeta, cents: number, now: number) {
+  #add(meta: CallMeta, cents: number, now: number, save = true) {
     const d = Math.floor(now / DAY);
     for (const k of [`${d}|m:${meta.member}`, `${d}|r:${meta.room}`]) this.#spent.set(k, (this.#spent.get(k) ?? 0) + cents);
+    if (save) this.onSpend?.();
   }
 }
 

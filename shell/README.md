@@ -17,7 +17,9 @@ a Haus window of its own and a normal Windows installer. It's built with Tauri 2
   never starts Haus by itself, so AI apps can reach Haus only while the window is open.
 - **Opening Home:** since v0.3.0 (#29), Home opens only through the per-start secret Haus writes in
   `open-home.html`. The window reads that address once the hello proof holds.
-- **Data:** the room stays in `%APPDATA%\Haus`, as before. Uninstalling leaves it there.
+- **Data:** the room stays in `%APPDATA%\Haus`, as before. Neither the installer nor the uninstaller touches it. The page for a PC that already has
+  Haus (upgrade, reinstall, uninstall) is `src-tauri/nsis/already-installed.nsh`; `tools/installer-check.ps1` tries it
+  on Windows. `src-tauri/nsis/installer.nsi` is Tauri's template with four marked changes.
 - **WebView2:** Windows 11 has it, and so do most Windows 10 PCs. When it is missing, the installer downloads
   Microsoft's WebView2 bootstrapper. That download is the only time the installer itself goes online.
 

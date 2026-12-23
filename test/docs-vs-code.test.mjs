@@ -48,10 +48,10 @@ test('Docs-vs-code: Daily cap (UTC + restart) wording matches src/broker.ts acro
   ];
   for (const f of files) {
     const text = read(...f);
-    assert.doesNotMatch(text, /per-run cap/i, `${f.join('/')} must not say "Per-run cap" (broker resets per UTC day and on restart)`);
+    assert.doesNotMatch(text, /per-run cap/i, `${f.join('/')} must not say "Per-run cap" (the count is per UTC day)`);
   }
   assert.match(read('ui', 'room.html'), /Daily spending limit \(\$\)/, 'ui/room.html must label the limit as a daily spending limit');
-  assert.match(read('ui', 'room.html'), /Resets each day \(UTC\) and whenever Haus restarts\./, 'ui/room.html must state UTC + restart reset');
+  assert.match(read('ui', 'room.html'), /Starts again each day \(UTC\)\. Restarting Haus does not reset it/, 'ui/room.html must say when the count starts again');
 });
 
 test('Docs-vs-code: zero external Google Fonts, honest provenance, honest VPS DCR flood note, and SPEC unwired disclaimer', () => {

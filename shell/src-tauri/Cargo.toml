@@ -1,6 +1,6 @@
 [package]
 name = "haus-shell"
-version = "0.4.2"
+version = "0.4.3"
 description = "Haus: the window and installer around the Haus service"
 edition = "2021"
 license = "Apache-2.0"

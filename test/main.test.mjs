@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { enter, launchIn } from './_at.mjs';
 
 const MAIN = fileURLToPath(new URL('../dist/main.js', import.meta.url));
 const PORT = 4431, B = `http://127.0.0.1:${PORT}`;
@@ -23,20 +24,15 @@ test('one Haus at a time: a second start shows the first and ends; Quit Haus in 
   const dir = mkdtempSync(join(tmpdir(), 'haus-main-'));
   const first = haus(dir);
   try {
-    await first.said(/Your Home is open at http:\/\/127\.0\.0\.1:4431\//);
+    await first.said(/Your Home is open at its own address on this computer/);
     const second = haus(dir);
     assert.equal(await second.exit, 0); assert.match(second.out(), /Haus is already open/);
     assert.equal((await fetch(B + '/', { redirect: 'manual' })).status, 401, 'bare GET / gets 401 (no session leak)');
-    const launchHtml = readFileSync(join(dir, 'open-home.html'), 'utf8');
-    const launchMatch = /\?t=([a-f0-9]{64})/.exec(launchHtml);
-    assert.ok(launchMatch, 'open-home.html carries the 256-bit per-start launch secret');
-    const launchRes = await fetch(`${B}/?t=${launchMatch[1]}`, { redirect: 'manual' });
-    assert.equal(launchRes.status, 200);
-    const localTokMatch = /#s=([a-f0-9]{64})/.exec(await launchRes.text());
-    assert.ok(localTokMatch, 'launch response carries port-scoped localToken');
-    const cookie = String(launchRes.headers.get('set-cookie')).split(';')[0];
-    assert.equal((await fetch(B + '/', { headers: { cookie } })).status, 200, 'the first is still there');
-    const quit = await fetch(B + '/api/quit', { method: 'POST', headers: { cookie, 'x-haus-session': localTokMatch[1], origin: B, 'content-type': 'application/json' }, body: '{}' });
+    assert.ok(launchIn(dir), 'open-home.html carries the 256-bit per-start launch secret');
+    const page = await enter(launchIn(dir));
+    assert.equal(page.status, 200); assert.ok(page.token, 'launch response carries port-scoped localToken');
+    assert.equal((await page.me('/')).status, 200, 'the first is still there');
+    const quit = await page.me('/api/quit', {});
     assert.equal(quit.status, 200);
     assert.equal(await Promise.race([first.exit, new Promise(r => setTimeout(() => r('still running'), 5000))]), 0, 'the program ended by itself');
     await assert.rejects(fetch(B + '/'));

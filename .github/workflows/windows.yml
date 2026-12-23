@@ -5,9 +5,15 @@ on:
     branches:
       - master
   workflow_dispatch:
+    inputs:
+      only:
+        description: One job, or all of them. A run of one job doesn't stop a run of another.
+        type: choice
+        options: [all, windows-test, browsers, installer]
+        default: all
 
 concurrency:
-  group: windows-gate-${{ github.ref }}
+  group: windows-gate-${{ github.ref }}-${{ inputs.only || 'all' }}
   cancel-in-progress: true
 
 # Read-only (outside review, 2026-12-17): the job runs npm ci and third-party build steps, so it gets no write token.
@@ -17,6 +23,7 @@ permissions:
 
 jobs:
   windows-test:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'windows-test' }}
     name: Windows Suite & EXE Self-Test
     runs-on: windows-latest
     timeout-minutes: 15
@@ -295,3 +302,121 @@ jobs:
         run: |
           Write-Error "Windows checks failed (npm test: ${{ steps.test.outputs.exit_code }}, build-exe: ${{ steps.exe.outputs.exit_code }}, dpapi: ${{ steps.dpapi.outputs.exit_code }})"
           exit 1
+
+  # Home's own address (src/address.ts) in the browsers people have, against another program on the port.
+  browsers:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'browsers' }}
+    name: Home's address in ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Edge, Chrome and Firefox on Windows', os: windows-latest, run: 'edge chrome firefox' }
+          - { name: 'Safari, Chrome and Firefox on macOS 26', os: macos-26, run: 'safari chrome firefox' }
+          - { name: 'a Mac, where Haus must not start (macOS 15)', os: macos-15, run: 'refused' }
+          - { name: 'Chrome and Firefox on Linux with IPv6', os: ubuntu-latest, run: 'chrome firefox' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node 22.23.5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.5'
+          cache: 'npm'
+
+      - name: Build, and the address tests
+        shell: bash
+        run: |
+          npm ci
+          npx tsc -p .
+          node -e "require('dns').lookup('a1b2.localhost',{all:true},(e,a)=>console.log('the system says a name under localhost is', e?.code ?? JSON.stringify(a)))"
+          if [ '${{ matrix.run }}' != refused ]; then node --no-warnings --test test/home-address.test.mjs; fi
+
+      - name: Browsers
+        if: matrix.run != 'refused'
+        env:
+          HAUS_MAC_TRIAL: '1'             # on a Mac Haus starts for this test only; elsewhere this does nothing
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then sudo safaridriver --enable; fi
+          bad=0
+          for b in ${{ matrix.run }}; do node tools/address-check.mjs $b || bad=1; done
+          exit $bad
+
+      # Someone on the network who answers for every name: does the system still keep *.localhost to itself?
+      - name: The same with a false name server (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HAUS_MAC_TRIAL: '1'
+        shell: bash
+        run: |
+          sudo "$(command -v node)" tools/false-dns.mjs > "$RUNNER_TEMP/dns.txt" 2>&1 &
+          sleep 2; cat "$RUNNER_TEMP/dns.txt"
+          networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' > "$RUNNER_TEMP/services.txt"
+          while read -r s; do sudo networksetup -setdnsservers "$s" 127.0.0.1; done < "$RUNNER_TEMP/services.txt"
+          sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; sleep 3
+          got=0; node tools/false-dns.mjs ask || got=$?
+          bad=0
+          if [ '${{ matrix.run }}' != refused ]; then bad=$got; node tools/address-check.mjs safari || bad=1; fi
+          while read -r s; do sudo networksetup -setdnsservers "$s" empty; done < "$RUNNER_TEMP/services.txt"
+          echo 'names under localhost that the network was asked for:'; grep -c '\.localhost' "$RUNNER_TEMP/dns.txt" || true
+          exit $bad
+
+      - name: Haus says why and writes no launch file
+        if: matrix.run == 'refused'
+        shell: bash
+        run: |
+          export HAUS_HOME="$RUNNER_TEMP/haus"; mkdir -p "$HAUS_HOME"
+          if node dist/main.js --no-open; then echo 'it started'; exit 1; fi
+          cat "$HAUS_HOME/last-error.txt"; test ! -e "$HAUS_HOME/open-home.html"
+
+  # Builds the Windows installer and tries it over the last public release with a room in it: upgrade, reinstall,
+  # uninstall. Pictures of each window are kept with the run.
+  installer:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'installer' }}
+    name: Installer over an earlier Haus
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node 22.23.5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.5'
+          cache: 'npm'
+
+      - name: Build Haus.exe and the installer
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit 1 }
+          npm run build:exe
+          if ($LASTEXITCODE) { exit 1 }
+          node tools/build-shell.mjs
+          exit $LASTEXITCODE
+
+      - name: Upgrade, reinstall and uninstall over v0.4.2
+        shell: pwsh
+        run: |
+          $old = "$env:RUNNER_TEMP\old-setup.exe"
+          Invoke-WebRequest 'https://github.com/Hauswright/haus/releases/download/v0.4.2/Haus-v0.4.2-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'EA6A825B33C1E9AF4C819BA6CC51EA021A339C5BBF21033176B54FB9EA2BE454') { throw 'the v0.4.2 installer is not the released file' }
+          $v = (Get-Content VERSION).Trim()
+          ./tools/installer-check.ps1 -New "$PWD\build\release\$v\Haus-$v-setup.exe" -Old $old -Shots "$env:RUNNER_TEMP\shots"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-windows
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

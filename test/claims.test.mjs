@@ -54,7 +54,7 @@ function tool(port, home_, key = token) {
 }
 
 before(async () => {
-  home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
   oldToken = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   token = home.keys.mint('claude-desktop').key.key;
@@ -133,7 +133,7 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const personOnly = ['room.decide(', 'room.decideSetup(', 'room.answerAsk(', 'room.setPerson(', 'room.setPaused(', 'room.setLook(', 'addToClaudeDesktop(', 'opts.onQuit', 'room.export(', 'keys.mint(', 'keys.revoke(', 'keys.setLegacy(', 'connectInfo(',
     'room.setControl(', 'room.setSelfName(', 'room.tipDone(', 'room.decideDrafts(', 'room.undoDrafts(', 'keys.renameByPerson(',   // v0.2.10: the level, self-names, tips, draft cards, renaming an AI
     'room.clearFriction(', 'room.ackModel(', 'keys.setCap(', 'frictionMarkdown(', 'modelsView(',   // v0.2.10: emptying the friction log and saving it, reading a model card, limiting one AI
-    'room.touchPerson(', 'room.setIdlePolicy(', 'room.resetIdle('];   // v0.3.0 (M9): person presence and idle policy/reset
+    'setAskClaude(', 'room.touchPerson(', 'room.setIdlePolicy(', 'room.resetIdle('];   // v0.3.0 (M9): person presence and idle policy/reset
   for (const name of personOnly) {
     assert.ok(!aiPart.includes(name), `the AI part calls ${name}`);
     assert.ok(browserPart.includes(name), `${name} is in the browser part (so this check looks for the right names)`);
@@ -144,13 +144,13 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const mcp = readFileSync(join(ROOT, 'src', 'mcp.ts'), 'utf8');
   assert.ok(!/['"`]\/api\//.test(mcp), 'mcp.ts names no /api/ route'); assert.ok(!/cookie/i.test(mcp));
   const names = [...mcp.matchAll(/\{ name: '(haus_[a-z_]+)'/g)].map(m => m[1]);
-  assert.equal(names.length, 22); assert.ok(!names.some(n => /sign|decide|approve|answer|pause|resume|quit|connect|look/.test(n)), names.join());
+  assert.equal(names.length, 23); assert.ok(!names.some(n => /sign|decide|approve|answer|pause|resume|quit|connect|look/.test(n)), names.join());
 });
 
 test('claim: what an AI writes reaches the page as data, never as markup; the pages allow no inline script', async () => {
   // Haus is restarted here (same data folder): the claim before this one spent the minute's write cap on purpose.
   await home.close();
-  home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir, claudeConfigs: [claudeFile], onQuit: () => { quits++; } })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   home.server.on('request', (req) => seenByService.push([req.method, req.url, 'authorization' in req.headers]));
   cookie = String((await call('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
   const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>"\'&lt;';
@@ -179,7 +179,7 @@ test('claim: what an AI writes reaches the page as data, never as markup; the pa
 test('claim: the caps hold. The 31st AI write in a minute is refused and writes nothing', async () => {
   // a fresh service, so this minute's count starts at zero
   const d = mkdtempSync(join(tmpdir(), 'haus-claims-cap-')), port = PORT + 20;
-  const h = autoMintKeys(await startServer({ port, dir: d }));
+  const h = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir: d }));
   try {
     const t = h.keys.mint('claude-desktop').key.key;
     const post = (path, body) => call('POST', path, { port, body, headers: { authorization: `Bearer ${t}` } });

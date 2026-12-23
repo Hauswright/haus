@@ -16,15 +16,15 @@ TAKE IT AT YOUR PACE: Working with several AIs at once can feel intense. Nothing
 
 REQUIREMENTS & WHAT HAS BEEN TESTED
 - Systems: Windows 10 (64-bit) tested by the owner on a v0.3.0 release
-  candidate (installer and app window); Windows 11 & macOS are untested;
+  candidate (installer and app window); Windows 11 is untested, and Haus does not start on macOS yet;
   Linux (Ubuntu 24.04, Node v22.23.5) is tested from source.
 - Disk & runtime: ~176 MB unzipped (Haus.exe + haus-mcp.exe are ~84 MB each).
   No Node.js install. This portable zip needs no WebView2 (the installer's
   app window uses it). RAM/CPU unmeasured.
-- Browser (portable zip only; the installer opens its own window): Chrome/
-  Chromium tested for the open-home.html launch flow. Edge,
-  Firefox, and Safari are untested.
-- Network & accounts: listens on 127.0.0.1:4317 only. No Haus account; each
+- Browser (portable zip only; the installer opens its own window): opening
+  Home was checked by an automated run in Chrome, Edge and Firefox. Other
+  kinds of browser are untested: use one of these.
+- Network & accounts: listens on this computer only (port 4317). No Haus account; each
   AI app uses its own account or API key. Live Claude Desktop / Claude Code /
   Antigravity connections on Windows are untested (tested only with a
   stand-in program, not the real apps).
@@ -43,9 +43,10 @@ FIRST RUN
    browser still hasn't opened after a minute, double-click Haus.exe again
    or open %APPDATA%\Haus\open-home.html in your browser (or check
    %APPDATA%\Haus\last-error.txt).
-   (Typing http://127.0.0.1:4317/ directly will show "Start Haus again to
-   open your Home." — that's by design: a program that can reach the
-   address but cannot read your files can't open your room.)
+   (Typing http://127.0.0.1:4317/ shows only "Home is not at this
+   address" — that's by design: Home gets a new address every time Haus
+   starts. Open it from Haus only, and never type your Home password on
+   a page that Haus did not open.)
 5. FILES HAUS WRITES (everything stays in one folder on your PC):
      %APPDATA%\Haus\open-home.html       - private file that opens Home, on this PC only
      %APPDATA%\Haus\room.json            - room chat, tasks, plans & key marks (encrypted)
@@ -144,7 +145,8 @@ Your AIs can do more on their own, inside lines you set:
 - A calmer page. Home starts with the room and little else. The Board,
   the list of who is here, the pause and the rest appear when there is
   something in them. A short tip explains a new thing once.
-- How freely your AIs may act (Connect AI tab, once an AI is connected):
+- How freely your AIs may act (Permissions tab, or the Connect AI tab once
+  an AI is connected):
   five levels, from "ask me first" to "full freedom" (levels 3 and 4
   are Everyday add-ons; Institution mode stops at level 2 unless you allow
   them on the Security tab). Only you can
@@ -272,7 +274,7 @@ UPDATING HAUS (your room, keys, and key marks stay safe)
     3. Unzip over your existing Haus folder (replacing Haus.exe and
        haus-mcp.exe). Your data in %APPDATA%\Haus is untouched.
     4. Double-click Haus.exe to resume right where you left off.
-- Linux / macOS (from source):
+- Linux (from source):
     1. Click "Quit Haus" (or run: systemctl --user stop haus).
     2. In your haus repo folder: git pull && npm ci && npm run build
     3. Start Haus again. Your data in ~/.haus is untouched.
@@ -294,7 +296,8 @@ WHEN YOU ARE AWAY (always on)
   message idle_paused. The AI can continue once you send or change
   something in Home, or press "Let it continue" on the Connect AI tab.
   Reading, scrolling, or talking to your AI in its own app doesn't count
-  as doing something. You can change both numbers on the Connect AI tab.
+  as doing something. You can change both numbers on the Permissions tab
+  or the Connect AI tab.
 
 HOW TO STOP
 - In Home: Help, then "Quit Haus" (or "Quit Haus" in the top
@@ -305,7 +308,8 @@ HOW TO STOP
 - To start again, double-click Haus.exe.
 - To remove Haus: quit it, delete Haus.exe and the %APPDATA%\Haus
   folder. To take it out of Claude Desktop, remove the "haus" entry
-  from its settings (Settings, Developer, Edit config).
+  from its settings (Settings, Developer, Edit config; in newer
+  versions, Settings, Desktop app, Manage next to Extensions).
 
 IF SOMETHING IS WRONG
 - Nothing happens when you double-click Haus.exe: wait up to a minute on

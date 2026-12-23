@@ -132,7 +132,7 @@ case "${1:---help}" in
       if systemctl --user enable haus.service && systemctl --user restart haus.service; then
         sleep 0.5
         if systemctl --user is-active --quiet haus.service; then
-          echo "Enabled and active: haus.service (http://127.0.0.1:4317/)"
+          echo "Enabled and active: haus.service (open ~/.haus/open-home.html to see Home)"
         else
           echo "warning: haus.service was enabled but is not active yet; check 'journalctl --user -u haus.service'" >&2
         fi

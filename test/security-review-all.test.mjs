@@ -48,7 +48,7 @@ test('attack: SSE /api/events stream is severed on logout & rotate-secret, rotat
   const port = nextPort++;
   const publicUrl = 'https://haus.sec.test';
   const publicHost = 'haus.sec.test';
-  const h = autoMintKeys(await startServer({ port, dir, remote: { publicUrl } }));
+  const h = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir, remote: { publicUrl } }));
   try {
     const loginA = await rawReq(port, {
       method: 'POST', path: '/remote/login', host: publicHost,
@@ -132,7 +132,7 @@ test('attack: per-IP DCR/token isolation, ::ffff: proxy normalization, IPv6 /64 
   const port = nextPort++;
   const publicUrl = 'https://haus.sec.test';
   const publicHost = 'haus.sec.test';
-  const h = autoMintKeys(await startServer({ port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1'] } }));
+  const h = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir, remote: { publicUrl, trustedProxies: ['127.0.0.1'] } }));
   try {
     const cb = 'https://claude.ai/api/mcp/auth_callback';
 
@@ -313,7 +313,7 @@ test('attack: Sec-Fetch-Site blocks cross-site browser requests, dataDir sets 07
 
   // Sec-Fetch-Site: cross-site GET / does NOT mint local cookie, and cross-site /api/room gets 403
   const port = nextPort++;
-  const srv = autoMintKeys(await startServer({ port, dir: created }));
+  const srv = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir: created }));
   try {
     const crossHome = await rawReq(port, { path: '/', headers: { 'sec-fetch-site': 'cross-site' } });
     assert.equal(crossHome.headers['set-cookie'], undefined, 'cross-site navigation must not receive local session cookie');
@@ -341,16 +341,16 @@ test('attack (Windows 10 EOL hardening): System32 full-path pinning blocks CWD/U
   assert.equal(winSystemExe('notepad.exe', { SystemRoot: 'C:\\Windows\\..\\Temp' }), 'C:\\Windows\\System32\\notepad.exe');
 
   // 2. Zero cmd.exe (CVE-2024-24576 BatBadBut) + strict target allowlist (explorer.exe primary on Win10)
-  const urlWays = windowsOpenWays('http://127.0.0.1:4317/', { SystemRoot: 'C:\\Windows' });
+  const urlWays = windowsOpenWays('C:\\Users\\Hauswright\\AppData\\Roaming\\Haus\\open-home.html', { SystemRoot: 'C:\\Windows' });
   assert.equal(urlWays.length, 2);
   assert.equal(urlWays[0][0], 'C:\\Windows\\explorer.exe');
   assert.equal(urlWays[1][0], 'C:\\Windows\\System32\\rundll32.exe');
   assert.ok(!urlWays.some(([bin]) => /cmd/i.test(bin)), 'must never spawn cmd.exe on Windows');
   const errWays = windowsOpenWays('C:\\Users\\Web&Anx\\AppData\\Roaming\\Haus\\last-error.txt', { SystemRoot: 'C:\\Windows' });
   assert.equal(errWays[0][0], 'C:\\Windows\\System32\\notepad.exe', 'path with & opens safely via System32\\notepad.exe without cmd.exe shell parsing');
-  assert.deepEqual(windowsOpenWays('http://evil.example/payload'), [], 'non-loopback URLs refused');
+  for (const url of ['http://evil.example/payload', 'http://127.0.0.1:4317/', `http://${'a'.repeat(32)}.localhost:4317/`]) assert.deepEqual(windowsOpenWays(url), [], 'no address is opened, only the launch file');
   assert.deepEqual(windowsOpenWays('C:\\Users\\Hauswright\\AppData\\Roaming\\Haus\\payload.bat'), [], 'non-.txt local files refused');
-  assert.deepEqual(windowsOpenWays('http://127.0.0.1:4317/\r\ncalc.exe'), [], 'CRLF control characters refused');
+  assert.deepEqual(windowsOpenWays('C:\\Users\\Hauswright\\Haus\r\ncalc.exe\\open-home.html'), [], 'CRLF control characters refused');
 
   // 3. Exact numeric SID parsing for Windows 10 Home (COMPUTERNAME === USERNAME, Microsoft Account, non-English)
   assert.equal(parseWhoamiSid('"Hauswright\\Hauswright","S-1-5-21-1111111111-2222222222-3333333333-1001"\r\n'), 'S-1-5-21-1111111111-2222222222-3333333333-1001');
@@ -403,7 +403,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
   // 3. Live server: anti-impersonation guard; the callsign never re-rolls when the mark is made
   const dir = mkdtempSync(join(tmpdir(), 'haus-sig-naming-'));
   const port = nextPort++;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const home = await rawReq(port, { path: `/?t=${srv.launchSecret}` });

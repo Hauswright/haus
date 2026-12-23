@@ -30,6 +30,7 @@
   <section class="guide" id="guide" aria-label="Setup guide" hidden>
     <ol class="guide-dots" id="guide-dots" aria-hidden="true"></ol>
     <p class="guide-line"><span class="guide-count" id="guide-count"></span> <strong id="guide-label"></strong></p>
+    <p class="hint" id="guide-skipped" hidden></p>
     <p class="guide-say" id="guide-say"></p>
     <details class="guide-expect" id="guide-expect"><summary>What to expect</summary>
       <ol>
@@ -38,14 +39,15 @@
         <li><strong>An AI in an app is here only while you talk to it there.</strong> It doesn't sit in the room on its own. In Everyday mode, Claude API can answer right in the room when you write.</li>
         <li><strong>You stay in charge.</strong> AIs start at "ask me first", and every plan an AI puts in Haus waits until you press Sign plan and then confirm, even if you give them more freedom later. Your signature is a record, not a lock. Haus gives an AI no way to click, type or run anything on your computer; your AI app can, with its own tools, so leave its "ask before acting" prompts on.</li>
         <li><strong>Your room stays on this computer.</strong> Haus sends nothing off it unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any online AI you connect sends what it reads here to its own company. A model you run on this computer reads it on this computer.</li>
-        <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Let it continue" on the Connect AI tab, where you can also change both numbers.</li>
+        <li><strong>Your AIs rest when you're away.</strong> By default, after 15 minutes with no activity from you in Home, Haus answers up to 20 more AI requests (progress on a plan you signed doesn't count), then pauses them until you send or change something here or press "Let it continue" on the Connect AI tab. You can change both numbers there or on the Permissions tab.</li>
         <li><strong>Haus runs only when you start it.</strong> <span class="in-tab">Closing this tab leaves it running: start Haus again to reopen Home, and press "Quit Haus" in the top bar to stop it.</span><span class="in-window" hidden>Closing this window stops it, the same as "Quit Haus" in the top bar. Open Haus from the Start menu to come back.</span></li>
       </ol>
     </details>
     <p class="guide-row"><button type="button" class="solid small" id="guide-go" hidden></button> <button type="button" class="ghost small" id="guide-hide">Hide the guide</button></p>
     <p class="guide-important" id="guide-important" role="note"><strong>Important:</strong> an AI app that controls your screen can press Haus buttons as you, even Sign plan. While one is running, quit Haus, or lock it if you set a Home password.</p>
   </section>
-  <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again; this page reconnects by itself.</p>
+  <div class="banner" id="seal-notices" role="status" hidden></div>
+  <p class="banner bad" id="offline" role="status" hidden>Haus isn't answering. If you quit Haus, start it again to open Home.</p>
   <p class="sr" id="appeared" role="status" aria-live="polite"></p>
   <p class="banner free" id="freedom" role="status" hidden><strong>Full freedom is on.</strong> <span>Tasks your AIs draft go on the board right away, and you can take them off. Every plan still waits for your signature: Haus never signs one for you.</span>
     <button type="button" class="solid small" id="freedom-off">Back to ask me first</button> <button type="button" class="ghost small" id="freedom-log" hidden></button></p>
@@ -112,7 +114,10 @@
       <button type="button" class="ghost small" id="pause" aria-pressed="false">Pause AI access</button>
     </div>
     <section class="token-panel" id="token-panel" aria-label="Claude API use and cost" hidden></section>
-    <div class="here" id="here" aria-label="Who is here" hidden></div>
+    <div class="here" id="here" role="group" aria-label="Who is here" hidden>
+      <button type="button" class="fold" id="ais-fold" aria-expanded="true" aria-controls="here-ais" hidden><span class="arrow" aria-hidden="true"></span><span><span id="ais-fold-count"></span><span class="hint" id="ais-fold-doing"></span><strong id="ais-fold-warn"></strong></span><span class="dot" aria-hidden="true"></span></button>
+      <div class="here-ais" id="here-ais" role="group" aria-label="Your AIs"></div>
+    </div>
     <form class="add me-form" id="me-form" hidden>
       <label class="sr" for="me-name">The name you go by in the room</label>
       <input id="me-name" type="text" maxlength="40" autocomplete="off" placeholder="The name you go by in the room (your AIs see it)">
@@ -120,9 +125,8 @@
     </form>
     <p class="said bad" id="me-note" role="alert"></p>
     <p class="banner" id="paused" role="status" hidden><strong>AI access is paused.</strong> Your AIs can't read or write anything here until you resume it. You can still write.</p>
-    <div class="banner" id="seal-notices" role="status" hidden></div>
     <p class="banner bad" id="recovery-unsaved" role="status" hidden>Haus can't tell whether your recovery key was ever saved: it was made before Haus asked you to type part of it back. If you forget your Home password, that key is the only way back. Make a new one now and type its last 4 characters to confirm you saved it. (If you just used this key to get back in, it still works. To set a Home password, make a new key first.) <button type="button" class="solid small" id="recovery-unsaved-go">Make a new recovery key</button></p>
-    <p class="banner bad" id="recovery-replaced" role="status" hidden>Your recovery key was replaced (<span id="recovery-replaced-at"></span>). The key you had before no longer works. If you did not do this, something on this computer used your open Home: make a new recovery key and type its last 4 characters to confirm you saved it, then set a Home password on the Security tab. <button type="button" class="ghost small" id="recovery-replaced-ok">I did this</button></p>
+    <p class="banner bad" id="recovery-replaced" role="status" hidden>Your recovery key was replaced (<span id="recovery-replaced-at"></span>). The key you had before no longer opens the files in your Haus folder; it still opens copies made earlier. If you did not do this, something on this computer used your open Home: make a new recovery key and type its last 4 characters to confirm you saved it, then set a Home password on the Security tab. <button type="button" class="ghost small" id="recovery-replaced-ok">I did this</button></p>
     <section class="banner" id="recovery-offer" role="region" aria-label="Recovery key offer" hidden>
       <p><strong>Save a recovery key for your Haus folder.</strong> Your data is protected by your Windows account. Copying this folder to another PC, another Windows account, reinstalling Windows, or having an administrator reset your Windows password means the folder can't be opened without a recovery key.</p>
       <p><button type="button" class="solid small" id="recovery-offer-create">Create recovery key</button></p>
@@ -159,10 +163,12 @@
   </main>
   <main id="board" class="pane" hidden>
     <h1>Board</h1>
-    <p class="lede">The tasks you and your AIs share. Your AIs add tasks, take them on and finish them. A task you add, or one given to you, is yours: an AI can add a note or say it looks done, but only you can close it. You can add, close and reopen tasks here.</p>
+    <p class="lede">The tasks you and your AIs share. Your AIs add tasks, take them on and finish them. A task you add, or one given to you, is yours: an AI can add a note or say it looks done, but only you can close it. You can add, close and reopen tasks here. Claude (API) is shown up to 10 of its open tasks, yours first, when it answers in the room. It has no tools, so it can't mark a task done itself.</p>
     <form class="add" id="task-form">
       <label class="sr" for="task-title">A new task</label>
       <input id="task-title" type="text" maxlength="200" autocomplete="off" placeholder="Add a task for the board">
+      <label class="sr" for="task-owner">Who the task is for</label>
+      <select id="task-owner"></select>
       <button type="submit" class="solid" id="task-add">Add task</button>
     </form>
     <p class="said bad" id="task-note" role="alert"></p>
@@ -175,7 +181,7 @@
     </section>
     <section id="notes-part" hidden>
       <h2 class="sub">Notes your AIs keep for themselves</h2>
-      <p class="lede">Each AI keeps notes for its own next session, so it can pick up where it stopped. You can read them here, but only that AI can change them.</p>
+      <p class="lede">Each AI keeps notes for its own next session, so it can pick up where it stopped. You can read them here, but only that AI can change them. The page of Claude (API) is different: you can change it too.</p>
       <div id="notes"></div>
     </section>
   </main>
@@ -208,6 +214,7 @@
         <li>In a chat, say: <q>Join my Haus room and say hello.</q></li>
       </ol>
       <details><summary>Do it by hand instead</summary><p>In Claude Desktop, open Settings, then Developer, then Edit config. Add the settings shown here:</p>
+        <p class="hint">No Developer tab? Newer versions moved it: Anthropic's help says local MCP servers are under Settings, Desktop app, Manage (next to Extensions). You can also open the file itself: <code>%APPDATA%\Claude\claude_desktop_config.json</code> on Windows, <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> on a Mac, <code>~/.config/Claude/claude_desktop_config.json</code> on Linux.</p>
         <p><button type="button" class="ghost show" data-kind="claude-desktop" data-out="desktop-json">Show the settings</button> <span class="said bad" role="alert"></span></p>
         <pre id="desktop-json" hidden></pre><button type="button" class="ghost copy" data-copy="desktop-json" hidden>Copy</button></details>
     </section>
@@ -222,7 +229,7 @@
     <section class="way" id="claude-api-way" data-needs="claude" hidden>
       <h2>Claude API (direct in the room)</h2>
       <p class="callout sev-warn extra-off" id="claude-api-off" hidden><span class="sev-badge">Off</span> Claude API in the room is an add-on, and it is off in Institution mode: Haus refuses Claude API requests, and once you pick Institution it forgets any key it was started with. You can allow it on the Security tab, under "How Haus runs"; then paste the key here, or start Haus again.</p>
-      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
+      <p class="callout sev-info"><span class="sev-badge">Starts OFF</span> When you turn this on, Claude (API) answers right in your room. It uses paid API credits from your Claude Console account, up to a daily spending limit you set, and it can't use any tools. For each answer Haus sends Anthropic recent messages from your room (yours and your AIs') with the names of files they point at, the name you go by, the time, how many plans and questions wait for you, the names of your connected AIs, Claude's notes page, and the board tasks given to Claude (API) or left by it for you. Your other AIs can ask it questions only if you allow that on the Permissions tab. Haus keeps your key only in memory while it runs and never saves it to disk or backups.</p>
       <p class="hint"><strong>Paste it again after each start.</strong> Haus forgets the key when it closes (also after Quit Haus), on purpose, so it is never on disk.</p>
       <p id="claude-api-status" class="hint" role="status">Off (no key added).</p>
       <form class="add" id="claude-api-key-form">
@@ -235,10 +242,11 @@
       <div class="api-opts">
         <label for="claude-api-model">Model
           <select id="claude-api-model"></select>
+          <span class="hint" id="claude-api-prices"></span>
         </label>
         <label for="claude-api-cap">Daily spending limit ($)
           <input id="claude-api-cap" type="number" min="0.10" max="100" step="0.50" value="5.00">
-          <span class="hint">Resets each day (UTC) and whenever Haus restarts.</span>
+          <span class="hint">Starts again each day (UTC). Restarting Haus does not reset it.</span>
         </label>
         <label for="claude-api-max-out">Longest reply (in tokens; 1 token is about 4 letters)
           <select id="claude-api-max-out">
@@ -269,11 +277,12 @@
           </ul></li>
         <li>Start Gemini again and say: <q>Join my Haus room and say hello.</q> It shows up here as <strong>Gemini</strong>, next to your other AIs.</li>
       </ol>
-      <p class="hint">Can't find the file? In <code>agy</code>, type <code>/mcp</code>. In the Antigravity app, open Customizations, Installed, MCP Servers, then "Copy Config File Path".</p>
+      <p class="hint">Can't find the file? In <code>agy</code>, type <code>/mcp</code>. In the Antigravity app, open Plugins, Installed, MCP Servers, then "Copy Config File Path" (older versions call Plugins "Customizations"). No MCP Servers there? Set Settings, General, Interface Layout to Software Engineering.</p>
     </section>
     <section class="way" id="other-way" data-needs="other" hidden>
       <h2>Another AI app</h2>
       <p>Any app that can start a local MCP server. Give the AI the name it should have in the room, then add what this shows to that app's MCP settings.</p>
+      <p class="hint">For the ChatGPT desktop app or Codex, use the same command, arguments and key in their own form: <code>codex mcp add haus --env HAUS_AI_KEY=&lt;key&gt; -- &lt;command and arguments&gt;</code>. They share one settings file, <code>~/.codex/config.toml</code>. The ChatGPT website can't start a program on your computer. Not yet tested with Haus.</p>
       <form class="add" id="other-form">
         <label class="sr" for="other-name">The AI's name in the room</label>
         <input id="other-name" type="text" maxlength="40" autocomplete="off" placeholder="The AI's name in the room">
@@ -325,15 +334,27 @@
   </main>
   <main id="permissions" class="pane" hidden>
     <h1>Permissions</h1>
-    <p class="lede">AIs start with the least freedom: the settings that give them more start off. The main things you allow are shown here, and most can be undone with one press. Mode and add-ons are on the Security tab. Claude API and the limits for when you're away are on the Connect AI tab.</p>
+    <p class="lede">Set what your AIs may do in Haus. In a new Haus the level is 0 and self-naming is off. Turning either up asks you to confirm; turning it back down is one press.</p>
     <section class="way" id="perm-summary-box">
-      <h2>What is on right now</h2>
+      <h2>For all your AIs</h2>
       <div id="perm-summary"></div>
-      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Set freedom to level 0, turn off self-naming and the old key</button> <span id="perm-said" class="said" role="status"></span></p>
+      <p class="row"><button type="button" class="ghost" id="perm-reset-all">Set freedom to level 0, turn off self-naming, asking Claude API and the old key</button> <span id="perm-said" class="said" role="status"></span></p>
+    </section>
+    <section class="way" id="perm-ais-box">
+      <h2>For one AI</h2>
+      <div id="perm-ais"></div>
+    </section>
+    <section class="way" id="perm-more-box">
+      <h2>Set on another tab</h2>
+      <div id="perm-more"></div>
+    </section>
+    <section class="way" id="perm-facts-box">
+      <h2>Good to know (nothing to set here)</h2>
+      <div id="perm-facts"></div>
     </section>
     <section class="way" id="perm-log-box">
       <h2>Permission log</h2>
-      <p class="hint">Everything you allowed, changed, skipped or undid, newest first. Kept on this computer only.</p>
+      <p class="hint">What you allowed, changed, skipped or undid, newest first. Kept on this computer only. Not listed here: the limit for when you're away, letting an AI continue after it, removing a "from outside" warning, a model card's limit, a new recovery key, and how you chose to protect Home.</p>
       <div id="perm-log"></div>
     </section>
   </main>
@@ -352,7 +373,7 @@
     </section>
     <section class="way" id="record-part">
       <h2>Work record</h2>
-      <p class="hint">A history of what happened in this Haus: plans proposed, signed or declined, steps and tasks, work AIs handed over, and changes to permissions (levels, mode, add-ons, connections, key marks). Haus only adds to it and never shortens or rewrites it. Each entry is linked to the one before, and the newest is signed with this Home's own key. If an entry is removed, changed or cut off, the check below shows it.</p>
+      <p class="hint">A history of what happened in this Haus: plans proposed, signed or declined, steps and tasks, work AIs handed over, and changes to permissions (levels, mode, add-ons, connections, key marks). Haus only adds to it and never shortens or rewrites it. Each entry is linked to the one before, and the newest is signed with this Home's own key. If an entry is removed, changed or cut off, the check below shows it, unless someone put back older copies of the record and your room together, or holds this Home's keys. An export you keep elsewhere shows that too.</p>
       <p class="hint"><strong>Witnessed</strong>: Haus saw it happen (a request to Haus, a button you pressed, or something Haus did). <strong>Reported</strong>: an AI says it did work that Haus did not see. This is a record, not a lock: what an AI does outside Haus appears here only if the AI reports it.</p>
       <p class="record-check" id="record-check" role="status">Checking…</p>
       <p class="hint" id="record-key"></p>
@@ -387,7 +408,7 @@
       <h2>Home password</h2>
       <p class="hint" id="pw-state">Optional. With a password, Haus opens to a lock screen first, every time it starts. Your room's encryption key opens only with the password<span class="win-only"> and your Windows account</span>, so a copied Haus folder needs the password (or your recovery key) too. While Home is locked, your AI apps are told "Haus is locked" and can't read or post. It does not protect against harmful software running under your account while Home is unlocked.</p>
       <p class="hint" id="pw-why"><strong>Why it matters:</strong> without a Home password, a program running under your account on this computer (such as an AI app that can read files and run commands) could open Home the way Haus does and act as you: sign plans, give AIs more freedom, or replace your recovery key. When it opens Home, your own Home page stops working, so you would notice, but only after it happened.</p>
-      <p class="hint" id="pw-asks" hidden>Haus asks for the password again, every time, before you sign a plan, give your AIs or one AI more freedom, let paused AIs back in, remove a "from outside" warning, allow the old shared key, give AIs more time or requests while you're away, make Home lock later or never, let AIs name themselves, let Claude API spend more, make a recovery key, start a new work record, accept a setup that gives your AIs more freedom, switch to Everyday mode, or allow an add-on. (It does not ask when you press "Let it continue" for one AI.)</p>
+      <p class="hint" id="pw-asks" hidden>Haus asks for the password again, every time, before you sign a plan, give your AIs or one AI more freedom, let paused AIs back in, remove a "from outside" warning, allow the old shared key, give AIs more time or requests while you're away, make Home lock later or never, let AIs name themselves, let your AIs ask Claude API, let Claude API spend more, make a recovery key, start a new work record, accept a setup that gives your AIs more freedom, switch to Everyday mode, or allow an add-on. (It does not ask when you press "Let it continue" for one AI.)</p>
       <p class="hint" id="pw-need-recovery" hidden>First create a recovery key (above, on this tab) and type its last 4 characters to confirm you saved it. It is the only way back if you forget the password.</p>
       <form id="pw-set" class="lock-form" autocomplete="off" hidden>
         <label for="pw-set-new">New password (at least 12 characters; a few words in a row works well)</label>
@@ -454,7 +475,7 @@
       <h2>Your data stays here</h2>
       <p>The room is kept on this computer only, in this folder: <code id="data-dir"></code>. Haus does not install into Program Files and does not start with Windows. Haus itself sends nothing off this computer unless you turn on Remote Mode or give Haus a Claude API key (an add-on: off in Institution mode unless you allow it). Any AI you connect sends what it reads in Home to its own company.</p>
       <p class="hint"><strong>Stopping and starting:</strong> Haus runs only when you start it. If an AI says Haus is not running, start Haus. Your AI app can't start or restart Haus through its Haus tool.</p>
-      <p class="hint"><strong>When you're away (always on; it gives your AIs a rest):</strong> if you do nothing in Home (or in Home through Remote Mode) for 15 minutes, each AI can make up to 20 more requests. Progress on a plan you signed doesn't count. After that, Haus answers it only with the message <code>idle_paused</code>. The AI can continue once you send or change something in Home, or press <strong>Let it continue</strong> on the Connect AI tab, where you can also change both numbers. Reading, scrolling, or talking to your AI in its own app doesn't count as doing something in Home.</p>
+      <p class="hint"><strong>When you're away (always on; it gives your AIs a rest):</strong> if you do nothing in Home (or in Home through Remote Mode) for 15 minutes, each AI can make up to 20 more requests. Progress on a plan you signed doesn't count. After that, Haus answers it only with the message <code>idle_paused</code>. The AI can continue once you send or change something in Home, or press <strong>Let it continue</strong> on the Connect AI tab. You can change both numbers there or on the Permissions tab. Reading, scrolling, or talking to your AI in its own app doesn't count as doing something in Home.</p>
       <p class="hint">Files Haus creates in that folder: <code>room.json</code> (chat, tasks, plans and key marks), <code>ai-keys.json</code> (individual AI keys), <code>patina-secret</code> (a key that checks each AI's record of signed work), <code>ai-token</code> (the old shared key, off unless you allow it), <code>master.key.dpapi</code> (the key that opens your Haus data, protected by your Windows account) or <code>master.key</code> (the same key as a plain file, on Linux and macOS or if you chose it), <code>master.key.recovery</code> (optional recovery copy), <code>master.key.password</code> and <code>master.key.device.dpapi</code> or <code>master.key.device</code> (only with a Home password: these replace <code>master.key.dpapi</code> or <code>master.key</code>), <code>locked-store.enc</code> (optional private notes, locked with your passphrase), <code>open-home.html</code> (opens Home in your browser), <code>*.v02-backup</code> (a temporary, unencrypted copy made when upgrading; removed the next time Haus starts normally), <code>*.older-plain-*</code> (a backup made if an older Haus was run on this folder), <code>work-record.log</code> and <code>work-record.head</code> (the work record and its latest signature), <code>home-key</code> (the key that signs it), <code>ai-keys.json.unreadable-*</code> (the old file, kept only if Haus can't read it), <code>remote-admin-secret</code> (only with Remote Mode), <code>haus.log</code> (a readable activity log, never secrets), and <code>last-error.txt</code> (only if startup fails). To start Haus without opening a browser tab, run <code>Haus.exe --no-open</code>.</p>
       <p class="hint">Upgrading from v0.2: on your first run in an existing v0.2 folder, Haus encrypts your data files. It keeps temporary, unencrypted <code>*.v02-backup</code> copies, tells you about them, and deletes them the next time it starts normally.</p>
       <p><button type="button" class="ghost" id="guide-again">Show the setup guide</button> <span class="hint">The guide at the top of Home points at each step of connecting your first AI, one at a time.</span></p>
@@ -486,11 +507,11 @@
     </section>
     <section class="way">
       <h2>How freely your AIs act, and sensitive areas</h2>
-      <p>On the Connect AI tab you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q> (levels 3 and 4 are Everyday add-ons; Institution mode stops at <q>act and tell me</q>). From <q>act and tell me</q> up, tasks an AI drafts from your conversation go on the board right away and you are told. You can take them off again.</p>
+      <p>On the Permissions tab (or the Connect AI tab) you choose how freely your AIs may act, from <q>ask me first</q> to <q>full freedom</q> (levels 3 and 4 are Everyday add-ons; Institution mode stops at <q>act and tell me</q>). From <q>act and tell me</q> up, tasks an AI drafts from your conversation go on the board right away and you are told. You can take them off again.</p>
       <p>Every AI plan in Haus waits for your signature at every level, including full freedom — Haus never signs a plan for you. Your signature is a record in Haus; it does not stop an AI app from acting through its own tools. Some early versions of Haus could sign plans for you. If your room has any of those, they are listed under <q>Signed or added for you</q> below, and you can take each one back with one press.</p>
       <p>Haus warns you when a plan or draft touches a sensitive area: security settings, permissions, keys or connections, money, deleting data, or anything outside Haus's own data. It shows what the AI says about this and what Haus finds in the words. Haus reads only the words: it can't know what an AI means to do.</p>
       <p>Every card that asks you to approve something shows the same things: who is asking, what happens if you say yes, what is likely to follow, the exact text, and the AI's own words, marked as such. Haus writes the lines on what happens and what follows. An AI never does.</p>
-      <p>You can also give one AI less freedom than the rest. Do this on the Connect AI tab, where you read about that AI, or next to its name under Connected AIs. It is optional for every AI, and Haus never sets it for you.</p>
+      <p>You can also give one AI less freedom than the rest. Do this on the Permissions tab, or on the Connect AI tab, where you read about that AI or next to its name under Connected AIs. It is optional for every AI, and Haus never sets it for you.</p>
       <p>While full freedom is on, a line at the top of this page says so and has one button to go back to <q>ask me first</q>. If an early version of Haus signed a plan for you, you can still take it back on the plan's card or in the list below.</p>
       <div id="auto-part" hidden><h3 class="sub">Signed or added for you</h3><div id="auto-log"></div></div>
     </section>
@@ -498,7 +519,7 @@
       <h2>Drafts from your conversation, and AI names</h2>
       <p>After you have talked something through in the room, an AI can draft tasks (and a plan) from it. Each draft shows which messages it comes from. You can add them all, choose the ones you want, or dismiss them.</p>
       <p>On its first look at the room in a session, Haus tells each AI plainly what it can do here: its name and where the name came from, how much freedom it has, what needs your approval, which tools it can use, and its limits. If you change its level or its name, Haus tells it the next time it looks.</p>
-      <p>If you let your AIs name themselves (Connect AI tab; an Everyday add-on, off in Institution mode unless you allow it on the Security tab), each may pick its own name once. Haus refuses a name that could be mistaken for you, for Haus, or for any AI you have now or had before. Only you can rename an AI afterwards. The old name is shown next to the new one for 30 days, and always stays listed under Connected AIs.</p>
+      <p>If you let your AIs name themselves (Permissions tab or Connect AI tab; an Everyday add-on, off in Institution mode unless you allow it on the Security tab), each may pick its own name once. Haus refuses a name that could be mistaken for you, for Haus, or for any AI you have now or had before. Only you can rename an AI afterwards. The old name is shown next to the new one for 30 days, and always stays listed under Connected AIs.</p>
     </section>
     <section class="way">
       <h2>The board and AI notes</h2>
@@ -520,7 +541,7 @@
       <ul>
         <li class="in-window" hidden><strong>Installed with the Haus installer:</strong> close the Haus window, then run the new <code>Haus-vX.Y.Z-setup.exe</code>. It replaces the program and keeps your room.</li>
         <li class="in-tab"><strong>Windows 10 / 11:</strong> Click <strong>Quit Haus</strong> in the top bar → download and unzip the new <code>Haus-vX.Y.Z-win-x64.zip</code> over your Haus folder (replacing <code>Haus.exe</code> and <code>haus-mcp.exe</code>) → double-click <code>Haus.exe</code>.</li>
-        <li><strong>Linux / macOS (source):</strong> Click <strong>Quit Haus</strong> (or stop your <code>systemd</code> service) → run <code>git pull &amp;&amp; npm ci &amp;&amp; npm run build</code> → start Haus again.</li>
+        <li><strong>Linux (source):</strong> Click <strong>Quit Haus</strong> (or stop your <code>systemd</code> service) → run <code>git pull &amp;&amp; npm ci &amp;&amp; npm run build</code> → start Haus again.</li>
       </ul>
     </section>
     <section class="way">

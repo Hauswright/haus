@@ -21,7 +21,7 @@ import { dataDir, plain, fold, reservedName } from './store.js';
 /** The Claude API lane's name in the room (claude-api.ts CLAUDE_API_NAME). No connection may read like it: lines sent
  *  to that lane alone would reach it (outside review, 2026-12-17, Low). */
 const API_LANE_NAME = 'Claude (API)';
-export const KEYS = { max: 16, maxName: 40, maxOwnName: 24, maxOwnWords: 3, formerlyDays: 30, maxWas: 20 } as const;
+export const KEYS = { max: 16, maxName: 40, maxOwnName: 24, maxOwnWords: 3, formerlyDays: 30, maxWas: 20, retryMs: 30_000 } as const;
 /** The connections Home offers by name, and what each AI is called. */
 export const KINDS = { 'claude-desktop': 'Claude', 'claude-code': 'Claude Code', gemini: 'Gemini' } as const;
 export type Kind = keyof typeof KINDS | 'other';
@@ -43,6 +43,8 @@ const MODEL_WORDS = /^(claude|opus|sonnet|haiku|anthropic|gemini|gemma|bard|goog
 const COMMON_WORDS = new Set(('the a an and or but if so it this that these those yes no ok okay please thanks thank hello hi hey all any some none one two task tasks plan plans note notes board room message messages '
   + 'question questions draft drafts status here there now today done open help error test true false null we they he she who what why how when where is are do does can will not for from with about '
   + 'my your our their me us them be been was were has have had to of in on at by as up out new old next last first good bad work step steps list item thing things team bot model agent tool tools reply answer').split(' '));
+// One such word is enough in a name an AI picks: "The Owner", "Haus Admin", "System Notice" (security review, v0.4.3).
+const PERSON_WORDS = /^(you|me|haus|hauswright|owner|person|human|user|admin|administrator|system|official|security|support|notice)$/;
 /** Why an AI may not give itself this name (folded), or '' when it may. */
 // Two names that look alike are one name (round 11 follow-up, Gemini's review): on top of fold() (compatibility
 // forms, letter case, spaces) a name is compared by its skeleton: Cyrillic and Greek letters that look Latin are
@@ -52,6 +54,8 @@ const COMMON_WORDS = new Set(('the a an and or but if so it this that these thos
 const LOOKS: Record<string, string> = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ї': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'һ': 'h', 'ԛ': 'q', 'ԝ': 'w', 'ӏ': 'l', 'ɡ': 'g',
   'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'χ': 'x', 'ω': 'w', 'ı': 'i', 'к': 'k', 'м': 'm', 'т': 't', 'н': 'h', 'в': 'b', 'μ': 'u', 'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ʀ': 'r', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v', 'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z', '0': 'o', '1': 'l', '|': 'l' };
 export const skel = (s: string): string => [...fold(s)].map(c => LOOKS[c] ?? c).join('').replace(/[^\p{L}\p{N}]/gu, '');
+/** The names kept for the person and for Haus, as they look: "Y0u" reads as "you". */
+const RESERVED_SKEL = new Set(['you', 'me', 'haus', 'owner', 'the person', 'person', 'admin', 'system'].map(skel));
 // A name whose letters come from more than one script ("Hеlper": Latin with one Cyrillic e) is refused: no honest
 // name needs it. Japanese may mix Han, Hiragana and Katakana; digits, spaces and emoji are not letters and don't count.
 const SCRIPTS: [string, RegExp][] = [['Latin', /\p{Script=Latin}/u], ['Cyrillic', /\p{Script=Cyrillic}/u], ['Greek', /\p{Script=Greek}/u],
@@ -64,10 +68,16 @@ export function mixedScripts(name: string): boolean {
 export const MIXED_NAME = 'that name mixes letters from more than one alphabet, so it can pass for another name; pick one in a single alphabet';
 export function ownNameRefused(folded: string): string {
   const words = folded.split(/[ .'-]+/).filter(Boolean);
-  if (words.some(w => MODEL_WORDS.test(w))) return 'that name reads as a model or its maker (Claude, Opus, Gemini, GPT ...). Haus can\'t check which model you are, so it does not let a name claim one; pick a name of your own';
+  if (/haus|owner|human/.test(skel(folded)) || PERSON_RUN.test(words.join('')) || words.some(w => PERSON_RUN.test(w))) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick a name of your own';
+  if (words.some(w => PERSON_WORDS.test(skel(w)) || PERSON_WORDS.test(skel(w).replace(/\d+$/, '')))) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick a name of your own';
+  if (words.some(w => MODEL_WORDS.test(w) || MODEL_WORDS.test(w.replace(/\d+$/, '')) || MODEL_RUN.test(w))) return 'that name reads as a model or its maker (Claude, Opus, Gemini, GPT ...). Haus can\'t check which model you are, so it does not let a name claim one; pick a name of your own';
   if (words.length && words.every(w => COMMON_WORDS.has(w))) return 'that name is made of words so common that ordinary sentences would call you all day; pick a name that stands out';
   return '';
 }
+/** Model names run together ("ClaudeOpus", "GeminiPro") claim a model just as well. */
+const MODEL_RUN = /^(?=.*(?:claude|opus|sonnet|haiku|anthropic|gemini|gemma|google|deepmind|gpt|openai|copilot|llama|mistral|deepseek|qwen|grok))(?:claude|opus|sonnet|haiku|fable|anthropic|gemini|gemma|google|deepmind|chat|gpt|openai|copilot|llama|mistral|deepseek|qwen|grok|pro|flash|ultra|mini|max|code|web|ai|api|bot|\d)+$/;
+/** The same for names that claim to be the person or Haus ("HausAdmin", "TheOwner"). */
+const PERSON_RUN = /^(?:the|my|your|haus|sys|system|official|real)*(?:haus|owner|person|admin|administrator|moderator|system|verified|trusted)(?:ai|bot|\d)*$/;
 export const CAP_MAX = 3;
 const validCap = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) <= CAP_MAX;
 /** A name an AI gives itself: a few plain words, so a name can't carry a sentence to the AIs that read it. */
@@ -85,7 +95,7 @@ export const RECONNECT = 'This connection is unverified: it uses the old shared 
 const isKind = (k: unknown): k is Kind => k === 'other' || (typeof k === 'string' && Object.hasOwn(KINDS, k));
 const valid = (k: AiKey) => !!k && KEY_ID.test(String(k.id)) && KEY_FORMAT.test(String(k.key)) && k.key.startsWith(k.id + '.') && typeof k.name === 'string' && !!k.name && k.name.length <= KEYS.maxName && isKind(k.kind);
 
-import { openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError, type OpenedInstallKey } from './seal.js';
+import { UNSAVED, openInstallKey, readSealedText, writeSealedText, migratePlainFile, recoverUnreadableSealedFiles, SealedStoreError, type OpenedInstallKey } from './seal.js';
 import { log } from './log.js';
 
 export class AiKeys {
@@ -97,13 +107,13 @@ export class AiKeys {
   #legacy = false;              // safe by default: old shared secret (ai-token) is OFF until explicitly enabled
   #stamp = '';
   /** Non-secret notices from startup sealing (e.g. plain ai-keys.json adopted and sealed). */
-  sealNotices(): readonly string[] { return [...this.#sealNotices]; }
+  sealNotices(): readonly string[] { return [...(this.unsaved ? [UNSAVED] : []), ...this.#sealNotices]; }
   constructor(dir = dataDir(), keyInfo?: OpenedInstallKey) {
     this.#file = join(dir, 'ai-keys.json');
     this.#imk = (keyInfo ?? openInstallKey(dir)).imk;
     const restored = recoverUnreadableSealedFiles(dir, ['ai-keys.json'], this.#imk);
     if (restored.length) log('seal-restored-unreadable', { restored });
-    this.#load();
+    this.#load(); this.#good = JSON.stringify(this.#state());
   }
 
   #stat(): string { try { const s = statSync(this.#file); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
@@ -156,11 +166,43 @@ export class AiKeys {
     }
   }
   /** Another Haus program on the same folder (the tool, when it opened Home itself) may have written the file. */
-  #fresh() { if (this.#stat() !== this.#stamp) this.#load(); }
-  #save() {
-    writeSealedText(this.#file, JSON.stringify({ v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }, null, 1), this.#imk, 'ai-keys');
-    this.#stamp = this.#stat();
+  #fresh() { if (!this.unsaved && this.#stat() !== this.#stamp) { this.#load(); this.#good = JSON.stringify(this.#state()); } }
+  // The same rule as in the room (store.ts): a save that fails takes the change back, unless the person made something
+  // stricter (`holding`). While that is not saved, what is in memory is newer than the file, so the file is not read again.
+  holding = false;
+  unsaved = false;
+  #good = '';
+  #state() { return { v: 1, legacy: this.#legacy, keys: this.#keys, retired: this.#retired }; }
+  #write() {
+    writeSealedText(this.#file, JSON.stringify(this.#state(), null, 1), this.#imk, 'ai-keys');
+    this.#stamp = this.#stat(); this.unsaved = false; this.#good = JSON.stringify(this.#state());
   }
+  #save() {
+    if (this.holding) { this.#saveOrRetry(); return; }
+    try { this.#write(); }
+    catch (e) { if (this.#good) { const was = JSON.parse(this.#good); this.#keys = was.keys; this.#legacy = was.legacy; this.#retired = was.retired; } throw e; }
+  }
+  /** Tries again every half minute until it is saved, like the room. */
+  #saveOrRetry() {
+    try { this.#write(); }
+    catch (e) {
+      if (!this.unsaved) log('save-failed', { file: 'ai-keys.json', code: String((e as NodeJS.ErrnoException).code ?? 'error') });
+      this.unsaved = true; this.#good = JSON.stringify(this.#state());
+      if ((e as { code?: string }).code !== 'KEY_CLOSED') this.#retry ??= setTimeout(() => { this.#retry = null; if (this.unsaved) this.#saveOrRetry(); }, KEYS.retryMs).unref();
+    }
+  }
+  #retry: NodeJS.Timeout | null = null;
+  /** What a Home that closes for a lock could not save (homelock.ts): who was revoked, each limit, the old key off. No secret. */
+  held(): string | null { return this.unsaved ? JSON.stringify({ gone: this.#retired, caps: this.#keys.map(k => [k.id, k.cap ?? null]), legacy: this.#legacy }) : null; }
+  takeHeld(text: string): void {
+    const h = JSON.parse(text) as { gone: Retired[]; caps: [string, number | null][]; legacy: boolean }, caps = new Map(h.caps), gone = new Set(h.gone.map(r => r.id));
+    this.#keys = this.#keys.filter(k => !gone.has(k.id));
+    for (const k of this.#keys) { const c = caps.get(k.id); if (typeof c === 'number') k.cap = c; }
+    this.#retired = h.gone; this.#legacy &&= h.legacy;
+    this.#saveOrRetry();
+  }
+  /** Called when the service closes and when the program ends. */
+  flush() { if (this.unsaved) this.#write(); }
 
   /** The connections, without their secrets. */
   list(): AiKeyInfo[] { this.#fresh(); return this.#keys.map(({ id, name, kind, at, chose, was, cap, model }) => ({ id, name, kind, at, ...(chose ? { chose } : {}), ...(was?.length ? { was: was.map(w => ({ ...w })) } : {}), ...(cap !== undefined ? { cap } : {}), ...(model ? { model } : {}) })); }
@@ -195,8 +237,10 @@ export class AiKeys {
     if (!wanted) return 'give this AI a name';
     if (wanted.length > KEYS.maxName) return `a name is ${KEYS.maxName} characters at most`;
     if (mixedScripts(wanted)) return MIXED_NAME;
-    if (reservedName(fold(wanted)) || /\((unverified|ai|api)\)/i.test(fold(wanted)) || skel(wanted) === skel(API_LANE_NAME)) return 'that name reads as you, as Haus or as a label Haus adds itself; pick another';
-    const had = (kind !== 'other' && this.#keys.find(k => k.kind === kind)) || this.byName(wanted);
+    if (reservedName(fold(wanted)) || RESERVED_SKEL.has(skel(wanted)) || /\((unverified|ai|api)\)/i.test(fold(wanted)) || skel(wanted) === skel(API_LANE_NAME)) return 'that name reads as you, as Haus or as a label Haus adds itself; pick another';
+    if (!skel(wanted)) return 'a name needs at least one letter or digit';
+    // A local app never gets the key of another kind of connection that took its name, such as a web AI called "Claude" (v0.4.3).
+    const had = kind !== 'other' ? this.#keys.find(k => k.kind === kind) : this.byName(wanted);
     if (had) return { key: { ...had }, made: false };
     const took = (n: string) => this.retired(n) || this.#keys.some(k => skel(k.name) === skel(n) || k.was?.some(w => skel(w.name) === skel(n)));
     // The same AI app connected again after a revoke is a new connection: it gets the next free name, never the old one.
@@ -233,7 +277,8 @@ export class AiKeys {
     }
     if (mixedScripts(n)) return MIXED_NAME;
     if (this.retired(n)) return RETIRED_NAME;
-    if (reservedName(f) || /^(ai|assistant|user|human|everyone|nobody|anyone|all)$/.test(f) || /\((unverified|ai|api)\)/i.test(f) || skel(n) === skel(API_LANE_NAME) || taken(f)) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick another';
+    if (!skel(n)) return 'a name needs at least one letter or digit';
+    if (reservedName(f) || RESERVED_SKEL.has(skel(n)) || /^(ai|assistant|user|human|everyone|nobody|anyone|all)$/.test(f) || /\((unverified|ai|api)\)/i.test(f) || skel(n) === skel(API_LANE_NAME) || taken(f)) return 'that name reads as the person, as Haus or as a label Haus adds itself; pick another';
     if (Object.entries(KINDS).some(([kind, name]) => skel(name) === skel(n) && kind !== k.kind)) return 'that is the name Haus gives another kind of AI app; pick another';
     const sk = skel(n), other = this.#keys.find(x => x !== k && (skel(x.name) === sk || x.was?.some(w => skel(w.name) === sk)));
     if (other) return `${skel(other.name) === sk ? 'another connected AI has' : `${other.name} went by`} a name that reads like that; pick another`;
@@ -267,7 +312,8 @@ export class AiKeys {
     this.#keys = this.#keys.filter(x => x !== k);
     // Its names are kept for good (H1): the one it had, and every one before. Nobody is ever called that again.
     this.#retired.push({ id: k.id, names: [...new Set([k.name, ...(k.was ?? []).map(w => w.name).reverse()])], at: Date.now() });
-    this.#save();
+    // Refused from now on, also when the disk is full; `unsaved` says it would come back after a restart.
+    this.#saveOrRetry();
     return { id: k.id, name: k.name, kind: k.kind, at: k.at };
   }
   legacyAllowed(): boolean { return this.#legacy; }

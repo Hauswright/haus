@@ -1,5 +1,6 @@
 // Home onboarding prototype. All text from the user is placed with textContent, never as HTML.
 import { STARTERS, FEATURED, QUESTIONS, FONTS, FONT_LABELS, MarkKeeper, SHAPES, GLYPHS, keyFace, LookKeeper, cssVars, fromWords, paletteFrom, validate } from '/theme.js';
+import { withToken, ask } from '/still.js';
 
 const BLANK = { name: 'Blank', bg: '#dfe5ea', surface: '#f6f8f9', ink: '#17212b', muted: '#55626e', accent: '#3a6ea5', accent2: '#2d8a74',
   radius: 6, density: 1, border: 1, font: 'grotesk', scale: 1, motion: 1, indicator: 'hover', glow: 0 };
@@ -69,22 +70,13 @@ const CARRY_MS = 400;
 let carry = false, carryTimer = 0, csrf = '', roomControl = 0;
 const ROOM_LEVELS = ['Ask me first', 'Suggest', 'Act and tell me', 'Free in my space', 'Full freedom'];
 const setSaveState = (text) => { const s = $('#save-state'); if (s) s.textContent = text; };
-function _readLocalTok() {
-  try {
-    const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
-    if (m) { localStorage.setItem('haus_local_token', m[1]); history.replaceState(null, '', location.pathname + location.search); return m[1]; }
-    return localStorage.getItem('haus_local_token') || '';
-  } catch { return ''; }
-}
-const _localTok = _readLocalTok();
-
 async function saveLook() {
   if (!carry) return;
   setSaveState('· saving…');
   try {
-    const r = await fetch('/api/look', {
+    const r = await ask('/api/look', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(_localTok ? { 'x-haus-session': _localTok } : {}), ...(csrf ? { 'x-haus-csrf': csrf } : {}) },
+      headers: withToken({ 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) }),
       body: JSON.stringify({ look: keeper.look }),
     });
     setSaveState(r.ok ? '· saved' : '· not saved');
@@ -275,6 +267,15 @@ function renderSuggestions() {
   });
 }
 
+// The AIs fold away under your name here as they do in the room, and it is the same choice, kept with your room.
+let aisHidden = false;
+const drawFold = () => { $('#ais-fold').setAttribute('aria-expanded', String(!aisHidden)); $('#preview-ais').hidden = aisHidden; $('#ais-fold-doing').textContent = aisHidden ? '1 working, 1 listening, 1 drafting' : ''; };
+$('#ais-fold').addEventListener('click', () => {
+  aisHidden = !aisHidden; drawFold();
+  if (carry) ask('/api/fold', { method: 'POST', headers: withToken({ 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) }), body: JSON.stringify({ hidden: aisHidden }) }).catch(() => { /* lasts until the page closes */ });
+});
+drawFold();
+
 $('#undo').addEventListener('click', () => { if (keeper.undo()) paint(); });
 paint();
 $('#undo').disabled = true;
@@ -282,11 +283,12 @@ void validate;
 
 // Start from the look your room already has (the preview page, opened as a file, has no Home to ask).
 drawBalance();
-fetch('/api/room', { headers: _localTok ? { 'x-haus-session': _localTok } : {} }).then(r => (r.ok ? r.json() : null)).then(j => {
+ask('/api/room', { headers: withToken() }).then(r => (r.ok ? r.json() : null)).then(j => {
   if (!j) return;
   if (typeof j.csrf === 'string') csrf = j.csrf;
   if (typeof j.control === 'number') roomControl = j.control;
   if (j.look) { keeper.set(j.look); paint(); }
+  aisHidden = j.aisHidden === true; drawFold();
   carry = true;
   setSaveState('· changes save as you make them');
   drawBalance();

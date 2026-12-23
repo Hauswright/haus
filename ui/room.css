@@ -51,7 +51,7 @@ select option { background: var(--surface); color: var(--ink); }
 .presence { margin: 0; color: var(--muted); font-size: .92rem; }
 .presence.on { color: var(--accent2); }
 .banner { margin: 0 0 .8rem; padding: .6rem .8rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
-.banner.bad { border-color: #ff9b9b; margin-top: .8rem; }
+.banner.bad { border-color: var(--bad, #ff9b9b); margin-top: .8rem; }
 .banner[hidden] { display: none; }
 
 button[aria-pressed="true"].ghost { border-color: var(--accent); color: var(--accent); }
@@ -94,7 +94,7 @@ button.solid.small, button.ghost.small { min-height: 2.15rem; padding: .25rem .7
 .way li { margin: .35rem 0; }
 pre { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; overflow-x: auto; font-size: .92rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .said { color: var(--accent2); font-size: .9rem; }
-.said.bad { color: #ff9b9b; }
+.said.bad { color: var(--bad, #ff9b9b); }
 .said:empty { display: none; }
 p.said { margin: 0 0 .6rem; }
 summary { cursor: pointer; color: var(--muted); margin-top: .4rem; }
@@ -108,11 +108,14 @@ button.solid.confirm { background: var(--accent2); }
 .board-line[hidden] { display: none; }
 h2.sub { font-size: 1.2rem; margin: 1.6rem 0 .2rem; }
 .add { display: flex; gap: .5rem; margin: .4rem 0 .6rem; }
+.add select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .5rem; max-width: 12rem; }
+#task-form { flex-wrap: wrap; }
+#task-form input { flex: 1 1 14rem; }
 .add input { flex: 1; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .7rem; }
 .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .6rem; align-items: start; }
 .col { border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem; background: var(--surface); }
 .col h2 { font-size: .9rem; margin: 0 0 .4rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.col.blocked h2 { color: #ff9b9b; }
+.col.blocked h2 { color: var(--bad, #ff9b9b); }
 .col.doing h2 { color: var(--accent2); }
 .task { border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .55rem; margin-top: .4rem; background: var(--bg); }
 .task p { margin: 0; overflow-wrap: anywhere; }
@@ -123,6 +126,11 @@ h2.sub { font-size: 1.2rem; margin: 1.6rem 0 .2rem; }
 .col.done .task .title { font-weight: 400; color: var(--muted); }
 .note summary { color: var(--ink); }
 .note .ai { font-weight: 600; }
+.note textarea { display: block; width: 100%; box-sizing: border-box; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .7rem; margin: .3rem 0; }
+.note .acts, .did .acts { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+.note .held { border-left: 3px solid var(--accent2); padding-left: .8rem; margin: .6rem 0; }
+.did, .clean { margin: .4rem 0 0; }
+.did pre { margin: .3rem 0; max-height: 16rem; overflow-y: auto; }
 .note pre { max-height: 24rem; overflow-y: auto; }
 /* ---- connections (v0.2.00, review round 10) ---- */
 pre[hidden], button[hidden] { display: none; }
@@ -141,6 +149,16 @@ button.chip { cursor: pointer; font: inherit; font-size: .92rem; }
 .chip .nm { font-weight: 600; }
 .chip .st { color: var(--accent2); }
 .chip .st::before { content: '· '; color: var(--muted); }
+.here-ais { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .4rem; margin-left: .7rem; padding-left: .7rem; border-left: 2px solid var(--line); }
+/* the fold is a plain line with an arrow, not another pill: the name beside it is the person, this belongs to them */
+.fold { display: inline-flex; align-items: center; gap: .35rem; min-height: 2rem; padding: .15rem .5rem; background: none; border: 1px solid transparent; border-radius: var(--radius); font: inherit; font-size: .92rem; text-align: left; color: var(--ink); cursor: pointer; }
+.fold:hover { border-color: var(--line); }
+.fold.warned { border: 1px dashed var(--accent); }
+.fold .dot { display: none; flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent2); }
+.fold.on .dot { display: block; }
+.here-ais[hidden], .fold[hidden] { display: none; }
+.arrow { flex: none; align-self: center; width: .45rem; height: .45rem; margin: 0 .15rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+[aria-expanded="true"] > .arrow { transform: translateY(-.1rem) rotate(45deg); }
 .me-form[hidden], .replying[hidden], select[hidden] { display: none; }
 .sys { align-self: center; margin: 0; max-width: 90%; text-align: center; color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
 .msg .foot { display: flex; gap: .6rem; align-items: baseline; margin-top: .2rem; }
@@ -168,7 +186,7 @@ pre.code { margin: .35rem 0; font-family: ui-monospace, 'Cascadia Mono', Consola
 button.opt { text-align: left; }
 button.opt .tag { margin-left: .5rem; }
 .plan li.step.done > span:first-child { color: var(--muted); text-decoration: line-through; }
-.plan li.step.blocked .tag { color: #ff9b9b; }
+.plan li.step.blocked .tag { color: var(--bad, #ff9b9b); }
 .plan li.step.doing .tag, .plan li.step.done .tag { color: var(--accent2); }
 .progress { display: flex; align-items: center; gap: .6rem; margin-top: .3rem; }
 .progress progress { flex: 1; max-width: 16rem; height: .5rem; accent-color: var(--accent2); }
@@ -270,13 +288,29 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .9rem
 /* v0.2.12: safe-by-default first-launch setup & unified Permissions view */
 #perm-summary-box .row, .confirm-box { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .5rem; }
 .confirm-box { padding: .45rem .65rem; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--bg); font-size: .9rem; }
-.confirm-box.high { border-color: #ff9b9b; }
+.confirm-box.high { border-color: var(--bad, #ff9b9b); }
 .perm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; padding: .6rem 0; border-top: 1px solid var(--line); }
 .perm-row:first-child { border-top: 0; }
 .perm-row .perm-meta { flex: 1 1 18rem; min-width: 14rem; line-height: 1.45; }
 .perm-row .perm-name { font-weight: 600; }
 .perm-row select { flex: 0 1 18.5rem; min-width: 15.5rem; max-width: 100%; font-size: .9rem; }
-.tag.risk-high { color: #ff9b9b; }
+.perm-row > .confirm-box { flex: 1 1 100%; margin-top: 0; }
+.perm-row > .confirm-box > span { flex: 1 1 18rem; }
+.perm-row > .said { flex: 1 1 100%; margin: 0; }
+.perm-row .hint { margin: .2rem 0 0; }
+.perm-controls, .perm-away { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .9rem; }
+.perm-row .perm-controls { flex-wrap: nowrap; flex: 0 1 auto; max-width: 100%; }
+.perm-row .perm-controls select { flex: 0 1 15rem; min-width: 9rem; }
+.perm-row select, .perm-away input { font: inherit; font-size: .9rem; min-height: 2.5rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .3rem .6rem; }
+/* An on/off setting: the whole button is the target, and the word beside the track says the state (never colour alone). */
+.switch { display: inline-flex; align-items: center; gap: .55rem; min-height: 2.75rem; width: 7.75rem; padding: .3rem .4rem; font: inherit; color: var(--ink); background: none; border: 0; border-radius: var(--radius); cursor: pointer; }
+.switch-track { position: relative; flex: none; width: 2.9rem; height: 1.6rem; border: 1px solid var(--muted); border-radius: 1rem; background: var(--bg); }
+.switch-track::after { content: ''; position: absolute; top: 50%; left: .2rem; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--muted); transform: translateY(-50%); transition: left .12s; }
+.switch[aria-checked="true"] .switch-track { border-color: var(--accent2); background: color-mix(in srgb, var(--accent2) 35%, var(--bg)); }
+.switch[aria-checked="true"] .switch-track::after { left: 1.5rem; background: var(--accent2); }
+.switch:hover .switch-track { border-color: var(--ink); }
+@media (forced-colors: active) { .switch-track::after { background: ButtonText; } .switch[aria-checked="true"] .switch-track::after { background: Highlight; } }
+.tag.risk-high { color: var(--bad, #ff9b9b); }
 .tag.state-on { color: var(--accent2); }
 .tag.state-off { color: var(--muted); }
 .perm-log-item { border-top: 1px solid var(--line); padding: .4rem 0; font-size: .92rem; }
@@ -291,14 +325,14 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .9rem
 .msg.streaming { border-style: dashed; border-color: color-mix(in srgb, var(--accent2) 60%, var(--line)); }
 .token-chip { font-variant-numeric: tabular-nums; }
 .token-chip.warn { border-color: var(--accent); color: var(--accent); }
-.token-chip.over { border-color: #ff9b9b; color: #ff9b9b; }
+.token-chip.over { border-color: var(--bad, #ff9b9b); color: var(--bad, #ff9b9b); }
 .token-panel { margin: 0 0 .8rem; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: .92rem; }
 .token-panel[hidden] { display: none; }
 .token-panel p { margin: .25rem 0; }
 .token-panel .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; margin-bottom: .35rem; }
 .token-panel progress { width: 100%; height: .45rem; accent-color: var(--accent2); margin: .2rem 0 .45rem; }
 .token-panel.warn progress { accent-color: var(--accent); }
-.token-panel.over progress { accent-color: #ff9b9b; }
+.token-panel.over progress { accent-color: var(--bad, #ff9b9b); }
 .token-panel ul { margin: .35rem 0 .25rem; padding-left: 1.1rem; color: var(--muted); font-size: .92rem; font-variant-numeric: tabular-nums; }
 .token-panel li { margin: .15rem 0; }
 
@@ -346,8 +380,8 @@ details.exact ul.look-fields { margin: 0; padding-left: 1.2rem; font-size: .9rem
 .callout.sev-info .sev-badge { color: var(--accent); }
 .callout.sev-warn { border-left-color: #eab308; background: color-mix(in srgb, #eab308 7%, var(--surface)); }
 .callout.sev-warn .sev-badge { color: #facc15; }
-.callout.sev-high { border-left-color: #ff9b9b; background: color-mix(in srgb, #ff9b9b 8%, var(--surface)); }
-.callout.sev-high .sev-badge { color: #ff9b9b; }
+.callout.sev-high { border-left-color: var(--bad, #ff9b9b); background: color-mix(in srgb, var(--bad, #ff9b9b) 8%, var(--surface)); }
+.callout.sev-high .sev-badge { color: var(--bad, #ff9b9b); }
 .mask-range-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9rem; color: var(--ink); min-width: 3.1rem; text-align: right; }
 
 
@@ -451,7 +485,7 @@ dialog.stepup h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 .key-check input { width: 7rem; font-family: var(--mono, ui-monospace, monospace); text-transform: uppercase; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .4rem .6rem; }
 /* v0.4.0 work record (Security tab). Witnessed: Haus saw it; Reported: an AI's own word (dashed, quieter). Red only when the check fails. */
 .record-check { margin: .4rem 0; }
-.record-check.bad { color: #ff9b9b; font-weight: 600; }
+.record-check.bad { color: var(--bad, #ff9b9b); font-weight: 600; }
 .record-list { list-style: none; padding: 0; margin: .4rem 0 .8rem; max-height: 26rem; overflow: auto; }
 .record-list li { padding: .3rem 0; border-bottom: 1px solid color-mix(in srgb, var(--muted) 22%, transparent); overflow-wrap: anywhere; }
 .rec-how { display: inline-block; min-width: 6.2rem; text-align: center; padding: .02rem .4rem; border-radius: 4px; font-size: .8rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
@@ -471,3 +505,6 @@ dialog.stepup h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
   .jump-link { flex: none; white-space: nowrap; }
 }
 @media (max-width: 40rem) { .tabs { gap: .1rem; } .tabs .tab { padding: .3rem .5rem; } }
+.sys .sent { margin-top: 4px; text-align: left; }
+.sys .sent summary { text-align: center; }
+.sent-text { display: block; white-space: pre-wrap; }

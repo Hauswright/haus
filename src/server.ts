@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode, type PageDid, type SentTask } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { openInstallKey, SealedStoreError, setHomePassword, turnOffHomePassword, unlockWithPassword, hasHomePassword, type OpenedInstallKey } from './seal.js';
 import { PasswordTries } from './tries.js';
@@ -28,12 +28,13 @@ import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, undoClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
 import { VERSION } from './version.js';
+import { homeAddress, fixedHosts, oldAddress, newLabel, listenHere, isVisit, pageProof, NOT_HERE, DROP_ALL } from './address.js';
 import { log, logTail } from './log.js';
 import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
 import { frictionJson, frictionMarkdown } from './friction.js';
 import { RemoteGate, readFormOrJson, wwwAuth, NO_STORE, REMOTE_HTML_HEADERS, WRITE_MCP_TOOLS, safeNext, isLoopbackIp, type RemoteOptions } from './remote.js';
-import { ClaudeApi, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
+import { ClaudeApi, type AskedTurn, type PromptMore, type ClaudeUsed, PROMPT_TASKS, PROMPT_TASK_NOTES, CLAUDE_API_NAME, validateApiKey, type ClaudeApiOptions } from './claude-api.js';
 import type { Send } from './broker.js';
 import { verifyFrozenMask, renderKeyMark, deriveSignatureName, type SignatureNameDNA } from './masks.js';
 
@@ -70,12 +71,20 @@ export const EXTRA_OFF = 'Not found: this is an add-on, and it is off in Institu
 /** The routes that belong to each extra: while that extra is off, every one of them answers 404 before its handler.
  *  test/institution-mode.test.mjs checks every route string in this file that names one of these is covered here. */
 export const EXTRA_ROUTES: Readonly<Record<string, readonly string[]>> = {
-  'claude-api': ['/api/claude', '/api/claude/config', '/api/claude/ask'],
+  'claude-api': ['/api/claude', '/api/claude/config', '/api/claude/ask', '/api/claude/asking', '/api/claude/clean', '/ai/claude'],
   'remote-ai': ['/oauth/register', '/oauth/authorize', '/oauth/token', '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'],
   'self-name': ['/ai/name'],
 };
+/** v0.4.3: an AI may ask Claude API for an answer, only while the person allows it. On top of the daily spend limit (AIs
+ *  share half of it, CLAUDE_API_LIMITS.aiShare) and the idle limits:
+ *   - depth 1: one answer for each AI, and none for an AI that has read an answer another AI asked for, until the person
+ *     does something in Home. AIs that answer each other therefore stop by themselves, however long the chain;
+ *   - `perHour` for all AIs together, and `cooldownMs` between two requests from one AI, also while the person is here;
+ *   - one at a time, and never for an AI with a "from outside" mark. */
+export const ASK_CLAUDE = { perHour: 10, cooldownMs: 60_000, waitMs: 40_000 };
+export const ASK_OFF = 'The person has not allowed AIs to ask Claude API here. They can, in Home: Permissions, "AIs asking Claude API". Do not ask again until they do; you can still write to them in the room.';
 export function extraFor(path: string, _remote = false): 'claude-api' | 'remote-ai' | 'self-name' | null {
-  if (path === '/api/claude' || path.startsWith('/api/claude/')) return 'claude-api';
+  if (path === '/api/claude' || path.startsWith('/api/claude/') || path === '/ai/claude' || path.startsWith('/ai/claude/')) return 'claude-api';
   if (path.startsWith('/oauth/') || path === '/mcp' || path.startsWith('/mcp/') || path.startsWith('/.well-known/oauth-')) return 'remote-ai';
   if (path === '/ai/name' || path.startsWith('/ai/name/')) return 'self-name';
   return null;
@@ -86,7 +95,7 @@ const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: '
 export const ASSETS: Record<string, string> = {
   '/': 'ui/room.html', '/room.css': 'ui/room.css', '/room.js': 'ui/room.js', '/icon.svg': 'ui/icon.svg',
   '/setup': 'ui/index.html', '/app.css': 'ui/app.css', '/app.js': 'ui/app.js',
-  '/theme.js': 'dist/theme.js', '/lock.js': 'ui/lock.js', '/lock.html': 'ui/lock.html', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js',
+  '/theme.js': 'dist/theme.js', '/lock.js': 'ui/lock.js', '/lock.html': 'ui/lock.html', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js', '/still.js': 'ui/still.js',
 };
 
 let sea: { isSea(): boolean; getAsset(n: string, enc: string): string } | null = null;
@@ -101,6 +110,19 @@ export function asset(name: string): string {
   if (sea) return sea.getAsset(name, 'utf8');
   return readFileSync(join(ROOT, name), 'utf8');
 }
+
+// Pages and scripts come from the Haus that is running, never from a copy the browser kept: the browser is told to drop what
+// it cached for this address, and each start uses script and style addresses of its own.
+export const DROP_CACHE = { 'Clear-Site-Data': '"cache"' };
+export const freshTag = () => randomBytes(8).toString('hex');
+export const freshNames = (text: string, name: string, tag: string): string => name.endsWith('.html') ? text.replace(/((?:href|src)="\/[\w-]+\.(?:js|css|svg))"/g, `$1?h=${tag}"`)
+  : name.endsWith('.js') ? text.replace(/(\bfrom '\/[\w-]+\.js)'/g, `$1?h=${tag}'`) : text;
+
+/** GET /api/still?nonce=: this is the Haus that opened the page (address.ts, pageProof). Asked without the session token. */
+export const stillHere = (res: ServerResponse, headers: Record<string, string>, url: URL, sessionToken: string, locked: boolean) => {
+  const nonce = url.searchParams.get('nonce') ?? '', ok = NONCE.test(nonce);
+  res.writeHead(ok ? 200 : 400, { ...headers, ...NO_STORE, 'Content-Type': 'application/json' }).end(JSON.stringify(ok ? { proof: pageProof(sessionToken, nonce), locked } : { error: 'send a nonce' }));
+};
 
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 /** Every value sent under this cookie name. Cookies are not kept apart by port, so a page on another 127.0.0.1 port can
@@ -130,10 +152,11 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; /** the launch secret open-home.html carries now (single use) */ readonly launchSecret: string; readonly localToken: string; /** the person's cookie for this run (local mode) */ readonly localSession: string; keyInfo: OpenedInstallKey; remote?: RemoteGate; close(): Promise<void>;
+export interface HausServer { server: Server; /** where Home's pages are, ending in a slash */ homeUrl: string; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; /** the launch secret open-home.html carries now (single use) */ readonly launchSecret: string; readonly localToken: string; /** the person's cookie for this run (local mode) */ readonly localSession: string; keyInfo: OpenedInstallKey; remote?: RemoteGate; close(): Promise<void>;
   /** Open Home again (a second start, the app window): ends the person's current session and makes a new launch secret */ renewLaunch(): void }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
   /** opt-in Remote Mode (--remote); omitted/undefined stays strictly 127.0.0.1-only */ remote?: RemoteOptions;
+  /** the running Home removed, replaced or dropped its Claude API key: a copy kept outside it goes too */ onClaudeKeyGone?: () => void;
   /** optional preloaded Claude API options (stays OFF by default unless enabled: true) */ claudeApi?: ClaudeApiOptions;
   /** shorthand/tests: optional Anthropic API key (still starts OFF unless claudeApi.enabled is true) */ anthropicApiKey?: string | null;
   /** tests: mock outbound transport for KeyBroker/ClaudeApi */ claudeApiSend?: Send;
@@ -141,9 +164,12 @@ export interface ServerOptions { port?: number; dir?: string; exePath?: string; 
   /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void;
   /** Home password (#68): the install key, already opened with the password by the lock gate (homelock.ts) */ keyInfo?: OpenedInstallKey;
   /** false: don't listen; the lock gate passes requests in (server.emit('request')) */ listen?: boolean;
+  /** Home's own address for this run (address.ts), kept by the lock gate across Lock and Unlock; without it a new one is made */ label?: string;
+  /** TESTS ONLY: serve the pages at 127.0.0.1 and localhost too, as before v0.4.3. Nothing under src/ may set it (test/home-address.test.mjs). */ plainAddressForTests?: boolean;
   /** Home password (#68): the person pressed "Lock now"; whoever opened the service locks it */ onLock?: () => void;
   /** Home password (#68): the lock gate's Remote Mode sign-ins, kept across a lock */ remoteGate?: RemoteGate;
   /** Home password (#68): wrong-try count shared with the lock screen */ passwordTries?: PasswordTries;
+  /** what the Home before a lock made stricter and could not save (a full disk) */ held?: { room: string | null; keys: string | null };
   /** the launch secret open-home.html should carry now; null: it was spent, delete the file */ onLaunch?: (secret: string | null) => void }
 
 export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
@@ -158,13 +184,18 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   const tries = opts.passwordTries ?? new PasswordTries();
   const token = aiToken(dir);                                    // the old shared secret: an unverified connection, and the second-start check
   const keys = new AiKeys(dir, keyInfo);
+  if (opts.held?.room) room.takeHeld(opts.held.room);
+  if (opts.held?.keys) keys.takeHeld(opts.held.keys);
   const locked = new LockedStore(dir, { idleMs: opts.lockedIdleMs });
   const remote = opts.remoteGate ?? (opts.remote ? new RemoteGate(opts.remote) : null);
   const claudeApi = new ClaudeApi({
     ...opts.claudeApi,
     ...(opts.anthropicApiKey !== undefined ? { apiKey: opts.anthropicApiKey } : {}),
     ...(opts.claudeApiSend ? { send: opts.claudeApiSend } : {}),
+    used: room.claudeUse().used as ClaudeUsed | undefined, saveUsed: used => room.setClaudeUse({ used }),
   });
+  // What the person set in Home stands after a restart: Off, and their daily limit (the lower one, if Haus is started with another).
+  { const { cap, off } = room.claudeUse(); if (cap !== undefined) claudeApi.configure({ dailyCapCents: Math.min(cap, opts.claudeApi?.dailyCapCents ?? cap) }); if (off) claudeApi.setEnabled(false); }
   let localSession = randomBytes(24).toString('hex');
   // Per-start 256-bit launch secret (#29): bare GET / never gets a cookie. Single use (outside review, 2026-12-17,
   // finding 1): the first GET /?t= that carries it spends it and open-home.html is deleted, so a program that reads
@@ -172,11 +203,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // POST /launch/renew, which ends the session in use: a second holder never shares Home unseen.
   let launchSecret = randomBytes(32).toString('hex');
   let localToken = randomBytes(32).toString('hex');              // per-start 256-bit origin/port-scoped token (#43): required in X-Haus-Session
-  const eventTickets = new Map<string, number>();                // short-lived single-use SSE tickets for EventSource (#43)
   const spendLaunch = () => { launchSecret = randomBytes(32).toString('hex'); opts.onLaunch?.(null); };
   const renewLaunch = () => {
     localSession = randomBytes(24).toString('hex'); localToken = randomBytes(32).toString('hex'); launchSecret = randomBytes(32).toString('hex');
-    eventTickets.clear(); closeStreamsFor();
+    closeStreamsFor();
     log('home-reopened', {});
     opts.onLaunch?.(launchSecret);
   };
@@ -210,6 +240,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   room.setCaps(n => keys.capOf(n));                              // a connection's own limit, set by the person (keys.ts)
   room.setIds(n => keys.refOf(n));                               // the key behind a name: what the room keeps is tied to it (round 11, H1)
   room.bindKeys();
+  if (remote) room.overNetwork = true;
   // v0.3.3 (owner, 12-18): Institution or Everyday. An extra that is off has no way in: its routes answer "not found"
   // before any of its code runs (extraFor, at the top of handle), and Haus lets go of what it holds for it.
   const apiOn = () => room.extraOn('claude-api') && claudeApi.enabled();
@@ -219,6 +250,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (!room.extraOn('claude-api') && (room.modeChosen() || !started) && (claudeApi.configured() || claudeApi.enabled() || claudeApi.inFlight())) {
       const running = claudeApi.inFlight();
       claudeApi.clearKey();   // also stops a reply in flight
+      opts.onClaudeKeyGone?.();
       if (running) tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
       log('extra-off-claude-api-key-dropped', {});
     }
@@ -226,8 +258,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     // asks each web AI for a fresh sign-in (review round 1).
     if (!started && remote && !room.extraOn('remote-ai')) { const n = remote.revokeAll(); if (n) log('extra-off-remote-tokens-revoked', { oauthRevoked: n }); }
   };
+  const tag = freshTag();
   const waiters = new Set<{ me: string; slot: string; from: WaitFrom; message(m: Message): void; stop(): void; drop(): void; quiet(): void }>();
-  const statuses = new Map<string, { text: string; until: number }>();   // AI name -> what it says it is doing, until when (this run only)
+  const statuses = new Map<string, { text: string; until: number; taint?: string }>();   // AI name -> what it says it is doing, until when (this run only)
   const statusOf = (ai: string) => { const s = statuses.get(ai); if (s && s.until <= Date.now()) { statuses.delete(ai); return undefined; } return s; };
   const aiWrites = new Map<string, number[]>();     // per connection (round 10 recheck: one AI can't spend everyone's)
   const aiReads = new Map<string, number[]>();                   // key id (or 'legacy') -> times of its reads this minute
@@ -249,7 +282,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   let lastAi: { who: string; at: number; verified: boolean } | null = null;   // who last used the AI door (this run only)
   let lastLegacy: { who: string; at: number } | null = null;     // the last connection on the old shared secret
   let lastLegacyDenied: { who: string; at: number } | null = null; // last blocked old-key attempt (helps upgrading users)
-  const flushOnExit = () => { try { room.flush(); } catch { /* the folder is gone */ } };
+  const flushOnExit = () => { for (const x of [room, keys]) try { x.flush(); } catch { /* the folder is gone, or the disk is still full */ } };
   process.on('exit', flushOnExit);
   const waiting = (slot: string) => [...waiters].some(w => w.slot === slot);
   // Deterministic public-key callsign & crest map across all active connections (server-owned; clients cannot overwrite).
@@ -297,7 +330,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     current: {
       control: room.control(), controlWord: CONTROL_WORDS[room.control()] ?? String(room.control()),
       autoDrafts: room.control() >= CONTROL.actAndTell, autoSign: false,   // Haus signs no plan at any level since v0.3.0 (A1); kept so older readers of this view see the truth
-      selfName: room.selfName(), legacyKey: keys.legacyAllowed(), paused: room.paused(), mode: room.mode(), modeChosen: room.modeChosen(),
+      selfName: room.selfName(), askClaude: room.askClaude(), legacyKey: keys.legacyAllowed(), paused: room.paused(), mode: room.mode(), modeChosen: room.modeChosen(),
       connectedAis: keys.list().map(k => ({ id: k.id, name: k.name, kind: k.kind, at: k.at, ...(k.cap !== undefined ? { cap: k.cap } : {}) })),
       fileScope: [] as string[], outsideAccess: false,
       claudeDesktopTargets: (opts.claudeConfigs ?? claudeDesktopConfigs()).map(tidy),
@@ -305,6 +338,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     },
     log: room.permissionsLog(100),
   });
+  const setAskClaude = (allow: boolean, source: 'permissions' | null) => {
+    const was = room.askClaude();
+    if (was === allow) return;
+    room.setAskClaude(allow);
+    if (allow) room.setClaudeUse({ cap: claudeApi.status().dailyCapCents });   // the limit they agreed to
+    if (!allow && askedBy) claudeApi.abort();   // an answer an AI asked for stops with the permission
+    if (source) room.logPermission({ perm: 'ask_claude', action: allow ? 'grant' : 'revoke', from: was ? 'allowed' : 'off', to: allow ? 'allowed' : 'off', risk: allow ? 'high' : 'normal', confirmed: allow ? 'single' : 'none', source });
+    log(allow ? 'ask-claude-allowed' : 'ask-claude-off'); tell('permissions', {});
+  };
   const maskTargets = () => {
     const out: { aiKeyId: string; name: string; kind: string; connected: boolean; canWrite: boolean }[] = keys.list().map(k => ({
       aiKeyId: k.id, name: k.name, kind: k.kind, connected: true, canWrite: !room.paused() && room.levelFor(k.name) >= CONTROL.actAndTell,
@@ -409,7 +451,36 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const allNames = [...keys.names(), ...(apiOn() ? [CLAUDE_API_NAME] : [])];
     return k ? { name: k.name } : `no connected AI reads as "${s.slice(0, 40)}". ${allNames.length ? `Connected: ${allNames.join(', ')}` : 'No AI is connected yet'}.`;
   };
-  const runClaudeReply = async () => {
+  // The AI whose request Claude API is answering now, if it was an AI's; and whether the person wrote meanwhile (their
+  // message is answered next: an AI's request never costs the person their answer).
+  let askedBy = '', personNext: number[] = [], closing = false;
+  // Depth 1, kept in the room file so a restart changes nothing: the requests and answers of AI-asked turns (and what an AI wrote after reading one), and
+  // when each AI last asked or was handed one of them. It ends when the person does something in Home.
+  const kept = room.claudeAsks();
+  const askTimes = kept.times, askChain = new Map(kept.chain), inChain = new Map(kept.read), askedAbout = new Map(kept.about);
+  const saveAsks = () => {   // only what still counts
+    const since = room.lastPersonAt(), live = <K>(m: Map<K, number>) => [...m].filter(([, at]) => at >= since);
+    room.setClaudeUse({ asks: { times: askTimes, chain: live(askChain), read: live(inChain), about: live(askedAbout) } });
+  };
+  const chained = (slot: string) => (inChain.get(slot) ?? -1) >= room.lastPersonAt();
+  // `at`: when the request it goes back to was made, so the person acting after that ends it, however late it is read.
+  const chainMsg = (id: number, at: number) => { askChain.set(id, at); if (askChain.size > 2000) askChain.delete(askChain.keys().next().value!); saveAsks(); };
+  const chainRead = (slot: string, at: number) => { if (at > (inChain.get(slot) ?? -1)) { inChain.set(slot, at); if (at >= room.lastPersonAt()) saveAsks(); } };
+  // Home can lock or quit while an answer is on its way: then nothing is written, and nothing is thrown at nobody.
+  const answerPerson = (waiting: number[] = []) => { runClaudeReply(undefined, waiting).catch(e => log('claude-reply-failed', { error: String((e as Error)?.message ?? e).slice(0, 200) })); };
+  const runClaudeReply = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []): Promise<Awaited<ReturnType<typeof claudeTurn>>> => {
+    if (ask) askedBy = ask.slot;
+    try { return await claudeTurn(ask, waiting); }
+    finally {
+      if (ask) {
+        askedBy = '';
+        const waiting = personNext; personNext = [];
+        if (waiting.length && !closing && apiOn() && !room.paused() && !claudeApi.inFlight()) answerPerson(waiting);
+      }
+    }
+  };
+  // What must hold before Claude API may answer anyone. Asked before an AI's request is put in the room, and again at the turn.
+  const claudeRefusal = () => {
     // v0.3.2: Claude API (even one turned on at start) answers only once the person has chosen how Home is protected.
     if (!room.homeChoiceMade()) return { ok: false as const, status: 409, code: 'HOME_CHOICE' as const, retryable: false as const, error: HOME_CHOICE, claudeApi: claudeApi.status() };
     // v0.3.3: and only while it is on (Institution mode turns it off).
@@ -428,8 +499,29 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         claudeApi: st,
       };
     }
+    return null;
+  };
+  // Claude's own open tasks: the person's first, so an AI can't push them out by adding more; then the newest.
+  const claudeTasks = (asked: boolean) => {
+    const all = room.tasks().filter(t => t.owner === CLAUDE_API_NAME && t.status !== 'done' && !(asked && t.taint)).reverse();
+    const list = [...all.filter(t => t.by === 'you'), ...all.filter(t => t.by !== 'you')];
+    return { tasks: list.slice(0, PROMPT_TASKS), tasksLeft: Math.max(0, list.length - PROMPT_TASKS) };
+  };
+  // What goes with every answer (v0.4.3): its tasks, its notes page, and where things stand. The page stays out of a turn
+  // another AI asked for when it may hold what the person wrote to Claude alone.
+  const claudeLeft = () => room.tasks().filter(t => t.by === CLAUDE_API_NAME && t.owner === 'you' && t.status !== 'done');
+  const claudeMore = (ask: AskedTurn | undefined): PromptMore => {
+    const page = room.notes(CLAUDE_API_NAME), kept = !ask ? undefined : page?.alone ? 'private' as const : page?.outside ? 'outside' as const : undefined;
+    return { ...(ask ? { ask } : {}), ...claudeTasks(!!ask), left: claudeLeft().slice(-STORE.maxPageLater), page: { text: page?.text ?? '', at: page?.at ?? 0, ...(page?.by ? { by: page.by } : {}), ...(page?.outside && page.text ? { outside: true } : {}) }, ...(kept ? { pageKept: kept } : {}), ...(page?.held && !ask ? { pageWaits: true } : {}), ...(page?.alone && page.text && !ask ? { pageAlone: true } : {}),
+      here: keys.list().filter(k => k.name).map(k => k.name), plans: room.plans().filter(p => p.state === 'waiting').length, asks: room.asks().filter(a => a.state === 'waiting').length };
+  };
+  const claudeTurn = async (ask?: AskedTurn & { re: number; slot: string; at: number }, waiting: number[] = []) => {
+    const refused = claudeRefusal();
+    if (refused) return refused;
+    const more = claudeMore(ask), mine = more.tasks ?? [];
     tell('claudeStream', { who: CLAUDE_API_NAME, text: '', done: false });
-    const pending = claudeApi.reply(room.messages(0, 300), room.person(), {
+    const pending = claudeApi.reply(room.messages(0, STORE.maxMessages), room.person(), {
+      more: { ...more, waiting },
       onDelta: (_delta, fullText) => {
         if (!room.paused()) tell('claudeStream', { who: CLAUDE_API_NAME, text: fullText, done: false });
       },
@@ -448,9 +540,34 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       tell('claudeApi', st);
       return { ok: false as const, status: 423, error: PAUSED, paused: true, claudeApi: st };
     }
-    const hadTaintedInput = r.included.some(m => !!m.taint);
+    if (closing) return { ok: false as const, status: 423, code: 'home-locked' as const, error: 'Home closed before the answer came.', claudeApi: claudeApi.status() };
+    if (ask && !(room.askClaude() && keys.byId(ask.slot) && room.masks()[ask.slot] && !room.masks()[ask.slot].revokedAt)) {   // the person took the permission back, or revoked that AI or its key mark, while it answered: nothing is posted
+      const st = claudeApi.status();
+      tell('claudeStream', { who: CLAUDE_API_NAME, done: true, aborted: true });
+      tell('claudeApi', st);
+      return { ok: false as const, status: 403, code: 'ask_off' as const, error: ASK_OFF, claudeApi: st };
+    }
+    const hadTaintedInput = r.included.some(m => !!m.taint) || mine.some(t => !!t.taint) || (!ask && (!!more.page?.outside || !!more.left?.some(t => !!t.taint))), hadPrivate = r.included.some(m => !!m.to) || !!more.pageAlone;   // the page as it was when this answer began
     const apiFp = claudeApi.keyFingerprint() ?? undefined;
-    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
+    // The page it proposes and a note for the person, after every check above. Nothing it proposes counts until the person
+    // keeps it, and a turn another AI asked for proposes nothing (Claude is not even told how then).
+    let w: ReturnType<Room['writePage']> | undefined;
+    const did: PageDid[] = [];
+    if (!ask && r.pageCut) did.push('page-cut'); else if (!ask && r.pageTwo) did.push('page-two'); else if (!ask && r.pageOdd) did.push('page-odd');
+    else if (!ask && r.page !== undefined) {
+      w = room.writePage(CLAUDE_API_NAME, r.page, { from: more.page!.at, outside: hadTaintedInput, alone: hadPrivate, key: claudeApi.keyFingerprint() ?? undefined });
+      if (w.did !== 'same') did.push(w.did);
+    }
+    // A note that came with a page that was refused, for its length too, goes with it.
+    if (!ask && (r.laterOdd || (r.later && w?.did === 'page-long'))) did.push('later-odd');
+    else if (r.later && !ask) {   // not in an answer another AI asked for: that AI would be writing to the person through Claude (Vesper, workshop #98)
+      // Every AI reads the board, so nothing goes there while a message the person sent to Claude alone, or a page made from one, is in view.
+      const long = r.later.length > STORE.maxTaskTitle || r.later.includes('\n');
+      const t = hadPrivate ? 'later-private' : claudeLeft().length >= STORE.maxPageLater ? 'later-full' : room.addTask(CLAUDE_API_NAME, true, long ? `${r.later.replace(/\s+/g, ' ').slice(0, STORE.maxTaskTitle - 20)}... (more below)` : r.later,
+        { owner: 'you', notes: long ? r.later : '', ...(hadTaintedInput ? { taint: `${CLAUDE_API_NAME} had text from outside the room in front of it when it wrote this` } : {}) });
+      did.push(typeof t === 'object' ? 'later' : t === 'later-private' || t === 'later-full' ? t : 'later-board');
+    }
+    const msg = room.post(CLAUDE_API_NAME, true, r.text, { ...(did.length ? { did } : {}), ...(w?.lines ? { lines: w.lines } : {}), ...(w?.held ? { held: w.held } : {}), ...(ask ? { re: ask.re, first: (id: number) => chainMsg(id, ask.at) } : {}), ...(hadTaintedInput ? { outside: true } : {}), ...(apiFp ? { key: apiFp } : {}) });
     if (typeof msg === 'string') {
       const st = claudeApi.status();
       tell('claudeStream', { who: CLAUDE_API_NAME, done: true, error: `Haus could not put Claude's reply in the room: ${msg}` });
@@ -462,24 +579,34 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     const st = claudeApi.status();
     tell('claudeStream', { who: CLAUDE_API_NAME, done: true, messageId: msg.id });
     tell('claudeApi', st);
-    log('claude-api-reply', { model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, spentTodayCents: st.spentTodayCents });
+    log('claude-api-reply', { ...(ask ? { askedByAi: true } : {}), model: r.model, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, spentTodayCents: st.spentTodayCents });
     return { ok: true as const, message: msg, usage: r.usage, claudeApi: st };
   };
   const isPerson = (s: string) => /^(you|me|the person|person|owner)$/i.test(s) || fold(s) === fold(room.person());
   const answer = (res: ServerResponse, r: object | string, bad = 400) => json(res, typeof r === 'string' ? bad : 200, typeof r === 'string' ? { error: r } : r);
-  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`, ...(remote ? [remote.publicHost] : [])];
-  const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...(remote ? [remote.publicOrigin] : [])];
+  // Home's pages and their routes are at an address of their own, new at each start (address.ts). Remote Mode keeps the fixed
+  // address behind its passphrase, next to the public one.
+  const at = homeAddress(port, remote || opts.plainAddressForTests ? null : opts.label ?? newLabel());
+  const door = fixedHosts(port);
+  const hosts = [...at.hosts, ...(remote ? [remote.publicHost] : [])];
+  const origins = [...at.origins, ...(remote ? [remote.publicOrigin] : [])];
   const look = () => { const l = room.look(); return l ? validate(STARTERS[0], l).look : null; };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const host = String(req.headers.host ?? '');
     const peerLoopback = isLoopbackIp(req.socket.remoteAddress);
     const hasForwarded = !!(req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'] || req.headers.forwarded || req.headers['x-real-ip'] || req.headers['cf-connecting-ip']);
-    const isLocalHost = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
-    if (!hosts.includes(host)) { res.writeHead(421, base).end('wrong host'); return; }
+    const isLocalHost = door.includes(host);
+    if (at.own && oldAddress(host, port) && !hosts.includes(host)) { res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': TYPES.html }).end(NOT_HERE); return; }
+    if (!hosts.includes(host) && !isLocalHost) { res.writeHead(421, base).end('wrong host'); return; }
     if (remote && isLocalHost && (!peerLoopback || hasForwarded)) { res.writeHead(421, base).end('wrong host'); return; }
     const url = new URL(req.url ?? '/', `${remote && host === remote.publicHost ? (remote.secureCookie ? 'https' : 'http') : 'http'}://${host}`);
     const path = url.pathname;
+    if (at.own) {
+      const forTools = path.startsWith('/ai/') || path === '/launch/renew';
+      if (isLocalHost && !forTools) { res.writeHead(401, { ...base, ...NO_STORE, ...DROP_ALL, 'Content-Type': TYPES.html }).end(NOT_HERE); return; }
+      if (!isLocalHost && forTools) { json(res, 404, { error: 'not found' }); return; }
+    }
     // An extra that is off (Institution mode): not found, before anything else about the request is looked at.
     const off = extraFor(path, !!remote);
     if (off && !room.extraOn(off)) { json(res, 404, { error: EXTRA_OFF, code: 'EXTRA_OFF', extra: off }, NO_STORE); return; }
@@ -564,7 +691,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (!origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }, NO_STORE); return; }
           const form = await readFormOrJson(req);
           if (!form || !same(form.csrf ?? '', cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }, NO_STORE); return; }
-          const r = remote.approveAuthorize(new URLSearchParams(form));
+          const r = remote.approveAuthorize(new URLSearchParams(form), n => room.person() !== 'the person' && skel(n) === skel(room.person()));
           if ('error' in r) { json(res, r.status, { error: r.error }, NO_STORE); return; }
           log('oauth-authorized', {});
           res.writeHead(302, { ...base, ...NO_STORE, Location: r.redirect }).end(); return;
@@ -709,13 +836,15 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (!n) return { owner: '' };
         if (fold(n) === 'me' || fold(n) === fold(me)) return { owner: me };
         if (/^(you|the person|person|owner)$/i.test(n) || fold(n) === fold(room.person())) return { owner: 'you' };
+        if (apiOn() && fold(n) === fold(CLAUDE_API_NAME)) return { owner: CLAUDE_API_NAME };
         const k = keys.byName(n);
-        return k ? { owner: k.name } : `no connected AI reads as "${n.slice(0, 40)}". owner is "me", "person", "" (nobody) or one of: ${keys.list().map(x => x.name).join(', ')} (letter case does not matter)`;
+        return k ? { owner: k.name } : `no connected AI reads as "${n.slice(0, 40)}". owner is "me", "person", "" (nobody) or one of: ${[...keys.list().map(x => x.name), ...(apiOn() ? [CLAUDE_API_NAME] : [])].join(', ')} (letter case does not matter)`;
       };
       // What a message is to this AI: new, speaking to it, sent to it alone.
       const got = verified ? room.got(me) : [], seenNow = verified ? room.seen(me) : 0;
-      // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11).
-      const flag = (m: Message) => (verified && room.handed(me, m), { ...m, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
+      // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11). What Haus noted
+      // about Claude's page stays out: "not saved, because something private was in view" is for the person only.
+      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && chainRead(slot, askChain.get(m.id)!), { ...m, did: undefined, lines: undefined, held: undefined, sent: undefined, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
       // Tasks, plans and notes written by a tainted AI taint the AI they are handed to as well (round 12, M1).
       const giveTasks = <T extends { id: number; taint?: string; by?: string }>(l: T[]) => { if (verified) for (const t of l) room.handedRecord(me, t, `task ${t.id}`); return l; };
@@ -727,7 +856,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const here = () => ({ person: { name: room.person(), pageOpen: streams.size > 0 },
         ais: keys.list().map(k => { const at = used.get(k.id) ?? 0, s = statusOf(k.name);
           const was = formerly(k);
-          return { name: k.name, you: verified && k.name === me, online: waiting(k.id) || Date.now() - at < LIMITS.onlineMs, lastSeen: at || room.seenAt(k.name), ...(s ? { status: s.text, until: s.until } : {}), ...(was ? { formerly: was.name, renamedAt: was.at } : {}) }; }),
+          if (verified && s?.taint) room.handedRecord(me, { taint: s.taint, by: k.name }, `${k.name}'s status`);
+          return { name: k.name, you: verified && k.name === me, online: waiting(k.id) || Date.now() - at < LIMITS.onlineMs, lastSeen: at || room.seenAt(k.name), ...(s ? { status: s.text, until: s.until, ...(s.taint ? { taint: s.taint } : {}) } : {}), ...(was ? { formerly: was.name, renamedAt: was.at } : {}) }; }),
         ...(verified ? {} : { unverified: me }) });
       const answer = (r: ServerResponse, v: object | string, bad = 400) => json(r, typeof v === 'string' ? bad : 200, typeof v === 'string' ? { error: v } : v);
       // May this connection still pick its own name? Once, while the person allows it, and not after they named it.
@@ -736,7 +866,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // the level it acts under (the person's level for all, or this connection's own lower limit), the caps.
       const can = (): Can => { const last = key?.was?.[key.was.length - 1], was = key ? formerly(key) : undefined;
         return { version: VERSION, name: me, verified, named: !key ? 'said' : last ? (last.by === 'person' ? 'person' : 'self') : key.chose ? 'self' : key.kind === 'other' ? 'typed' : 'haus', app: key ? KIND_APP[key.kind] ?? '' : '',
-          ...(was ? { formerly: was.name } : {}), canName: canName(), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
+          ...(was ? { formerly: was.name } : {}), canName: canName(), ...(verified && room.askClaude() && claudeApi.enabled() ? { askClaude: true } : {}), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       // Pause, revoke or a mask revoked while the body was still arriving wins (outside review finding 9): asked again now.
@@ -750,7 +880,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // only progress updates on a plan the person already signed (/ai/plans/:id/steps) are exempt.
       const isSignedPlanStep = req.method === 'POST' && /^\/ai\/plans\/[^/]+\/steps$/.test(path);
       if (!isSignedPlanStep) {
-        const forcedUnprompted = Boolean(req.headers['x-haus-unprompted'] === '1' || req.headers['x-haus-unprompted'] === 'true' || (b && typeof b === 'object' && (b as { unprompted?: unknown }).unprompted === true));
+        const forcedUnprompted = Boolean(path === '/ai/claude' || req.headers['x-haus-unprompted'] === '1' || req.headers['x-haus-unprompted'] === 'true' || (b && typeof b === 'object' && (b as { unprompted?: unknown }).unprompted === true));
         const idleCheck = room.checkIdleCall(slot, me, { forcedUnprompted });
         if (!idleCheck.ok) { json(res, 429, { error: idleCheck.error, code: idleCheck.code, usage: idleCheck.usage, policy: idleCheck.policy }); return; }
       }
@@ -758,18 +888,21 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // With no `since`: what is new since this AI last read; nothing new, the last few for context; a first
         // visit, the last 30. Each message says whether it is new to this AI and whether it calls it by name.
         const asked = url.searchParams.get('since'), seen = seenNow, was = unreadNow();
-        let list = asked !== null ? room.messages(Math.max(0, Number(asked) || 0), 100, me) : seen === 0 ? room.messages(0, 30, me) : room.messages(seen, 100, me);
+        // At most 100 lines come at once. What is left out is said, and since (a number) reads on from there, oldest first (v0.4.3).
+        const from = asked !== null ? Math.max(0, Number(asked) || 0) : seen, all = room.messages(from, STORE.maxMessages, me);
+        let list = asked !== null ? all.slice(0, 100) : all.slice(seen === 0 ? -30 : -100);
+        const left = all.length - list.length;
         if (asked === null && !list.length) list = room.messages(0, 5, me);
         const notes = verified ? room.notes(me) : undefined;
         const out = { you: me, verified, ...(verified ? {} : { notice: RECONNECT }), here: here(),
-          messages: list.map(flag),
+          messages: list.map(flag), ...(left ? { left: { count: left, since: asked !== null ? list[list.length - 1].id : from, newer: asked !== null } } : {}),
           plans: givePlans(room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000)), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
           control: room.levelFor(me), canName: canName(), can: can(), canNews: canNews(can()),
           ...(verified && room.taintOf(me) ? { taint: room.taintOf(me) } : {}),
           board: room.board(me), notes: notes && room.notesMine(me) ? { at: notes.at, size: notes.text.length } : null };
-        if (verified) room.markSeen(me, room.lastId());           // written a moment later, together (store.ts)
+        if (verified) room.markSeen(me, asked !== null && left ? list[list.length - 1].id : room.lastId());           // written a moment later, together (store.ts)
         json(res, 200, out); return;
       }
       // Picking up where it left off (v0.2.10): a small answer for an AI joining. What changed since it last looked,
@@ -808,7 +941,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // What this AI can do here, by itself: the tool asks when it starts, if Home is already open.
       if (req.method === 'GET' && path === '/ai/can') { json(res, 200, { can: can() }); return; }
       // The friction log, newest first: what any AI found hard in Haus itself. Others' words are handed on as data by the tool.
-      if (req.method === 'GET' && path === '/ai/friction') { json(res, 200, { you: me, verified, entries: room.friction(30), kept: room.counts().friction, max: STORE.maxFriction }); return; }
+      if (req.method === 'GET' && path === '/ai/friction') { const entries = room.friction(30); if (verified) for (const f of entries) room.handedRecord(me, f, `friction #${f.id}`); json(res, 200, { you: me, verified, entries, kept: room.counts().friction, max: STORE.maxFriction }); return; }
       if (req.method === 'GET' && path === '/ai/ping') { json(res, 200, { ok: true, you: me, verified, person: room.person() }); return; }    // the tool's first call: connected, not paused, and who Haus takes it for
       // One plan by its id. Anything that is no plan's id is told what an id looks like (not "no such route").
       const m = /^\/ai\/plans\/([^/]+)$/.exec(path);
@@ -820,7 +953,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const mine = url.searchParams.get('mine') === '1';
         // A plan drafted from talk that still sits on its draft card is no plan yet; it is listed with them, so the
         // AI that drafted it finds it (v0.2.10: a vault plan waiting on a card was in no list at all).
-        json(res, 200, { you: me, plans: givePlans(room.plansOf(mine ? me : undefined, state || undefined)), drafted: !state || state === 'waiting' ? room.draftedPlans(mine ? me : undefined) : [] }); return;
+        const drafted = !state || state === 'waiting' ? room.draftedPlans(mine ? me : undefined) : [];
+        if (verified) for (const d of drafted) room.handedRecord(me, d, `drafted plan ${d.draft}`);
+        json(res, 200, { you: me, plans: givePlans(room.plansOf(mine ? me : undefined, state || undefined)), drafted }); return;
       }
       // What others changed since this AI last read the feed (or since ?since=): messages, the person's decisions,
       // the board, plan steps, notes. Messages handed over here are not new to it afterwards.
@@ -850,8 +985,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       // Handoff notes: its own, or (read only) another AI's with ?of=Name. `others` lists who else keeps notes.
       if (req.method === 'GET' && path === '/ai/notes') {
         const asked = url.searchParams.get('of'), of = asked ? keys.byName(asked)?.name ?? aiName(asked) : me, n = room.notes(of);
-        if (verified && n) room.handedRecord(me, n, `${of}'s notes`);
-        json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, others: room.allNotes().filter(x => x.ai !== of).map(x => ({ ai: x.ai, at: x.at, size: x.text.length })) }); return;
+        // Claude (API)'s page may hold what the person wrote to it alone: then no other AI is given it (v0.4.3).
+        if (n?.alone) { json(res, 200, { ai: of, own: false, text: '', at: 0, kept: true, others: [] }); return; }
+        if (verified && n) room.handedRecord(me, n.outside && n.text ? { ...n, by: of, taint: `${of} had text from outside the room in front of it when it wrote this` } : n, `${of}'s notes`);
+        json(res, 200, { ai: of, own: verified && of === me && room.notesMine(me), text: n?.text ?? '', at: n?.at ?? 0, ...(n?.text && (n.outside || n.taint) ? { taint: n.outside ? `${of} had text from outside the room in front of it when it wrote this` : n.taint } : {}), others: room.allNotes().filter(x => x.ai !== of).map(x => x.alone ? { ai: x.ai, kept: true } : { ai: x.ai, at: x.at, size: x.text.length }) }); return;
       }
       if (req.method === 'POST') {
         const now = Date.now(), w = aiWrites.get(slot) ?? []; while (w.length && now - w[0] > 60_000) w.shift();
@@ -861,7 +998,63 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
-        answer(res, j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified }) : 'send JSON'); return;
+        const said = j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified, ...(verified && chained(slot) ? { first: (id: number) => chainMsg(id, inChain.get(slot)!) } : {}) }) : 'send JSON';
+        answer(res, said); return;
+      }
+      // v0.4.3: ask Claude API for an answer. The request is posted as this AI, and the answer as a reply to it; neither
+      // is ever the person's words. It spends the person's API credit, so it waits for their permission, and every
+      // check that can refuse it comes before anything is posted.
+      if (req.method === 'POST' && path === '/ai/claude') {
+        const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : null) as { message?: unknown; task?: unknown } | null;
+        const n = j?.message ?? j?.task;
+        if (!j || !Number.isInteger(n) || (j.message ?? undefined) !== undefined && (j.task ?? undefined) !== undefined || Object.keys(j).some(k => k !== 'message' && k !== 'task')) { json(res, 400, { error: 'send message: the number of a room message, or task: the number of a board task, and nothing else. Post what you want answered in the room first.' }); return; }
+        if (!room.askClaude()) { json(res, 403, { error: ASK_OFF, code: 'ask_off' }); return; }
+        if (!claudeApi.enabled()) { json(res, 409, { error: 'Claude API is not on in this Home right now. Only the person can turn it on (Connect AI tab).', code: 'claude_off' }); return; }
+        const refuse = (status: number, code: string, error: string) => json(res, status, { error, code });
+        if (!key) { refuse(403, 'own_key', 'Only an AI with a connection of its own can ask Claude API. The person can reconnect you (Connect AI tab).'); return; }
+        const no = claudeRefusal();
+        if (no) { refuse(no.status, no.code, no.error); return; }
+        // The request only points: at a message everyone here sees, or a board task. Claude is never sent words the person can't read in Home.
+        const onTask = (j.message ?? undefined) === undefined;
+        const m = onTask ? undefined : room.message(n as number), t = onTask ? room.tasks().find(x => x.id === n) : undefined;
+        if (!t && (!m || m.to || m.sys || (m.ai && m.who === CLAUDE_API_NAME))) { refuse(400, 'no_target', `${onTask ? 'No such task' : 'No such message for Claude to answer: it must be one everyone here sees, not Claude\'s own or a line by Haus'}.`); return; }
+        if (m && m.id <= room.cleanFrom()) { refuse(403, 'before_clean', 'The person started Claude clean after that message, so it is not sent to Claude again. Ask about a newer one.'); return; }
+        // A mark, not a filter: Haus knows only what an AI says it read, or what Haus itself handed it.
+        if ((m ?? t)!.taint) { refuse(403, 'outside_mark', 'That text carries the "from outside" mark, so Claude API is not asked about it for an AI. The person can ask it themselves.'); return; }
+        if (room.taintOf(me)) { refuse(403, 'outside_mark', 'You carry the "from outside" mark, so you can\'t ask Claude API until the person removes it in Home. You can still post in the room.'); return; }
+        if (claudeApi.inFlight()) { refuse(429, 'busy', 'Claude API is answering another message. Try again in a moment.'); return; }
+        if (chained(slot)) { refuse(429, 'ask_limit', 'You already asked Claude API, or read an answer another AI asked for, since the person last did something in Home. Wait for the person before you ask.'); return; }
+        const now = Date.now();
+        while (askTimes.length && now - askTimes[0].at > 3_600_000) askTimes.shift();
+        if (askTimes.some(t => t.slot === slot && now - t.at < ASK_CLAUDE.cooldownMs)) { refuse(429, 'ask_limit', `One request a minute from each AI. Wait ${ASK_CLAUDE.cooldownMs / 1000} seconds after your last one.`); return; }
+        if (askTimes.length >= ASK_CLAUDE.perHour) { refuse(429, 'ask_limit', `AIs here may ask Claude API ${ASK_CLAUDE.perHour} times an hour, all together, and that is used up. Try later.`); return; }
+        const about = m ? `message ${m.id}` : `task ${t!.id}`, since = room.lastPersonAt();
+        if ((askedAbout.get(about) ?? -1) >= since || (m && (askChain.get(m.id) ?? -1) >= since)) { refuse(429, 'ask_limit', `That ${m ? 'message' : 'task'} was already asked about, or follows from an answer an AI asked for. Wait for the person before you ask about it.`); return; }
+        const callsign = (signatureNamesMap().get(key.id) ?? deriveSignatureName(key.id)).callsign;
+        const target = m ? { what: `message #${m.id}`, by: m.ai ? m.who : 'you', text: m.text }
+          : { what: `board task ${t!.id}`, by: [...new Set([t!.by, t!.titleBy ?? t!.by, ...(t!.notesBy ?? [])])].join('\n'), text: `${t!.title}${t!.notes ? `\n${t!.notes}` : ''}` };
+        const past = room.messages(0, STORE.maxMessages), asked: AskedTurn = { who: me, callsign, upTo: past[past.length - 1]?.id ?? 0, target };
+        const withIt = claudeMore(asked), over = claudeApi.askOverCap(past, room.person(), withIt);
+        if (over) { refuse(429, 'spend_limit', over === 'room' ? 'The person\'s daily Claude API limit is reached. Do not ask again today unless they raise it.' : 'AIs here have used their half of the person\'s daily Claude API limit. Do not ask again today unless they raise it.'); return; }
+        const at = Math.max(now, since);   // never before the person last acted, also when the clock was set back
+        askTimes.push({ slot, at: now }); inChain.set(slot, at); if (m && room.wrote(m, me)) askChain.set(m.id, at);
+        for (const [k, at] of askedAbout) if (at < since) askedAbout.delete(k);
+        askedAbout.set(about, at);
+        saveAsks();   // on disk before anything is sent
+        // The task text that goes along stays on Haus's line in the room as it is now: the task itself can be rewritten later.
+        const words = (x: Pick<Task, 'id' | 'title' | 'notes' | 'by' | 'titleBy' | 'notesBy'>) => ({ task: x.id, title: x.title, by: [...new Set([x.titleBy ?? x.by, ...(x.notesBy ?? [])])] });
+        const sent: SentTask[] = [...(t ? [{ ...words(t), notes: t.notes, asked: true as const }] : []),
+          ...(withIt.tasks ?? []).filter(x => x.id !== t?.id).map(x => ({ ...words(x), notes: x.notes.slice(0, PROMPT_TASK_NOTES), ...(x.notes.length > PROMPT_TASK_NOTES ? { cut: true as const } : {}) }))];
+        const note = room.recordAsk(me, m ? { message: m.id } : { task: t!.id }, sent);
+        const run = runClaudeReply({ ...asked, re: m?.id ?? note.id, slot, at });
+        let timer: NodeJS.Timeout | undefined;
+        const out = await Promise.race([run, new Promise<null>(done => { timer = setTimeout(() => done(null), ASK_CLAUDE.waitMs); })]);
+        clearTimeout(timer);
+        if (!out) { run.catch(() => {}); json(res, 200, { asked: note.id, pending: true }); return; }
+        if (!out.ok) { json(res, out.status, { error: out.error, asked: note.id }); return; }
+        const reply = flag(out.message);
+        room.sawThrough(me, [out.message.id]);
+        json(res, 200, { asked: note.id, reply }); return;
       }
       if (req.method === 'POST' && path === '/ai/plans') {
         // `vault`: what of the vault the AI says the plan touches. Whether it is signed for the person (full freedom,
@@ -928,7 +1121,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const t = plain(j.text, LIMITS.statusText).replace(/\s+/g, ' ');
         const min = j.minutes === undefined ? 15 : Number(j.minutes);
         if (!Number.isFinite(min) || min < 1 / 60 || min > LIMITS.statusMinutes) { json(res, 400, { error: `minutes is 1 to ${LIMITS.statusMinutes}` }); return; }
-        if (t) statuses.set(me, { text: t, until: Date.now() + Math.round(min * 60_000) }); else statuses.delete(me);
+        if (t) statuses.set(me, { text: t, until: Date.now() + Math.round(min * 60_000), ...(room.taintOf(me) ? { taint: room.taintOf(me)!.why } : {}) }); else statuses.delete(me);
         tell('ais', ais());
         json(res, 200, { status: statusOf(me) ?? null }); return;
       }
@@ -959,7 +1152,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       }
       if (req.method === 'GET' && path === '/ai/handoffs') {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
-        json(res, 200, { handoffs: room.handoffs() }); return;
+        const handoffs = room.handoffs(); for (const h of handoffs) room.handedRecord(me, { taint: h.taint, by: h.by }, `a handoff card by ${h.by}`);
+        json(res, 200, { handoffs }); return;
       }
       if (req.method === 'POST' && path === '/ai/handoffs') {
         if (!verified) { json(res, 403, { error: RECONNECT }); return; }
@@ -983,33 +1177,19 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (path.startsWith('/api/')) {
       const sfs = String(req.headers['sec-fetch-site'] ?? '');
       if (sfs && sfs !== 'same-origin' && sfs !== 'none') { json(res, 403, { error: 'cross-site request refused' }); return; }
+      if (!remote && req.method === 'GET' && path === '/api/still') { stillHere(res, base, url, localToken, false); return; }
       const cur = activeSession(req);
       if (!cur) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
       if (!remote) {
-        const hdrToken = String(req.headers['x-haus-session'] ?? '');
-        const hasHdr = !!hdrToken && same(hdrToken, localToken);
-        if (req.method === 'GET' && path === '/api/events') {
-          let ok = hasHdr;
-          if (!ok) {
-            const tk = url.searchParams.get('ticket') ?? '';
-            const now = Date.now();
-            for (const [k, exp] of eventTickets) if (exp <= now) eventTickets.delete(k);
-            const exp = tk ? eventTickets.get(tk) : undefined;
-            if (exp && exp > now) { eventTickets.delete(tk); ok = true; }
-          }
-          if (!ok) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
-        } else if (!hasHdr) {
-          json(res, 401, { error: 'open Home again from the Haus window' }); return;
-        }
+        // Every route, the page's event stream too: the cookie alone is worth nothing (#43).
+        if (!same(String(req.headers['x-haus-session'] ?? ''), localToken)) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
       }
       if (req.method !== 'GET' && !origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
       if (remote && req.method !== 'GET' && !same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }); return; }
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       // M9 + L20: every authenticated person state-changing request (POST/DELETE under /api/*, local or signed-in
-      // Remote Mode) counts as presence — EXCEPT plumbing routes the page fires automatically on load/reconnect
-      // without a human click (POST /api/events/ticket). Never GETs/SSE; never reachable by /ai/* or /mcp.
-      const PRESENCE_PLUMBING = new Set(['/api/events/ticket']);
+      // Remote Mode) counts as presence. Never GETs, the event stream included; never reachable by /ai/* or /mcp.
       // Step-up (outside review, 2026-12-17, finding 1): with a Home password set, the acts that give an AI more power
       // or loosen one of the safeguards listed here ask for the password again, every time: signing a plan, raising a level or an
       // AI's or a model's limit, lifting a pause, clearing taint, allowing the old shared key, loosening the idle limit or
@@ -1030,7 +1210,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         log('step-up-ok', { what });
         return true;
       };
-      if ((req.method === 'POST' || req.method === 'DELETE') && !PRESENCE_PLUMBING.has(path)) room.touchPerson();
+      if ((req.method === 'POST' || req.method === 'DELETE')) {
+        // The clock was set back: the person acting now ends every chain, whatever time it carries.
+        if (Date.now() < room.lastPersonAt()) { askChain.clear(); inChain.clear(); askedAbout.clear(); saveAsks(); }
+        room.touchPerson();
+        // The disk is full: what makes Haus stricter holds in this run and is saved as soon as it can be. Anything else is
+        // refused, so nothing looser ever counts without being saved.
+        if (room.unsaved() || keys.unsaved) {
+          if (!stricter(path, b)) { json(res, 507, { error: 'Haus could not save, most likely because the disk is full, so nothing was changed. Make some room on the disk and try again. Pausing, lowering a limit and Revoke still work.', code: 'UNSAVED' }); return; }
+          room.holding = keys.holding = true; res.setHeader('X-Haus-Unsaved', '1');
+        }
+      }
       // Whose task, as you say it: yours, nobody's, or a connected AI's by its name as Haus has it (v0.2.10: "claude"
       // used to make a second owner next to "Claude", whose tasks that AI never saw as its own).
       const ownerFor = (o: unknown): { owner?: string } | string => {
@@ -1045,6 +1235,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const gone = keys.revoke(id);
         if (!gone) return null;
         remote?.revokeForKey(gone.id);
+        if (askedBy === gone.id) claudeApi.abort();   // an answer it asked for stops with it
+        inChain.delete(gone.id);
         room.revokeMask(gone.id);
         statuses.delete(gone.name);
         for (const w of [...waiters]) if (w.slot === gone.id) w.drop();
@@ -1054,10 +1246,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       };
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
-          tasks: room.tasks(true).map(withPlans), notes: room.allNotes(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
-          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
+          tasks: room.tasks(true).map(withPlans), notes: room.notesForPerson(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
+          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), aisHidden: room.aisHidden(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(), mode: room.modeView(),
-          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
+          protection: room.protection(), sealNotices: [...new Set([...room.sealNotices(), ...keys.sealNotices()])],
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(),
           ...(remote ? { csrf: cur.csrf, remote: { origin: remote.publicOrigin, activeTokens: remote.activeTokens() } } : {}) }); return;
       }
@@ -1411,22 +1603,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const changed: string[] = [];
           if (room.control() !== 0) { const was = room.control(); room.setControl(0); changed.push(`from level ${was} to level 0`); log('control-set', { level: 0 }); }
           if (room.selfName()) { room.setSelfName(false); changed.push('AIs choosing their own names: off'); log('self-names-off'); }
+          if (room.askClaude()) { setAskClaude(false, null); changed.push('AIs asking Claude API: off'); }
           if (keys.legacyAllowed()) { keys.setLegacy(false); for (const w of [...waiters]) if (w.slot === 'legacy') w.drop(); changed.push('old shared key off'); log('old-key-off'); tell('ais', ais()); }
-          if (changed.length) room.logPermission({ perm: 'control', action: 'undo', from: changed.join('; '), to: 'level 0, AIs do not choose their own names, old shared key off', risk: 'normal', confirmed: 'none', source: 'undo' });
+          if (changed.length) room.logPermission({ perm: 'control', action: 'undo', from: changed.join('; '), to: 'level 0, AIs do not choose their own names or ask Claude API, old shared key off', risk: 'normal', confirmed: 'none', source: 'undo' });
           json(res, 200, { undone: 'all_safe', changed, control: room.control(), selfName: room.selfName(), ais: ais(), permissions: permissionsView() }); return;
         }
         json(res, 400, { error: 'target is control, self_name, legacy_key, ai_pause, ai_revoke, claude_desktop_config, or all_safe' }); return;
-      }
-      if (req.method === 'POST' && path === '/api/events/ticket') {
-        const now = Date.now();
-        for (const [k, exp] of eventTickets) if (exp <= now) eventTickets.delete(k);
-        if (eventTickets.size >= 32) {
-          const oldest = eventTickets.keys().next().value;
-          if (oldest) eventTickets.delete(oldest);
-        }
-        const ticket = randomBytes(24).toString('hex');
-        eventTickets.set(ticket, now + 30_000);
-        json(res, 200, { ticket }, NO_STORE); return;
       }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
@@ -1469,17 +1651,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           connections: keys.list().length, oldKey: keys.legacyAllowed() ? (lastLegacy ? 'allowed, used this run' : 'allowed, not used this run') : 'off',
           claudeApi: ca.configured ? { source: ca.source, enabled: ca.enabled, model: ca.model, spentTodayCents: ca.spentTodayCents, dailyCapCents: ca.dailyCapCents } : null,
           counts: room.counts(), board: room.board(), browsersOpen: streams.size, changes: room.lastChange(), control: room.control(), selfName: room.selfName(), namesRetired: keys.gone().length,
-          protection: room.protection(), sealNotices: [...room.sealNotices(), ...keys.sealNotices()],
+          protection: room.protection(), sealNotices: [...new Set([...room.sealNotices(), ...keys.sealNotices()])],
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(), log: logTail(40) }); return;
       }
       if (req.method === 'POST' && path === '/api/messages') {
         // `to`: one connected AI by name; then no other AI is given the message. `reply_to`: the message it answers.
         const j = b as { text?: unknown; to?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const to = j && j.to !== undefined && j.to !== null && j.to !== '' ? named(j.to) : undefined;
-        const posted = !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs, outside: j.outside, ...(remote ? { via: 'remote' as const } : {}) });
+        const posted = !j ? 'send JSON' : typeof to === 'string' ? to : room.post('you', false, j.text, { to: to?.name, re: j.reply_to, refs: j.refs, outside: j.outside });
         answer(res, posted);
-        if (typeof posted !== 'string' && apiOn() && !room.paused() && !claudeApi.inFlight() && (!to || typeof to !== 'string' && fold(to.name) === fold(CLAUDE_API_NAME))) {
-          void runClaudeReply();
+        if (typeof posted !== 'string' && apiOn() && !room.paused() && (!to || typeof to !== 'string' && fold(to.name) === fold(CLAUDE_API_NAME))) {
+          if (!claudeApi.inFlight()) answerPerson(); else if (askedBy) personNext.push(posted.id);
         }
         return;
       }
@@ -1514,7 +1696,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         log(j.paused ? 'ai-paused' : 'ai-resumed', revoked ? { oauthRevoked: revoked } : {});
         if (was !== j.paused) room.logPermission({ perm: 'ai_pause', action: j.paused ? 'revoke' : 'grant', from: was ? 'paused' : 'open', to: j.paused ? 'paused' : 'open', risk: 'normal', confirmed: 'none', source: j.source === 'permissions' ? 'permissions' : 'room' });
-        json(res, 200, { paused: room.paused() }); return;
+        json(res, 200, { paused: room.paused(), ...(room.unsaved() ? { unsaved: true } : {}) }); return;
       }
       if (remote && req.method === 'POST' && path === '/api/remote/rotate-secret') {
         const j = (b && typeof b === 'object' ? b : {}) as { secret?: unknown; currentSecret?: unknown };
@@ -1596,6 +1778,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           room.logPermission({ perm: 'self_name', action: j.allow ? 'grant' : 'revoke', from: was ? 'allowed' : 'off', to: j.allow ? 'allowed' : 'off', risk: 'normal', confirmed: j.allow ? 'single' : 'none', source: src });
         }
         json(res, 200, { selfName: room.selfName(), permissions: permissionsView() }); return;
+      }
+      // Your AIs folded away under your name, in the room and on the look page. No AI is told.
+      if (req.method === 'POST' && path === '/api/fold') {
+        const j = b as { hidden?: unknown } | undefined;
+        if (!j || typeof j.hidden !== 'boolean') { json(res, 400, { error: 'say hidden: true or false' }); return; }
+        room.setAisHidden(j.hidden); json(res, 200, { aisHidden: room.aisHidden() }); return;
       }
       // "I've read this" on a model's card, and the level you limit that model to, if you choose to (null: no limit of
       // its own). Yours alone: an AI has no route to it. A connection already made from that card follows the limit.
@@ -1736,7 +1924,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const unread = cardOf(j?.model, j?.kind);
         if (unread) { json(res, 409, { error: unread }); return; }
         if (!room.homeChoiceMade()) { json(res, 409, { error: HOME_CHOICE, code: 'HOME_CHOICE' }); return; }
-        const m = !j ? 'send JSON' : j.kind === 'other' && typeof j.name === 'string' && room.person() !== 'the person' && fold(j.name) === fold(room.person()) ? 'that is the name you go by in the room yourself; pick another for this AI' : keys.mint(j.kind, j.name);
+        const m = !j ? 'send JSON' : j.kind === 'other' && typeof j.name === 'string' && room.person() !== 'the person' && skel(j.name) === skel(room.person()) ? 'that is the name you go by in the room yourself; pick another for this AI' : keys.mint(j.kind, j.name);
         if (typeof m === 'string') { json(res, / at most\. Revoke|never gives a name out twice/.test(m) ? 409 : 400, { error: m }); return; }
         const k = fromCard(made(m), j!.model);
         // reused: these are the settings, and the key, of an AI already connected (outside review, Low): the page says
@@ -1744,7 +1932,27 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         json(res, 200, { ai: { id: k.id, name: k.name, kind: k.kind, ...(k.cap !== undefined ? { cap: k.cap } : {}) }, reused: !m.made, ...connectInfo(opts.exePath, k.key) }); return;
       }
       // Direct Claude API (session-only key in memory or preloaded via env/file/stdin; starts OFF by default).
-      // Browser-only: no /ai/* route can read, set, configure, clear, toggle, or trigger outbound Claude API calls.
+      // Browser-only: no /ai/* route can read, set, configure, clear or toggle Claude API. One can ask it for an answer
+      // (/ai/claude, v0.4.3), only while the person allows that here.
+      // v0.4.3: the notes page of Claude (API), from the person's side: change it, keep or drop a change that waits, go back,
+      // let other AIs read it, or forget it with every earlier version. It works while the add-on is off too.
+      if (req.method === 'POST' && path === '/api/notes/claude') {
+        const j = b as { text?: unknown; do?: unknown; at?: unknown; held?: unknown } | undefined;
+        // Taking the "from outside" mark off asks for the Home password when there is one, like an AI's own warning.
+        if (j && typeof j === 'object' && j.do === 'trust' && !confirmed('taint')) return;
+        const r = j && typeof j === 'object' ? room.editPage(CLAUDE_API_NAME, { text: j.text, do: j.do, held: j.held }, j.at) : 'send JSON';
+        if (typeof r !== 'string') log('claude-page', { by: 'you', what: typeof j!.do === 'string' ? j!.do : 'save' });
+        answer(res, typeof r === 'string' ? r : room.pageView(r), typeof r === 'string' && r.startsWith('the page changed') ? 409 : 400); return;
+      }
+      if (req.method === 'POST' && path === '/api/claude/asking') {
+        const j = b as { allow?: unknown; confirm?: unknown } | undefined;
+        if (!j || typeof j.allow !== 'boolean') { json(res, 400, { error: 'say allow: true or false' }); return; }
+        const was = room.askClaude();
+        if (j.allow && !was && j.confirm !== true) { json(res, 400, { error: 'Letting AIs ask Claude API spends your API credit, so it requires confirmation (confirm: true).', needsConfirm: true }); return; }
+        if (j.allow && !was && !confirmed('ask-claude')) return;
+        setAskClaude(j.allow, 'permissions');
+        json(res, 200, { askClaude: room.askClaude(), permissions: permissionsView() }); return;
+      }
       if (req.method === 'GET' && path === '/api/claude') { json(res, 200, claudeApi.status()); return; }
       if (req.method === 'POST' && path === '/api/claude/config') {
         if (!b || typeof b !== 'object' || Array.isArray(b)) { json(res, 400, { error: 'send JSON' }); return; }
@@ -1773,18 +1981,22 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           const cfgErr = claudeApi.configure({ model: j.model, dailyCapCents: j.dailyCapCents, maxOutputTokens: j.maxOutputTokens });
           if (cfgErr) { json(res, /wait for the current/.test(cfgErr) ? 409 : 400, { error: cfgErr }); return; }
         }
+        if (j.dailyCapCents !== undefined) room.setClaudeUse({ cap: claudeApi.status().dailyCapCents });
         const prevFp = claudeApi.keyFingerprint();
         if (j.apiKey !== undefined) {
           const keyErr = claudeApi.setKey(j.apiKey, 'session');
           if (keyErr) { json(res, 400, { error: keyErr }); return; }
+          opts.onClaudeKeyGone?.();
           const enErr = claudeApi.setEnabled(j.enabled !== false);
           if (enErr) { json(res, 400, { error: enErr }); return; }
         } else if (j.clearKey === true) {
-          claudeApi.clearKey();
+          claudeApi.clearKey(); opts.onClaudeKeyGone?.();
         } else if (j.enabled !== undefined) {
           const enErr = claudeApi.setEnabled(j.enabled);
           if (enErr) { json(res, 400, { error: enErr }); return; }
         }
+        // Turned off in Home stays off after a restart, also when Haus is started with a key and told to turn it on.
+        if (j.enabled !== undefined || j.apiKey !== undefined || j.clearKey === true) room.setClaudeUse({ off: claudeApi.enabled() ? undefined : true });
         if (prevFp && prevFp !== claudeApi.keyFingerprint()) {
           room.revokeMask(prevFp);
           tell('masks', masksView());
@@ -1793,6 +2005,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         log('claude-api-config', { configured: st.configured, enabled: st.enabled, source: st.source, model: st.model, dailyCapCents: st.dailyCapCents });
         tell('claudeApi', st);
         json(res, 200, st); return;
+      }
+      // Start Claude clean: from here on it isn't sent what came before. Takes no mark off, so it needs no password.
+      if (req.method === 'POST' && path === '/api/claude/clean') {
+        if (claudeApi.inFlight()) { json(res, 409, { error: 'Claude is answering. Wait for it to finish, then press again.' }); return; }
+        // Every open marked task of Claude's or left by it, also those further down than one answer is given.
+        const more = claudeMore(undefined), marked = room.tasks().filter(t => t.taint && t.status !== 'done' && (t.owner === CLAUDE_API_NAME || (t.by === CLAUDE_API_NAME && t.owner === 'you'))).map(t => `task ${t.id}`);
+        const m = room.startClaudeClean(CLAUDE_API_NAME, [...(more.page?.outside ? ['its notes page'] : []), ...marked]);
+        log('claude-clean-start', {}); json(res, 200, m); return;
       }
       if (req.method === 'POST' && path === '/api/claude/ask') {
         if (room.paused()) { json(res, 423, { error: PAUSED, paused: true }); return; }
@@ -1831,7 +2051,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (prev !== undefined && (j.limit === null || (typeof j.limit === 'number' && j.limit > prev)) && !confirmed('ai-limit')) return;
           const r = keys.setCap(kid[1], j.limit);
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
-          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: 'connect', detail: r.name });
+          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: (j as { source?: unknown }).source === 'permissions' ? 'permissions' : 'connect', detail: r.name });
           log('ai-limit-set', { id: r.id, limit: r.cap ?? -1 }); tell('ais', ais());
           json(res, 200, { limited: r.id, limit: r.cap ?? null, ais: ais(), permissions: permissionsView() }); return;
         }
@@ -1912,25 +2132,27 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     let text: string;
     try { text = asset(name); } catch { res.writeHead(500, base).end(); return; }
     const headers: Record<string, string> = { ...base, 'Content-Type': TYPES[name.split('.').pop()!] ?? 'text/plain' };
+    text = freshNames(text, name, tag);
     if (!remote && (path === '/' || path === '/setup')) {
       const t = url.searchParams.get('t') ?? '';
       // Accept a valid 256-bit ?t= regardless of Sec-Fetch-Site (#39): file:// -> http://127.0.0.1 sends Sec-Fetch-Site: cross-site in real browsers.
+      // It must be a visit, not a request made by a script (address.ts).
       // Redirect with #s=<localToken> (#43) so the page stores a port-scoped token in localStorage; cookie alone is useless to other 127.0.0.1 ports.
-      if (t && same(t, launchSecret)) {
+      if (t && same(t, launchSecret) && (opts.plainAddressForTests || isVisit(req.headers))) {
         spendLaunch();
         res.writeHead(200, {
           ...base,
-          ...NO_STORE,
+          ...NO_STORE, ...DROP_CACHE,
           'Content-Type': 'text/html; charset=utf-8',
           'Set-Cookie': `haus=${localSession}; HttpOnly; SameSite=Strict; Path=/`,
         }).end(
-          `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${path}#s=${localToken}"><title>Opening Haus…</title>`
+          `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${path}?h=${tag}#s=${localToken}"><title>Opening Haus…</title>`
           + `<body><p>Opening Haus…</p></body>`
         );
         return;
       }
       if (!activeSession(req)) {
-        res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(
+        res.writeHead(401, { ...base, ...NO_STORE, ...DROP_CACHE, 'Content-Type': 'text/html; charset=utf-8' }).end(
           '<!doctype html><meta charset="utf-8"><title>Haus</title>'
           + '<body><p>Start Haus again to open your Home. If Home is open in another window, that window closes its session when you do.</p></body>'
         );
@@ -1940,8 +2162,24 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     res.writeHead(200, headers).end(req.method === 'HEAD' ? undefined : text);
   };
 
+  /** Does this request of the person's only take something away from the AIs, or close Haus? */
+  const stricter = (path: string, b: unknown): boolean => {
+    const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as Record<string, unknown>, atMost = (v: unknown, now: number | undefined) => typeof v === 'number' && (now === undefined || v <= now);
+    if (['/api/lock', '/api/locked/lock', '/api/quit', '/api/permissions/undo'].includes(path)) return true;
+    if (path === '/api/pause') return j.paused === true;
+    if (path === '/api/control') return atMost(j.level, room.control());
+    if (path === '/api/idle-policy') { const p = room.idlePolicy(); return j.resetAll === undefined && j.resetAiKeyId === undefined && atMost(j.timeoutMinutes ?? p.timeoutMinutes, p.timeoutMinutes) && atMost(j.maxCalls ?? p.maxCalls, p.maxCalls); }
+    if (['/api/selfname', '/api/claude/asking', '/api/legacy'].includes(path)) return j.allow === false;
+    if (path === '/api/extras') return j.on === false;
+    if (path === '/api/mode') return j.mode === 'institution';
+    if (path === '/api/claude/config') return Object.keys(j).every(k => (k === 'enabled' && j.enabled === false) || (k === 'clearKey' && j.clearKey === true));
+    if (/^\/api\/plans\/[a-f0-9]{12}$/.test(path)) return j.sign === false;
+    const id = /^\/api\/keys\/([a-f0-9]{16})$/.exec(path)?.[1];
+    return !!id && j.rename === undefined && (j.limit === undefined ? j.revoke === true : atMost(j.limit, keys.byId(id)?.cap));
+  };
+
   const server = createServer((req, res) => {
-    handle(req, res).catch((e: unknown) => {
+    handle(req, res).finally(() => { room.holding = keys.holding = false; }).catch((e: unknown) => {
       log('server-error', { error: String((e as Error)?.message ?? e).slice(0, 120) });
       // Home password (#68): a request still running when Home locked meets a closed key; nothing was written.
       const closed = e instanceof SealedStoreError && e.code === 'KEY_CLOSED';
@@ -1949,11 +2187,11 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     });
   });
 
-  const bind = remote ? remote.bind : '127.0.0.1';
   // Getters: the launch secret, cookie and session token change when they are spent or renewed.
-  const hausServer = (): HausServer => ({ server, room, keys, claudeApi, port, keyInfo, ...(remote ? { remote } : {}), close: closeHome, renewLaunch,
+  const hausServer = (): HausServer => ({ server, homeUrl: at.url, room, keys, claudeApi, port, keyInfo, ...(remote ? { remote } : {}), close: closeHome, renewLaunch,
     get launchSecret() { return launchSecret; }, get localToken() { return localToken; }, get localSession() { return localSession; } });
   const closeHome = () => new Promise<void>(r => {
+    closing = true;
     locked.lock('quit');
     claudeApi.abort();
     for (const w of [...waiters]) w.stop(); for (const s of streams) s.end();
@@ -1964,9 +2202,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     // Behind the lock gate (homelock.ts): the gate listens and passes requests in; closing ends only what Home holds.
     return Promise.resolve(hausServer());
   }
+  if (!remote) return listenHere(server, port).then(hausServer, (e) => { process.off('exit', flushOnExit); throw e; });
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
-    server.listen(port, bind, () => resolve(hausServer()));
+    server.listen(port, remote.bind, () => resolve(hausServer()));
   });
 }
 
@@ -1989,11 +2228,11 @@ export function connectInfo(exePath?: string, key?: string) {
   return {
     desktop: { mcpServers: { haus: entry } },
     // `--transport stdio` stands between --env and the name on purpose: --env takes several pairs, and a name right
-    // after it is read as one more pair and refused (Claude Code docs, code.claude.com/docs/en/mcp, read 2026-12-13).
+    // after it is read as one more pair and refused (Claude Code docs, code.claude.com/docs/en/mcp, read 2026-12-22).
     code: `claude mcp add ${Object.entries(env).map(([k, v]) => `--env ${q(`${k}=${v}`)} `).join('')}--transport stdio haus -- ${[exe, ...args].map(q).join(' ')}`,
     // Antigravity CLI: `agy mcp add [flags] <name> <commandOrUrl> [args...]`, -e KEY=value for each variable
-    // (antigravity.google/docs/cli/mcp, read 2026-12-13). The older Gemini CLI has the same shape under `gemini`
-    // (geminicli.com/docs/tools/mcp-server, read 2026-12-13); its page says Antigravity CLI replaced it on 2026-06-18.
+    // (antigravity.google/docs/cli/mcp, read 2026-12-22). The older Gemini CLI has the same shape under `gemini`
+    // (geminicli.com/docs/tools/mcp-server, read 2026-12-22); its page says Antigravity CLI replaced it on 2026-06-18.
     agy: `agy mcp add ${Object.entries(env).map(([k, v]) => `-e ${q(`${k}=${v}`)} `).join('')}haus -- ${[exe, ...args].map(q).join(' ')}`,
   };
 }

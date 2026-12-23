@@ -67,6 +67,14 @@ button:disabled { opacity: .45; cursor: default; }
 .room { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 11rem 1fr; background: var(--surface);
   border: var(--border) solid var(--line); border-radius: calc(var(--radius) * 1.3); overflow: hidden; box-shadow: var(--glow); }
 .members { border-right: 1px solid var(--line); padding: var(--pad) .6rem; display: flex; flex-direction: column; gap: .6rem; font-size: .9rem; }
+/* your AIs sit in a fold under your name, as in the room */
+.member-ais { display: flex; flex-direction: column; gap: .6rem; }
+.member-ais[hidden] { display: none; }
+.ais-fold { display: flex; align-items: baseline; gap: .55rem; background: none; border: 0; border-radius: var(--radius); padding: .3rem .5rem; text-align: left; line-height: 1.25; cursor: pointer; color: var(--ink); }
+.ais-fold:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ais-fold small { display: block; color: var(--muted); font-size: .72rem; }
+.arrow { flex: none; align-self: center; width: .45rem; height: .45rem; margin: 0 .15rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+[aria-expanded="true"] > .arrow { transform: translateY(-.1rem) rotate(45deg); }
 /* every member is the same shape: a mark in a fixed square (its sign stays inside it), then name over status */
 .member { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; column-gap: .55rem; min-height: 2.4rem; }
 .who-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
@@ -149,6 +157,8 @@ input.sr:focus-visible + .ghostbtn, .upload input.sr:focus-visible ~ * { outline
 /* a narrow preview: who-is-here becomes a strip across the top, the thread gets the full width */
 @container (max-width: 560px) {
   .room { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .member-ais:not([hidden]) { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(8.2rem, 1fr)); gap: .5rem .8rem; }
+  .ais-fold { grid-column: 2 / -1; justify-self: start; }
   .members { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.2rem, 1fr)); gap: .5rem .8rem; border-right: 0; border-bottom: 1px solid var(--line); padding: .6rem var(--pad); }
   .msg { max-width: 100%; }
 }

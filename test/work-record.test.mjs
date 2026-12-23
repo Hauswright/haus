@@ -100,7 +100,7 @@ test('the export checks on its own; a changed entry, a dropped end or another Ho
 
 test('through the app: a plan goes in as proposed (witnessed), signed by you, its steps as the AI reports them; only the person reads the record', async () => {
   const dir = fresh();
-  const srv = await startServer({ port: 4412, dir });
+  const srv = await startServer({ plainAddressForTests: true, port: 4412, dir });
   try {
     const base = 'http://127.0.0.1:4412';
     const launchRes = await fetch(`${base}/?t=${srv.launchSecret}`, { redirect: 'manual' });

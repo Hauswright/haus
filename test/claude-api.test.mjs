@@ -37,7 +37,7 @@ async function setupServer(opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-claude-api-'));
   const port = nextPort++;
   await everydayDir(dir);
-  const srv = autoMintKeys(await startServer({ port, dir, ...opts }));
+  const srv = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir, ...opts }));
   const base = `http://127.0.0.1:${port}`;
   const cookie = await openCookie(base, srv.launchSecret);
   const person = async (path, body) => {
@@ -669,3 +669,47 @@ test('thinking-only max_tokens exhaustion records token usage in meter and retur
   assert.ok(hSt.tokens.todayEstCostCents > 0 && hSt.tokens.todayEstCostCents < 0.1, `expected sub-0.1c Haiku est cost, got ${hSt.tokens.todayEstCostCents}`);
 });
 
+
+test('models and requests (2026-12-22): current versions first, older ones still selectable, and the request each one is sent', async () => {
+  assert.deepEqual(CLAUDE_API_MODELS.map(m => [m.id, m.price.inPerMTokCents, m.price.outPerMTokCents]), [
+    ['claude-sonnet-5-6', 200, 1000], ['claude-haiku-5-5', 10, 50], ['claude-opus-5-6', 400, 2000], ['claude-fable-5-2', 800, 4000],
+    ['claude-sonnet-5-5', 200, 1000], ['claude-opus-5-5', 400, 2000]]);
+  for (const m of CLAUDE_API_MODELS.slice(-2)) assert.match(m.summary, /^Older version/);
+  assert.match(new ClaudeApi({}).status().pricesRead, /^\d{4}-\d\d-\d\d$/, 'the page can say when the prices were read');
+  const real = globalThis.fetch, bodies = [];
+  const sse = (...evs) => new Response(evs.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+  globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return sse(
+    { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hello.' } },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } }, { type: 'message_stop' }); };
+  try {
+    for (const m of CLAUDE_API_MODELS) for (const max of [2048, 8192]) {
+      const api = new ClaudeApi({ apiKey: SECRET_KEY, enabled: true, model: m.id, maxOutputTokens: max });
+      const r = await api.reply([{ id: 1, who: 'you', ai: false, text: 'hi', at: Date.now() }], 'Hauswright');
+      assert.equal(r.text, 'Hello.', m.id);
+      const b = bodies.at(-1), thinks = ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-fable-5-2'].includes(m.id);
+      assert.equal(b.model, m.id); assert.equal(b.max_tokens, max);
+      // a model that always thinks gets a set effort, so thinking doesn't use up a short reply; the others are asked as before
+      assert.deepEqual([b.thinking, b.output_config], thinks ? [{ type: 'adaptive' }, { effort: max >= 8192 ? 'medium' : 'low' }] : [undefined, undefined], m.id);
+      for (const gone of ['temperature', 'top_p', 'top_k', 'budget_tokens']) assert.ok(!(gone in b), `${m.id}: ${gone} is not sent`);
+    }
+  } finally { globalThis.fetch = real; }
+});
+
+test('an answer stopped by Anthropic\'s safety checks (stop_reason "refusal") is never posted as an answer, and is still counted', async () => {
+  const real = globalThis.fetch;
+  try {
+    for (const part of ['', 'Half an answ']) {
+      globalThis.fetch = async () => new Response([
+        { type: 'message_start', message: { usage: { input_tokens: 1000, output_tokens: 1 } } },
+        ...(part ? [{ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: part } }] : []),
+        { type: 'message_delta', delta: { stop_reason: 'refusal' }, usage: { output_tokens: 40 } }, { type: 'message_stop' },
+      ].map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+      const api = new ClaudeApi({ apiKey: SECRET_KEY, enabled: true });
+      const r = await api.reply([{ id: 1, who: 'you', ai: false, text: 'hi', at: Date.now() }], 'Hauswright');
+      assert.equal(r.status, 422); assert.match(r.error, /safety checks stopped this answer.*nothing in the room/); assert.ok(!('text' in r));
+      assert.equal(api.status().tokens.todayTotal, 1040, 'what it used is counted');
+    }
+  } finally { globalThis.fetch = real; }
+});

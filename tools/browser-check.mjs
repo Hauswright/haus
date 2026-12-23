@@ -28,16 +28,17 @@ const { startServer } = await import('../dist/server.js');
 const { canText } = await import('../dist/can.js');       // the service gives the facts; the Haus tool words them for the AI with this
 let quits = 0;
 import { pathToFileURL } from 'node:url';
-import { autoMintKeys } from '../test/_mask-helper.mjs';
+import { autoMintKeys, mintAllTestMasks } from '../test/_mask-helper.mjs';
+let claudeSays = () => 'ok';    // plays Claude (API): nothing leaves this computer
 
-const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], onQuit: () => { quits++; void home.close(); } }));
+const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')], claudeApiSend: async (_c, req) => ({ status: 200, body: { content: [{ type: 'text', text: claudeSays(/\[\[haus:([0-9a-f]{12}) /.exec(req.system)?.[1]) }], usage: { input_tokens: 10, output_tokens: 5 } } }), onQuit: () => { quits++; void home.close(); } }));
 // The AI here is a connection the person makes after the first look at the empty room (Claude Desktop): it carries
 // that connection's own key.
 let token = '';
 const ai = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
 mkdirSync(SHOTS, { recursive: true });
 const launchFile = join(dir, 'open-home.html');
-writeFileSync(launchFile, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}"><title>Opening Haus</title>`, { mode: 0o600 });
+writeFileSync(launchFile, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${home.homeUrl}?t=${home.launchSecret}"><title>Opening Haus</title>`, { mode: 0o600 });
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -179,7 +180,7 @@ try {
     const card = page.locator('#masks-roster .mask-card').first();
     await card.locator('img.mask-img').waitFor();
     assert.match(await card.locator('.mask-callsign').textContent(), /^ · [A-Z][a-z]+ [A-Z][a-z]+-[0-9A-F]{2}$/, 'the callsign is always shown beside the name');
-    assert.match(await card.locator('.mask-tags .tag').first().textContent(), /^(May write|Read-only|Paused|Revoked)/, 'plain status leads');
+    assert.match(await card.locator('.mask-tags .tag').first().textContent(), /^(Drafts wait for you|Drafts can go on the board|Paused|Revoked)/, 'plain status leads');
     assert.match(await card.textContent(), /\d+ signed actions?: \d+ plans? you signed|No signed work yet\./);
     const words = (await page.evaluate(() => document.body.innerText)).toLowerCase();
     for (const w of ['patina', 'crew', 'aura', 'perspective', 'vibe', 'key-born', 'mint together']) assert.ok(!words.includes(w), `"${w}" is not on the page`);
@@ -201,6 +202,36 @@ try {
     await page.screenshot({ path: `${SHOTS}/2d-here.png` });
     await page.waitForFunction(() => !document.querySelector('#here .chip.ai .st'), null, { timeout: 6000 });
     assert.equal((await (await ai('/ai/room')).json()).here.ais[0].status, undefined, 'gone for the AIs too');
+  });
+  await step('your AIs fold away under your name: you stay, the closed line says what they are up to, and the choice is kept', async () => {
+    const fold = page.locator('#ais-fold');
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true', 'open until the person closes it');
+    assert.equal((await fold.textContent()).trim(), 'Your AIs (1)');
+    await fold.focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.isHidden('#here-ais'), true); assert.equal(await page.isVisible('#me-chip'), true, 'the person always shows');
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+    assert.equal((await fold.textContent()).trim(), 'Your AIs (1): 1 here');
+    await ai('/ai/status', { text: 'sorting', minutes: 0.04 });
+    const reads = (t) => page.waitForFunction((x) => document.querySelector('#ais-fold').textContent.trim() === x, t, { timeout: 6000 });
+    await page.waitForFunction(() => document.querySelector('#here-ais .st'));      // the news has arrived
+    assert.equal(await page.locator('#ais-fold.on:not(.warned)').count(), 1, 'lit: one is here');
+    home.room.taint('Claude', 'a test page');
+    await reads('Your AIs (1): 1 here, 1 has read outside text');                   // a fold never hides a warning
+    assert.equal(await page.locator('#ais-fold.warned').count(), 1);
+    assert.equal(await page.locator('#here-ais .chip.ai .tag.taint').textContent(), 'from outside', 'and the open list says which AI');
+    assert.equal(await page.isHidden('#here-ais'), true, 'news never opens it by itself');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ais-fold', 'a redraw keeps the keyboard\'s place');
+    home.room.clearTaint('Claude');
+    await reads('Your AIs (1): 1 here');
+    // the same words in the readable contrast the look promises (WCAG AA)
+    assert.ok(await page.evaluate(() => { const lum = (c) => { const v = c.match(/[\d.]+/g).slice(0, 3).map(x => (x /= 255) <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      const a = lum(getComputedStyle(document.querySelector('#ais-fold-doing')).color), b = lum(getComputedStyle(document.body).backgroundColor); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); }) >= 4.5);
+    assert.equal(await page.locator('.msg:visible').count() > 0, true, 'messages never fold');
+    await page.screenshot({ path: `${SHOTS}/ais-folded.png` });
+    await page.reload(); await page.waitForSelector('#ais-fold');
+    assert.equal(await page.isHidden('#here-ais'), true, 'kept in this browser');
+    await page.click('#ais-fold');
+    assert.equal(await page.isVisible('#here .chip.ai'), true);
   });
   await step('a question from an AI: its options are buttons; one tap answers, once; the AI is told', async () => {
     const q = await (await ai('/ai/asks', { question: '<i>Which</i> colour for the header?', options: ['Blue', '<b>Green</b>', 'Keep it'], recommended: 2 })).json();
@@ -288,6 +319,7 @@ try {
     assert.match(await page.textContent('.col.doing .task .who'), /^Claude · #1 · /);
     assert.match(await page.textContent('.col.blocked .task .who'), /^You · #2 · /);
     assert.equal(await page.locator('#board img, #board .task b').count(), 0, 'no markup was made from an AI\'s text');
+    assert.deepEqual((await page.locator('#task-owner option').allTextContents()).slice(0, 2), ['For nobody yet', 'For me'], 'you can say who a task is for');
     await page.fill('#task-title', 'Buy paper'); await page.press('#task-title', 'Enter');
     await page.waitForSelector('.col.open .task');
     assert.equal(await page.textContent('.col.open .task .title'), 'Buy paper'); await page.waitForFunction(() => document.querySelector('#task-title').value === '');
@@ -538,7 +570,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/5-help.png`, fullPage: true });
   });
   await step('the look chosen on the setup page is carried into the room', async () => {
-    await page.goto(B + '/setup');
+    await page.goto(home.homeUrl + 'setup');
     await page.waitForSelector('.card');
     await page.locator('.card').first().click();
     await page.waitForResponse(r => r.url().endsWith('/api/look') && r.ok());
@@ -719,6 +751,139 @@ try {
     await page.click('.tab[data-tab=room]');
   });
   assert.deepEqual(errors, [], 'no console errors or blocked loads before Haus is quit');
+  await step('Permissions tab: every permission is set in its own row; more freedom asks first, less takes one press; an AI checking in never undoes what you have open', async () => {
+    const said = (row, re) => page.waitForFunction(([r, x]) => new RegExp(x).test(document.querySelector(`#perm-row-${r} .said`)?.textContent ?? ''), [row, re]);
+    const log = () => home.room.permissionsLog(1)[0];
+    await page.click('#permissions-tab');
+    // self-naming: on from the step before; off in one press, on again only after the confirm
+    assert.equal(await page.getAttribute('#perm-names', 'aria-checked'), 'true');
+    await page.click('#perm-names'); await said('names', '^Off');
+    assert.equal(home.room.selfName(), false);
+    await page.focus('#perm-names'); await page.keyboard.press('Space');
+    assert.equal(home.room.selfName(), false, 'not on before you confirm');
+    await page.click('#perm-no'); assert.equal(await page.locator('#permissions .confirm-box').count(), 0);
+    await page.click('#perm-names'); await page.click('#perm-yes'); await said('names', '^On');
+    assert.equal(home.room.selfName(), true); assert.equal(log().source, 'permissions');
+    // the level: cancel leaves it, 2 takes one confirm, 4 takes two and a double-click passes only the first
+    await page.selectOption('#perm-level', '2'); await page.click('#perm-no');
+    assert.equal(await page.inputValue('#perm-level'), '0'); assert.equal(home.room.control(), 0);
+    await page.focus('#perm-level'); await page.selectOption('#perm-level', '2');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'perm-level', 'the list keeps the focus');
+    const select = await page.$('#perm-level'); await ai('/ai/room'); await page.waitForTimeout(400);
+    assert.equal(await select.evaluate(e => e.isConnected), true, 'an AI reading the room does not redraw the row');
+    await page.click('#perm-yes');
+    await said('level', 'now 2'); assert.equal(home.room.control(), 2);
+    await page.selectOption('#perm-level', '4'); await page.dblclick('#perm-yes'); await page.waitForTimeout(200);
+    assert.equal(home.room.control(), 2, 'a double-click does not pass both steps');
+    await page.locator('#perm-summary-box').screenshot({ path: `${SHOTS}/perm-confirm.png` });
+    await page.waitForTimeout(500); await page.click('#perm-yes'); await said('level', 'now 4'); assert.equal(home.room.control(), 4);
+    await page.selectOption('#perm-level', '0'); await said('level', 'now 0'); assert.equal(home.room.control(), 0);
+    // AIs asking Claude API: off, asks first and names the cost, off again in one press
+    assert.equal(await page.getAttribute('#perm-askclaude', 'aria-checked'), 'false');
+    await page.click('#perm-askclaude'); assert.match(await page.textContent('#perm-row-askclaude .confirm-box'), /spend your Claude API credit/);
+    assert.equal(home.room.askClaude(), false);
+    await page.click('#perm-yes'); await said('askclaude', '^On'); assert.equal(home.room.askClaude(), true);
+    await page.click('#perm-askclaude'); await said('askclaude', '^Off'); assert.equal(home.room.askClaude(), false);
+    // pause and resume
+    await page.click('#perm-access'); await said('access', '^Paused');
+    assert.equal((await ai('/ai/room')).status, 423);
+    await page.screenshot({ path: `${SHOTS}/perm-paused.png`, fullPage: true });
+    await page.click('#perm-access'); await said('access', '^On'); assert.equal((await ai('/ai/room')).status, 200);
+    // away limits: a typed number is kept while the page redraws, and a wrong one is refused in the row
+    await page.fill('#perm-away-calls', '35'); await page.click('#perm-names'); await said('names', '^Off');
+    assert.equal(await page.inputValue('#perm-away-calls'), '35');
+    await page.click('#perm-away-save'); await said('away', 'saved'); assert.equal(home.room.idlePolicy().maxCalls, 35);
+    // one AI: its own limit, and Revoke only after a confirm
+    const extra = home.keys.mint('other', 'Passerby').key;
+    await page.click('#connect-tab'); await page.click('#permissions-tab');
+    await page.waitForSelector(`#perm-limit-${extra.id}`);
+    await page.selectOption(`#perm-limit-${extra.id}`, '1'); await said(`ai-${extra.id}`, 'saved');
+    assert.equal(home.keys.list().find(k => k.id === extra.id).cap, 1); assert.equal(log().source, 'permissions');
+    await page.click(`#perm-revoke-${extra.id}`); await page.waitForTimeout(150);
+    assert.ok(home.keys.list().some(k => k.id === extra.id), 'one press cuts nothing off');
+    await page.click('#perm-yes'); await page.waitForSelector(`#perm-limit-${extra.id}`, { state: 'detached' });
+    assert.ok(!home.keys.list().some(k => k.id === extra.id));
+    // nothing left to reset: the button says so instead of claiming it undid something
+    assert.equal(await page.isDisabled('#perm-reset-all'), true); assert.match(await page.textContent('#perm-said'), /^Nothing to reset/);
+    // Institution mode: levels 3 and 4 can't be picked, and self-naming has a way to where it is allowed
+    await page.click('#perm-go-mode'); assert.equal(await page.isVisible('#mode-part'), true);
+    await page.click('#mode-switch'); await page.waitForFunction(() => /^Institution/.test(document.querySelector('#mode-now').textContent));
+    await page.click('#permissions-tab'); await page.waitForSelector('#perm-names-security');
+    assert.deepEqual(await page.$$eval('#perm-level option', o => o.filter(x => x.disabled).map(x => x.value)), ['3', '4']);
+    await page.screenshot({ path: `${SHOTS}/perm-institution.png`, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone width');
+    await page.screenshot({ path: `${SHOTS}/perm-phone.png`, fullPage: true });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.click('#perm-names-security'); await page.click('#mode-switch');
+    await page.waitForFunction(() => /^Everyday/.test(document.querySelector('#mode-now').textContent));
+    await page.click('.tab[data-tab=room]');
+  });
+  await step('Claude (API)\'s notes page: the room says it changed; you read, edit, go back, keep or drop a waiting change, and erase it', async () => {
+    home.claudeApi.setKey('sk-ant-api03-TEST-browser-0000000000'); home.claudeApi.setEnabled(true); mintAllTestMasks(home);
+    const note = () => home.room.notes('Claude (API)'), put = (text) => (m) => `Kept.\n[[haus:${m} page]]\n${text}\n[[haus:${m} end]]`;
+    const says = async (n) => page.waitForFunction((k) => document.querySelectorAll('.msg .did').length === k, n);
+    await page.reload(); await page.waitForSelector('#say');
+    claudeSays = put('<b>Tests</b> run on port 4400\nAvery likes short answers');
+    await page.fill('#say', 'keep this'); await page.press('#say', 'Enter'); await says(1);
+    assert.match(await page.textContent('.msg .did'), /^Haus: Claude \(API\) wants to change its notes page \(2 lines added, 0 removed\)\. It gets/);
+    assert.equal(note().text, '', 'nothing counts yet'); assert.equal(await page.locator('.msg .did b').count(), 0, 'text only');
+    await page.screenshot({ path: `${SHOTS}/page-room.png` });
+    await page.click('.msg .did button:text-is("Keep it")'); await page.waitForFunction(() => /no longer waits/.test(document.querySelector('.msg .did').textContent)); assert.match(note().text, /4400/);
+    await page.click('.tab[data-tab=board]'); await page.waitForSelector('#claude-page[open]');   // open since the change waited
+    assert.match(await page.inputValue('#claude-page-text'), /^<b>Tests<\/b> run on port 4400/); assert.equal(await page.locator('#claude-page b').count(), 0, 'text only');
+    await page.fill('#claude-page-text', 'Avery likes long answers'); await page.click('text=Save my changes');
+    await page.waitForFunction(() => /changed by you/.test(document.querySelector('#claude-page summary').textContent)); assert.equal(note().by, 'you');
+    await page.click('text=Go back one version'); await page.waitForFunction(() => /4400/.test(document.querySelector('#claude-page-text').value));
+    await page.click('.tab[data-tab=room]'); claudeSays = put('something new');
+    await page.fill('#say', 'and this'); await page.press('#say', 'Enter'); await says(2);
+    await page.locator('.msg .did button:text-is("Open the page")').last().click();
+    assert.match(await page.textContent('#claude-page .held pre'), /\+ something new$/); assert.match(note().text, /4400/);
+    await page.screenshot({ path: `${SHOTS}/page-board.png`, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone width');
+    await page.screenshot({ path: `${SHOTS}/page-phone.png`, fullPage: true });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    // What you type survives another button and a change made meanwhile, and you are told.
+    await page.fill('#claude-page-text', 'typed by me'); await page.click('#claude-page button:text-is("Keep this change")'); await page.waitForSelector('#claude-page .held', { state: 'detached' }); assert.equal(note().text, 'something new');
+    assert.equal(await page.inputValue('#claude-page-text'), 'typed by me');
+    const quiet = errors.length; await page.click('text=Save my changes'); await page.waitForTimeout(700);
+    assert.deepEqual(errors.splice(quiet).map(e => /status of 409/.test(e)), [true], 'the one refusal the browser notes');
+    assert.match(await page.textContent('#claude-page .said'), /^The page changed since you started typing/); assert.equal(note().text, 'something new'); assert.equal(await page.inputValue('#claude-page-text'), 'typed by me');
+    await page.click('text=Save my changes'); await page.waitForFunction(() => /changed by you/.test(document.querySelector('#claude-page summary').textContent)); assert.equal(note().text, 'typed by me');
+    // The "from outside" mark stays after Keep, and its button takes two presses; a page changed behind your back is said.
+    assert.match(await page.textContent('#claude-page'), /This is the text your work record shows/);
+    await page.click('.tab[data-tab=room]'); claudeSays = put('from a web page'); home.room.post('you', false, 'pasted', { outside: true });
+    await page.fill('#say', 'note that'); await page.press('#say', 'Enter'); await says(3);
+    // What the work record says of the change stands next to Keep in the Room as well: changed behind your back, or a record that is new.
+    const did = page.locator('.msg .did').last(), other = note().held.text; assert.doesNotMatch(await did.textContent(), /work record/);
+    note().held.text = 'swapped'; await page.reload(); await did.locator('.bad:has-text("This is not the change your work record shows Claude proposed")').waitFor();
+    await did.locator('button:text-is("Keep it")').click(); await page.waitForTimeout(300); assert.ok(note().held, 'Haus refuses it'); errors.splice(errors.findIndex(e => /status of 400/.test(e)), 1);
+    note().held.text = other; home.room.restartWorkRecord(); await did.locator('.hint:has-text("Haus can\'t compare this change with your work record")').waitFor();
+    await page.screenshot({ path: `${SHOTS}/room-held.png` });
+    await page.locator('.msg .did button:text-is("Keep it")').last().click();
+    await page.click('.tab[data-tab=board]'); await page.waitForSelector('#claude-page summary .taint:text-is("from outside")'); assert.equal(note().outside, true);
+    await page.locator('#claude-page').screenshot({ path: `${SHOTS}/page-outside.png` });
+    await page.click('.tab[data-tab=room]'); assert.equal(await page.locator('button:text-is("Start Claude clean from here")').count(), 1, 'only under the newest marked answer');
+    await page.screenshot({ path: `${SHOTS}/clean.png` });
+    await page.click('button:text-is("Start Claude clean from here")'); await page.waitForTimeout(100); assert.ok(!home.room.messages(0, 999).some(m => m.clean), 'one press does nothing');
+    await page.click('button:text-is("Press again: Claude won\'t be sent anything above")'); await page.waitForSelector('.sys:has-text("You started Claude (API) clean: Claude isn\'t sent any message from before this line. Still open, still marked")');
+    assert.equal(await page.locator('button:text-is("Start Claude clean from here")').count(), 0); await page.click('.tab[data-tab=board]');
+    await page.click('#claude-page button:text-is(\'Remove the "from outside" mark\')'); await page.waitForTimeout(100); assert.equal(note().outside, true, 'one press leaves it on');
+    await page.click('#claude-page button:text-is("Press again: I read every line and trust it")'); await page.waitForSelector('#claude-page summary .taint', { state: 'detached' }); assert.equal(note().outside, undefined);
+    // What you type while Save is on its way stays too, and a line moved under another heading shows as a change.
+    await page.route('**/api/notes/claude', async (r) => { await new Promise(d => setTimeout(d, 400)); await r.continue(); });
+    await page.fill('#claude-page-text', 'Ask first:\n- delete\nFine:\n- test'); await page.click('text=Save my changes'); await page.focus('#claude-page-text'); await page.keyboard.press('Control+End'); await page.keyboard.type('s');
+    await page.waitForTimeout(900); assert.equal(note().text, 'Ask first:\n- delete\nFine:\n- test'); assert.equal(await page.inputValue('#claude-page-text'), 'Ask first:\n- delete\nFine:\n- tests');
+    await page.unroute('**/api/notes/claude'); await page.click('text=Save my changes'); await page.waitForTimeout(400); assert.match(note().text, /tests$/);
+    await page.click('.tab[data-tab=room]'); claudeSays = put('Fine:\n- delete\nAsk first:\n- tests');
+    await page.fill('#say', 'swap'); await page.press('#say', 'Enter'); await says(4);
+    assert.equal(await page.locator('.msg .did pre').last().textContent(), '- Ask first:\n- - delete\n  Fine:\n+ - delete\n+ Ask first:\n  - tests');
+    await page.locator('.msg .did button:text-is("Drop it")').last().click(); await page.waitForTimeout(300); await page.click('.tab[data-tab=board]'); assert.match(note().text, /^Ask first/);
+    await page.click('text=Erase page and versions'); await page.waitForTimeout(100); assert.match(note().text, /^Ask first/, 'one press erases nothing');
+    await page.click('text=Press again to erase it all'); await page.waitForFunction(() => document.querySelector('#claude-page-text').value === ''); assert.equal(note().prev, undefined);
+    claudeSays = () => 'ok'; home.claudeApi.clearKey(); await page.click('.tab[data-tab=room]');
+  });
   await step('taint: a plan card from an AI that read outside text says so (Haus\'s voice); one press clears it', async () => {
     // a fresh connection of its own: the others have used their writes for this minute
     const wren = home.keys.mint('other', 'Wren').key.key;
@@ -774,8 +939,10 @@ try {
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), 'stable');
   });
   await step('work record (v0.4.0): the Security tab shows the check, the Home key, and the plans decided above as witnessed; AI words as text', async () => {
+    // The list shows the newest 40 entries, and the steps above made more than that: one more decision to look for.
+    const p = home.room.propose('Wren', 'Sweep the <b>yard</b>', ['sweep']); assert.equal(typeof p, 'object'); home.room.decide(p.id, false);
     await page.click('.tab[data-tab=security]');
-    await page.waitForFunction(() => /^Checked: /.test(document.querySelector('#record-check').textContent));
+    await page.waitForFunction(() => /^Checked: /.test(document.querySelector('#record-check').textContent) && /Sweep the/.test(document.querySelector('#record-list').textContent));
     assert.match(await page.textContent('#record-key'), /This Home's key: [0-9a-f]{8} /);
     const items = await page.locator('#record-list li').allTextContents();
     assert.ok(items.some(t => /^Witnessed/.test(t) && /(signed|declined) plan "/.test(t)), `a plan you decided on is in the record: ${items.slice(0, 6).join(' | ')}`);
@@ -796,12 +963,14 @@ try {
     await page.screenshot({ path: `${SHOTS}/8-quit.png`, fullPage: true });
     await page.click('.tab[data-tab=room]');
   });
-  await step('Haus started again: the old page says to start Haus again (a new start means a new launch secret, #29); the new launch link opens Home with everything kept', async () => {
+  await step('Haus started again: the old page stays closed and asks nothing (a new start means a new address, src/address.ts); the new launch link opens Home with everything kept', async () => {
     const again = await startServer({ port: PORT, dir });
     try {
-      // The page reloads once by itself, and a bare address gets no pass: it says how to get back in.
-      await page.waitForFunction(() => /Start Haus again to open your Home\./.test(document.body?.textContent ?? ''), null, { timeout: 30000 });
-      await page.goto(`${B}/?t=${again.launchSecret}`);   // what Haus opens (or the app window loads) on a fresh start
+      const old = page.url(), asked = []; page.on('request', r => asked.push(r.url()));
+      await page.waitForTimeout(4000);
+      assert.deepEqual([page.url(), asked, await page.evaluate(() => localStorage.length + sessionStorage.length)], [old, [], 0], 'it goes nowhere, asks nothing and kept nothing');
+      assert.match(await page.textContent('#offline'), /Haus has quit\. Start Haus again/);
+      await page.goto(`${again.homeUrl}?t=${again.launchSecret}`);   // what Haus opens (or the app window loads) on a fresh start
       await page.waitForSelector('.msg');
       const shown = again.room.messages().filter(m => !m.sys).length;
       assert.ok(shown >= 10); assert.equal(await page.locator('.msg').count(), shown);

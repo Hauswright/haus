@@ -60,7 +60,7 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-proactive-'));
-  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
@@ -167,7 +167,7 @@ test('E: no AI can raise the level; a setup suggestion that names level 4 change
   assert.deepEqual([after.state, after.auto], ['waiting', undefined]);
   assert.equal((await me('/api/control', { level: 5 })).status, 400); assert.equal((await me('/api/control', { level: '4' })).status, 400);
   // the level is kept across a restart, and a level the file should not hold is not taken
-  await level(4); await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
+  await level(4); await home.close(); home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   assert.equal(home.room.control(), 4);
   const odd = mkdtempSync(join(tmpdir(), 'haus-proactive-odd-'));
   new Room(odd).post('you', false, 'x');

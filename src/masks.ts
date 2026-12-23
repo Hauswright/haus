@@ -5,7 +5,7 @@
 //   1. Identity comes from the cryptographic key, never the mask. The mask is a visual cue only.
 //   2. Since v0.3.5 (workshop #86, AIs are tools, not characters) the mark is drawn from the two keys alone and Haus
 //      draws all of it: shape, glyphs, write mark and verdict. Neither the AI nor the person styles it, and it never grows.
-//   3. Orange (#f97316) belongs ONLY to the single Write Mark (filled = may write, outline = read-only, dark = paused/revoked).
+//   3. Orange (#f97316) belongs ONLY to the single Write Mark (filled = its drafts can go on the board without asking, outline = its drafts wait for the person, dark = paused/revoked).
 //   4. Every mask carries a SHA-256 seal: 8 owner-key glyphs (shared across one owner's AIs) + 12 AI-key glyphs,
 //      drawn from a 64-glyph 3x3 grid alphabet where any two glyphs differ by >= 5 strokes (stronger than the >= 4 spec).
 //   5. The record of signed work (plans signed, tasks approved, handoffs checked) is an HMAC chain keyed by a Home-only
@@ -416,12 +416,12 @@ export function renderMaskView(mask: FrozenMask, rawOpts?: RenderOptions): MaskV
       ? `<path d="M36,42L76,80L68,94L118,116L108,132L162,164" fill="none" stroke="${VERDICT_RED}" stroke-width="3" stroke-linecap="round"/>`
       : '';
 
-  const permLabel = tainted ? 'Has read text from outside the room' : writeMode === 'outline' ? 'Read-only' : 'May write';
+  const permLabel = tainted ? 'Has read text from outside the room' : writeMode === 'outline' ? 'Drafts wait for you' : 'Drafts can go on the board';
 
   const label = revoked ? 'Revoked'
-    : keyChanged ? 'Key changed: read-only'
+    : keyChanged ? 'Key changed'
     : paused ? 'Paused'
-    : verdict === 'new_to_you' ? `New to you — ${permLabel.toLowerCase()}`
+    : verdict === 'new_to_you' ? `New to you: ${permLabel.toLowerCase()}`
     : permLabel;
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${label}" viewBox="0 0 200 200" width="${size}" height="${size}" data-haus-mask="${safeArch}" data-write="${writeMode}" data-verdict="${verdict}">${main}${verdictOverlay}</svg>`;

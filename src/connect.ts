@@ -23,9 +23,6 @@ export function parseWhoamiSid(csvOutput: string): string | null {
 /** Builds safe, cmd.exe-free Windows launch commands (preventing CVE-2024-24576 BatBadBut & Downloads CWD hijacking). */
 export function windowsOpenWays(target: string, env: NodeJS.ProcessEnv = process.env): [string, string[]][] {
   if (!target || /[\x00-\x1f\x7f]/.test(target)) return [];
-  if (/^http:\/\/127\.0\.0\.1:\d{1,5}(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?$/.test(target)) {
-    return [[winSystemExe('explorer.exe', env), [target]], [winSystemExe('rundll32.exe', env), ['url.dll,FileProtocolHandler', target]]];
-  }
   if (/^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+\.txt$/i.test(target)) {
     return [[winSystemExe('notepad.exe', env), [target]], [winSystemExe('explorer.exe', env), [target]]];
   }
@@ -97,7 +94,7 @@ export function addToClaudeDesktop(file: string, entry: McpEntry, now = Date.now
     else mkdirSync(dirname(file), { recursive: true });
     config.mcpServers = { ...(isObject(servers) ? servers : {}), haus: entry };
     const tmp = `${file}.haus-tmp`;
-    writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n');
+    writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });   // it holds this connection's key
     renameSync(tmp, file);
     return { ok: true, file, created: !had, unchanged: false, ...(backup ? { backup } : {}) };
   } catch (e) {
@@ -125,7 +122,7 @@ export function undoClaudeDesktop(file: string, _backup?: string, created = fals
     }
     const next = { ...j, mcpServers: rest };
     const tmp = `${file}.haus-undo-${process.pid}-${Date.now()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+    writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
     renameSync(tmp, file);
     return { ok: true, file, restored: 'removed-entry' };
   } catch (e) {

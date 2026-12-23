@@ -3,7 +3,7 @@
 // - Valid GET /?t=<launchSecret> succeeds EVEN with Sec-Fetch-Site: cross-site (file:// open-home.html in real browsers!)
 //   and redirects 302 to /#s=<localToken> with HttpOnly SameSite=Strict cookie.
 // - Issue #43: cookie ALONE (as stolen by another 127.0.0.1 port) gets 401 on /api/room, /api/events, /api/pause, /api/plans/:id.
-// - Cookie + X-Haus-Session: <localToken> succeeds (200), and POST /api/events/ticket issues a single-use SSE ticket.
+// - Cookie + X-Haus-Session: <localToken> succeeds (200), on the event stream too.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -17,7 +17,7 @@ test('Issue #29 + #43: bare GET / fails, file:// cross-site ?t= succeeds -> /#s=
   const dir = mkdtempSync(join(tmpdir(), 'haus-issue29-43-'));
   const port = 4529;
   const base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   try {
     const minted = srv.keys.mint('claude-code', 'Claude').key;
     mintTestMask(srv, minted.id);
@@ -60,7 +60,7 @@ test('Issue #29 + #43: bare GET / fails, file:// cross-site ?t= succeeds -> /#s=
       headers: { 'sec-fetch-site': 'cross-site' },
     });
     assert.equal(launch.status, 200, 'valid ?t= must succeed even with Sec-Fetch-Site: cross-site (file:// open-home.html)');
-    assert.match(await launch.text(), new RegExp(`url=/#s=${srv.localToken}`));
+    assert.match(await launch.text(), new RegExp(`url=/\\?h=[0-9a-f]{16}#s=${srv.localToken}`));
     const setCookie = launch.headers.get('set-cookie') ?? '';
     assert.match(setCookie, /^haus=[a-f0-9]+; HttpOnly; SameSite=Strict; Path=\/$/);
     const cookie = setCookie.split(';')[0];
@@ -97,21 +97,11 @@ test('Issue #29 + #43: bare GET / fails, file:// cross-site ?t= succeeds -> /#s=
     assert.equal(pause.status, 200);
     assert.equal((await fetch(`${base}/ai/room`, { headers: { authorization: `Bearer ${aiKey}` } })).status, 423);
 
-    // Single-use SSE ticket works once and fails on reuse
-    const tkRes = await fetch(`${base}/api/events/ticket`, {
-      method: 'POST',
-      headers: { ...sessionHdrs, origin: base, 'content-type': 'application/json' },
-      body: '{}',
-    });
-    assert.equal(tkRes.status, 200);
-    const { ticket } = await tkRes.json();
-    assert.ok(ticket && ticket.length >= 32);
+    // The event stream asks for the session token like every other route (v0.4.3: the page reads it with fetch, no ticket)
+    assert.equal((await fetch(`${base}/api/events`, { headers: { cookie } })).status, 401, 'the cookie alone opens no stream');
     const ac = new AbortController();
-    const sse1 = await fetch(`${base}/api/events?ticket=${ticket}`, { headers: { cookie }, signal: ac.signal });
-    assert.equal(sse1.status, 200);
+    assert.equal((await fetch(`${base}/api/events`, { headers: sessionHdrs, signal: ac.signal })).status, 200);
     ac.abort();
-    const sse2 = await fetch(`${base}/api/events?ticket=${ticket}`, { headers: { cookie } });
-    assert.equal(sse2.status, 401, 'SSE ticket must be single-use');
 
     // A6: Cookie alone cannot lift the pause
     const a6 = await fetch(`${base}/api/pause`, {

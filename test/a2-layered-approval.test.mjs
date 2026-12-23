@@ -34,7 +34,7 @@ test('A2/A4 classifier: under-declared Keys step triggers mismatch; over-declari
 
 test('A2/A4 end-to-end: POST /ai/plans computes effects + mismatches + planHash; stale planHash returns 409; AI summary is plain single-line <=120 chars', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-a2-layered-'));
-  const srv = await startServer({ port: 4399, dir });
+  const srv = await startServer({ plainAddressForTests: true, port: 4399, dir });
   try {
     const base = 'http://127.0.0.1:4399';
     const launchRes = await fetch(`${base}/?t=${srv.launchSecret}`, { redirect: 'manual' });
@@ -102,4 +102,10 @@ test('A2/A4 end-to-end: POST /ai/plans computes effects + mismatches + planHash;
     await srv.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('plan card: the warning says what Haus found and never claims the AI left something out of a summary it does not send', async () => {
+  const ui = await (await import('node:fs/promises')).readFile(new URL('../ui/room.js', import.meta.url), 'utf8');
+  assert.ok(!/AI(\\)?'s summary/.test(ui), 'no screen text judges an AI summary');
+  assert.ok(ui.includes('By its words, this plan ${foundWords}'));
 });

@@ -27,7 +27,7 @@ const { OPTIONS, SOURCES, CARD_FIELDS, CARD_LABELS, MODELS_READ, FIT, pcFacts, p
 const { CONTROL_WORDS } = await import('../dist/store.js');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PORT = 4531, B = `http://127.0.0.1:${PORT}`;
-const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }));
+const home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }));
 after(() => home.close());
 
 function req(path, { body, headers = {}, method } = {}) {
@@ -73,7 +73,7 @@ test('every model has the same card: six answers in one order, each with words, 
     assert.match(s.url, /^https:\/\/[a-z0-9.-]+\//, id); assert.match(s.read, /^\d{4}-\d\d-\d\d$/, id); assert.ok(['whole', 'summary'].includes(s.how), id); assert.ok(s.what.length > 8, id);
     assert.ok(OPTIONS.some(o => CARD_FIELDS.some(f => o.card[f].src.includes(id)) || o.connect.src.includes(id)), `${id} is used by a card or its steps`);
   }
-  assert.equal(MODELS_READ, '2026-12-13');
+  assert.equal(MODELS_READ, '2026-12-22');
   // every privacy and licence answer of a listed model has a source; "how easily it can be tricked" cites a real measurement on every card
   for (const o of OPTIONS.filter(x => x.group !== 'other')) { assert.ok(o.card.privacy.src.length > 0, `${o.id}: privacy has a source`); assert.ok(o.card.licence.src.length > 0, `${o.id}: licence has a source`); }
   for (const o of OPTIONS) assert.ok(o.card.tricked.src.includes('agentDojo'), `${o.id}: cites the AgentDojo table`);
@@ -105,10 +105,10 @@ test('even-handed: the same hard facts on frontier cards as on open ones; no car
   // Haus says of itself what it has and has not tried, for frontier and open alike
   assert.deepEqual(OPTIONS.filter(o => o.connect.tried).map(o => o.id), ['claude']);
   assert.equal(gemini.connect.note, 'Not yet tested with Antigravity.'); assert.match(locals[0].connect.note, /^Not yet tested with LM Studio or a local model\./);
-  assert.equal(claude.connect.note, 'Tested with Claude.');
+  assert.equal(claude.connect.note, 'Tested live with Claude API in the room. Claude Desktop and Claude Code: not yet tested in a live run.');
 });
 
-test('the facts as read on 2026-12-13: sizes and IDs from Ollama\'s library, licences from the makers\' records', () => {
+test('the facts as read on 2026-12-22: sizes and IDs from Ollama\'s library, licences from the makers\' records', () => {
   const got = Object.fromEntries(locals.map(o => [o.id, [o.local.tag, o.local.gb, o.local.ollamaId, o.local.tools]]));
   assert.deepEqual(got, { 'qwen3-8b': ['qwen3:8b', 5.2, '500a1f067a9f', true], 'llama32-3b': ['llama3.2:3b', 2, 'a80c4f17acd5', true], 'gemma4-e4b': ['gemma4:e4b', 9.5, '009acb0d7fe1', true],
     'mistral-7b': ['mistral:7b', 4.4, '6577803aa9a0', true], 'deepseek-r1-8b': ['deepseek-r1:8b', 5.2, '6995872bfe4c', true], 'gpt-oss-20b': ['gpt-oss:20b', 14, 'f38aa0c53da5', true] });
@@ -152,7 +152,7 @@ test('whether a model fits this computer: an estimate, said as one, from memory 
   // hosted: it depends on the app, not on this computer's strength
   const c = optionById('claude');
   assert.deepEqual([v(c, {}), v(c, { os: 'darwin', osName: 'macOS' }), v(c, { os: 'linux', osName: 'Linux' }), v(c, { os: 'freebsd', osName: 'freebsd' }), v(c, { ramGb: 2 })], ['yes', 'yes', 'tight', 'unknown', 'yes']);
-  assert.equal(v(optionById('gemini'), {}), 'unknown'); assert.match(fit(optionById('gemini'), pc()).why, /^We have not checked whether the Antigravity app can be installed on this computer\. The AI itself runs on Google's servers\.$/);
+  assert.equal(v(optionById('gemini'), {}), 'unknown'); assert.match(fit(optionById('gemini'), pc()).why, /^The Antigravity app is offered for Windows 10 or newer, macOS 13 or newer, and Linux\. Haus has not checked this computer's version\. The AI itself runs on Google's servers\.$/);
 });
 
 test('one suggestion per computer, a hosted frontier model first; to run one yourself, the largest that fits with room to spare', () => {

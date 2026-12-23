@@ -34,8 +34,8 @@ test('#59 G2 + M9: Remote Mode messages carry via: remote and [sent over the net
   const remoteDir = mkdtempSync(join(tmpdir(), 'haus-59-remote-'));
   let localSrv, remoteSrv;
   try {
-    localSrv = await startServer({ port: 4392, dir: localDir });
-    remoteSrv = await startServer({
+    localSrv = await startServer({ plainAddressForTests: true, port: 4392, dir: localDir });
+    remoteSrv = await startServer({ plainAddressForTests: true,
       port: 4391,
       dir: remoteDir,
       remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-issue59-test' },

@@ -11,7 +11,7 @@ import { LOCKED_FILE } from '../dist/locked.js';
 
 test('E2 Locked store: 12-char floor, clamped scrypt, backoff, idle auto-lock, tamper fail-closed, and zero AI/diagnostics/export leak while unlocked', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-e2-locked-'));
-  const srv = await startServer({ port: 4398, dir, lockedIdleMs: 350 });
+  const srv = await startServer({ plainAddressForTests: true, port: 4398, dir, lockedIdleMs: 350 });
   try {
     const base = 'http://127.0.0.1:4398';
     const launchRes = await fetch(`${base}/?t=${srv.launchSecret}`, { redirect: 'manual' });

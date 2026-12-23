@@ -213,7 +213,7 @@ export class LookKeeper {
 export function cssVars(l: Look): Record<string, string> {
   const pad = [20, 14, 9][l.density];
   return {
-    '--bg': l.bg, '--surface': l.surface, '--ink': l.ink, '--muted': l.muted, '--accent': l.accent, '--accent2': l.accent2,
+    '--bg': l.bg, '--surface': l.surface, '--ink': l.ink, '--muted': l.muted, '--accent': l.accent, '--accent2': l.accent2, '--bad': readable('#ff9b9b', [l.bg, l.surface], MIN_TEXT),
     '--line': mix(l.surface, l.ink, 0.18), '--radius': `${l.radius}px`, '--border': `${l.border}px`, '--pad': `${pad}px`,
     '--gap': `${Math.round(pad * 0.75)}px`, '--font': FONTS[l.font], '--scale': String(l.scale),
     '--glow': `0 0 ${Math.round(18 * l.glow)}px ${hexA(l.accent, 0.55 * l.glow)}`, '--speed': ['0s', '2.6s', '1.4s'][l.motion],

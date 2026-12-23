@@ -32,9 +32,12 @@
     <div class="room" id="room">
       <nav class="members" aria-label="Who is here">
         <div class="member" data-who="you"><span class="mark you"><span class="face">Y</span></span><span class="who-t"><span class="nm">You</span><small>here</small></span></div>
-        <div class="member busy" data-who="claude"><span class="mark ai"><span class="face">C</span><i></i></span><span class="who-t"><span class="nm">Claude</span><small>working</small></span></div>
-        <div class="member busy" data-who="gemini"><span class="mark ai"><span class="face">G</span><i></i></span><span class="who-t"><span class="nm">Gemini</span><small>listening</small></span></div>
-        <div class="member busy" data-who="local"><span class="mark ai"><span class="face">L</span><i></i></span><span class="who-t"><span class="nm">Local model</span><small>drafting</small></span></div>
+        <button type="button" class="ais-fold" id="ais-fold" aria-expanded="true" aria-controls="preview-ais"><span class="arrow" aria-hidden="true"></span><span>Your AIs (3)<small id="ais-fold-doing"></small></span></button>
+        <div class="member-ais" id="preview-ais" role="group" aria-label="Your AIs">
+          <div class="member busy" data-who="claude"><span class="mark ai"><span class="face">C</span><i></i></span><span class="who-t"><span class="nm">Claude</span><small>working</small></span></div>
+          <div class="member busy" data-who="gemini"><span class="mark ai"><span class="face">G</span><i></i></span><span class="who-t"><span class="nm">Gemini</span><small>listening</small></span></div>
+          <div class="member busy" data-who="local"><span class="mark ai"><span class="face">L</span><i></i></span><span class="who-t"><span class="nm">Local model</span><small>drafting</small></span></div>
+        </div>
       </nav>
       <section class="thread">
         <article class="msg mine"><b>You</b><p>Can you two sort out the sound timing in the latest build?</p></article>

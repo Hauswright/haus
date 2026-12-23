@@ -49,13 +49,21 @@ test('updating: only the fields sent change; taking a task sets the owner; a tas
 
 test('a full board drops its oldest finished AI task; with none finished the new one is refused', () => {
   const r = new Room(tmp());
-  for (let i = 0; i < STORE.maxTasks; i++) r.addTask('Claude', true, `t${i}`);
-  assert.match(r.addTask('Claude', true, 'one too many'), /the board is full \(200 tasks\) and no finished AI task is left to drop/);
-  assert.match(r.addTask('you', false, 'one too many'), /the board is full \(200 tasks, none done\)/);
+  for (let i = 0; i < STORE.maxTasks; i++) r.addTask(i < STORE.maxTasks / 2 ? 'Claude' : 'Gemini', true, `t${i}`);
+  assert.match(r.addTask('Claude', true, 'one too many'), /100 of your tasks are not finished/, 'one AI never fills the board alone');
+  assert.match(r.addTask('Scout', true, 'one too many'), /the board is full \(200 tasks\) and no finished AI task is left to drop/);
   r.updateTask(5, 'Claude', true, { status: 'done' });
   const t = r.addTask('Claude', true, 'fits now');
   assert.equal(t.id, STORE.maxTasks + 1);
   assert.equal(r.tasks(true).length, STORE.maxTasks); assert.ok(!r.tasks(true).some(x => x.id === 5));
+});
+
+test('a board full of AIs\' tasks still takes the person\'s; only their own 200 stop them', () => {
+  const r = new Room(tmp());
+  for (let i = 0; i < STORE.maxTasks; i++) r.addTask(i % 2 ? 'Claude' : 'Gemini', true, `t${i}`);
+  for (let i = 0; i < STORE.maxTasks; i++) assert.equal(typeof r.addTask('you', false, `mine ${i}`), 'object');
+  assert.match(r.addTask('you', false, 'one too many'), /none done/);
+  assert.equal(r.tasks(true).filter(x => x.by !== 'you').length, STORE.maxTasks, 'and no AI\'s task is dropped for it');
 });
 
 test('the board lists what is not done and what was finished in the last day; a restart keeps tasks and their numbering', () => {
@@ -129,7 +137,7 @@ const ai = (path, body, who = 'Claude') => fetch(B + path, { method: body ? 'POS
 const me = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { cookie, 'x-haus-session': home.localToken, ...(body ? { origin: B, 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => ({ status: r.status, json: await r.json() }));
 before(async () => {
-  home = autoMintKeys(await startServer({ port: PORT, dir, onQuit: () => { quits++; } }));
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir, onQuit: () => { quits++; } }));
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   keys.Claude = home.keys.mint('claude-desktop').key.key; keys.Gemini = home.keys.mint('gemini').key.key;
   cookie = String((await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie')).split(';')[0];
