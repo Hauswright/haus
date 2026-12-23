@@ -156,7 +156,7 @@ async function main() {
   const url = `http://127.0.0.1:${PORT}/`;          // the fixed address: the AI tools' door, and all of Home in Remote Mode
   // Home gets an address of its own at each start (address.ts). A Mac that asks the network for such names is not used.
   if (process.platform === 'darwin' && !remote && !(macKeepsNames(release()) && await namesStayHere())) {
-    fail('This Mac asks the network where Home\'s own address is, and someone on that network could answer in Haus\'s place. Haus needs macOS 26 or newer to open Home. Nothing was opened.'); return;
+    fail('This Mac asks the network where Home\'s own address is, and someone on that network could answer in Haus\'s place. Haus needs macOS 26 or newer. Haus did not start.'); return;
   }
   let gate: HomeGate;
   let launchFile = join(dataDir(), 'open-home.html');

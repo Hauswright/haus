@@ -338,6 +338,23 @@ jobs:
           for b in ${{ matrix.run }}; do node tools/address-check.mjs $b || bad=1; done
           exit $bad
 
+      # Someone on the network who answers for every name: does the system still keep *.localhost to itself?
+      - name: The same with a false name server (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          sudo "$(command -v node)" tools/false-dns.mjs > "$RUNNER_TEMP/dns.txt" 2>&1 &
+          sleep 2; cat "$RUNNER_TEMP/dns.txt"
+          networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' > "$RUNNER_TEMP/services.txt"
+          while read -r s; do sudo networksetup -setdnsservers "$s" 127.0.0.1; done < "$RUNNER_TEMP/services.txt"
+          sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; sleep 3
+          got=0; node tools/false-dns.mjs ask || got=$?
+          bad=0
+          if [ '${{ matrix.run }}' != refused ]; then bad=$got; node tools/address-check.mjs safari || bad=1; fi
+          while read -r s; do sudo networksetup -setdnsservers "$s" empty; done < "$RUNNER_TEMP/services.txt"
+          echo 'names under localhost that the network was asked for:'; grep -c '\.localhost' "$RUNNER_TEMP/dns.txt" || true
+          exit $bad
+
       - name: Haus says why and writes no launch file
         if: matrix.run == 'refused'
         shell: bash
