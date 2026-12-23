@@ -209,7 +209,7 @@ const hereLine = (h: any, f: string) => {
   return `here: ${names.join(' · ')}\n${statuses.length ? statuses.join('\n') + '\n' : ''}`;
 };
 // ---- the catch-up: the first look of a session (v0.2.10) ----
-const levelLine = (c: number) => `How freely you may act: ${CONTROL_WORDS[c] ?? c} (level ${c}${c >= 4 ? '; plans still need the person' : ''}).`;
+const levelLine = (c: number, talkOnly = false) => talkOnly ? 'You can read and talk only for now, as every new AI: the person raises that in Haus, no tool does.' : `How freely you may act: ${CONTROL_WORDS[c] ?? c} (level ${c}${c >= 4 ? '; plans still need the person' : ''}).`;
 const clip = (s: string, n: number) => s.length > n ? `${s.slice(0, n - 3).trimEnd()}...` : s;
 /** One small answer for an AI joining. The parts come in order of what it can least do without; a part that would
  *  take the whole over the budget is left out and named, so the answer never grows with the room. */
@@ -224,7 +224,7 @@ export function catchUpText(r: any, f: string, budget = CATCHUP_BUDGET): string 
   const since = r.first ? `This is your first look at this room${r.fresh.count ? `: ${r.fresh.count} line${r.fresh.count === 1 ? '' : 's'} in it (${who})` : ''}.`
     : r.fresh.count ? `Since you last looked (${ago(r.since)}): ${r.fresh.count} new line${r.fresh.count === 1 ? '' : 's'} (${who})${r.fresh.calls ? `, ${r.fresh.calls} speaking to you${r.fresh.direct ? ` (${r.fresh.direct} to you alone)` : ''}` : ''}.`
     : `Nothing new in the room since you last looked (${ago(r.since)}).`;
-  const more = `${r.fresh.count ? `haus_read_room again gives the ${r.fresh.count} new line${r.fresh.count === 1 ? '' : 's'} in full (since: ${Math.max(0, r.fresh.firstId - 1)} reads from there). ` : ''}You are ${r.you} here${me?.formerly ? ` (formerly ${me.formerly})` : ''}. ${levelLine(r.control)}${r.canName ? ' The person lets you choose your own name, once: haus_choose_name.' : ''} last id: ${r.last}.`;
+  const more = `${r.fresh.count ? `haus_read_room again gives the ${r.fresh.count} new line${r.fresh.count === 1 ? '' : 's'} in full (since: ${Math.max(0, r.fresh.firstId - 1)} reads from there). ` : ''}You are ${r.you} here${me?.formerly ? ` (formerly ${me.formerly})` : ''}. ${levelLine(r.control, r.talkOnly === true)}${r.canName ? ' The person lets you choose your own name, once: haus_choose_name.' : ''} last id: ${r.last}.`;
   const parts: [string, string][] = [];
   if (r.calls.length) parts.push(['the lines that speak to you', `Speaks to you:\n${r.calls.map((m: any) => line(m, f)).join('\n')}`]);
   if (r.decided.length) parts.push(['the decisions on yours', `Decided on yours:\n${r.decided.slice(0, 3).map((d: any) => `[${ago(d.at)}] ${d.kind === 'plan' ? `plan ${d.id} ${d.auto && d.state === 'signed' ? 'signed by an early version of Haus' : d.auto ? 'taken back by the person' : `${d.state} by the person`}: ${clip(d.title, 70)}${d.reason ? ` (their reason: ${clip(d.reason, 90)})` : ''}`
@@ -253,7 +253,7 @@ export function catchUpText(r: any, f: string, budget = CATCHUP_BUDGET): string 
 function canNote(c: Can | undefined, news: unknown, asked: boolean): string {
   if (!c || typeof c !== 'object') return '';
   if (news === 'first' || news === 'changed' || asked) return `\n\n${news === 'changed' ? 'This changed since Haus last told you. ' : ''}${canText(c)}`;
-  return `\n\nYour level, tools and limits are as Haus last told you (level ${c.level}; haus_read_room can: true says them again).`;
+  return `\n\nYour level, tools and limits are as Haus last told you (${c.talkOnly ? 'read and talk only' : `level ${c.level}`}; haus_read_room can: true says them again).`;
 }
 // After a tool that isn't a read: one line when the room holds something this AI hasn't read.
 // The words say what happened (v0.2.10, found by an AI using Haus: a decision on its plan was counted as "calling you by name").
@@ -291,7 +291,7 @@ async function useTool(name: string, a: any): Promise<any> {
       const head = asked || !verified ? '' : r.unread ? `${r.unread} new since you last read${r.mentions && speaks(spoke) ? ` (${speaks(spoke)})` : ''}.\n` : r.messages.length ? 'Nothing new since you last read. The last few, for context:\n' : '';
       const pad = !verified ? 'Haus keeps no handoff notes and no read mark for an unverified connection.' : r.notes ? `Your handoff notes: ${r.notes.size} characters, saved ${day(r.notes.at)} (haus_notes_read).` : 'You have no handoff notes yet (haus_notes_write before you stop).';
       const tl = r.taint ? `You have a "from outside" warning: ${r.taint.why}. What you write is marked for the person, and your drafted tasks wait for their approval, until they sign one of your plans or remove the warning. Every plan waits for their signature anyway.\n` : '';
-      return text(`${hereLine(r.here, f)}${head}${tl}${r.left && !r.left.newer ? `Not shown to you: ${r.left.count} older ${r.left.count === 1 ? 'line' : 'lines'}. since: ${r.left.since} reads them, oldest first.\n` : ''}${fmt(r.messages, f)}${r.left?.newer ? `\nNot shown to you: ${r.left.count} newer ${r.left.count === 1 ? 'line' : 'lines'}. since: ${r.left.since} reads on.` : ''}${waiting.length ? '\n\nWaiting for signature:\n' + waiting.join('\n') : ''}${asks.length ? '\n\nYour questions waiting for the person\'s answer:\n' + asks.join('\n') : ''}${r.drafts?.length ? `\n\nYour drafts waiting for the person: ${r.drafts.map((d: string) => `draft ${d}`).join(', ')}.` : ''}\n\n${boardLine(r.board)}\n${pad}\nYou are ${who} here. ${levelLine(Number(r.control) || 0)}${r.canName ? ' The person lets you choose your own name, once: haus_choose_name.' : ''} last id: ${r.last}. Home: ${BASE}/${canNote(r.can, r.canNews, a?.can === true)}${unverifiedNote()}`);
+      return text(`${hereLine(r.here, f)}${head}${tl}${r.left && !r.left.newer ? `Not shown to you: ${r.left.count} older ${r.left.count === 1 ? 'line' : 'lines'}. since: ${r.left.since} reads them, oldest first.\n` : ''}${fmt(r.messages, f)}${r.left?.newer ? `\nNot shown to you: ${r.left.count} newer ${r.left.count === 1 ? 'line' : 'lines'}. since: ${r.left.since} reads on.` : ''}${waiting.length ? '\n\nWaiting for signature:\n' + waiting.join('\n') : ''}${asks.length ? '\n\nYour questions waiting for the person\'s answer:\n' + asks.join('\n') : ''}${r.drafts?.length ? `\n\nYour drafts waiting for the person: ${r.drafts.map((d: string) => `draft ${d}`).join(', ')}.` : ''}\n\n${boardLine(r.board)}\n${pad}\nYou are ${who} here. ${levelLine(Number(r.control) || 0, r.talkOnly === true)}${r.canName ? ' The person lets you choose your own name, once: haus_choose_name.' : ''} last id: ${r.last}. Home: ${BASE}/${canNote(r.can, r.canNews, a?.can === true)}${unverifiedNote()}`);
     }
     case 'haus_wait_for_message': {
       const s = Math.min(50, Math.max(1, Number(a?.seconds) || 25));

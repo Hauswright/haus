@@ -1345,8 +1345,8 @@ function drawAis(a) {
       });
       return form;
     }
-    // Its own limit: optional for any AI, and yours alone to set. "No limit of its own" follows the level for all.
-    const limit = el('select', { class: 'limit', 'aria-label': `Highest freedom level for ${k.name}` }, el('option', { value: '', text: 'no separate limit' }), ...CONTROL.slice(0, FULL).map((w, n) => el('option', { value: String(n), text: `no higher than: ${w}` })));
+    // Its own limit: yours alone to set. A new AI starts at "read and talk only" (-1, v0.5.0). "No limit of its own" follows the level for all.
+    const limit = el('select', { class: 'limit', 'aria-label': `Highest freedom level for ${k.name}`, title: k.cap === -1 ? 'New AIs start here. Haus takes its reads and its messages in the room, and refuses its other requests, until you pick more.' : '' }, el('option', { value: '-1', text: 'read and talk only' }), el('option', { value: '', text: 'no separate limit' }), ...CONTROL.slice(0, FULL).map((w, n) => el('option', { value: String(n), text: `no higher than: ${w}` })));
     limit.value = k.cap === undefined ? '' : String(k.cap);
     limit.addEventListener('change', async () => {
       try { drawAis((await api(`/api/keys/${k.id}`, { limit: limit.value === '' ? null : Number(limit.value) })).ais); $('#ais-said').textContent = ''; }
@@ -1880,16 +1880,16 @@ function drawPermissions(force = false) {
   const ais = c.connectedAis ?? [];
   $('#perm-ais').replaceChildren(...(ais.length ? ais.map((k) => {
     const id = `ai-${k.id}`;
-    const limit = el('select', { id: `perm-limit-${k.id}`, 'aria-label': `Highest freedom level for ${k.name}` }, el('option', { value: '', text: 'no separate limit' }), ...CONTROL.slice(0, FULL).map((w, n) => el('option', { value: String(n), text: `no higher than ${n}: ${w}` })));
+    const limit = el('select', { id: `perm-limit-${k.id}`, 'aria-label': `Highest freedom level for ${k.name}` }, el('option', { value: '-1', text: 'read and talk only' }), el('option', { value: '', text: 'no separate limit' }), ...CONTROL.slice(0, FULL).map((w, n) => el('option', { value: String(n), text: `no higher than ${n}: ${w}` })));
     limit.value = k.cap === undefined ? '' : String(k.cap);
     limit.addEventListener('change', () => setPerm(id, `/api/keys/${k.id}`, { limit: limit.value === '' ? null : Number(limit.value), source: 'permissions' }, 'Limit saved.'));
-    return row(id, k.name, `${KIND[k.kind] ?? k.kind}, connected ${when(k.at)}. ${k.cap === undefined || k.cap >= c.control ? `Works at level ${c.control}, like the setting above.` : `Works at level ${k.cap}, because of its own limit.`}`,
+    return row(id, k.name, `${KIND[k.kind] ?? k.kind}, connected ${when(k.at)}. ${k.cap === -1 ? 'Reads and talks only, as every new AI does: Haus takes its reads and its messages in the room and refuses its other requests. Pick more here when you are ready.' : k.cap === undefined || k.cap >= c.control ? `Works at level ${c.control}, like the setting above.` : `Works at level ${k.cap}, because of its own limit.`}`,
       el('div', { class: 'perm-controls' }, limit, button(`perm-revoke-${k.id}`, 'Revoke', () => armPerm({ row: id, high: true, at: 0, ask: `Cut ${k.name} off now? To bring it back you connect it again on the Connect AI tab.`, yes: 'Confirm revoke',
         go: async () => {
           await undoPerm('ais', 'ai_revoke', `${k.name} is cut off.`, k.id);
           if (!permMsg?.bad) for (const w of ['desktop-json', 'code-cmd', 'gemini-cmd', 'gemini-json', 'other-json']) hideWay($(`#${w}`));   // one of them may show the key that is gone
         } }))));
-  }) : [row('none', 'No AI is connected yet', 'Once you connect one, you can give it a lower limit or cut it off here.', button('perm-connect', 'Connect an AI', () => show('connect')))]),
+  }) : [row('none', 'No AI is connected yet', 'A new AI starts at read and talk only. Here you give it more, or cut it off.', button('perm-connect', 'Connect an AI', () => show('connect')))]),
   permMsg?.row === 'ais' ? el('p', { class: `said${permMsg.bad ? ' bad' : ''}`, text: permMsg.text }) : '');
 
   const inst = c.mode !== 'everyday';

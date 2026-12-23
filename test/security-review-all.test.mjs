@@ -409,7 +409,7 @@ test('signature-informed naming & Together/Apart onboarding: deterministic publi
     const home = await rawReq(port, { path: `/?t=${srv.launchSecret}` });
     const cookie = String(home.headers['set-cookie']).split(';')[0];
     const m1 = srv.keys.mint('other', 'Alpha');
-    const m2 = srv.keys.mint('other', 'Beta');
+    const m2 = srv.keys.mint('other', 'Beta'); srv.keys.setCap(m1.key.id, null); srv.keys.setCap(m2.key.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     assert.equal(typeof m1, 'object');
     assert.equal(typeof m2, 'object');
     const k1 = m1.key;

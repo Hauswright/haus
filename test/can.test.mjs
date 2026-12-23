@@ -229,7 +229,7 @@ test('a limit on one AI: optional, only the person sets it, and that AI then act
   assert.equal((await ai('Claude', '/ai/room')).json.control, 0);
   assert.ok(!canPart((await claude.use('haus_read_room', { brief: true })).text).includes('limit you'), 'a limit above the level for all is not worth a sentence');
   // what is refused, and who may not: a level of 4 or a word; any AI, on its own routes and on the person's
-  for (const bad of [4, -1, 1.5, '1', true]) assert.equal((await me(`/api/keys/${idOf('Claude')}`, { limit: bad })).status, 400, `limit ${JSON.stringify(bad)}`);
+  for (const bad of [4, -2, 1.5, '1', true]) assert.equal((await me(`/api/keys/${idOf('Claude')}`, { limit: bad })).status, 400, `limit ${JSON.stringify(bad)}`);
   assert.equal((await me('/api/keys/0000000000000000', { limit: 1 })).status, 404);
   for (const path of [`/ai/keys/${idOf('Claude')}`, '/ai/limit', '/ai/can', '/ai/cap']) assert.ok([404].includes((await ai('Claude', path, { limit: null, cap: null, level: 4 })).status), path);
   assert.equal((await req(`/api/keys/${idOf('Claude')}`, { body: { limit: null }, headers: { authorization: `Bearer ${keys.Claude}`, origin: B } })).status, 401);

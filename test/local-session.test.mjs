@@ -19,7 +19,7 @@ test('Issue #29 + #43: bare GET / fails, file:// cross-site ?t= succeeds -> /#s=
   const base = `http://127.0.0.1:${port}`;
   const srv = await startServer({ plainAddressForTests: true, port, dir });
   try {
-    const minted = srv.keys.mint('claude-code', 'Claude').key;
+    const minted = srv.keys.mint('claude-code', 'Claude').key; srv.keys.setCap(minted.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     mintTestMask(srv, minted.id);
     const aiKey = minted.key;
 

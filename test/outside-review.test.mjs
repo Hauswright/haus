@@ -56,7 +56,7 @@ test('finding 1: the launch secret works once; /launch/renew ends the open sessi
     assert.equal((await renew({})).status, 404);
     assert.equal((await renew({ authorization: 'Bearer ' + '0'.repeat(64) })).status, 404);
     assert.equal((await renew({ authorization: `Bearer ${aiToken(dir)}`, origin: base })).status, 404, 'never a web page');
-    const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id);
+    const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id); srv.keys.setCap(ai.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     assert.equal((await renew({ authorization: `Bearer ${ai.key}` })).status, 404, 'an AI connection key is not the ai-token');
     assert.equal((await renew({ authorization: `Bearer ${aiToken(dir)}` })).status, 200);
     assert.equal(launched.length, 2); assert.equal(launched[1], srv.launchSecret); assert.notEqual(srv.launchSecret, first);
@@ -119,7 +119,7 @@ test('findings 1 + 2: with a Home password, signing, levels, resume, taint and r
     r = await asks('/api/recovery-key/create', { confirmReplace: true }, 'recovery key'); assert.equal(r.status, 200);
     assert.ok((await (await typeBackKey(me, r)).json()).protection.recoveryReplacedAt > 0);
     // Taint and signing.
-    const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id);
+    const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id); srv.keys.setCap(ai.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     const aiPost = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${ai.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await aiPost('/ai/messages', { text: 'from a web page', outside: true })).status, 200);
     assert.ok(srv.room.taintOf(ai.name));
@@ -141,7 +141,10 @@ test('round-1 review: model limits, idle limit and auto-lock ask too; a model ca
     // The card's limit tightens a connection, never loosens it: a limit 1 connection stays at 1 under a card at 3.
     assert.equal((await me('/api/models/claude', { read: true, limit: 3 })).status, 200);
     const first = await (await me('/api/connect/show', { kind: 'claude-code', model: 'claude' })).json();
-    assert.equal(first.ai.cap, 3);
+    // v0.5.0: a new connection starts at read and talk only whatever its card says; raised to "no separate limit",
+    // it takes the card's limit, so the level chosen on the card is not lost.
+    assert.equal(first.ai.cap, -1);
+    assert.equal((await (await me(`/api/keys/${first.ai.id}`, { limit: null })).json()).limit, 3, 'the card\'s limit applies once it is raised');
     assert.equal(typeof srv.keys.setCap(first.ai.id, 1, 'claude'), 'object');
     const again = await (await me('/api/connect/show', { kind: 'claude-code', model: 'claude' })).json();
     assert.equal(again.reused, true); assert.equal(again.ai.cap, 1, 'showing the settings again kept the lower limit');
@@ -215,7 +218,7 @@ test('finding 9: a pause that lands while an AI is still sending its request win
   const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
-    const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id);
+    const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id); srv.keys.setCap(ai.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     const body = JSON.stringify({ text: 'late line' });
     const status = await new Promise((resolve, reject) => {
       const req = request({ host: '127.0.0.1', port, method: 'POST', path: '/ai/messages', headers: { authorization: `Bearer ${ai.key}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => { res.resume(); resolve(res.statusCode); });

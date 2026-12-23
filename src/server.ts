@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
-import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode, type PageDid, type SentTask } from './store.js';
+import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, TALK_ONLY, TALK_ONLY_WORDS, TALK_ONLY_REFUSED, type Message, type Task, type ExtraId, type HausMode, type PageDid, type SentTask } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { openInstallKey, SealedStoreError, setHomePassword, turnOffHomePassword, unlockWithPassword, hasHomePassword, type OpenedInstallKey } from './seal.js';
 import { PasswordTries } from './tries.js';
@@ -861,12 +861,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         ...(verified ? {} : { unverified: me }) });
       const answer = (r: ServerResponse, v: object | string, bad = 400) => json(r, typeof v === 'string' ? bad : 200, typeof v === 'string' ? { error: v } : v);
       // May this connection still pick its own name? Once, while the person allows it, and not after they named it.
-      const canName = () => !!key && room.selfName() && !key.chose && !key.was?.some(w => w.by === 'person');
+      const canName = () => !!key && !room.talkOnly(me) && room.selfName() && !key.chose && !key.was?.some(w => w.by === 'person');
       // What this AI can do here right now, as data (can.ts makes the words): its name and where the name came from,
       // the level it acts under (the person's level for all, or this connection's own lower limit), the caps.
       const can = (): Can => { const last = key?.was?.[key.was.length - 1], was = key ? formerly(key) : undefined;
         return { version: VERSION, name: me, verified, named: !key ? 'said' : last ? (last.by === 'person' ? 'person' : 'self') : key.chose ? 'self' : key.kind === 'other' ? 'typed' : 'haus', app: key ? KIND_APP[key.kind] ?? '' : '',
-          ...(was ? { formerly: was.name } : {}), canName: canName(), ...(verified && room.askClaude() && claudeApi.enabled() ? { askClaude: true } : {}), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
+          ...(was ? { formerly: was.name } : {}), canName: canName(), ...(verified && room.askClaude() && claudeApi.enabled() ? { askClaude: true } : {}), level: room.levelFor(me), room: room.control(), ...(key?.cap !== undefined ? { cap: key.cap } : {}), ...(room.talkOnly(me) ? { talkOnly: true } : {}), writes: LIMITS.aiWritesPerMinute, reads: LIMITS.aiReadsPerMinute, searches: LIMITS.aiSearchesPerMinute }; };
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       // Pause, revoke or a mask revoked while the body was still arriving wins (outside review finding 9): asked again now.
@@ -899,7 +899,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           plans: givePlans(room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000)), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
-          control: room.levelFor(me), canName: canName(), can: can(), canNews: canNews(can()),
+          control: room.levelFor(me), ...(room.talkOnly(me) ? { talkOnly: true } : {}), canName: canName(), can: can(), canNews: canNews(can()),
           ...(verified && room.taintOf(me) ? { taint: room.taintOf(me) } : {}),
           board: room.board(me), notes: notes && room.notesMine(me) ? { at: notes.at, size: notes.text.length } : null };
         if (verified) room.markSeen(me, asked !== null && left ? list[list.length - 1].id : room.lastId());           // written a moment later, together (store.ts)
@@ -913,7 +913,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const c = room.catchUp(me);
         const short = (m: Message) => { const long = m.text.length > CATCHUP_LINE; return { ...flag(m), text: long ? `${m.text.slice(0, CATCHUP_LINE).trimEnd()}...` : m.text, ...(long ? { cut: true } : {}), about: undefined, refs: undefined }; };
         const calls = c.calls.map(short), tail = c.tail.map(short);
-        const out = { you: me, verified, here: here(), ...c, calls, tail, ...(room.taintOf(me) ? { taint: room.taintOf(me) } : {}), board: room.board(me), canName: canName(), can: can(), canNews: canNews(can()) };
+        const out = { you: me, verified, here: here(), ...c, calls, tail, ...(room.taintOf(me) ? { taint: room.taintOf(me) } : {}), board: room.board(me), ...(room.talkOnly(me) ? { talkOnly: true } : {}), canName: canName(), can: can(), canNews: canNews(can()) };
         room.looked(me);
         json(res, 200, out); return;
       }
@@ -996,6 +996,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const bad = aiRefused.get(slot) ?? []; while (bad.length && now - bad[0] > 60_000) bad.shift();
         if (bad.length >= LIMITS.aiRefusedPerMinute) { json(res, 429, { error: `slow down: ${LIMITS.aiRefusedPerMinute} of your calls this minute were refused for what they sent. Read the tool's description, then try again in a moment` }); return; }
       }
+      // v0.5.0: an AI on the lowest step reads and talks, nothing else. Everything it could change besides the talk in
+      // the room is a POST, and a message in the room is the one POST it has. Said here once, for every route below
+      // and any added later: a new route is refused for such an AI unless it is named in this line.
+      if (req.method === 'POST' && path !== '/ai/messages' && room.talkOnly(me)) { json(res, 403, { error: TALK_ONLY_REFUSED, code: 'talk_only', retryable: false }); return; }
       if (req.method === 'POST' && path === '/ai/messages') {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const said = j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified, ...(verified && chained(slot) ? { first: (id: number) => chainMsg(id, inChain.get(slot)!) } : {}) }) : 'send JSON';
@@ -1795,11 +1799,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         // A limit that ends up looser than the card's old one, or than any connection's own limit today, is a raise.
         const had = room.modelAcks()[mo[1]]?.limit;
         const looser = (cur: number | undefined | null) => cur !== undefined && cur !== null && (j.limit === null || (typeof j.limit === 'number' && j.limit > cur));
-        if (j.limit !== undefined && (looser(had) || keys.list().some(k => k.model === mo[1] && looser(k.cap))) && !confirmed('model-limit')) return;
+        if (j.limit !== undefined && (looser(had) || keys.list().some(k => k.model === mo[1] && k.cap !== TALK_ONLY && looser(k.cap))) && !confirmed('model-limit')) return;
         const r = room.ackModel(mo[1], j.limit);
         if (typeof r === 'string') { json(res, 400, { error: r }); return; }
-        // A change on the card reaches every connection made from it (raising, with a Home password, asked above).
-        if (j.limit !== undefined) { let any = false; for (const k of keys.list()) if (k.model === mo[1]) { keys.setCap(k.id, r.limit ?? null); any = true; } if (any) tell('ais', ais()); }
+        // A change on the card reaches every connection made from it (raising, with a Home password, asked above),
+        // except one that still reads and talks only: that one is raised by its own control, never by its card.
+        if (j.limit !== undefined) { let any = false; for (const k of keys.list()) if (k.model === mo[1] && k.cap !== TALK_ONLY) { keys.setCap(k.id, r.limit ?? null); any = true; } if (any) tell('ais', ais()); }
         log('model-card-read', { model: mo[1], limit: r.limit ?? -1 });
         json(res, 200, { model: mo[1], ...r, acks: room.modelAcks() }); return;
       }
@@ -1870,7 +1875,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const made = (m: { key: AiKey; made: boolean }, src: 'connect' | 'first_run' = 'connect') => {
         if (m.made) {
           log('key-made', { kind: m.key.kind, id: m.key.id });
-          room.logPermission({ perm: 'ai_connect', action: 'grant', from: 'not connected', to: `connected (${m.key.name})`, risk: 'normal', confirmed: 'single', source: src, detail: m.key.kind });
+          room.logPermission({ perm: 'ai_connect', action: 'grant', from: 'not connected', to: `connected (${m.key.name}), ${TALK_ONLY_WORDS}`, risk: 'normal', confirmed: 'single', source: src, detail: m.key.kind });
           tell('ais', ais());
         }
         return m.key;
@@ -2049,10 +2054,14 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         if (j && j.limit !== undefined) {
           const prev = keys.byId(kid[1])?.cap;
           if (prev !== undefined && (j.limit === null || (typeof j.limit === 'number' && j.limit > prev)) && !confirmed('ai-limit')) return;
-          const r = keys.setCap(kid[1], j.limit);
+          // Raised from "read and talk only" to "no separate limit": the limit you chose on its model card, if you
+          // chose one, applies from then on (the card's limit was not kept on the connection while it was new).
+          const cardLimit = prev === TALK_ONLY && j.limit === null ? room.modelAcks()[keys.byId(kid[1])?.model ?? '']?.limit : undefined;
+          const r = keys.setCap(kid[1], typeof cardLimit === 'number' ? cardLimit : j.limit);
           if (typeof r === 'string') { json(res, r === 'no such connection' ? 404 : 400, { error: r }); return; }
-          room.logPermission({ perm: 'ai_limit', action: 'change', from: prev === undefined ? 'no limit' : `at most level ${prev}`, to: r.cap === undefined ? 'no limit' : `at most level ${r.cap}`, risk: 'normal', confirmed: 'none', source: (j as { source?: unknown }).source === 'permissions' ? 'permissions' : 'connect', detail: r.name });
-          log('ai-limit-set', { id: r.id, limit: r.cap ?? -1 }); tell('ais', ais());
+          const capWords = (c: number | undefined) => c === undefined ? 'no limit' : c === TALK_ONLY ? TALK_ONLY_WORDS : `at most level ${c}`;
+          room.logPermission({ perm: 'ai_limit', action: 'change', from: capWords(prev), to: capWords(r.cap), risk: 'normal', confirmed: 'none', source: (j as { source?: unknown }).source === 'permissions' ? 'permissions' : 'connect', detail: r.name });
+          log('ai-limit-set', { id: r.id, limit: r.cap ?? 'none' }); tell('ais', ais());
           json(res, 200, { limited: r.id, limit: r.cap ?? null, ais: ais(), permissions: permissionsView() }); return;
         }
         // Rename a connection: yours alone to do once an AI has a name. Everything kept under the old name follows.

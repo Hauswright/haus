@@ -43,7 +43,7 @@ test('A2/A4 end-to-end: POST /ai/plans computes effects + mismatches + planHash;
     assert.ok(cookie && localToken);
     const postHdr = { cookie, 'x-haus-session': localToken, 'content-type': 'application/json', origin: base };
 
-    const minted = srv.keys.mint('claude-desktop');
+    const minted = srv.keys.mint('claude-desktop'); srv.keys.setCap(minted.key.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     assert.ok(typeof minted !== 'string');
     const aiKey = minted.key;
     const mm = srv.room.mintMask({ aiKeyId: aiKey.id, aiName: aiKey.name, archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });

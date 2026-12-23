@@ -1,4 +1,14 @@
 # Changelog
+## Unreleased (for v0.5.0)
+- **Every new AI starts at "read and talk only" (owner, 2026-12-19: "start lower, or read no matter what"; his pick on 2026-12-22: "Read and talk only").** Until now a newly connected AI started at the level you had set for all, and even at level 0 it could add tasks, propose plans, ask you questions and keep notes. Now each new connection starts one step below level 0, in Institution and in Everyday mode, for the apps on this computer and for web AIs:
+  - **What it can do:** read (the room, the board, plans, notes, search) and post messages in the room.
+  - **What Haus refuses:** every other request it makes through Haus: tasks, plans, drafts, questions to you, notes, its status line, a setup suggestion, a name of its own, asking Claude API, the friction log. The answer tells the AI why, and that only you can change it.
+  - **You raise it:** on the Permissions tab or the Connect AI tab, in the same list as its own limit. Raising asks for your Home password if you set one; lowering never asks. You can put any AI back to "read and talk only" there too. If you chose a limit on its model card, that limit applies once you pick "no separate limit".
+  - **AIs you already connected keep the level they have** when you upgrade. Only connections made from v0.5.0 on start this way. An AI you revoke and connect again is a new connection.
+  - **It is saved with the AI's key,** so it is the same after Haus restarts and after Lock and Unlock. On a full disk a raise is refused and a lowering holds.
+  - **What this does not do:** Haus limits only what an AI does through Haus. An AI app that can run commands or open files on your computer by itself can still do that; set that in the AI app. And a message is still a message: an AI on this step can write anything in the room, to you and to your other AIs.
+  - **If you go back to v0.4.3,** that version does not know this step and treats such an AI as having no limit of its own.
+  - **Checked:** `test/talk-only.test.mjs` (every AI route and web tool, also ones that do not exist yet; restart; Lock and Unlock; a full disk; a v0.4.3 key file), and one run where v0.4.3 made the data, this version opened it, was killed, and opened it again. Not run on a real Windows PC.
 ## v0.4.3 (2026-12-22): set every permission in one place, let AIs ask Claude API, and give Claude (API) a memory
 - **Why:** the owner opened Permissions and could not click anything (2026-12-21). A row only had a button while its setting was on, to turn it down; turning anything up lived on other tabs.
 - **Set in place:** the freedom level (a list), AI access (on or paused), AIs choosing their own names (on or off), and the limits for when you're away. Each connected AI has its own limit and Revoke there too. The same controls on the Connect AI tab and in the room still work.

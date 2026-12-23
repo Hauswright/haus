@@ -28,6 +28,9 @@ export function autoMintKeys(srv) {
     if (r && typeof r === 'object' && r.key?.id) {
       const existing = srv.room.masks();
       if (!existing[r.key.id] || existing[r.key.id].revokedAt) mintTestMask(srv, r.key.id);
+      // v0.5.0: a new AI reads and talks only until the person raises it. These fixtures test what a raised AI
+      // does, so they raise it as the person would (test/talk-only.test.mjs tests the start itself).
+      if (r.made && r.key.cap === -1) { srv.keys.setCap(r.key.id, null); delete r.key.cap; }
     }
     return r;
   };
