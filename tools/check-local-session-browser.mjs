@@ -2,7 +2,7 @@
 // Proves:
 // 1. Opening file://.../open-home.html in real Chrome redirects through /?t=<launchSecret> (with real Sec-Fetch-Site: cross-site),
 //    lands on Home (<title>Haus: Home</title>), stores localToken in port-scoped localStorage, clears #s= from URL, and loads /api/room (200).
-// 2. Navigating the same Chrome session to another server on 127.0.0.1:4889 leaks the haus cookie (browser behavior),
+// 2. Navigating the same Chrome session to another server under Home's own name on port 4889 leaks the haus cookie (browser behavior),
 //    and replaying that stolen cookie alone against Haus /api/room returns 401 (Issue #43 closed!).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startServer } from '../dist/server.js';
+import { at } from '../test/_at.mjs';
 
 const CHROME = [process.env.CHROME_BIN, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && existsSync(p));
 if (!CHROME) {
@@ -76,7 +77,7 @@ const otherSrv = createServer((req, res) => {
 await new Promise(r => otherSrv.listen(OTHER_PORT, '127.0.0.1', r));
 
 const launchFile = join(dir, 'open-home.html');
-const dest = `http://127.0.0.1:${HAUS_PORT}/?t=${encodeURIComponent(srv.launchSecret)}`;
+const dest = `${srv.homeUrl}?t=${encodeURIComponent(srv.launchSecret)}`;
 writeFileSync(launchFile, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${dest}"><a href="${dest}">Open</a>`, { mode: 0o600 });
 
 const chrome = spawn(CHROME, [
@@ -118,14 +119,14 @@ try {
   });
   assert.equal(apiStatus.result.value, 200, 'Home page /api/room fetch must return 200');
 
-  // 2. Navigate real Chrome to another local server on 127.0.0.1:4889
-  await cdp.send('Page.navigate', { url: `http://127.0.0.1:${OTHER_PORT}/` });
+  // 2. Navigate real Chrome to another local server, under Home's own name on another port
+  await cdp.send('Page.navigate', { url: `http://${new URL(srv.homeUrl).hostname}:${OTHER_PORT}/` });
   const d2 = Date.now() + 5000;
   while (Date.now() < d2 && !stolenCookie) await new Promise(r => setTimeout(r, 100));
-  assert.match(stolenCookie, /haus=/, 'browser sent haus cookie to other 127.0.0.1 port (proving #43 setup)');
+  assert.match(stolenCookie, /haus=/, 'browser sent haus cookie to the other port (proving #43 setup)');
 
   // 3. Replay stolen cookie alone against Haus /api/room -> MUST be 401!
-  const replay = await fetch(`http://127.0.0.1:${HAUS_PORT}/api/room`, { headers: { cookie: stolenCookie } });
+  const replay = await at(`${srv.homeUrl}api/room`, { headers: { cookie: stolenCookie } });
   assert.equal(replay.status, 401, 'Issue #43: stolen cookie alone MUST get 401 on /api/room');
 
   cdp.close();

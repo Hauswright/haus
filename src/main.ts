@@ -15,6 +15,7 @@ import { runMcp } from './mcp.js';
 import { VERSION } from './version.js';
 import { log } from './log.js';
 import { dataDir, aiToken, atomicWriteSync } from './store.js';
+import { namesStayHere } from './address.js';
 import { winSystemExe, parseWhoamiSid, windowsOpenWays } from './connect.js';
 import { recoverInstallKey } from './seal.js';
 
@@ -152,7 +153,11 @@ async function main() {
   }
   const claudeStartup = await loadClaudeStartup(argv, startEnv);
   if ('error' in claudeStartup) { fail(claudeStartup.error); return; }
-  const url = `http://127.0.0.1:${PORT}/`;
+  const url = `http://127.0.0.1:${PORT}/`;          // the fixed address: the AI tools' door, and all of Home in Remote Mode
+  // Home gets an address of its own at each start (address.ts). A Mac that asks the network for such names is not used.
+  if (process.platform === 'darwin' && !remote && !await namesStayHere()) {
+    fail('This Mac asks the network where Home\'s own address is, and someone on that network could answer in Haus\'s place. Haus needs macOS 26 or newer to open Home. Nothing was opened.'); return;
+  }
   let gate: HomeGate;
   let launchFile = join(dataDir(), 'open-home.html');
   const cleanLaunchFile = () => { try { if (existsSync(launchFile)) unlinkSync(launchFile); } catch { /* best-effort */ } };
@@ -164,7 +169,7 @@ async function main() {
       port: PORT, dir: dataDir(), remote,
       serverOpts: { exePath: isExe() ? process.execPath : undefined, claudeApi: claudeStartup },
       onQuit: () => { cleanLaunchFile(); setTimeout(() => process.exit(0), 2000).unref(); void gate.close().then(() => process.exit(0)); },
-      onLaunch: (secret) => { if (secret) launchFile = writeLaunchFile(dataDir(), url, secret); else cleanLaunchFile(); },
+      onLaunch: (secret, homeUrl) => { if (secret) launchFile = writeLaunchFile(dataDir(), homeUrl, secret); else cleanLaunchFile(); },
     });
   } catch (e: any) {
     if (e.code !== 'EADDRINUSE') throw e;
@@ -174,22 +179,25 @@ async function main() {
     // Something that answers the way Haus v0.1 did proves nothing: anything can say that (review round 10, L5).
     // The browser is not sent there.
     if (there !== 'haus') { fail(`An older Haus (before v0.2), or another program that answers like one, is using Haus's address (${url}). It could not prove it is this Haus, so Home was not opened there. Close the older Haus (its black window) or that program, or restart the computer, then start Haus again.`); return; }
-    console.log(`Haus is already open: ${url}`); log('second-start', { there });
+    console.log('Haus is already open.'); log('second-start', { there });
     // The launch secret is single use (outside review finding 1): ask the running Haus for a new one. That ends the
     // session already open, so Home is never shared with a second holder unseen.
-    if (!argv.includes('--no-open')) { await renewLaunch(PORT, aiToken()); openLaunchTarget(launchFile, url); }
+    if (!argv.includes('--no-open')) {
+      if (await renewLaunch(PORT, aiToken()) && existsSync(launchFile)) openLaunchFile(launchFile);
+      else fail('Haus is already running, but it gave no page to open. If it runs in Remote Mode, open its public address in your browser. If not, close Haus, then start it again.');
+    }
     return;
   }
   process.once('exit', cleanLaunchFile);
   log('home-open', { version: VERSION, port: PORT, remote: isRemote, locked: gate.locked() });
-  console.log(`Haus ${VERSION}\nYour Home ${gate.locked() ? 'is locked; Haus is running' : 'is open'} at ${remote ? `${remote.publicUrl} (and ${url} — admin passphrase required on both)` : `${url} (this computer only)`}.\nData folder: ${dataDir()}\nTo stop Haus: press "Quit Haus" at the top of Home.`);
+  console.log(`Haus ${VERSION}\nYour Home ${gate.locked() ? 'is locked; Haus is running' : 'is open'} at ${remote ? `${remote.publicUrl} (and ${url} — admin passphrase required on both)` : 'its own address on this computer, new at each start (start Haus again to open it in a new page)'}.\nData folder: ${dataDir()}\nTo stop Haus: press "Quit Haus" at the top of Home.`);
   if (gate.locked()) console.log('Home has a password: type it on the page that opens (on this computer).');
   if (remote) {
     console.log(secretFile
       ? `Remote admin passphrase stored (0600, never logged): ${secretFile}`
       : 'Remote admin passphrase loaded from HAUS_REMOTE_SECRET (never logged; update env & restart to rotate).');
   }
-  if (!argv.includes('--no-open') && (!remote || gate.locked())) openLaunchTarget(launchFile, url);
+  if (!argv.includes('--no-open') && (!remote || gate.locked())) openLaunchFile(launchFile);
 }
 
 function writeLaunchFile(dir: string, url: string, secret: string): string {
@@ -203,12 +211,10 @@ function writeLaunchFile(dir: string, url: string, secret: string): string {
   return file;
 }
 
-function openLaunchTarget(file: string, fallbackUrl: string) {
-  if (existsSync(file)) {
-    openBrowser(process.platform === 'win32' ? file : `file://${encodeURI(file)}`);
-  } else {
-    openBrowser(fallbackUrl);
-  }
+/** Home opens only through the file the running Haus wrote, never at the fixed address. */
+function openLaunchFile(file: string) {
+  if (!existsSync(file)) { log('open-failed', { what: 'launch-file' }); return; }
+  openBrowser(process.platform === 'win32' ? file : `file://${encodeURI(file)}`);
 }
 
 main().catch(e => fail(String(e?.message ?? e)));

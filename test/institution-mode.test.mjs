@@ -49,7 +49,7 @@ test('Institution by default: every extra route answers 404 before its code runs
   const port = 4640, base = `http://127.0.0.1:${port}`, publicHost = 'haus.example.test';
   let sent = 0;
   const send = async () => { sent++; return { status: 200, json: { content: [{ type: 'text', text: 'hi' }], usage: { input_tokens: 1, output_tokens: 1 } } }; };
-  const srv = await startServer({ port, dir, quiet: true, anthropicApiKey: 'sk-ant-test-0000000000', claudeApiSend: send,
+  const srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true, anthropicApiKey: 'sk-ant-test-0000000000', claudeApiSend: send,
     remote: { publicUrl: `https://${publicHost}`, adminSecret: 'admin-passphrase-for-institution-test-00', trustedProxies: ['127.0.0.1'] } });
   try {
     srv.room.ackNoPassword();
@@ -77,7 +77,7 @@ test('Institution by default: every extra route answers 404 before its code runs
   } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
   // A local Home (no Remote Mode): a message never wakes Claude API; levels 3 and 4 and self-naming are refused.
   const dir2 = mkdtempSync(join(tmpdir(), 'haus-inst-local-'));
-  const srv2 = await startServer({ port: port + 10, dir: dir2, quiet: true, anthropicApiKey: 'sk-ant-test-0000000000', claudeApiSend: send });
+  const srv2 = await startServer({ plainAddressForTests: true, port: port + 10, dir: dir2, quiet: true, anthropicApiKey: 'sk-ant-test-0000000000', claudeApiSend: send });
   try {
     const srv = srv2, me = person(`http://127.0.0.1:${port + 10}`, await open(`http://127.0.0.1:${port + 10}`, srv2.launchSecret));
     srv.room.ackNoPassword();
@@ -99,16 +99,16 @@ test('Institution by default: every extra route answers 404 before its code runs
   } finally { await srv2.close(); rmSync(dir2, { recursive: true, force: true }); }
   // a Home that already runs in Institution mode lets a start-up key go at once
   const dir3 = mkdtempSync(join(tmpdir(), 'haus-inst-chosen-'));
-  const s3 = await startServer({ port: port + 11, dir: dir3, quiet: true });
+  const s3 = await startServer({ plainAddressForTests: true, port: port + 11, dir: dir3, quiet: true });
   s3.room.setMode('institution'); await s3.close();
-  const s4 = await startServer({ port: port + 11, dir: dir3, quiet: true, anthropicApiKey: 'sk-ant-test-0000000000', claudeApiSend: send });
+  const s4 = await startServer({ plainAddressForTests: true, port: port + 11, dir: dir3, quiet: true, anthropicApiKey: 'sk-ant-test-0000000000', claudeApiSend: send });
   try { assert.equal(s4.claudeApi.configured(), false); } finally { await s4.close(); rmSync(dir3, { recursive: true, force: true }); }
 });
 
 test('only the person changes the mode; Everyday or one extra asks for the Home password and is logged; Institution again tightens', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-inst-sw-'));
   const port = 4641, base = `http://127.0.0.1:${port}`, PW = 'correct horse battery staple';
-  const srv = await startServer({ port, dir, quiet: true });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   try {
     const me = person(base, await open(base, srv.launchSecret));
     // add-ons can't be allowed before a mode is picked
@@ -168,7 +168,7 @@ test('only the person changes the mode; Everyday or one extra asks for the Home 
 test('a Home from before v0.3.3 (no mode chosen) runs under Institution rules until the person picks, and the page offers the choice', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-inst-up-'));
   const port = 4642, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir, quiet: true });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   try {
     srv.room.setMode('everyday'); srv.room.setControl(4);
     // simulate an older room file: no mode in it
@@ -176,7 +176,7 @@ test('a Home from before v0.3.3 (no mode chosen) runs under Institution rules un
     await srv.close();
     const { readStoredText, writeStoredJson } = await import('./_seal-helper.mjs');
     const stored = JSON.parse(readStoredText(dir, 'room.json', 'room')); delete stored.mode; writeStoredJson(dir, 'room.json', stored);
-    const srv2 = await startServer({ port, dir, quiet: true });
+    const srv2 = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
     try {
       assert.equal(srv2.room.modeChosen(), false); assert.equal(srv2.room.control(), 2, 'reads as level 2 until the person picks');
       const me = person(base, await open(base, srv2.launchSecret));
@@ -191,12 +191,12 @@ test('a Home from before v0.3.3 (no mode chosen) runs under Institution rules un
 test('review round 1: an upgraded Home at level 4 with self-naming on is lowered when it starts, so picking Everyday raises nothing by itself; Institution takes back allowed extras; turning web AIs off ends their sign-ins', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-inst-r1-'));
   const port = 4645, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir, quiet: true });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   srv.room.setMode('everyday'); srv.room.setControl(4); srv.room.setSelfName(true);
   await srv.close();
   const { readStoredText, writeStoredJson } = await import('./_seal-helper.mjs');
   const stored = JSON.parse(readStoredText(dir, 'room.json', 'room')); delete stored.mode; writeStoredJson(dir, 'room.json', stored);
-  const srv2 = await startServer({ port, dir, quiet: true, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-institution-test-01', trustedProxies: ['127.0.0.1'] } });
+  const srv2 = await startServer({ plainAddressForTests: true, port, dir, quiet: true, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-institution-test-01', trustedProxies: ['127.0.0.1'] } });
   try {
     assert.equal(srv2.room.export().control, 2, 'lowered on disk, not only on read');
     assert.ok(srv2.room.messages(0, 50).some(m => m.sys && /Until they pick, Institution rules apply/.test(m.text)), 'the AIs are told');
@@ -214,12 +214,12 @@ test('review round 1: an upgraded Home at level 4 with self-naming on is lowered
 test('review round 2: a stored level 4 in a room already in Institution mode is brought down at start; a waiting setup at level 4 is refused before any password is asked', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-inst-r2-'));
   const port = 4647, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir, quiet: true });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   srv.room.setMode('everyday'); srv.room.setControl(4); srv.room.setMode('institution'); srv.room.setMode('everyday'); srv.room.setControl(4);
   await srv.close();
   const { readStoredText, writeStoredJson } = await import('./_seal-helper.mjs');
   const stored = JSON.parse(readStoredText(dir, 'room.json', 'room')); stored.mode = 'institution'; stored.control = 4; writeStoredJson(dir, 'room.json', stored);
-  const srv2 = await startServer({ port, dir, quiet: true });
+  const srv2 = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   try {
     assert.equal(srv2.room.export().control, 2);
     srv2.room.allowExtra('high-freedom', true);

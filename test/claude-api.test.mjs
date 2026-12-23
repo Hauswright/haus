@@ -37,7 +37,7 @@ async function setupServer(opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-claude-api-'));
   const port = nextPort++;
   await everydayDir(dir);
-  const srv = autoMintKeys(await startServer({ port, dir, ...opts }));
+  const srv = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir, ...opts }));
   const base = `http://127.0.0.1:${port}`;
   const cookie = await openCookie(base, srv.launchSecret);
   const person = async (path, body) => {

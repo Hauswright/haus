@@ -4,6 +4,7 @@ if (window.__hausWindow) for (const n of document.querySelectorAll('.in-tab, .in
 // Home: the room where you and your own AIs talk. Everything anyone wrote is placed with textContent, never as HTML.
 import { cssVars } from '/theme.js';
 import { deriveSignatureName } from '/masks.js';
+import { token as localToken, withToken as localHeaders, ask, follow, still, close, onClosed, isClosed } from '/still.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -48,26 +49,11 @@ const FULL = 4;
 let currentLook = null, setupNow = null;
 let paused = false, lastAi = null, lookKeys = [], retry = RETRY_MIN_MS, stream = null, timer = 0, first = true, quit = false, csrf = '';
 
-const LOCAL_TOKEN_KEY = 'haus_local_token';
-function readLocalToken() {
-  try {
-    const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
-    if (m) {
-      localStorage.setItem(LOCAL_TOKEN_KEY, m[1]);
-      history.replaceState(null, '', location.pathname + location.search);
-      return m[1];
-    }
-    return localStorage.getItem(LOCAL_TOKEN_KEY) || '';
-  } catch { return ''; }
-}
-const localToken = readLocalToken();
-function localHeaders(extra = {}) {
-  return { ...(localToken ? { 'x-haus-session': localToken } : {}), ...extra };
-}
-
+// This tab goes to the lock page only when the Haus that opened it says it is locked (still.js).
+async function toLockPage() { if (await still() === 'locked') { window.hausLeaving = true; location.replace('/'); } }
 async function api(path, body) {
   const headers = localHeaders(body === undefined ? {} : { 'content-type': 'application/json', ...(csrf ? { 'x-haus-csrf': csrf } : {}) });
-  const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
+  const r = await ask(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   // Held, but not saved (a full disk): the banner says so at once, not at the next reload.
   if (r.headers.get('x-haus-unsaved')) api('/api/room').then(x => drawProtection(x.protection, x.sealNotices)).catch(() => {});
@@ -79,7 +65,7 @@ async function api(path, body) {
     return api(path, { ...body, password: pw });
   }
   // Home password (#68): Home locked (Lock now, auto-lock): this tab goes to the lock page.
-  if (r.status === 423 && j.code === 'home-locked') { window.hausLeaving = true; location.replace('/'); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
+  if (r.status === 423 && j.code === 'home-locked') { void toLockPage(); throw Object.assign(new Error('Home is locked.'), { status: 423, data: j }); }
   if (!r.ok) throw Object.assign(new Error(j.error || `Something went wrong in Haus (error ${r.status}). Try again. If it keeps happening, open the Help tab and press "Show diagnostics".`), { status: r.status, data: j });
   return j;
 }
@@ -662,6 +648,7 @@ function fill(j) {
   notes.clear(); for (const n of j.notes ?? []) notes.set(n.ai, n);
   handoffsList = j.handoffs ?? [];
   drawBoard(); drawNotes(); drawHandoffs();
+  aisHidden = j.aisHidden === true;
   $('#quit').hidden = !j.canQuit;
   const tq = $('#top-quit'); if (tq) tq.hidden = !j.canQuit;
   drawHere();
@@ -672,34 +659,25 @@ function fill(j) {
   if (first) { first = false; if (!$('#room').hidden) window.scrollTo(0, $('#guide').hidden ? document.documentElement.scrollHeight : 0); }
 }
 
+const CLOSED = 'This page is closed: Haus has ended, or Home was opened again on another page. Start Haus to open your Home. Don\'t type anything here.';
+onClosed(() => { clearTimeout(timer); stream?.close(); $('#offline').textContent = quit ? QUIT : CLOSED; $('#offline').hidden = false; });
+
 async function load() {
   try {
     fill(await api('/api/room'));
-    $('#offline').hidden = true; retry = RETRY_MIN_MS; quit = false;
-    sessionStorage.removeItem('haus-reloaded');
+    $('#offline').hidden = true; retry = RETRY_MIN_MS;
     return true;
   } catch (e) {
-    // Haus was restarted: this page's pass is old. Opening the page again gets a new one (once, never in a loop).
-    if (e.status === 401 && !sessionStorage.getItem('haus-reloaded')) { sessionStorage.setItem('haus-reloaded', '1'); location.reload(); return false; }
-    $('#offline').textContent = e.status === 401 ? 'This page is no longer signed in to Home (Haus may have restarted). Start Haus again to open a new Home page.'
-      : quit ? 'Haus has quit. Start Haus again to open Home; this page reconnects by itself.'
-      : 'Haus isn\'t answering. If you quit Haus, start it again; this page reconnects by itself.';
+    $('#offline').textContent = isClosed() || e.status === 401 ? CLOSED : 'Haus isn\'t answering. If you quit Haus, start it again to open Home.';
     $('#offline').hidden = false;
     return false;
   }
 }
 
-async function listen() {
+function listen() {
   stream?.close();
-  let sseUrl = '/api/events';
-  if (localToken) {
-    try {
-      const tk = await api('/api/events/ticket', {});
-      if (tk?.ticket) sseUrl = `/api/events?ticket=${encodeURIComponent(tk.ticket)}`;
-    } catch { /* fall through; reconnect loop will retry */ }
-  }
-  const es = stream = new EventSource(sseUrl);
-  const on = (name, f) => es.addEventListener(name, (e) => { try { f(JSON.parse(e.data)); } catch { /* a line this build doesn't know */ } });
+  const heard = new Map(), on = (name, f) => heard.set(name, f);
+  stream = follow('/api/events', (name, data) => { try { heard.get(name)?.(JSON.parse(data)); } catch { /* a line this build doesn't know */ } }, () => reconnect());
   on('message', (m) => addMessage(m));
   on('plan', setPlan);
   on('pause', (d) => { setPaused(d.paused); refreshPermissions(); refreshMasks(); });   // v0.3.5: key marks show "Paused" while Home is paused
@@ -720,7 +698,7 @@ async function listen() {
   on('auto', (a) => { autoLog.unshift(a); drawAuto(); calm(); });
   on('autoseen', (list) => { for (const x of list ?? []) for (const a of autoLog) if (a.ref === x.ref && a.kind === x.kind && !a.seen) a.seen = x.seen; drawAuto(); calm(); });
   on('friction', (f) => { if (!friction.some(x => x.id === f.id)) friction.unshift(f); friction = friction.slice(0, frictionMax); drawFriction(); });
-  on('routing', () => { fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
+  on('routing', () => { ask('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {}); });
   on('taint', (t) => { taints = t ?? []; drawHere(); for (const c of cards.values()) if (c._m) fillPlan(c, c._m); for (const c of draftCards.values()) if (c._m) fillDrafts(c, c._m); });
   on('selfname', (s) => { selfName = s.allow === true; $('#self-name').checked = selfName; refreshPermissions(); });
   on('permissions', () => { refreshPermissions(); });
@@ -733,11 +711,11 @@ async function listen() {
   on('ask', setAsk);
   on('person', (p) => { personName = p.name || 'the person'; drawHere(); });
   on('quit', hasQuit);
-  es.onerror = () => { es.close(); reconnect(); };
 }
 // The line dropped (Haus closed, or the computer slept): read the room again, then listen again. Slower each try.
 function reconnect() {
   clearTimeout(timer);
+  if (isClosed()) return;
   timer = setTimeout(async () => { if (await load()) listen(); else { retry = Math.min(RETRY_MAX_MS, retry * 1.6); reconnect(); } }, retry);
 }
 
@@ -915,11 +893,8 @@ function face(id) {
 const formerly = (k) => { const w = k.was?.[k.was.length - 1]; return w && Date.now() - w.at < FORMERLY_MS ? w : null; };
 
 // ---- who is here: you (and the name you go by), and each connected AI with what it says it is doing ----
-// You always show. Your AIs can be folded away under your name; that choice stays in this browser, and no AI is told of it.
-const FOLD_KEY = 'haus_ais_hidden';   // the preview on the setup page (app.js) uses the same one
-function readAisHidden() { try { return localStorage.getItem(FOLD_KEY) === '1'; } catch { return false; } }
-function keepAisHidden(on) { try { if (on) localStorage.setItem(FOLD_KEY, '1'); else localStorage.removeItem(FOLD_KEY); } catch { /* no storage: the choice lasts until the page closes */ } }
-let aisHidden = readAisHidden();
+// You always show. Your AIs can be folded away under your name; that choice stays in this Haus, and no AI is told of it.
+let aisHidden = false;   // kept in the room's own file (the look page has the same switch)
 function drawHere() {
   const now = Date.now(), list = aisNow?.list ?? [];
   // Your own chip and the button that folds your AIs away are made once and kept (so they keep the keyboard's place);
@@ -929,7 +904,7 @@ function drawHere() {
     me = el('button', { type: 'button', class: 'chip me', id: 'me-chip', 'aria-expanded': 'false' });
     me.addEventListener('click', () => { const f = $('#me-form'); f.hidden = !f.hidden; me.setAttribute('aria-expanded', String(!f.hidden)); if (!f.hidden) { $('#me-name').value = personName === 'the person' ? '' : personName; $('#me-name').focus(); } });
     $('#here').prepend(me);
-    $('#ais-fold').addEventListener('click', () => { aisHidden = !aisHidden; keepAisHidden(aisHidden); drawHere(); });
+    $('#ais-fold').addEventListener('click', () => { aisHidden = !aisHidden; drawHere(); api('/api/fold', { hidden: aisHidden }).catch(() => { /* lasts until the page closes */ }); });
   }
   me.textContent = personName === 'the person' ? 'You (set the name your AIs see)' : `You: ${personName}`;
   me.setAttribute('aria-expanded', String(!$('#me-form').hidden));
@@ -1600,11 +1575,13 @@ function drawNotes(now = false) {
 }
 
 // ---- Quit Haus: how Haus stops from the page (in the app window, closing the window does the same) ----
+const QUIT = 'Haus has quit. Start Haus again to open Home.';
 function hasQuit() {
   quit = true;
-  $('#quit-said').textContent = 'Haus has quit. Start Haus again to open Home.';
-  $('#offline').textContent = 'Haus has quit. Start Haus again to open Home; this page reconnects by itself.';
+  $('#quit-said').textContent = QUIT;
+  $('#offline').textContent = QUIT;
   $('#offline').hidden = false;
+  if (localToken) close();       // this page is done; in Remote Mode the same address comes back
 }
 $('#quit').addEventListener('click', async () => {
   const b = $('#quit'); b.disabled = true;
@@ -1708,14 +1685,14 @@ $('#routing-save').addEventListener('click', () => {
   const table = {}; for (const tr of document.querySelectorAll('#routing-table tbody tr')) { const [t, e] = tr.querySelectorAll('select'); table[tr.dataset.kind] = { tier: t.value, effort: e.value }; }
   void saveRouting(table);
 });
-fetch('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
+ask('/api/routing', { headers: localHeaders() }).then(r => r.ok ? r.json() : null).then(j => { if (j) { routing = j; drawRouting(); } }).catch(() => {});
 for (const [id, fallback] of [['#export', 'haus-room.json'], ['#friction-md', 'haus-friction.md'], ['#friction-json', 'haus-friction.json'], ['#record-export', 'haus-work-record.json']]) {
   const link = $(id);
   if (link) link.addEventListener('click', async (ev) => {
     if (!localToken) return;
     ev.preventDefault();
     try {
-      const r = await fetch(link.getAttribute('href'), { headers: localHeaders() });
+      const r = await ask(link.getAttribute('href'), { headers: localHeaders() });
       if (!r.ok) return;
       const blob = await r.blob();
       const url = URL.createObjectURL(blob);
@@ -2172,20 +2149,16 @@ $('#home-choice-password')?.addEventListener('click', () => { show('security'); 
 // A recovery key is shown once. Owner's Win10 run (12-16): a mouse Back button left the page while it was on screen and
 // the key was never seen. So: while one is on screen the page asks before leaving, the mouse/keyboard Back and Forward
 // do nothing in Home, and if the page is left anyway, Home says so next time and points at making a new one.
-// Only a flag goes in localStorage, never the key.
-const KEY_UNSAVED = 'haus-recovery-unsaved';
 function keyShown(where, on) {
   if (where === 'offer') offerKeyOnScreen = on; else helpKeyOnScreen = on;
   keyOnScreen = offerKeyOnScreen || helpKeyOnScreen;
-  on = keyOnScreen;
-  try { if (on) localStorage.setItem(KEY_UNSAVED, '1'); else localStorage.removeItem(KEY_UNSAVED); } catch { /* private mode */ }
 }
 addEventListener('beforeunload', (e) => { if (keyOnScreen && !window.hausLeaving) { e.preventDefault(); e.returnValue = ''; } });
 for (const ev of ['mouseup', 'auxclick']) addEventListener(ev, (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
 addEventListener('keydown', (e) => { if ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) || e.key === 'BrowserBack' || e.key === 'BrowserForward') e.preventDefault(); });
 function drawKeyUnsaved() {
-  // v0.3.4: the room says whether the key on disk was typed back (older keys were not), so this no longer depends on
-  // the browser's flag. A key shown but never typed back changed nothing on disk.
+  // v0.3.4: the room says whether the key on disk was typed back (older keys were not), so this needs no flag in
+  // the browser. A key shown but never typed back changed nothing on disk.
   const n = $('#recovery-unsaved'); if (n) n.hidden = !(protectionNow?.hasRecoveryKey && protectionNow.recoveryConfirmed === false && !keyOnScreen);
 }
 $('#recovery-unsaved-go')?.addEventListener('click', () => { show('security'); $('#help-recovery-create')?.scrollIntoView({ block: 'center' }); $('#help-recovery-create')?.focus(); });
@@ -2406,7 +2379,7 @@ async function refreshLockedStore() {
         listEl.replaceChildren(...(res.entries ?? []).map(e => {
           const del = el('button', { type: 'button', class: 'ghost small', text: 'Delete' });
           del.addEventListener('click', async () => {
-            await fetch(`/api/locked/entries/${e.id}`, { method: 'DELETE', headers: localToken ? { 'x-haus-session': localToken } : {} });
+            await ask(`/api/locked/entries/${e.id}`, { method: 'DELETE', headers: localToken ? { 'x-haus-session': localToken } : {} });
             void refreshLockedStore();
           });
           return el('p', {}, el('strong', { text: `${e.label}: ` }), el('code', { text: e.value }), ' ', del);
@@ -2702,6 +2675,6 @@ $('#pw-auto')?.addEventListener('change', async (e) => {
   catch (err) { pwSay(err.message, true); try { drawProtection((await api('/api/room')).protection); } catch { /* next refresh */ } }
 });
 $('#pw-lock-now')?.addEventListener('click', async () => {
-  try { await api('/api/lock', {}); window.hausLeaving = true; setTimeout(() => location.replace('/'), 300); }
+  try { await api('/api/lock', {}); setTimeout(toLockPage, 300); }
   catch (err) { pwSay(err.message, true); }
 });

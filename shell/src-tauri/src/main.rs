@@ -5,7 +5,8 @@
 //
 // Rules this file keeps (each is checked by test/shell.test.mjs):
 // - Everything said on screen is literally true ("exactly what it says on the box", owner 2026-12-15).
-// - The window shows only the start screen and Home at http://127.0.0.1:4317. Any other address is never loaded
+// - The window shows only the start screen and Home at the address the running Haus made for this start
+//   (http://<32 hex>.localhost:4317, src/address.ts). Any other address is never loaded
 //   here; a link the person clicks opens in their own browser instead, and only http(s) links.
 // - The start screen has no bridge to this program (no Tauri commands, no capabilities). Its buttons are links to
 //   haus-shell://... addresses that the navigation guard below reads and refuses, so Home can't call into it either.
@@ -15,7 +16,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,6 +49,8 @@ struct Shell {
   /// A start is under way (Try again pressed twice, or while one runs, starts nothing more).
   starting: AtomicBool,
   home_shown: AtomicBool,
+  /// Home's own host for the Haus that is running (`<32 hex>.localhost`), read from the launch file it wrote.
+  home_host: Mutex<Option<String>>,
   quitting: AtomicBool,
 }
 
@@ -65,14 +68,21 @@ fn dirs_home() -> PathBuf {
 /// Is the program answering on Haus's address this person's own Haus? The same check Haus.exe and the AI tool make
 /// (src/hello.ts): asked GET /ai/hello?nonce=<random>, Haus answers HMAC-SHA256(its secret, "haus-hello:<port>:<nonce>")
 /// without showing the secret. Only an answer that holds is shown in this window; anything else on the address,
-/// even a page that looks like Home, never is.
+/// even a page that looks like Home, never is. Haus listens on 127.0.0.1 and on ::1, and the window may use either:
+/// whatever answers on ::1 must prove itself too.
 fn proves_haus() -> bool {
+  proves_haus_at(IpAddr::V4(Ipv4Addr::LOCALHOST)) && match connect(IpAddr::V6(Ipv6Addr::LOCALHOST)) {
+    Some(_) => proves_haus_at(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+    None => true,                                        // nothing there (a computer without IPv6)
+  }
+}
+fn proves_haus_at(ip: IpAddr) -> bool {
   let token = match std::fs::read_to_string(data_dir().join("ai-token")) { Ok(t) => t.trim().to_string(), Err(_) => return false };
   if token.len() != 64 || !token.bytes().all(|c| c.is_ascii_hexdigit()) { return false; }
   let mut raw = [0u8; 16];
   if getrandom::fill(&mut raw).is_err() { return false; }
   let nonce: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-  let reply = match http(&format!("GET /ai/hello?nonce={nonce} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nConnection: close\r\n\r\n")) { Some(r) => r, None => return false };
+  let reply = match http_at(ip, &format!("GET /ai/hello?nonce={nonce} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nConnection: close\r\n\r\n")) { Some(r) => r, None => return false };
   if !reply.starts_with("HTTP/1.1 200") { return false; }
   let got = reply.split("\"proof\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("");
   let mut mac = match <Hmac<Sha256> as Mac>::new_from_slice(token.as_bytes()) { Ok(m) => m, Err(_) => return false };
@@ -83,14 +93,15 @@ fn proves_haus() -> bool {
 }
 
 /// Since v0.3.0 (#29) Home opens only through a per-start secret: Haus writes it into open-home.html in the data
-/// folder as http://127.0.0.1:4317/?t=<64 hex>. The window reads that address (after the hello proof) and opens it;
+/// folder as http://<32 hex>.localhost:4317/?t=<64 hex>. The window reads that address (after the hello proof) and opens it;
 /// anything else in the file is refused.
 fn launch_url() -> Option<Url> {
   let html = std::fs::read_to_string(data_dir().join("open-home.html")).ok()?;
   let start = html.find("url=")? + 4;
   let dest: String = html[start..].chars().take_while(|c| *c != '"' && *c != '>').collect();
-  let secret = dest.strip_prefix(&format!("http://127.0.0.1:{PORT}/?t="))?;
-  if secret.len() != 64 || !secret.bytes().all(|c| c.is_ascii_hexdigit()) { return None; }
+  let (label, secret) = dest.strip_prefix("http://")?.split_once(&format!(".localhost:{PORT}/?t="))?;
+  let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+  if !hex(label, 32) || !hex(secret, 64) { return None; }
   Url::parse(&dest).ok()
 }
 
@@ -226,6 +237,7 @@ fn start(app: AppHandle, win: WebviewWindow) {
     Some(u) => u,
     None => { trouble(&win, "Haus could not open your Home", "Haus started, but the file it writes to open Home (open-home.html in your Haus folder) is missing or not as expected. Press Try again."); return; }
   };
+  *shell.home_host.lock().unwrap() = target.host_str().map(str::to_string);
   shell.home_shown.store(true, Ordering::SeqCst);
   let _ = win.navigate(target);
   // Home's "Quit Haus" stops the service: when it no longer answers, this window closes too.
@@ -256,9 +268,10 @@ fn start(app: AppHandle, win: WebviewWindow) {
 
 /// Plain HTTP on the loopback address, as the page itself would talk: Home's cookie first, then the same "Quit Haus"
 /// request its button sends (cookie + Origin of this very address). Short timeouts: closing never hangs.
-fn http(req: &str) -> Option<String> {
-  let addr: SocketAddr = ([127, 0, 0, 1], PORT).into();
-  let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(400)).ok()?;
+fn http(req: &str) -> Option<String> { http_at(IpAddr::V4(Ipv4Addr::LOCALHOST), req) }
+fn connect(ip: IpAddr) -> Option<TcpStream> { TcpStream::connect_timeout(&SocketAddr::new(ip, PORT), Duration::from_millis(400)).ok() }
+fn http_at(ip: IpAddr, req: &str) -> Option<String> {
+  let mut s = connect(ip)?;
   s.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
   s.write_all(req.as_bytes()).ok()?;
   let mut buf = Vec::new();
@@ -281,14 +294,14 @@ fn ask_haus_to_quit() -> bool {
   // The window is closing, so ending its own session first costs nothing.
   if !renew_launch() { return false; }
   let Some(u) = launch_url() else { return false };
-  let q = u.query().unwrap_or("");
-  let page = match http(&format!("GET /?{q} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nConnection: close\r\n\r\n")) { Some(p) => p, None => return false };
+  let (q, host) = (u.query().unwrap_or(""), format!("{}:{PORT}", u.host_str().unwrap_or("")));
+  let page = match http(&format!("GET /?{q} HTTP/1.1\r\nHost: {host}\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\nConnection: close\r\n\r\n")) { Some(p) => p, None => return false };
   let cookie = page.lines().take_while(|l| !l.is_empty())
     .filter_map(|l| l.strip_prefix("Set-Cookie: ").or_else(|| l.strip_prefix("set-cookie: ")))
     .filter_map(|c| c.split(';').next()).find(|c| c.starts_with("haus=")).map(str::to_string);
   let token: String = page.split("#s=").nth(1).map(|t| t.chars().take_while(|c| c.is_ascii_hexdigit()).collect()).unwrap_or_default();
   let (Some(cookie), true) = (cookie, token.len() == 64) else { return false };
-  let req = format!("POST /api/quit HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nOrigin: http://127.0.0.1:{PORT}\r\nCookie: {cookie}\r\nX-Haus-Session: {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+  let req = format!("POST /api/quit HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nCookie: {cookie}\r\nX-Haus-Session: {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
   http(&req).map(|r| r.starts_with("HTTP/1.1 200")).unwrap_or(false)
 }
 
@@ -313,16 +326,20 @@ fn stop_haus(app: &AppHandle) {
 
 /// The only addresses this window shows. Everything else is refused; a clicked http(s) link opens in the person's
 /// own browser.
-fn allowed_here(u: &Url) -> bool {
+fn allowed_here(app: &AppHandle, u: &Url) -> bool {
   match u.scheme() {
     "tauri" => u.host_str() == Some("localhost"),
     "http" if u.host_str() == Some("tauri.localhost") => u.port().is_none(),
-    "http" => u.host_str() == Some("127.0.0.1") && u.port() == Some(PORT),
+    "http" => allowed_home(app, u),
     "about" => u.as_str() == "about:blank",
     _ => false,
   }
 }
-fn allowed_home(u: &Url) -> bool { u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.port() == Some(PORT) }
+/// Home at the address of the Haus that is running now; an earlier start's address, or 127.0.0.1, is not it.
+fn allowed_home(app: &AppHandle, u: &Url) -> bool {
+  let host = app.state::<Arc<Shell>>().home_host.lock().unwrap().clone();
+  u.scheme() == "http" && host.is_some() && u.host_str() == host.as_deref() && u.port() == Some(PORT)
+}
 fn open_outside(u: &Url) {
   if !matches!(u.scheme(), "http" | "https") { return; }
   // Windows' own "open this link" (ShellExecute), never a command line the link could add switches to.
@@ -352,7 +369,7 @@ fn navigation(app: &AppHandle, u: &Url) -> bool {
   // A mouse Back button took Home away while a one-time recovery key was on screen (owner's Win10 run, 2026-12-16).
   let start_screen = (u.scheme() == "tauri" && u.host_str() == Some("localhost")) || (u.scheme() == "http" && u.host_str() == Some("tauri.localhost"));
   if start_screen && app.state::<Arc<Shell>>().home_shown.load(Ordering::SeqCst) { return false; }
-  if allowed_here(u) { return true; }
+  if allowed_here(app, u) { return true; }
   open_outside(u);
   false
 }
@@ -366,7 +383,7 @@ fn show(app: &AppHandle) {
 }
 
 fn main() {
-  let shell = Arc::new(Shell { child: Mutex::new(None), splash_ready: AtomicBool::new(false), starting: AtomicBool::new(false), home_shown: AtomicBool::new(false), quitting: AtomicBool::new(false) });
+  let shell = Arc::new(Shell { child: Mutex::new(None), splash_ready: AtomicBool::new(false), starting: AtomicBool::new(false), home_shown: AtomicBool::new(false), home_host: Mutex::new(None), quitting: AtomicBool::new(false) });
   let app = tauri::Builder::default()
     // A second double-click brings this window forward instead of starting a second Haus.
     .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show(app)))
@@ -384,15 +401,14 @@ fn main() {
         .initialization_script("window.__hausWindow = true;")
         .background_color(tauri::window::Color(0x1d, 0x1a, 0x24, 0xff))
         .on_page_load(|w, p| {
-          if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) && !allowed_home(p.url()) {
+          if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) && !allowed_home(w.app_handle(), p.url()) {
             w.app_handle().state::<Arc<Shell>>().splash_ready.store(true, Ordering::SeqCst);
           }
         })
         .on_navigation(move |u| navigation(&nav, u))
         .on_new_window(move |u, _features| {
           // A link meant for a new tab: never a second window here; the person's own browser, if it is http(s).
-          let _ = &outside;
-          if !allowed_here(&u) { open_outside(&u); }
+          if !allowed_here(&outside, &u) { open_outside(&u); }
           NewWindowResponse::Deny
         })
         .build()?;

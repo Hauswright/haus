@@ -23,9 +23,6 @@ export function parseWhoamiSid(csvOutput: string): string | null {
 /** Builds safe, cmd.exe-free Windows launch commands (preventing CVE-2024-24576 BatBadBut & Downloads CWD hijacking). */
 export function windowsOpenWays(target: string, env: NodeJS.ProcessEnv = process.env): [string, string[]][] {
   if (!target || /[\x00-\x1f\x7f]/.test(target)) return [];
-  if (/^http:\/\/127\.0\.0\.1:\d{1,5}(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?$/.test(target)) {
-    return [[winSystemExe('explorer.exe', env), [target]], [winSystemExe('rundll32.exe', env), ['url.dll,FileProtocolHandler', target]]];
-  }
   if (/^[A-Za-z]:\\[^<>:"/|?*\x00-\x1f]+\.txt$/i.test(target)) {
     return [[winSystemExe('notepad.exe', env), [target]], [winSystemExe('explorer.exe', env), [target]]];
   }

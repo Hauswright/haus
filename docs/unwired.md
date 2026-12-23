@@ -6,11 +6,10 @@ If a module is listed in Section 2, **it is NOT loaded by `Haus.exe`** (this lis
 
 ---
 
-## 1. Standalone Entry Points & CLI Tools (Not Dead Code — 2 files)
+## 1. Standalone Entry Points & CLI Tools (Not Dead Code — 1 file)
 
 | File | Role | Entry Point |
 |---|---|---|
-| `src/serve.ts` | Standalone Home prototype server | `npm run home` (`package.json`) |
 | `src/provenance.ts` | Zero-dependency public provenance & key mark verifier library | `tools/verify-provenance.mjs` (`npm run verify:provenance`) |
 
 ---

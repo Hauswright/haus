@@ -27,7 +27,7 @@ const { OPTIONS, SOURCES, CARD_FIELDS, CARD_LABELS, MODELS_READ, FIT, pcFacts, p
 const { CONTROL_WORDS } = await import('../dist/store.js');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PORT = 4531, B = `http://127.0.0.1:${PORT}`;
-const home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }));
+const home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] }));
 after(() => home.close());
 
 function req(path, { body, headers = {}, method } = {}) {

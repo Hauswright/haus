@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { at } from '../test/_at.mjs';
 
 const found = [process.env.PLAYWRIGHT_MODULE, '/opt/node-tools/node_modules/playwright', '/opt/npm-tools/node_modules/playwright'].find(p => p && existsSync(p));
 if (!found) { console.log('SKIP: Playwright not found'); process.exit(0); }
@@ -27,7 +28,7 @@ async function open(dir, opts = {}) {
   const launch = join(dir, 'open-home.html');
   // The launch secret works once (v0.3.1): every open goes the way a second start of Haus does, through a renew that
   // ends the session open before and writes a fresh launch file.
-  const write = () => writeFileSync(launch, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}">`, { mode: 0o600 });
+  const write = () => writeFileSync(launch, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${home.homeUrl}?t=${home.launchSecret}">`, { mode: 0o600 });
   write();
   let fresh = true;
   return { home, B, cfg, launch, get url() { if (!fresh) { home.renewLaunch(); write(); } fresh = false; return pathToFileURL(launch).href; }, ...opts };
@@ -223,9 +224,9 @@ await step('Windows (the recovery key offered): 8 steps, step 2 points at "Creat
   let made = false, legacy = false;
   const p = await browser.newPage({ viewport: { width: 1100, height: 860 } }); watch(p);
   await p.route('**/api/room', async (route) => {
-    const r = await route.fetch(), j = await r.json();
+    const r = await at(route.request().url(), { headers: await route.request().allHeaders() }), j = r.json();
     j.protection = { ...(j.protection ?? {}), mode: 'dpapi', hasRecoveryKey: made, recoveryDismissed: false, ...(legacy ? { recoveryConfirmed: false } : {}) };
-    await route.fulfill({ response: r, json: j });
+    await route.fulfill({ status: r.status, json: j });
   });
   await p.goto(t.url); await p.waitForSelector('#welcome');
   let g = await until(p, 'Choose how you will use Haus'); assert.equal(g.count, 'Setup, step 1 of 8:');

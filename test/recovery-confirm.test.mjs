@@ -28,7 +28,7 @@ const lastOf = (k) => k.split('-').at(-1);
 test('a new recovery key counts once its last group is typed back; until then the key on disk is unchanged and no password can be set', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-rk-')); everydayDir(dir);
   const port = 4721, base = `http://127.0.0.1:${port}`;
-  let srv = await startServer({ port, dir, quiet: true });
+  let srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   try {
     let me = caller(base, await launch(base, srv.launchSecret));
     let r = await me('/api/recovery-key/create', {});
@@ -57,7 +57,7 @@ test('a new recovery key counts once its last group is typed back; until then th
     r = await me('/api/recovery-key/create', { confirmReplace: true });
     const k3 = (await r.json()).recoveryKey;
     await srv.close();
-    srv = await startServer({ port: port + 10, dir, quiet: true });
+    srv = await startServer({ plainAddressForTests: true, port: port + 10, dir, quiet: true });
     me = caller(`http://127.0.0.1:${port + 10}`, await launch(`http://127.0.0.1:${port + 10}`, srv.launchSecret));
     assert.equal((await me('/api/recovery-key/confirm', { lastGroup: lastOf(k3) })).status, 409, 'a restart forgets a key never typed back');
     assert.ok(readFileSync(join(dir, 'master.key.recovery')).equals(before), 'the first key is still the one on disk');
@@ -71,7 +71,7 @@ test('a new recovery key counts once its last group is typed back; until then th
 test('replacing a key: the old one keeps working until the new one is typed back, then only the new one works', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-rk2-')); everydayDir(dir);
   const port = 4722, base = `http://127.0.0.1:${port}`;
-  let srv = await startServer({ port, dir, quiet: true });
+  let srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   let k1, k2;
   try {
     const me = caller(base, await launch(base, srv.launchSecret));
@@ -87,7 +87,7 @@ test('replacing a key: the old one keeps working until the new one is typed back
   const a = recoverInstallKey(dir, k1); a.imk.fill(0);
   assert.ok(existsSync(keyFile));
   const base2 = `http://127.0.0.1:${port + 10}`;
-  srv = await startServer({ port: port + 10, dir, quiet: true });
+  srv = await startServer({ plainAddressForTests: true, port: port + 10, dir, quiet: true });
   try {
     const me = caller(base2, await launch(base2, srv.launchSecret));
     k2 = (await (await me('/api/recovery-key/create', { confirmReplace: true })).json()).recoveryKey;
@@ -107,7 +107,7 @@ test('a key from before v0.3.4 counts as not typed back; the lock screen tells a
   // what v0.3.3 and older left: a recovery key and a password, and no record of the key being typed back
   let k;
   { const o = openInstallKey(dir); k = createRecoveryKeyFile(dir, o.imk); setHomePassword(dir, o.imk, PW); o.imk.fill(0); }
-  const gate = await openHomeGate({ port, dir });
+  const gate = await openHomeGate({ plainAddressForTests: true, port, dir });
   try {
     const lock = caller(base, await launch(base, gate.launchSecret()));
     let r = await lock('/api/unlock', { password: '' });
@@ -140,7 +140,7 @@ test('the lock page lets the person see what they type and says when the box is 
 test('review round 1: a shown key is thrown away after 3 wrong groups, and nothing on disk changes', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-rk5-')); everydayDir(dir);
   const port = 4724, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir, quiet: true });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   try {
     const me = caller(base, await launch(base, srv.launchSecret));
     const k = (await (await me('/api/recovery-key/create', {})).json()).recoveryKey;
@@ -159,7 +159,7 @@ test('review round 1: a shown key is thrown away after 3 wrong groups, and nothi
 test('review round 2: "typed back" belongs to the key file that was typed back; another file in its place does not count', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-rk6-')); everydayDir(dir);
   const port = 4725, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir, quiet: true });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, quiet: true });
   try {
     const me = caller(base, await launch(base, srv.launchSecret));
     const k = (await (await me('/api/recovery-key/create', {})).json()).recoveryKey;

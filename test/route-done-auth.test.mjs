@@ -11,7 +11,7 @@ import { autoMintKeys } from './_mask-helper.mjs';
 test('Task #6: /ai/route/done rejects cross-AI completion with 403 and preserves original route', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-route-done-auth-'));
   const port = 4482;
-  const home = autoMintKeys(await startServer({ port, dir }));
+  const home = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir }));
   const base = `http://127.0.0.1:${port}`;
   try {
     const keyA = home.keys.mint('claude-desktop', 'ClaudeA').key.key;

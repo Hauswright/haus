@@ -192,7 +192,7 @@ export interface State { v: 1; messages: Message[]; plans: Plan[]; next: number;
   /** v0.4.0: where the work record had got to (worklog.ts Anchor), kept here too so a wiped or rolled-back record shows */ recordHead?: { seq: number; hash: string };
   tasks: Task[]; nextTask: number; notes: Notes[]; seen: Seen[];
   person?: string; asks: Ask[]; changes: Change[]; nextChange: number;
-  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; askClaude?: boolean; tips?: string[]; /** v0.4.3: Claude API's limits across restarts */ claudeUse?: ClaudeUse;
+  drafts: DraftSet[]; auto: AutoRecord[]; selfName?: boolean; /** the person folded their AIs away */ aisHidden?: boolean; askClaude?: boolean; tips?: string[]; /** v0.4.3: Claude API's limits across restarts */ claudeUse?: ClaudeUse;
   friction: Friction[]; nextFriction: number; models: Record<string, ModelAck>; taints?: Taint[];
   /** v0.2.11: the person's routing table, the record of work that moved up, and each open task's tier now */ routing?: Table; moves?: Move[]; tiers?: Record<string, Tier>;
   /** what routing learned here (route.ts) and how each task was routed last */ learned?: Learned[]; outcomes?: Outcome[]; routed?: Record<string, { by: string; kind: Kind | 'unsorted'; tier: Tier; ai?: string; words?: string[] }>;
@@ -649,6 +649,7 @@ export class Room {
           const level = Number(j.control);
           if (Number.isInteger(level) && level >= 0 && level <= CONTROL.max) this.#s.control = level; else delete this.#s.control;
           if (j.selfName === true) this.#s.selfName = true; else delete this.#s.selfName;
+          if (j.aisHidden === true) this.#s.aisHidden = true; else delete this.#s.aisHidden;
           if (j.askClaude === true) this.#s.askClaude = true; else delete this.#s.askClaude;
           if (!j.claudeUse || typeof j.claudeUse !== 'object' || Array.isArray(j.claudeUse)) delete this.#s.claudeUse;
           if (Array.isArray(j.tips)) this.#s.tips = j.tips.filter((t: unknown) => (TIPS as readonly unknown[]).includes(t)); else delete this.#s.tips;
@@ -1241,6 +1242,8 @@ export class Room {
     return now;
   }
   /** May a connected AI choose its own name (once)? The person's switch. */
+  aisHidden(): boolean { return this.#s.aisHidden === true; }
+  setAisHidden(on: boolean) { if (this.aisHidden() === on) return; if (on) this.#s.aisHidden = true; else delete this.#s.aisHidden; this.#save(); }
   selfName(): boolean { return this.#s.selfName === true && this.extraOn('self-name'); }
   setSelfName(allow: boolean) { if ((this.#s.selfName === true) === allow) return; if (allow) this.#s.selfName = true; else delete this.#s.selfName; this.#save(); this.#emit({ kind: 'selfname', data: { allow } }); }
   /** v0.4.3: may the person's AIs ask Claude API for an answer (it spends the person's API credit)? Off until they allow it. */

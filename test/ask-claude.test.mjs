@@ -15,7 +15,7 @@ async function setup({ on = true, allow = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-ask-claude-')), p = port++, base = `http://127.0.0.1:${p}`;
   await everydayDir(dir);
   const sent = []; let hold = null, big = false, say = null;
-  const srv = autoMintKeys(await startServer({ port: p, dir, claudeApiSend: async (_c, req) => {
+  const srv = autoMintKeys(await startServer({ plainAddressForTests: true, port: p, dir, claudeApiSend: async (_c, req) => {
     // Anthropic refuses a conversation that does not end with a user turn
     assert.equal(req.messages.at(-1).role, 'user');
     sent.push(req); if (hold) await hold;
@@ -306,7 +306,7 @@ test('the prompt for an asked turn holds nothing newer than the request, and nev
 async function restarted(t, run, cap = 500) {
   const dir = mkdtempSync(join(tmpdir(), 'haus-ask-restart-')), p = port++, sent = [];
   cpSync(t.dir, dir, { recursive: true });
-  const srv = await startServer({ port: p, dir, claudeApi: { apiKey: KEY, enabled: true, dailyCapCents: cap }, claudeApiSend: async (_c, req) => { sent.push(req); return { status: 200, body: { content: [{ type: 'text', text: 'after' }], usage: { input_tokens: 10, output_tokens: 5 } } }; } });
+  const srv = await startServer({ plainAddressForTests: true, port: p, dir, claudeApi: { apiKey: KEY, enabled: true, dailyCapCents: cap }, claudeApiSend: async (_c, req) => { sent.push(req); return { status: 200, body: { content: [{ type: 'text', text: 'after' }], usage: { input_tokens: 10, output_tokens: 5 } } }; } });
   const as = (i) => async (path, body) => { const r = await fetch(`http://127.0.0.1:${p}${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${t.keyOf[i]}`, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
   try { await run({ srv, sent, as }); } finally { await srv.close(); rmSync(dir, { recursive: true, force: true }); }
 }

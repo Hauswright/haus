@@ -42,7 +42,7 @@ test('finding 1: the launch secret works once; /launch/renew ends the open sessi
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-launch-'));
   const port = 4601, base = `http://127.0.0.1:${port}`;
   const launched = [];
-  const srv = await startServer({ port, dir, onLaunch: (s) => launched.push(s) });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, onLaunch: (s) => launched.push(s) });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const first = srv.launchSecret;
@@ -69,7 +69,7 @@ test('finding 1: the launch secret works once; /launch/renew ends the open sessi
 test('finding 8: an open event stream ends when Home is opened again (its session ended)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-sse-'));
   const port = 4602, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const s = await open(base, srv.launchSecret);
@@ -89,7 +89,7 @@ test('finding 8: an open event stream ends when Home is opened again (its sessio
 test('findings 1 + 2: with a Home password, signing, levels, resume, taint and replacing the recovery key ask for it every time', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-stepup-'));
   const port = 4603, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const me = person(base, await open(base, srv.launchSecret));
@@ -134,7 +134,7 @@ test('findings 1 + 2: with a Home password, signing, levels, resume, taint and r
 test('round-1 review: model limits, idle limit and auto-lock ask too; a model card never lifts a lower limit', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-stepup2-'));
   const port = 4609, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const me = person(base, await open(base, srv.launchSecret));
@@ -194,7 +194,7 @@ test('round-4 review: renaming the password file away does not stop Lock now', a
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-lock-'));
   const port = 4610, base = `http://127.0.0.1:${port}`, PW = 'correct horse battery staple';
   { const k = openInstallKey(dir); createRecoveryKeyFile(dir, k.imk); setHomePassword(dir, k.imk, PW); k.imk.fill(0); }
-  const gate = await openHomeGate({ port, dir });
+  const gate = await openHomeGate({ plainAddressForTests: true, port, dir });
   try {
     const lockPage = await open(base, gate.launchSecret());
     const un = await person(base, lockPage)('/api/unlock', { password: PW });
@@ -212,7 +212,7 @@ test('round-4 review: renaming the password file away does not stop Lock now', a
 test('finding 9: a pause that lands while an AI is still sending its request wins', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-race-'));
   const port = 4604, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const ai = srv.keys.mint('claude-code', 'Claude').key; mintTestMask(srv, ai.id);
@@ -230,7 +230,7 @@ test('finding 9: a pause that lands while an AI is still sending its request win
 
 test('finding 4: Remote Mode fences another AI\'s words added to this AI\'s own task', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-fence-'));
-  const srv = await startServer({ port: 4605, dir, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-outside-review-test' } });
+  const srv = await startServer({ plainAddressForTests: true, port: 4605, dir, remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-outside-review-test' } });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const a = srv.keys.mint('other', 'Alpha').key, b = srv.keys.mint('other', 'Beta').key;
@@ -269,7 +269,7 @@ test('finding 7: --remote does not start unless told what stands in front of it'
 test('Lows: a planted second cookie locks nobody out; four waits per AI; no connection named like the API lane', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-or-lows-'));
   const port = 4607, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   try {
     const s = await open(base, srv.launchSecret);

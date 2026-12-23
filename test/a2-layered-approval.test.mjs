@@ -34,7 +34,7 @@ test('A2/A4 classifier: under-declared Keys step triggers mismatch; over-declari
 
 test('A2/A4 end-to-end: POST /ai/plans computes effects + mismatches + planHash; stale planHash returns 409; AI summary is plain single-line <=120 chars', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-a2-layered-'));
-  const srv = await startServer({ port: 4399, dir });
+  const srv = await startServer({ plainAddressForTests: true, port: 4399, dir });
   try {
     const base = 'http://127.0.0.1:4399';
     const launchRes = await fetch(`${base}/?t=${srv.launchSecret}`, { redirect: 'manual' });

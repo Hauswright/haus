@@ -20,7 +20,7 @@ async function launch(base, secret) {
 
 test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + reads pause), signed plan steps exempt, survives restart encrypted, AI cannot raise/reset', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-a3-idle-'));
-  let srv = await startServer({ port: 4397, dir });
+  let srv = await startServer({ plainAddressForTests: true, port: 4397, dir });
   let base = 'http://127.0.0.1:4397';
   try {
     let postHdr = await launch(base, srv.launchSecret);
@@ -113,7 +113,7 @@ test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + read
 
     // 7. Restart does NOT reset idle usage or idle_paused (unmarked call still 429)
     await srv.close();
-    srv = await startServer({ port: 4396, dir });
+    srv = await startServer({ plainAddressForTests: true, port: 4396, dir });
     base = 'http://127.0.0.1:4396';
     postHdr = await launch(base, srv.launchSecret);
     const afterRestart = await fetch(`${base}/ai/messages`, {
@@ -124,15 +124,15 @@ test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + read
     assert.equal(afterRestart.status, 429);
     assert.equal((await afterRestart.json()).code, 'idle_paused');
 
-    // 7b. L20: page reconnect plumbing (POST /api/events/ticket) must NOT move lastPersonAt or unpause AIs
+    // 7b. L20: page reconnect plumbing (the event stream) must NOT move lastPersonAt or unpause AIs
     const beforeTicketAt = srv.room.lastPersonAt();
-    const ticketRes = await fetch(`${base}/api/events/ticket`, { method: 'POST', headers: postHdr, body: '{}' });
-    assert.equal(ticketRes.status, 200);
-    assert.equal(srv.room.lastPersonAt(), beforeTicketAt, 'L20: /api/events/ticket must not move lastPersonAt');
+    const ac = new AbortController(), streamRes = await fetch(`${base}/api/events`, { headers: postHdr, signal: ac.signal });
+    assert.equal(streamRes.status, 200); ac.abort();
+    assert.equal(srv.room.lastPersonAt(), beforeTicketAt, 'L20: a page listening again must not move lastPersonAt');
     const stillPaused = await fetch(`${base}/ai/messages`, {
       method: 'POST',
       headers: aiHdr,
-      body: JSON.stringify({ text: 'still paused after page ticket reconnect' }),
+      body: JSON.stringify({ text: 'still paused after a page listens again' }),
     });
     assert.equal(stillPaused.status, 429);
     assert.equal((await stillPaused.json()).code, 'idle_paused');
@@ -159,7 +159,7 @@ test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + read
     // 10. M9 case 1: brand-new room with ZERO chat messages ever posted still counts & pauses 5 hours after boot
     const freshDir = mkdtempSync(join(tmpdir(), 'haus-m9-fresh-'));
     try {
-      const freshSrv = await startServer({ port: 4390, dir: freshDir });
+      const freshSrv = await startServer({ plainAddressForTests: true, port: 4390, dir: freshDir });
       try {
         const fiveHoursLater = Date.now() + 5 * 60 * 60_000;
         const c1 = freshSrv.room.checkIdleCall('ai_fresh', 'FreshAI', { now: fiveHoursLater });
@@ -182,7 +182,7 @@ test('M8 real --mcp path: unmarked haus_post calls through stdio MCP hit idle_pa
   const dir = mkdtempSync(join(tmpdir(), 'haus-m8-mcp-'));
   const port = 4395;
   const base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   let mcp;
   try {
     const postHdr = await launch(base, srv.launchSecret);

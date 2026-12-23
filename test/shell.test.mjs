@@ -43,7 +43,7 @@ test("\"Other computers can't reach your Home\": the window starts Haus without 
   assert.doesNotMatch(RS, /"--remote|"--bind|"--public-url/);
   process.env.HAUS_HOME = mkdtempSync(join(tmpdir(), 'haus-shell-'));
   const { startServer } = await import('../dist/server.js');
-  const home = await startServer({ port: 4419 });
+  const home = await startServer({ plainAddressForTests: true, port: 4419 });
   try { assert.equal(home.server.address().address, '127.0.0.1'); } finally { await home.close(); }
 });
 
@@ -88,7 +88,8 @@ test('"Closing this window stops Haus": a close asks Haus to quit the way the bu
   assert.match(RS, /POST \/api\/quit HTTP\/1\.1/);
   assert.match(RS, /X-Haus-Session: \{token\}/);
   // Home opens only through the per-start launch secret Haus writes (v0.3.0, #29), checked before it is used.
-  assert.match(RS, /strip_prefix\(&format!\("http:\/\/127\.0\.0\.1:\{PORT\}\/\?t="\)\)/);
+  assert.match(RS, /strip_prefix\("http:\/\/"\)\?\.split_once\(&format!\("\.localhost:\{PORT\}\/\?t="\)\)\?;/);
+  assert.match(RS, /if !hex\(label, 32\) \|\| !hex\(secret, 64\) \{ return None; \}/);
   assert.match(RS, /c\.kill\(\)/);
   assert.match(RS, /let asked = proves_haus\(\) && ask_haus_to_quit\(\);/);
   // Try again ends a copy still running from the try before; two presses start one Haus.
@@ -119,8 +120,14 @@ test('the window shows only its start screen and Home after Home has proved it i
   assert.match(read('src/hello.ts'), /`haus-hello:\$\{port\}:\$\{nonce\}`/);
   assert.doesNotMatch(RS, /fn port_open/);
   // Only these addresses load in the window; other links open in the person's own browser, http(s) only.
-  const guard = /fn allowed_here\(u: &Url\) -> bool \{([\s\S]*?)\n\}/.exec(RS)[1];
-  assert.match(guard, /"http" => u\.host_str\(\) == Some\("127\.0\.0\.1"\) && u\.port\(\) == Some\(PORT\)/);
+  const guard = /fn allowed_here\(app: &AppHandle, u: &Url\) -> bool \{([\s\S]*?)\n\}/.exec(RS)[1];
+  assert.match(guard, /"http" => allowed_home\(app, u\),/);
+  // Home only at the address in the launch file the running Haus wrote (v0.4.3), never 127.0.0.1 or an earlier start's.
+  assert.match(RS, /host\.is_some\(\) && u\.host_str\(\) == host\.as_deref\(\) && u\.port\(\) == Some\(PORT\)/);
+  assert.equal([...RS.matchAll(/home_host\.lock\(\)\.unwrap\(\) = /g)].length, 1);
+  assert.match(RS, /\*shell\.home_host\.lock\(\)\.unwrap\(\) = target\.host_str\(\)/);
+  // What answers on ::1 must prove itself as well: the web view may go there first.
+  assert.match(RS, /proves_haus_at\(IpAddr::V4\(Ipv4Addr::LOCALHOST\)\) && match connect\(IpAddr::V6\(Ipv6Addr::LOCALHOST\)\)/);
   assert.match(RS, /if !matches!\(u\.scheme\(\), "http" \| "https"\) \{ return; \}/);
   assert.doesNotMatch(RS, /explorer\.exe/);   // links open through ShellExecute (opener), never a command line
   // A development switch that picks the program to start is ignored by an installed (release) build.

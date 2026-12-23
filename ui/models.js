@@ -3,6 +3,7 @@
 // optional limit on that model's freedom level (any model, never set for you); and one tap, "I've read this", before
 // Haus shows how to connect it. The facts come from Haus itself (GET /api/models, src/models.ts): nothing is looked
 // up from this page, and Haus downloads and installs nothing. Everything is placed with textContent, never as HTML.
+import { withToken, ask } from '/still.js';
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -14,10 +15,8 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 async function api(path, body) {
-  let tok = '';
-  try { tok = localStorage.getItem('haus_local_token') || ''; } catch { /* ignore */ }
-  const headers = { ...(tok ? { 'x-haus-session': tok } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
-  const r = await fetch(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
+  const headers = withToken(body === undefined ? {} : { 'content-type': 'application/json' });
+  const r = await ask(path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   // With a Home password, lifting a model's limit asks for it again: the same dialog as the rest of Home (room.js).
   if (r.status === 403 && j.code === 'password_required' && body !== undefined && !('password' in body) && typeof window.hausAskPassword === 'function') {

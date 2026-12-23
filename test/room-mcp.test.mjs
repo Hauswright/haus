@@ -44,7 +44,7 @@ function client(port, home, key, command = process.execPath, args = [MAIN, '--mc
 
 let home, c, claudeKey, geminiKey;
 before(async () => {
-  home = autoMintKeys(await startServer({ port: PORT, dir }));
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir }));
   claudeKey = home.keys.mint('claude-desktop').key.key; geminiKey = home.keys.mint('gemini').key.key;
   c = client(PORT, dir, claudeKey);
 });

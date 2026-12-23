@@ -137,7 +137,7 @@ const ai = (path, body, who = 'Claude') => fetch(B + path, { method: body ? 'POS
 const me = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { cookie, 'x-haus-session': home.localToken, ...(body ? { origin: B, 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined })
   .then(async r => ({ status: r.status, json: await r.json() }));
 before(async () => {
-  home = autoMintKeys(await startServer({ port: PORT, dir, onQuit: () => { quits++; } }));
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir, onQuit: () => { quits++; } }));
   token = readFileSync(join(dir, 'ai-token'), 'utf8').trim();
   keys.Claude = home.keys.mint('claude-desktop').key.key; keys.Gemini = home.keys.mint('gemini').key.key;
   cookie = String((await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' })).headers.get('set-cookie')).split(';')[0];

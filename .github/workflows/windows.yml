@@ -296,6 +296,56 @@ jobs:
           Write-Error "Windows checks failed (npm test: ${{ steps.test.outputs.exit_code }}, build-exe: ${{ steps.exe.outputs.exit_code }}, dpapi: ${{ steps.dpapi.outputs.exit_code }})"
           exit 1
 
+  # Home's own address (src/address.ts) in the browsers people have, against another program on the port.
+  browsers:
+    name: Home's address in ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'Edge, Chrome and Firefox on Windows', os: windows-latest, run: 'edge chrome firefox' }
+          - { name: 'Safari, Chrome and Firefox on macOS 26', os: macos-26, run: 'safari chrome firefox' }
+          - { name: 'Safari on macOS 15, where Home must not open', os: macos-15, run: 'refused' }
+          - { name: 'Chrome and Firefox on Linux with IPv6', os: ubuntu-latest, run: 'chrome firefox' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node 22.23.5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.5'
+          cache: 'npm'
+
+      - name: Build, and the address tests
+        shell: bash
+        run: |
+          npm ci
+          npx tsc -p .
+          node -e "require('dns').lookup('a1b2.localhost',{all:true},(e,a)=>console.log('the system says a name under localhost is', e?.code ?? JSON.stringify(a)))"
+          if [ '${{ matrix.run }}' != refused ]; then node --no-warnings --test test/home-address.test.mjs; fi
+
+      - name: Browsers
+        if: matrix.run != 'refused'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then sudo safaridriver --enable; fi
+          bad=0
+          for b in ${{ matrix.run }}; do node tools/address-check.mjs $b || bad=1; done
+          exit $bad
+
+      - name: Haus says why and writes no launch file
+        if: matrix.run == 'refused'
+        shell: bash
+        run: |
+          export HAUS_HOME="$RUNNER_TEMP/haus"; mkdir -p "$HAUS_HOME"
+          if node dist/main.js --no-open; then echo 'it started'; exit 1; fi
+          cat "$HAUS_HOME/last-error.txt"; test ! -e "$HAUS_HOME/open-home.html"
+
   # Builds the Windows installer and tries it over the last public release with a room in it: upgrade, reinstall,
   # uninstall. Pictures of each window are kept with the run.
   installer:

@@ -61,7 +61,7 @@ async function open() {
   for (const t of tools.splice(0)) await t.stop();
   await home?.close();
   dir = mkdtempSync(join(tmpdir(), 'haus-can-'));
-  home = autoMintKeys(await startServer({ port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   keys = { Claude: home.keys.mint('claude-desktop').key.key, Gemini: home.keys.mint('gemini').key.key };
 }
@@ -239,7 +239,7 @@ test('a limit on one AI: optional, only the person sets it, and that AI then act
   assert.equal(home.keys.list().find(k => k.name === 'Claude').cap, undefined);
   // it is kept with the connection across a restart
   await me(`/api/keys/${idOf('Gemini')}`, { limit: 2 });
-  await home.close(); home = autoMintKeys(await startServer({ port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
+  await home.close(); home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir })); cookie = (await req(`/?t=${home.launchSecret}`)).cookie;
   assert.equal(home.keys.list().find(k => k.name === 'Gemini').cap, 2);
   const src = readFileSync(join(ROOT, 'src', 'server.ts'), 'utf8'), aiPart = src.slice(src.indexOf('// ---- your AI (the Haus tool) ----'), src.indexOf('// ---- you, in the browser ----'));
   assert.ok(!aiPart.includes('keys.setCap(') && src.includes('keys.setCap('), 'read from the code: the AI part never sets a limit');

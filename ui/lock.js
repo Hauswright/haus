@@ -1,19 +1,13 @@
+import { withToken, ask, close, onClosed } from '/still.js';
 // The lock page (#68): shown before Home when a Home password is set. Talks only to this Haus on this computer.
 const $ = (s) => document.querySelector(s);
-const LOCAL_TOKEN_KEY = 'haus_local_token';
-function readLocalToken() {
-  try {
-    const m = /^#s=([a-f0-9]{48,64})$/.exec(location.hash || '');
-    if (m) { localStorage.setItem(LOCAL_TOKEN_KEY, m[1]); history.replaceState(null, '', location.pathname + location.search); return m[1]; }
-    return localStorage.getItem(LOCAL_TOKEN_KEY) || '';
-  } catch { return ''; }
-}
-const token = readLocalToken();
 async function post(path, body) {
-  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-haus-session': token }, body: JSON.stringify(body ?? {}) });
+  const r = await ask(path, { method: 'POST', headers: withToken({ 'content-type': 'application/json' }), body: JSON.stringify(body ?? {}) });
   const j = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, j };
 }
+// Haus has ended, or a newer page was opened: nothing typed here goes anywhere, so there is nothing left to type in.
+onClosed(() => { document.body.textContent = 'This page is closed. Start Haus to open your Home. Never type your Home password on a page that Haus did not open.'; });
 const busy = (btn, on) => { btn.disabled = on; btn.setAttribute('aria-busy', on ? 'true' : 'false'); };
 
 post('/api/lock-state').then(({ ok, j }) => {
@@ -54,5 +48,6 @@ $('#reset-form').addEventListener('submit', async (e) => {
 
 $('#lock-quit').addEventListener('click', async () => {
   const { ok } = await post('/api/quit').catch(() => ({ ok: false }));
+  if (ok) close();
   document.body.textContent = ok ? 'Haus has stopped. Start it again to open your Home.' : 'Haus did not answer. It may have stopped already.';
 });

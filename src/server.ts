@@ -28,6 +28,7 @@ import { helloProof, NONCE, NO_KEY } from './hello.js';
 import { STARTERS, validate } from './theme.js';
 import { addToClaudeDesktop, undoClaudeDesktop, claudeDesktopConfigs, type McpEntry } from './connect.js';
 import { VERSION } from './version.js';
+import { homeAddress, fixedHosts, oldAddress, newLabel, listenHere, isVisit, pageProof, NOT_HERE, DROP_ALL } from './address.js';
 import { log, logTail } from './log.js';
 import type { Can } from './can.js';
 import { modelsView, optionById } from './models.js';
@@ -94,7 +95,7 @@ const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', css: '
 export const ASSETS: Record<string, string> = {
   '/': 'ui/room.html', '/room.css': 'ui/room.css', '/room.js': 'ui/room.js', '/icon.svg': 'ui/icon.svg',
   '/setup': 'ui/index.html', '/app.css': 'ui/app.css', '/app.js': 'ui/app.js',
-  '/theme.js': 'dist/theme.js', '/lock.js': 'ui/lock.js', '/lock.html': 'ui/lock.html', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js',
+  '/theme.js': 'dist/theme.js', '/lock.js': 'ui/lock.js', '/lock.html': 'ui/lock.html', '/masks.js': 'dist/masks.js', '/models.js': 'ui/models.js', '/still.js': 'ui/still.js',
 };
 
 let sea: { isSea(): boolean; getAsset(n: string, enc: string): string } | null = null;
@@ -116,6 +117,12 @@ export const DROP_CACHE = { 'Clear-Site-Data': '"cache"' };
 export const freshTag = () => randomBytes(8).toString('hex');
 export const freshNames = (text: string, name: string, tag: string): string => name.endsWith('.html') ? text.replace(/((?:href|src)="\/[\w-]+\.(?:js|css|svg))"/g, `$1?h=${tag}"`)
   : name.endsWith('.js') ? text.replace(/(\bfrom '\/[\w-]+\.js)'/g, `$1?h=${tag}'`) : text;
+
+/** GET /api/still?nonce=: this is the Haus that opened the page (address.ts, pageProof). Asked without the session token. */
+export const stillHere = (res: ServerResponse, headers: Record<string, string>, url: URL, sessionToken: string, locked: boolean) => {
+  const nonce = url.searchParams.get('nonce') ?? '', ok = NONCE.test(nonce);
+  res.writeHead(ok ? 200 : 400, { ...headers, ...NO_STORE, 'Content-Type': 'application/json' }).end(JSON.stringify(ok ? { proof: pageProof(sessionToken, nonce), locked } : { error: 'send a nonce' }));
+};
 
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 /** Every value sent under this cookie name. Cookies are not kept apart by port, so a page on another 127.0.0.1 port can
@@ -145,7 +152,7 @@ function body(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-export interface HausServer { server: Server; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; /** the launch secret open-home.html carries now (single use) */ readonly launchSecret: string; readonly localToken: string; /** the person's cookie for this run (local mode) */ readonly localSession: string; keyInfo: OpenedInstallKey; remote?: RemoteGate; close(): Promise<void>;
+export interface HausServer { server: Server; /** where Home's pages are, ending in a slash */ homeUrl: string; room: Room; keys: AiKeys; claudeApi: ClaudeApi; port: number; /** the launch secret open-home.html carries now (single use) */ readonly launchSecret: string; readonly localToken: string; /** the person's cookie for this run (local mode) */ readonly localSession: string; keyInfo: OpenedInstallKey; remote?: RemoteGate; close(): Promise<void>;
   /** Open Home again (a second start, the app window): ends the person's current session and makes a new launch secret */ renewLaunch(): void }
 export interface ServerOptions { port?: number; dir?: string; exePath?: string; /** tests: Claude Desktop settings files to write instead of the real ones */ claudeConfigs?: string[];
   /** opt-in Remote Mode (--remote); omitted/undefined stays strictly 127.0.0.1-only */ remote?: RemoteOptions;
@@ -157,6 +164,8 @@ export interface ServerOptions { port?: number; dir?: string; exePath?: string; 
   /** called after the person pressed Quit Haus in the browser and was answered; whoever opened the service stops it */ onQuit?: () => void;
   /** Home password (#68): the install key, already opened with the password by the lock gate (homelock.ts) */ keyInfo?: OpenedInstallKey;
   /** false: don't listen; the lock gate passes requests in (server.emit('request')) */ listen?: boolean;
+  /** Home's own address for this run (address.ts), kept by the lock gate across Lock and Unlock; without it a new one is made */ label?: string;
+  /** TESTS ONLY: serve the pages at 127.0.0.1 and localhost too, as before v0.4.3. Nothing under src/ may set it (test/home-address.test.mjs). */ plainAddressForTests?: boolean;
   /** Home password (#68): the person pressed "Lock now"; whoever opened the service locks it */ onLock?: () => void;
   /** Home password (#68): the lock gate's Remote Mode sign-ins, kept across a lock */ remoteGate?: RemoteGate;
   /** Home password (#68): wrong-try count shared with the lock screen */ passwordTries?: PasswordTries;
@@ -194,11 +203,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   // POST /launch/renew, which ends the session in use: a second holder never shares Home unseen.
   let launchSecret = randomBytes(32).toString('hex');
   let localToken = randomBytes(32).toString('hex');              // per-start 256-bit origin/port-scoped token (#43): required in X-Haus-Session
-  const eventTickets = new Map<string, number>();                // short-lived single-use SSE tickets for EventSource (#43)
   const spendLaunch = () => { launchSecret = randomBytes(32).toString('hex'); opts.onLaunch?.(null); };
   const renewLaunch = () => {
     localSession = randomBytes(24).toString('hex'); localToken = randomBytes(32).toString('hex'); launchSecret = randomBytes(32).toString('hex');
-    eventTickets.clear(); closeStreamsFor();
+    closeStreamsFor();
     log('home-reopened', {});
     opts.onLaunch?.(launchSecret);
   };
@@ -576,19 +584,29 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
   };
   const isPerson = (s: string) => /^(you|me|the person|person|owner)$/i.test(s) || fold(s) === fold(room.person());
   const answer = (res: ServerResponse, r: object | string, bad = 400) => json(res, typeof r === 'string' ? bad : 200, typeof r === 'string' ? { error: r } : r);
-  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`, ...(remote ? [remote.publicHost] : [])];
-  const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...(remote ? [remote.publicOrigin] : [])];
+  // Home's pages and their routes are at an address of their own, new at each start (address.ts). Remote Mode keeps the fixed
+  // address behind its passphrase, next to the public one.
+  const at = homeAddress(port, remote || opts.plainAddressForTests ? null : opts.label ?? newLabel());
+  const door = fixedHosts(port);
+  const hosts = [...at.hosts, ...(remote ? [remote.publicHost] : [])];
+  const origins = [...at.origins, ...(remote ? [remote.publicOrigin] : [])];
   const look = () => { const l = room.look(); return l ? validate(STARTERS[0], l).look : null; };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const host = String(req.headers.host ?? '');
     const peerLoopback = isLoopbackIp(req.socket.remoteAddress);
     const hasForwarded = !!(req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'] || req.headers.forwarded || req.headers['x-real-ip'] || req.headers['cf-connecting-ip']);
-    const isLocalHost = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
-    if (!hosts.includes(host)) { res.writeHead(421, base).end('wrong host'); return; }
+    const isLocalHost = door.includes(host);
+    if (at.own && oldAddress(host, port) && !hosts.includes(host)) { res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': TYPES.html }).end(NOT_HERE); return; }
+    if (!hosts.includes(host) && !isLocalHost) { res.writeHead(421, base).end('wrong host'); return; }
     if (remote && isLocalHost && (!peerLoopback || hasForwarded)) { res.writeHead(421, base).end('wrong host'); return; }
     const url = new URL(req.url ?? '/', `${remote && host === remote.publicHost ? (remote.secureCookie ? 'https' : 'http') : 'http'}://${host}`);
     const path = url.pathname;
+    if (at.own) {
+      const forTools = path.startsWith('/ai/') || path === '/launch/renew';
+      if (isLocalHost && !forTools) { res.writeHead(401, { ...base, ...NO_STORE, ...DROP_ALL, 'Content-Type': TYPES.html }).end(NOT_HERE); return; }
+      if (!isLocalHost && forTools) { json(res, 404, { error: 'not found' }); return; }
+    }
     // An extra that is off (Institution mode): not found, before anything else about the request is looked at.
     const off = extraFor(path, !!remote);
     if (off && !room.extraOn(off)) { json(res, 404, { error: EXTRA_OFF, code: 'EXTRA_OFF', extra: off }, NO_STORE); return; }
@@ -1159,33 +1177,19 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (path.startsWith('/api/')) {
       const sfs = String(req.headers['sec-fetch-site'] ?? '');
       if (sfs && sfs !== 'same-origin' && sfs !== 'none') { json(res, 403, { error: 'cross-site request refused' }); return; }
+      if (!remote && req.method === 'GET' && path === '/api/still') { stillHere(res, base, url, localToken, false); return; }
       const cur = activeSession(req);
       if (!cur) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
       if (!remote) {
-        const hdrToken = String(req.headers['x-haus-session'] ?? '');
-        const hasHdr = !!hdrToken && same(hdrToken, localToken);
-        if (req.method === 'GET' && path === '/api/events') {
-          let ok = hasHdr;
-          if (!ok) {
-            const tk = url.searchParams.get('ticket') ?? '';
-            const now = Date.now();
-            for (const [k, exp] of eventTickets) if (exp <= now) eventTickets.delete(k);
-            const exp = tk ? eventTickets.get(tk) : undefined;
-            if (exp && exp > now) { eventTickets.delete(tk); ok = true; }
-          }
-          if (!ok) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
-        } else if (!hasHdr) {
-          json(res, 401, { error: 'open Home again from the Haus window' }); return;
-        }
+        // Every route, the page's event stream too: the cookie alone is worth nothing (#43).
+        if (!same(String(req.headers['x-haus-session'] ?? ''), localToken)) { json(res, 401, { error: 'open Home again from the Haus window' }); return; }
       }
       if (req.method !== 'GET' && !origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
       if (remote && req.method !== 'GET' && !same(String(req.headers['x-haus-csrf'] ?? ''), cur.csrf)) { json(res, 403, { error: 'wrong csrf token' }); return; }
       let b: unknown;
       if (req.method === 'POST') { b = await body(req); if (b === TOO_BIG) { json(res, 413, { error: 'too large: 64 KB at most' }, { Connection: 'close' }); return; } }
       // M9 + L20: every authenticated person state-changing request (POST/DELETE under /api/*, local or signed-in
-      // Remote Mode) counts as presence — EXCEPT plumbing routes the page fires automatically on load/reconnect
-      // without a human click (POST /api/events/ticket). Never GETs/SSE; never reachable by /ai/* or /mcp.
-      const PRESENCE_PLUMBING = new Set(['/api/events/ticket']);
+      // Remote Mode) counts as presence. Never GETs, the event stream included; never reachable by /ai/* or /mcp.
       // Step-up (outside review, 2026-12-17, finding 1): with a Home password set, the acts that give an AI more power
       // or loosen one of the safeguards listed here ask for the password again, every time: signing a plan, raising a level or an
       // AI's or a model's limit, lifting a pause, clearing taint, allowing the old shared key, loosening the idle limit or
@@ -1206,7 +1210,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         log('step-up-ok', { what });
         return true;
       };
-      if ((req.method === 'POST' || req.method === 'DELETE') && !PRESENCE_PLUMBING.has(path)) {
+      if ((req.method === 'POST' || req.method === 'DELETE')) {
         // The clock was set back: the person acting now ends every chain, whatever time it carries.
         if (Date.now() < room.lastPersonAt()) { askChain.clear(); inChain.clear(); askedAbout.clear(); saveAsks(); }
         room.touchPerson();
@@ -1243,7 +1247,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       if (req.method === 'GET' && path === '/api/room') {
         json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.notesForPerson(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
-          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
+          drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), aisHidden: room.aisHidden(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(), mode: room.modeView(),
           protection: room.protection(), sealNotices: [...new Set([...room.sealNotices(), ...keys.sealNotices()])],
           idlePolicy: room.idlePolicy(), idleUsage: room.idleUsage(), lastPersonAt: room.lastPersonAt(),
@@ -1606,17 +1610,6 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         }
         json(res, 400, { error: 'target is control, self_name, legacy_key, ai_pause, ai_revoke, claude_desktop_config, or all_safe' }); return;
       }
-      if (req.method === 'POST' && path === '/api/events/ticket') {
-        const now = Date.now();
-        for (const [k, exp] of eventTickets) if (exp <= now) eventTickets.delete(k);
-        if (eventTickets.size >= 32) {
-          const oldest = eventTickets.keys().next().value;
-          if (oldest) eventTickets.delete(oldest);
-        }
-        const ticket = randomBytes(24).toString('hex');
-        eventTickets.set(ticket, now + 30_000);
-        json(res, 200, { ticket }, NO_STORE); return;
-      }
       if (req.method === 'GET' && path === '/api/events') {
         // The cap is checked before any header goes out (found by test/claims: the 21st page used to get a 200 that was then cut).
         if (streams.size >= LIMITS.streams) { json(res, 429, { error: 'too many open Haus pages; close some' }); return; }
@@ -1785,6 +1778,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           room.logPermission({ perm: 'self_name', action: j.allow ? 'grant' : 'revoke', from: was ? 'allowed' : 'off', to: j.allow ? 'allowed' : 'off', risk: 'normal', confirmed: j.allow ? 'single' : 'none', source: src });
         }
         json(res, 200, { selfName: room.selfName(), permissions: permissionsView() }); return;
+      }
+      // Your AIs folded away under your name, in the room and on the look page. No AI is told.
+      if (req.method === 'POST' && path === '/api/fold') {
+        const j = b as { hidden?: unknown } | undefined;
+        if (!j || typeof j.hidden !== 'boolean') { json(res, 400, { error: 'say hidden: true or false' }); return; }
+        room.setAisHidden(j.hidden); json(res, 200, { aisHidden: room.aisHidden() }); return;
       }
       // "I've read this" on a model's card, and the level you limit that model to, if you choose to (null: no limit of
       // its own). Yours alone: an AI has no route to it. A connection already made from that card follows the limit.
@@ -2137,8 +2136,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     if (!remote && (path === '/' || path === '/setup')) {
       const t = url.searchParams.get('t') ?? '';
       // Accept a valid 256-bit ?t= regardless of Sec-Fetch-Site (#39): file:// -> http://127.0.0.1 sends Sec-Fetch-Site: cross-site in real browsers.
+      // It must be a visit, not a request made by a script (address.ts).
       // Redirect with #s=<localToken> (#43) so the page stores a port-scoped token in localStorage; cookie alone is useless to other 127.0.0.1 ports.
-      if (t && same(t, launchSecret)) {
+      if (t && same(t, launchSecret) && (opts.plainAddressForTests || isVisit(req.headers))) {
         spendLaunch();
         res.writeHead(200, {
           ...base,
@@ -2187,9 +2187,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     });
   });
 
-  const bind = remote ? remote.bind : '127.0.0.1';
   // Getters: the launch secret, cookie and session token change when they are spent or renewed.
-  const hausServer = (): HausServer => ({ server, room, keys, claudeApi, port, keyInfo, ...(remote ? { remote } : {}), close: closeHome, renewLaunch,
+  const hausServer = (): HausServer => ({ server, homeUrl: at.url, room, keys, claudeApi, port, keyInfo, ...(remote ? { remote } : {}), close: closeHome, renewLaunch,
     get launchSecret() { return launchSecret; }, get localToken() { return localToken; }, get localSession() { return localSession; } });
   const closeHome = () => new Promise<void>(r => {
     closing = true;
@@ -2203,9 +2202,10 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
     // Behind the lock gate (homelock.ts): the gate listens and passes requests in; closing ends only what Home holds.
     return Promise.resolve(hausServer());
   }
+  if (!remote) return listenHere(server, port).then(hausServer, (e) => { process.off('exit', flushOnExit); throw e; });
   return new Promise((resolve, reject) => {
     server.once('error', (e) => { process.off('exit', flushOnExit); reject(e); });
-    server.listen(port, bind, () => resolve(hausServer()));
+    server.listen(port, remote.bind, () => resolve(hausServer()));
   });
 }
 

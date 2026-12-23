@@ -25,10 +25,12 @@ C=$(pgrep -f "$B" | head -1)
 [ "$(tr '\0' ' ' < /proc/$C/cmdline)" = "$B --no-open " ] && ok "Haus started with --no-open only" || bad "Haus started with other switches"
 tr '\0' '\n' < /proc/$C/environ | grep -qE '^(ANTHROPIC_API_KEY|HAUS_PORT)=' && bad "a removed setting reached Haus" || ok "API key and port settings removed"
 # Quit Haus the way the page does (v0.3.0: launch secret from open-home.html, then cookie + session token)
-Q=$(sed -n 's/.*url=http:\/\/127\.0\.0\.1:4317\/?\(t=[0-9a-f]*\).*/\1/p' "$H/open-home.html" | head -1)
-R=$(curl -s -D - "http://127.0.0.1:4317/?$Q" | tr -d '\r')
+L=$(sed -n 's/.*url=http:\/\/\([0-9a-f]*\.localhost\):4317\/.*/\1/p' "$H/open-home.html" | head -1)
+Q=$(sed -n 's/.*:4317\/?\(t=[0-9a-f]*\).*/\1/p' "$H/open-home.html" | head -1)
+hc() { curl -s --resolve "$L:4317:127.0.0.1" "$@"; }
+R=$(hc -D - -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document' "http://$L:4317/?$Q" | tr -d '\r')
 CK=$(echo "$R" | sed -n 's/^[Ss]et-[Cc]ookie: \(haus=[^;]*\).*/\1/p'); TK=$(echo "$R" | sed -n 's/.*#s=\([0-9a-f]*\).*/\1/p' | head -1)
-curl -s -X POST -H "Origin: http://127.0.0.1:4317" -H "Cookie: $CK" -H "X-Haus-Session: $TK" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:4317/api/quit >/dev/null
+hc -X POST -H "Origin: http://$L:4317" -H "Cookie: $CK" -H "X-Haus-Session: $TK" -H 'Content-Type: application/json' -d '{}' "http://$L:4317/api/quit" >/dev/null
 wait_gone $SH && ok "window closed after Quit Haus" || { bad "window still open after Quit Haus"; kill $SH; }
 service_up && bad "service left running" || ok "no service left"
 

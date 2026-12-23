@@ -84,7 +84,7 @@ test('security regression (Opus H1 follow-up): /api/look enforces CSRF in remote
   const dir = mkdtempSync(join(tmpdir(), 'haus-look-sec-'));
   const port = 4357;
   const adminSecret = 's'.repeat(40);
-  const home = await startServer({
+  const home = await startServer({ plainAddressForTests: true,
     port,
     dir,
     remote: { publicUrl: `http://127.0.0.1:${port}`, adminSecret },

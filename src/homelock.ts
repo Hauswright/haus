@@ -12,9 +12,10 @@
 // secret is left in memory; Haus never says it does.
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { startServer, asset, freshTag, freshNames, DROP_CACHE, MAX_BODY, type HausServer, type ServerOptions } from './server.js';
+import { startServer, asset, freshTag, freshNames, stillHere, DROP_CACHE, MAX_BODY, type HausServer, type ServerOptions } from './server.js';
 import { RemoteGate, isLoopbackIp, NO_STORE, type RemoteOptions } from './remote.js';
 import { CSP } from './safe.js';
+import { homeAddress, fixedHosts, oldAddress, newLabel, listenHere, isVisit, NOT_HERE, DROP_ALL } from './address.js';
 import { helloProof, NONCE, HOME_LOCKED, HOME_LOCKED_CODE } from './hello.js';
 export { HOME_LOCKED, HOME_LOCKED_CODE };
 import { aiToken } from './store.js';
@@ -30,12 +31,14 @@ export interface GateOptions {
   port: number;
   dir: string;
   /** Home's own options (listen, keyInfo, onLock, onQuit, remote and remoteGate are set by the gate) */
-  serverOpts?: Omit<ServerOptions, 'port' | 'dir' | 'listen' | 'keyInfo' | 'onLock' | 'onQuit' | 'remote' | 'remoteGate' | 'passwordTries'>;
+  serverOpts?: Omit<ServerOptions, 'port' | 'dir' | 'listen' | 'keyInfo' | 'onLock' | 'onQuit' | 'remote' | 'remoteGate' | 'passwordTries' | 'label' | 'plainAddressForTests'>;
   remote?: RemoteOptions;
   /** Quit Haus, from Home or from the lock page */
   onQuit?: () => void;
-  /** the launch secret open-home.html should carry now (null: no launch file, Remote Mode while Home is open) */
-  onLaunch?: (secret: string | null) => void;
+  /** the launch secret open-home.html should carry now (null: no launch file, Remote Mode while Home is open), and Home's address */
+  onLaunch?: (secret: string | null, homeUrl: string) => void;
+  /** TESTS ONLY: as ServerOptions.plainAddressForTests */
+  plainAddressForTests?: boolean;
   /** tests: how often auto-lock is checked */
   tickMs?: number;
   /** tests: the clock */
@@ -45,6 +48,8 @@ export interface GateOptions {
 export interface HomeGate {
   server: Server;
   port: number;
+  /** where Home and the lock page are, ending in a slash: the same for the whole run (address.ts) */
+  homeUrl: string;
   /** Home while it is open; null while locked */
   home(): HausServer | null;
   locked(): boolean;
@@ -67,6 +72,8 @@ function readJson(req: IncomingMessage): Promise<Record<string, unknown> | null>
 
 export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
   const { port, dir } = o;
+  const label = o.remote || o.plainAddressForTests ? null : newLabel();
+  const at = homeAddress(port, label);
   const now = o.now ?? Date.now;
   const remoteGate = o.remote ? new RemoteGate(o.remote) : null;
   const tries = new PasswordTries(now);
@@ -79,13 +86,12 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
   // open-home.html is only written once this program holds the address: a second start that fails to listen must
   // never overwrite the running Haus's launch file with a secret nothing answers to.
   let listening = false;
-  const launch = (secret: string | null) => { if (listening) o.onLaunch?.(secret); };
+  const launch = (secret: string | null) => { if (listening) o.onLaunch?.(secret, at.url); };
 
   const base = { 'Content-Security-Policy': CSP + "; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cache-Control': 'no-store' };
   const json = (res: ServerResponse, code: number, v: unknown) => { res.writeHead(code, { ...base, ...NO_STORE, 'Content-Type': 'application/json' }).end(JSON.stringify(v)); };
-  const localHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
-  const localOrigins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  const door = fixedHosts(port);
 
   const quit = () => { if (quitting) return; quitting = true; o.onQuit?.(); };
 
@@ -96,7 +102,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
   const openHome = async (keyInfo: OpenedInstallKey): Promise<HausServer> => {
     let h0: HausServer | null = null;
     const h = h0 = await startServer({
-      ...(o.serverOpts ?? {}), ...(claudeStart ? { claudeApi: claudeStart } : {}), onClaudeKeyGone: () => { if (claudeStart) claudeStart = { ...claudeStart, apiKey: null, envKey: null, enabled: false }; }, port, dir, listen: false, keyInfo, passwordTries: tries,
+      ...(o.serverOpts ?? {}), ...(claudeStart ? { claudeApi: claudeStart } : {}), onClaudeKeyGone: () => { if (claudeStart) claudeStart = { ...claudeStart, apiKey: null, envKey: null, enabled: false }; }, port, dir, listen: false, ...(label ? { label } : {}), ...(o.plainAddressForTests ? { plainAddressForTests: true } : {}), keyInfo, passwordTries: tries,
       ...(held ? { held } : {}),
       ...(remoteGate ? { remoteGate, remote: o.remote } : {}),
       onLock: () => { void lock('person'); },
@@ -129,11 +135,18 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     const host = String(req.headers.host ?? '');
     const peerLoopback = isLoopbackIp(req.socket.remoteAddress);
     const hasForwarded = !!(req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'] || req.headers.forwarded || req.headers['x-real-ip'] || req.headers['cf-connecting-ip']);
-    const isLocalHost = localHosts.includes(host);
+    const isLocalHost = door.includes(host) || at.hosts.includes(host);
+    if (at.own && oldAddress(host, port) && !isLocalHost) { res.writeHead(401, { ...base, ...NO_STORE, 'Content-Type': 'text/html; charset=utf-8' }).end(NOT_HERE); return; }
     if (!isLocalHost && !(remoteGate && host === remoteGate.publicHost)) { res.writeHead(421, base).end('wrong host'); return; }
     const here = isLocalHost && peerLoopback && !hasForwarded;      // this computer, not through a tunnel or proxy
     const url = new URL(req.url ?? '/', `http://${host}`);
     const path = url.pathname;
+    // As in Home (server.ts): the fixed address has the tools' door only, and the lock page is at Home's own address only.
+    if (at.own) {
+      const atDoor = door.includes(host), forTools = path.startsWith('/ai/') || path === '/launch/renew';
+      if (atDoor && !forTools) { res.writeHead(401, { ...base, ...NO_STORE, ...DROP_ALL, 'Content-Type': 'text/html; charset=utf-8' }).end(NOT_HERE); return; }
+      if (!atDoor && forTools) { json(res, 404, { error: 'not found' }); return; }
+    }
     // Open the lock page again (Haus.exe's second start, the app window): as Home's /launch/renew (server.ts).
     if (path === '/launch/renew') {
       const auth = String(req.headers.authorization ?? ''), bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
@@ -158,9 +171,10 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     }
     const signedIn = String(req.headers.cookie ?? '').split(';').some(part => { const [k, ...v] = part.trim().split('='); return k === 'haus' && same(v.join('='), lockSession); });
     if (req.method === 'GET' || req.method === 'HEAD') {
+      if (path === '/api/still' && req.method === 'GET') { stillHere(res, base, url, lockToken, true); return; }
       if (path === '/') {
         const t = url.searchParams.get('t') ?? '';
-        if (t && same(t, lockSecret)) {
+        if (t && same(t, lockSecret) && (o.plainAddressForTests || isVisit(req.headers))) {
           lockSecret = fresh(); launch(null);                         // single use, as Home's (outside review finding 1)
           res.writeHead(200, { ...base, ...NO_STORE, ...DROP_CACHE, 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': `haus=${lockSession}; HttpOnly; SameSite=Strict; Path=/` }).end(
             `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/?h=${tag}#s=${lockToken}"><title>Opening Haus…</title><body><p>Opening Haus…</p></body>`);
@@ -172,8 +186,8 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
         }
         res.writeHead(200, { ...base, 'Content-Type': 'text/html; charset=utf-8' }).end(req.method === 'HEAD' ? undefined : freshNames(asset('ui/lock.html'), 'ui/lock.html', tag)); return;
       }
-      const files: Record<string, [string, string]> = { '/lock.js': ['ui/lock.js', 'text/javascript; charset=utf-8'], '/room.css': ['ui/room.css', 'text/css; charset=utf-8'], '/icon.svg': ['ui/icon.svg', 'image/svg+xml'] };
-      if (files[path]) { res.writeHead(200, { ...base, 'Content-Type': files[path][1] }).end(req.method === 'HEAD' ? undefined : asset(files[path][0])); return; }
+      const files: Record<string, [string, string]> = { '/lock.js': ['ui/lock.js', 'text/javascript; charset=utf-8'], '/still.js': ['ui/still.js', 'text/javascript; charset=utf-8'], '/room.css': ['ui/room.css', 'text/css; charset=utf-8'], '/icon.svg': ['ui/icon.svg', 'image/svg+xml'] };
+      if (files[path]) { res.writeHead(200, { ...base, 'Content-Type': files[path][1] }).end(req.method === 'HEAD' ? undefined : freshNames(asset(files[path][0]), files[path][0], tag)); return; }
       if (path.startsWith('/api/') || path === '/setup') { json(res, 423, { error: 'Home is locked.', code: HOME_LOCKED_CODE }); return; }
       json(res, 404, { error: 'not found' }); return;
     }
@@ -181,7 +195,7 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
     // Every lock-page action: the cookie from the launch secret (or the tab that had Home open), the session token,
     // and an Origin of this very address. Other web pages and other programs without the launch file can't try.
     if (!signedIn || !same(String(req.headers['x-haus-session'] ?? ''), lockToken)) { json(res, 401, { error: 'Start Haus again to open your Home.' }); return; }
-    if (!localOrigins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
+    if (!at.origins.includes(String(req.headers.origin ?? ''))) { json(res, 403, { error: 'wrong origin' }); return; }
     if (!path.startsWith('/api/')) { json(res, 404, { error: 'not found' }); return; }
     const b = await readJson(req);
     if (path === '/api/lock-state') { json(res, 200, { locked: true, hasRecoveryKey: hasRecoveryKey(dir), wait: Math.ceil(tries.wait() / 1000) }); return; }
@@ -245,16 +259,20 @@ export async function openHomeGate(o: GateOptions): Promise<HomeGate> {
   }, o.tickMs ?? AUTO_LOCK_TICK_MS);
   tick.unref();
 
-  const bind = remoteGate ? remoteGate.bind : '127.0.0.1';
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', async (e) => { clearInterval(tick); const h = home; home = null; if (h) { try { await h.close(); } catch { /* */ } h.keyInfo.imk.fill(0); } reject(e); });
-    server.listen(port, bind, () => resolve());
-  });
+  try {
+    if (!remoteGate) await listenHere(server, port);
+    else await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, remoteGate.bind, () => resolve()); });
+  } catch (e) {
+    clearInterval(tick);
+    const h = home as HausServer | null; home = null;
+    if (h) { try { await h.close(); } catch { /* */ } h.keyInfo.imk.fill(0); }
+    throw e;
+  }
   listening = true;
   launch(home ? (remoteGate ? null : (home as HausServer).launchSecret) : lockSecret);
 
   return {
-    server, port,
+    server, port, homeUrl: at.url,
     home: () => home,
     locked: () => !home,
     launchSecret: () => home ? home.launchSecret : lockSecret,

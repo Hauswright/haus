@@ -55,7 +55,7 @@ function tool(port, home_, key, client = 'claude-ai') {
 }
 
 const open = async () => {
-  home = autoMintKeys(await startServer({ port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
+  home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir, claudeConfigs: [join(dir, 'Claude', 'claude_desktop_config.json')] })); for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);   // the person has read these model cards (the Connect gate holds without a model too: round 11, Low e)
   // (after a restart the first request may find a kept-alive connection to the Haus that is gone: asked again)
   const page = await fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' }).catch(() => fetch(`${B}/?t=${home.launchSecret}`, { redirect: 'manual' }));
   cookie = String(page.headers.get('set-cookie')).split(';')[0];
@@ -313,7 +313,7 @@ test('L3: reading the room does not rewrite room.json each time; read marks are 
   assert.equal(readStoredJson(dir, 'room.json').seen.find(s => s.ai === 'Claude').id, home.room.lastId(), 'written once, a moment later');
   assert.ok(home.room.lastId() > was);
   // a mark still waiting when the service closes is written then
-  const d = tmp(), h = autoMintKeys(await startServer({ port: PORT + 2, dir: d })), k = h.keys.mint('gemini').key.key;
+  const d = tmp(), h = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT + 2, dir: d })), k = h.keys.mint('gemini').key.key;
   h.room.post('you', false, 'one');
   assert.equal((await req(`http://127.0.0.1:${PORT + 2}`, '/ai/room', { headers: { authorization: `Bearer ${k}` } })).status, 200);
   assert.equal(readStoredJson(d, 'room.json').seen.length, 0, 'not yet');
@@ -323,7 +323,7 @@ test('L3: reading the room does not rewrite room.json each time; read marks are 
 });
 
 test('L3: one AI connection gets 120 reads a minute; the 121st is refused, and the other AIs are not held up by it', async () => {
-  const d = tmp(), port = PORT + 3, base = `http://127.0.0.1:${port}`, h = autoMintKeys(await startServer({ port, dir: d }));
+  const d = tmp(), port = PORT + 3, base = `http://127.0.0.1:${port}`, h = autoMintKeys(await startServer({ plainAddressForTests: true, port, dir: d }));
   try {
     const a = h.keys.mint('claude-desktop').key.key, b = h.keys.mint('gemini').key.key;
     const get = (key, path) => req(base, path, { headers: { authorization: `Bearer ${key}` } });
@@ -410,13 +410,14 @@ test('L5: a second start does not open the browser on something that only answer
     assert.ok(imp.asked.length === 1 && imp.asked[0][1] === undefined, 'it was asked for proof only');
   } finally { await imp.close(); }
   // 2. the stand-in opener does work: the real Haus, started a second time, is opened (so step 1 saw a real silence)
-  const d2 = tmp(), port2 = PORT + 6, real = autoMintKeys(await startServer({ port: port2, dir: d2 }));
+  const d2 = tmp(), port2 = PORT + 6, real = spawn(process.execPath, [MAIN, '--no-open'], { env: { ...process.env, HAUS_HOME: d2, HAUS_PORT: String(port2) }, stdio: ['ignore', 'pipe', 'inherit'] });
   try {
+    await new Promise(r => real.stdout.on('data', c => { if (/Your Home is open/.test(c)) r(); }));
     const r = await start(d2, port2);
     assert.equal(r.code, 0); assert.match(r.out, /Haus is already open/);
     for (let i = 0; i < 40 && !existsSync(opened); i++) await sleep(50);
-    assert.equal(readFileSync(opened, 'utf8').trim(), `http://127.0.0.1:${port2}/`, 'the real Haus is shown');
-  } finally { await real.close(); }
+    assert.equal(readFileSync(opened, 'utf8').trim(), `file://${join(d2, 'open-home.html')}`, 'the real Haus is shown, through the launch file it wrote');
+  } finally { real.kill(); }
 });
 
 // ---------------------------------------------------------------------------------------------------------------

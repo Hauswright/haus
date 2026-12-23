@@ -35,7 +35,7 @@ function pub(p, { method = 'GET', path = '/', headers = {}, body } = {}) {
 const form = (o) => new URLSearchParams(o).toString(), FORM = { 'content-type': 'application/x-www-form-urlencoded' };
 async function remoteHome(opts = {}) {
   const dir = tmp(), p = port++; await everydayDir(dir);
-  const h = autoMintKeys(await startServer({ port: p, dir, remote: { publicUrl: PUBLIC, adminSecret: SECRET, trustedProxies: ['127.0.0.1'] }, ...opts }));
+  const h = autoMintKeys(await startServer({ plainAddressForTests: true, port: p, dir, remote: { publicUrl: PUBLIC, adminSecret: SECRET, trustedProxies: ['127.0.0.1'] }, ...opts }));
   const r = await pub(p, { method: 'POST', path: '/remote/login', headers: { origin: PUBLIC, ...FORM }, body: form({ secret: SECRET, next: '/' }) });
   assert.equal(r.status, 302, r.text);
   const cookie = String(r.headers['set-cookie']).split(';')[0], csrf = (await pub(p, { path: '/api/room', headers: { cookie } })).json.csrf;
@@ -55,7 +55,7 @@ async function remoteHome(opts = {}) {
 }
 async function localHome(opts = {}, dir = tmp()) {
   const p = port++, base = `http://127.0.0.1:${p}`; await everydayDir(dir);
-  const h = autoMintKeys(await startServer({ port: p, dir, ...opts }));
+  const h = autoMintKeys(await startServer({ plainAddressForTests: true, port: p, dir, ...opts }));
   const launch = await fetch(`${base}/?t=${h.launchSecret}`, { redirect: 'manual' }), page = await launch.text();
   const cookie = /haus=[^;]+/.exec(launch.headers.get('set-cookie'))[0];
   const call = async (path, headers, body) => { const r = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); const text = await r.text(); let json; try { json = JSON.parse(text); } catch { /* a page */ } return { status: r.status, headers: r.headers, text, json }; };
@@ -147,7 +147,7 @@ test('words another AI chose reach an AI only as data: not through the log, and 
 test('a start key the person removed does not come back when Home is locked and unlocked', async () => {
   const dir = tmp(), p = port++, base = `http://127.0.0.1:${p}`, PW = 'correct horse battery staple'; await everydayDir(dir);
   { const k = openInstallKey(dir); createRecoveryKeyFile(dir, k.imk); setHomePassword(dir, k.imk, PW); k.imk.fill(0); }
-  const gate = await openHomeGate({ port: p, dir, serverOpts: { claudeApi: { apiKey: KEY, source: 'env', enabled: true } } });
+  const gate = await openHomeGate({ plainAddressForTests: true, port: p, dir, serverOpts: { claudeApi: { apiKey: KEY, source: 'env', enabled: true } } });
   const call = async (path, headers, body) => { const r = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); const text = await r.text(); let json; try { json = JSON.parse(text); } catch { /* a page */ } return { status: r.status, text, json, cookie: /haus=[^;]+/.exec(r.headers.get('set-cookie') ?? '')?.[0] }; };
   const unlock = async () => { const l = await call(`/?t=${gate.launchSecret()}`, {}), s = { cookie: l.cookie, 'x-haus-session': /#s=([a-f0-9]+)/.exec(l.text)[1], origin: base }; assert.equal((await call('/api/unlock', s, { password: PW })).status, 200); const n = await call(`/?t=${gate.launchSecret()}`, {}); return { cookie: n.cookie ?? s.cookie, 'x-haus-session': /#s=([a-f0-9]+)/.exec(n.text)?.[1] ?? s['x-haus-session'], origin: base }; };
   try {
@@ -201,7 +201,7 @@ test('on a full disk Pause, a lower level and a revoke still hold, and Haus says
 test('on a full disk, Pause and Revoke also hold through Lock and Unlock', async () => {
   const dir = tmp(), p = port++, base = `http://127.0.0.1:${p}`, PW = 'correct horse battery staple'; await everydayDir(dir);
   { const k = openInstallKey(dir); createRecoveryKeyFile(dir, k.imk); setHomePassword(dir, k.imk, PW); k.imk.fill(0); }
-  const gate = await openHomeGate({ port: p, dir, serverOpts: {} }); let back = null;
+  const gate = await openHomeGate({ plainAddressForTests: true, port: p, dir, serverOpts: {} }); let back = null;
   const call = (path, headers, body) => fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const sign = async () => { const l = await call(`/?t=${gate.launchSecret()}`, {}); return { cookie: /haus=[^;]+/.exec(l.headers.get('set-cookie'))[0], 'x-haus-session': /#s=([a-f0-9]+)/.exec(await l.text())[1], origin: base }; };
   const unlock = async () => { assert.equal((await call('/api/unlock', await sign(), { password: PW })).status, 200); return sign(); };

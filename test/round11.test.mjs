@@ -97,7 +97,7 @@ function req(path, { body, headers = {} } = {}) {
 test('taint: a post drawing on outside content taints its author, then any AI handed it; a tainted AI gets nothing auto-accepted until the person signs one of its plans or clears it', async () => {
   const { startServer } = await import('../dist/server.js');
   const dir = tmp(); process.env.HAUS_HOME ??= dir;
-  const home = autoMintKeys(await startServer({ port: PORT, dir }));
+  const home = autoMintKeys(await startServer({ plainAddressForTests: true, port: PORT, dir }));
   try {
     for (const c of ['claude', 'gemini', 'other']) home.room.ackModel(c);
     const cookie = (await req(`/?t=${home.launchSecret}`)).cookie;

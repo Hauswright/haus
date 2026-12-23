@@ -21,7 +21,7 @@ const page = (mark, text) => `[[haus:${mark} page]]\n${text}\n[[haus:${mark} end
 
 async function home(dir, say) {
   const p = port++, base = `http://127.0.0.1:${p}`, sent = [];
-  const srv = autoMintKeys(await startServer({ port: p, dir, claudeApiSend: async (_c, req) => {
+  const srv = autoMintKeys(await startServer({ plainAddressForTests: true, port: p, dir, claudeApiSend: async (_c, req) => {
     assert.equal(req.messages.at(-1).role, 'user');
     sent.push(req);
     return { status: 200, body: { content: [{ type: 'text', text: say.next(req, markOf(req)) }], usage: { input_tokens: 10, output_tokens: 5 } } };

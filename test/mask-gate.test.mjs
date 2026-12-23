@@ -28,7 +28,7 @@ test('mask-gate: unminted AI gets 403 on all /ai/* routes, minted AI A cannot co
   const dir = mkdtempSync(join(tmpdir(), 'haus-mask-gate-'));
   const port = nextPort++;
   const room = new Room(join(dir, 'room.json'));
-  const srv = await startServer({ port, dir, room, token: 'legacy-tok-test', quiet: true });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, room, token: 'legacy-tok-test', quiet: true });
   srv.room.ackNoPassword(); srv.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
   const base = `http://127.0.0.1:${port}`;
 
@@ -127,7 +127,7 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
   const publicHost = 'haus.example.test';
   const publicUrl = `https://${publicHost}`;
   const adminSecret = 'test-admin-secret-1234567890abcdef123456';
-  const srv = await startServer({
+  const srv = await startServer({ plainAddressForTests: true,
     port,
     dir,
     quiet: true,
@@ -228,7 +228,7 @@ test('mask-gate /mcp: remote OAuth /mcp returns 403 mask_required for unminted A
     const tm = tamperedJson.masks[a.keyId].mask;
     tm.material = tm.material === 'titanium' ? 'porcelain' : 'titanium';
     writeStoredJson(dir, 'room.json', tamperedJson);
-    const srv2 = await startServer({ port: nextPort++, dir, quiet: true, remote: { publicUrl, adminSecret, dataDir: dir } });
+    const srv2 = await startServer({ plainAddressForTests: true, port: nextPort++, dir, quiet: true, remote: { publicUrl, adminSecret, dataDir: dir } });
     srv2.room.ackNoPassword(); srv2.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
     try {
       const persistedKey = srv2.keys.byId(a.keyId)?.key;
@@ -264,7 +264,7 @@ test('mask-gate Door 3 (Claude API lane): POST /api/claude/ask returns 403 mask_
     };
   };
   await everydayDir(dir);   // v0.3.3: Claude API is an extra
-  const srv = await startServer({
+  const srv = await startServer({ plainAddressForTests: true,
     port,
     dir,
     quiet: true,

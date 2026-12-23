@@ -38,7 +38,7 @@ let token = '';
 const ai = (path, body) => fetch(B + path, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
 mkdirSync(SHOTS, { recursive: true });
 const launchFile = join(dir, 'open-home.html');
-writeFileSync(launchFile, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${B}/?t=${home.launchSecret}"><title>Opening Haus</title>`, { mode: 0o600 });
+writeFileSync(launchFile, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${home.homeUrl}?t=${home.launchSecret}"><title>Opening Haus</title>`, { mode: 0o600 });
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -570,7 +570,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/5-help.png`, fullPage: true });
   });
   await step('the look chosen on the setup page is carried into the room', async () => {
-    await page.goto(B + '/setup');
+    await page.goto(home.homeUrl + 'setup');
     await page.waitForSelector('.card');
     await page.locator('.card').first().click();
     await page.waitForResponse(r => r.url().endsWith('/api/look') && r.ok());
@@ -963,12 +963,14 @@ try {
     await page.screenshot({ path: `${SHOTS}/8-quit.png`, fullPage: true });
     await page.click('.tab[data-tab=room]');
   });
-  await step('Haus started again: the old page says to start Haus again (a new start means a new launch secret, #29); the new launch link opens Home with everything kept', async () => {
+  await step('Haus started again: the old page stays closed and asks nothing (a new start means a new address, src/address.ts); the new launch link opens Home with everything kept', async () => {
     const again = await startServer({ port: PORT, dir });
     try {
-      // The page reloads once by itself, and a bare address gets no pass: it says how to get back in.
-      await page.waitForFunction(() => /Start Haus again to open your Home\./.test(document.body?.textContent ?? ''), null, { timeout: 30000 });
-      await page.goto(`${B}/?t=${again.launchSecret}`);   // what Haus opens (or the app window loads) on a fresh start
+      const old = page.url(), asked = []; page.on('request', r => asked.push(r.url()));
+      await page.waitForTimeout(4000);
+      assert.deepEqual([page.url(), asked, await page.evaluate(() => localStorage.length + sessionStorage.length)], [old, [], 0], 'it goes nowhere, asks nothing and kept nothing');
+      assert.match(await page.textContent('#offline'), /Haus has quit\. Start Haus again/);
+      await page.goto(`${again.homeUrl}?t=${again.launchSecret}`);   // what Haus opens (or the app window loads) on a fresh start
       await page.waitForSelector('.msg');
       const shown = again.room.messages().filter(m => !m.sys).length;
       assert.ok(shown >= 10); assert.equal(await page.locator('.msg').count(), shown);

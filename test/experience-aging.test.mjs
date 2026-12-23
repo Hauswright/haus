@@ -107,7 +107,7 @@ test('live server: structured AI handoffs + human verification drive the signed-
     return { status: r.status, text, json, headers: Object.fromEntries(r.headers.entries()) };
   };
 
-  let home = await startServer({ port, dir });
+  let home = await startServer({ plainAddressForTests: true, port, dir });
   try {
     const cookie = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const me = (method, path, body) => req(method, path, { headers: { Cookie: cookie, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: origin } : {}) }, body });
@@ -188,7 +188,7 @@ test('live server: structured AI handoffs + human verification drive the signed-
     raw.masks[agKeyId].experience[0].digest = '0'.repeat(64);
     writeStoredJson(dir, 'room.json', raw);
 
-    home = await startServer({ port, dir });
+    home = await startServer({ plainAddressForTests: true, port, dir });
     const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const tamperedTarget = (await req('GET', '/api/masks', { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken } })).json.targets.find(t => t.aiKeyId === agKeyId);
     assert.deepEqual(tamperedTarget.signedWork, { checked: false }, 'a tampered record shows no counts');

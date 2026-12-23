@@ -21,7 +21,7 @@ const person = (base, s) => (path, body) => fetch(`${base}${path}`, body === und
 test('no AI connects until the person chooses: a Home password, or "I understand" about having none', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-choice-'));
   const port = 4620, base = `http://127.0.0.1:${port}`;
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   srv.room.setMode('everyday');   // v0.3.3: Claude API (one of the ways below) is an extra
   try {
     const me = person(base, await open(base, srv.launchSecret));
@@ -50,7 +50,7 @@ test('no AI connects until the person chooses: a Home password, or "I understand
 test('a Home password is the other choice; turning it off asks again', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'haus-choice-pw-'));
   const port = 4621, base = `http://127.0.0.1:${port}`, PW = 'correct horse battery staple';
-  const srv = await startServer({ port, dir });
+  const srv = await startServer({ plainAddressForTests: true, port, dir });
   try {
     const me = person(base, await open(base, srv.launchSecret));
     srv.room.ackModel('claude');
@@ -73,7 +73,7 @@ test('Remote Mode sign-in and a Claude API key given at start wait for the choic
   const dir = mkdtempSync(join(tmpdir(), 'haus-choice-more-'));
   const port = 4622, base = `http://127.0.0.1:${port}`, PW = 'correct horse battery staple';
   await everydayDir(dir);   // v0.3.3: Claude API is an extra
-  const srv = await startServer({ port, dir, anthropicApiKey: 'sk-ant-test-0000000000', remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-home-choice-test-0' } });
+  const srv = await startServer({ plainAddressForTests: true, port, dir, anthropicApiKey: 'sk-ant-test-0000000000', remote: { publicUrl: 'https://haus.example.test', adminSecret: 'admin-passphrase-for-home-choice-test-0' } });
   try {
     srv.room.ackModel('claude');
     // a remote AI's code exchange (a new connection) waits; nothing is checked before the choice
@@ -92,7 +92,7 @@ test('Remote Mode sign-in and a Claude API key given at start wait for the choic
   const dir2 = mkdtempSync(join(tmpdir(), 'haus-choice-api-'));
   const port2 = 4623, base2 = `http://127.0.0.1:${port2}`;
   await everydayDir(dir2);
-  const srv2 = await startServer({ port: port2, dir: dir2, anthropicApiKey: 'sk-ant-test-0000000000' });
+  const srv2 = await startServer({ plainAddressForTests: true, port: port2, dir: dir2, anthropicApiKey: 'sk-ant-test-0000000000' });
   try {
     srv2.room.ackModel('claude');
     const me = person(base2, await open(base2, srv2.launchSecret));

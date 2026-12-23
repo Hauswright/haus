@@ -31,7 +31,7 @@ test('making a mark: auth/origin gates, drawn from the key only, never changes, 
   const claudeKey1 = 'sk-ant-test-valid-key-1111111111abcdef';
   const claudeKey2 = 'sk-ant-test-valid-key-2222222222fedcba';
   await everydayDir(dir);   // v0.3.3: Claude API is an extra
-  let home = await startServer({
+  let home = await startServer({ plainAddressForTests: true,
     port: PORT,
     dir,
     claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' },
@@ -67,7 +67,7 @@ test('making a mark: auth/origin gates, drawn from the key only, never changes, 
 
     // Restart BEFORE minting -> ownerKeyId MUST remain identical!
     await home.close();
-    home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' } });
+    home = await startServer({ plainAddressForTests: true, port: PORT, dir, claudeApi: { apiKey: claudeKey1, enabled: true, model: 'claude-haiku-5-5' } });
     home.room.ackNoPassword(); home.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
     const cookiePre = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const mePre = (method, path, body) => req(method, path, { headers: { Cookie: cookiePre, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
@@ -126,7 +126,7 @@ test('making a mark: auth/origin gates, drawn from the key only, never changes, 
 
     // 7. Persistence across restart + key revocation strip
     await home.close();
-    home = await startServer({ port: PORT, dir, claudeApi: { apiKey: claudeKey2, enabled: true, model: 'claude-haiku-5-5' } });
+    home = await startServer({ plainAddressForTests: true, port: PORT, dir, claudeApi: { apiKey: claudeKey2, enabled: true, model: 'claude-haiku-5-5' } });
     home.room.ackNoPassword(); home.room.setMode('everyday');   // v0.3.2: the person's Home protection choice, made; v0.3.3: these tests use extras (Everyday mode)
     const cookie2 = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const me2 = (method, path, body) => req(method, path, { headers: { Cookie: cookie2, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: ORIGIN } : {}) }, body });
@@ -159,7 +159,7 @@ test('security regression (Opus M8): remote mode enforces X-Haus-Csrf on POST /a
   const port = PORT + 1;
   const pubOrigin = 'https://haus.example.test';
   const adminSecret = 'super-long-random-remote-secret-value-123456';
-  const home = await startServer({
+  const home = await startServer({ plainAddressForTests: true,
     port,
     dir,
     remote: { publicUrl: pubOrigin, adminSecret },
