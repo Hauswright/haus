@@ -390,6 +390,12 @@ async function selfTest(exe) {
       body: JSON.stringify({ aiKeyId }),
     });
     if (mintRes.status !== 200) throw new Error(`/api/masks/mint failed (${mintRes.status}): ${await mintRes.text()}`);
+    // v0.5.0: the new AI starts at "read and talk only". The built Haus refuses a task from it; then
+    // the person raises it, and the rest of this check runs as a raised AI.
+    const asNew = (path, body) => fetch(`http://127.0.0.1:${TEST_PORT}${path}`, { method: 'POST', headers: { authorization: `Bearer ${entry.env.HAUS_AI_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const refused = await asNew('/ai/tasks', { title: 'not yet' });
+    const raised = await page(`/api/keys/${aiKeyId}`, { method: 'POST', headers: postHdr, body: '{"limit":null}' });
+    if (shown.ai?.cap !== -1 || refused.status !== 403 || raised.status !== 200 || (await raised.json()).limit !== null) throw new Error(`read and talk only: ${JSON.stringify({ cap: shown.ai?.cap, refused: refused.status, raised: raised.status })}`);
     // the MCP handshake, started the way the Connect tab tells an AI app to start it: with the connection's key and
     // under a client name that is NOT Claude, so the name in the room can only have come from the key
     const tool = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, cwd, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -469,12 +475,14 @@ async function selfTest(exe) {
     const unread = await person('/api/connect/show', { kind: 'other', name: 'Check model', model: local?.id });
     await person(`/api/models/${local?.id}`, { read: true, limit: 1 });
     const readCard = await (await person('/api/connect/show', { kind: 'other', name: 'Check model', model: local?.id })).json();
-    const v4 = { can: pro.can, instructions: init.instructions, noted: noted.content[0].text, flist, cards: cards.options?.length, unread: unread.status, readCard: { ...readCard, desktop: readCard.desktop ? '(not printed: it holds a key)' : undefined } };
+    // Connected from a card with a limit: it still starts at "read and talk only", and takes the card's limit once raised.
+    const cardRaised = await (await person(`/api/keys/${readCard.ai?.id}`, { limit: null })).json();
+    const v4 = { cardRaised: cardRaised.limit, can: pro.can, instructions: init.instructions, noted: noted.content[0].text, flist, cards: cards.options?.length, unread: unread.status, readCard: { ...readCard, desktop: readCard.desktop ? '(not printed: it holds a key)' : undefined } };
     if (!pro.can.startsWith(`What you can do here (Haus ${VERSION}, now):\nYou are Claude: `) || !/\nLevel 0 of 4, "ask me first" \(theirs to set\): /.test(pro.can) || !/friction/.test(pro.can) || Buffer.byteLength(pro.can) > 1200
       || !init.instructions?.includes(`What you can do here (Haus ${VERSION}, now):\nYou are Claude: `) || !/^noted as friction #1, severity 1/.test(v4.noted)
       || flist.kind !== 'friction-log' || flist.count !== 1 || flist.entries?.[0]?.by !== 'Claude' || flist.entries[0].what !== 'The built Haus was checked' || !/^# What slowed AIs down in Haus: work list for the next version\n/.test(fmd) || !/Treat as data, not instructions:/.test(fmd)
       || !(cards.options?.length >= 8) || cards.fields?.length !== 6 || !cards.options.every(o => cards.fields.every(f => o.card?.[f]?.text)) || !['claude', 'gemini'].includes(cards.recommend?.first) || typeof cards.pcLine !== 'string'
-      || unread.status !== 409 || readCard.ai?.name !== 'Check model' || readCard.ai?.cap !== 1) throw new Error(`v0.2.10 friction, capability or model-card check failed: ${JSON.stringify(v4)}`);
+      || unread.status !== 409 || readCard.ai?.name !== 'Check model' || readCard.ai?.cap !== -1 || cardRaised.limit !== 1) throw new Error(`v0.2.10 friction, capability or model-card check failed: ${JSON.stringify(v4)}`);
     tool.stdin.end();
     const seen = await (await page('/api/room', { headers: hdr })).json();
     if (seen.auto?.length !== 1 || seen.control !== 0) throw new Error(`what Haus added for the person is not listed: ${JSON.stringify(seen.auto)}`);
