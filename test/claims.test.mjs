@@ -144,7 +144,7 @@ test('claim, read from the code: the AI\'s part of the service never reaches wha
   const mcp = readFileSync(join(ROOT, 'src', 'mcp.ts'), 'utf8');
   assert.ok(!/['"`]\/api\//.test(mcp), 'mcp.ts names no /api/ route'); assert.ok(!/cookie/i.test(mcp));
   const names = [...mcp.matchAll(/\{ name: '(haus_[a-z_]+)'/g)].map(m => m[1]);
-  assert.equal(names.length, 23); assert.ok(!names.some(n => /sign|decide|approve|answer|pause|resume|quit|connect|look/.test(n)), names.join());
+  assert.equal(names.length, 24); assert.ok(!names.some(n => /sign|decide|approve|answer|pause|resume|quit|connect|look/.test(n)), names.join());
 });
 
 test('claim: what an AI writes reaches the page as data, never as markup; the pages allow no inline script', async () => {

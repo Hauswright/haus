@@ -288,6 +288,44 @@ try {
     await page.selectOption('#to', '');
     await page.screenshot({ path: `${SHOTS}/2f-reply-direct.png`, fullPage: true });
   });
+  await step('emoji reactions: an AI\'s arrives live; the picker works by keyboard and mouse; yours comes off with a press; none on a plan or question; kept on reload', async () => {
+    const m = home.room.messages().filter(x => !x.ai && !x.sys && !x.to).at(-1), box = page.locator(`.msg[data-id="${m.id}"]`);
+    assert.equal(await box.locator('.reactions').isHidden(), true, 'nobody reacted: nothing shows');
+    // put there by the service directly: this whole check runs inside one minute, and the AI's 30 writes a minute are nearly spent
+    // on later steps (reactions.test.mjs sends it the way an AI does)
+    assert.equal(typeof home.room.react('Claude', true, m.id, '🪨', { key: home.keys.byName('Claude').id }), 'object');
+    await box.locator('.sign').waitFor(); assert.equal(await box.locator('.sign').textContent(), 'Claude'); assert.equal(await box.locator('.sign svg.rock').count(), 1, 'drawn: Windows 10 has no picture for it');
+    assert.equal(await box.locator('.sign').getAttribute('aria-label'), '🪨 solid, from Claude (AI)');
+    await box.locator('.react').focus(); await page.keyboard.press('Enter');
+    assert.equal(await page.locator('.picker .glyph').count(), 16); assert.equal(await page.evaluate(() => document.activeElement.dataset.e), '👍');
+    await page.screenshot({ path: `${SHOTS}/3d-react-picker.png` });
+    await page.keyboard.press('Escape'); assert.equal(await page.locator('.picker').count(), 0); assert.ok(await page.evaluate(() => document.activeElement.classList.contains('react')));
+    await box.locator('.react').click(); await page.locator('.picker [data-e="🎉"]').click(); await box.locator('.sign[data-e="🎉"][aria-pressed="true"]').waitFor();
+    assert.equal(await page.locator('.picker').count(), 0, 'a pick closes it');
+    await box.locator('.react').click(); await page.fill('.picker input', 'go <b>'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.picker .bad')?.textContent === 'pick one emoji');
+    // the 400 above is the service saying no, which the browser also logs
+    errors.splice(0, errors.length, ...errors.filter(e => !/status of 400/.test(e)));
+    await page.fill('.picker input', '🦖'); await page.keyboard.press('Enter'); await box.locator('.sign[data-e="🦖"]').waitFor();
+    await page.screenshot({ path: `${SHOTS}/3e-reactions.png` });
+    await box.locator('.sign[data-e="🎉"]').click(); await page.waitForFunction(() => !document.querySelector('.sign[data-e="🎉"]'));
+    assert.equal(await page.locator('.msg.plan .react, .msg.ask .react, .sys .react').count(), 0);
+    assert.deepEqual(home.room.message(m.id).reactions.map(r => r.e), ['🪨', '🦖']);
+    await page.reload(); await box.locator('.sign[data-e="🦖"]').waitFor(); assert.equal(await box.locator('.sign').count(), 2);
+    await box.locator('.react').click(); const clear = page.locator('.picker .whose button'); assert.equal(await clear.textContent(), 'Remove all of Claude\'s reactions');
+    await clear.click(); await clear.click(); assert.equal(home.room.message(m.id).reactions.length, 2, 'a double-click removes nothing');
+    assert.match(await page.locator('.picker [role="status"]').textContent(), /^Press again/, 'said to a screen reader');
+    await page.waitForTimeout(600); await clear.click(); await page.waitForFunction(() => !document.querySelector('.sign[data-e="🪨"]'));
+    assert.deepEqual(home.room.message(m.id).reactions.map(r => r.e), ['🦖']);
+    await page.setViewportSize({ width: 360, height: 740 }); await box.scrollIntoViewIfNeeded(); await box.locator('.react').click();
+    home.room.react('Late', true, m.id, '✨', { key: 'k-late' }); await box.locator('.sign[data-e="✨"]').waitFor(); assert.equal(await box.locator('.sign[data-e="✨"]').textContent(), '✨nice touch: Late');
+    await box.screenshot({ path: `${SHOTS}/3g-nice-touch.png` }); home.room.clearReactions('k-late'); await clear.waitFor({ state: 'detached' });
+    assert.equal(await clear.count(), 0); home.room.react('Late', true, m.id, '👍', { key: 'k-late' }); await clear.waitFor();   // while the picker is open
+    assert.equal(await clear.textContent(), 'Remove all of Late\'s reactions'); home.room.clearReactions('k-late'); await clear.waitFor({ state: 'detached' });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone');
+    await page.screenshot({ path: `${SHOTS}/3f-reactions-phone.png` });
+    await page.keyboard.press('Escape'); await page.setViewportSize({ width: 1100, height: 800 });
+  });
   await step('mentions are highlighted, file refs are chips, code is a fixed-width block: all of it text', async () => {
     await ai('/ai/messages', { text: '@Avery look at this, <u>please</u>:\n```js\nconst a = "<b>x</b>";\n```\nthen run `npm test`', refs: [{ path: 'src/<a>.ts', lines: '3-9' }, { path: 'README.md' }] });
     await page.waitForSelector('.msg pre.code');
@@ -301,7 +339,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.msg.mine mark.mention').length === 1);
     assert.equal(await page.locator('.msg.mine mark.mention').textContent(), 'claude');
     // a message with no quote and no refs holds its name, its words, its time and Reply: nothing else (a build of this page once wrote "null" there)
-    assert.match(await page.locator('.msg.mine').first().textContent(), /^Youline one\nline two\d\d:\d\d( [AP]M)?Reply$/);
+    assert.match(await page.locator('.msg.mine').first().textContent(), /^Youline one\nline two\d\d:\d\d( [AP]M)?ReplyReact$/);
     assert.ok(!/null|undefined/.test(await page.textContent('#thread')), 'no missing part is written out');
     await page.screenshot({ path: `${SHOTS}/2g-rich.png`, fullPage: true });
     await ai('/ai/room');                                     // Claude has read it all, as before these steps

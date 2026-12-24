@@ -27,7 +27,7 @@ const PERMITS = [
   'act without asking on room/board drafts (drafted tasks go on the board, and can be taken off). Every plan still waits for the person\'s signature.',
 ] as const;
 /** Every tool by its word after `haus_`, grouped by what it is for. `choose_name` is offered only while it may be used. */
-export const CAN_TOOLS = { read: ['read_room', 'wait_for_message', 'changes', 'search', 'route'], speak: ['post'], ask: ['ask'],
+export const CAN_TOOLS = { read: ['read_room', 'wait_for_message', 'changes', 'search', 'route'], speak: ['post', 'react'], ask: ['ask'],
   work: ['propose_plan', 'plan_step', 'plans', 'check_plan', 'draft_from_talk'], board: ['tasks', 'task_add', 'task_update'],
   handoff: ['notes_read', 'notes_write'], also: ['status', 'propose_setup', 'friction', 'diagnostics'], name: ['choose_name'], claude: ['ask_claude'] } as const;
 /** What a connection without its own key may use: it reads, posts, proposes and reports friction; nothing is kept by name. */
@@ -46,7 +46,7 @@ export function canText(c: Can): string {
   const tap = `Needs the person: signing a plan, answering your question, approving your setup, their own tasks, and anything sensitive (security, permissions/keys/connections, money, deleting data, anything outside Haus: list it under vault). No tool changes the level, the pause or a connection.`;
   const t = CAN_TOOLS;
   const tools = c.verified
-    ? `Tools (haus_ + word). Read: ${t.read.join(', ')}. Speak: ${t.speak.join('')}. Their decision: ${t.ask.join('')}. Work: ${t.work.join(', ')}. Board: ${t.board.join(', ')}. Handoff: ${t.handoff.join(', ')}. Also: status, propose_setup, friction (what in Haus slowed or confused you; kept on this PC), diagnostics.${c.askClaude ? ' ask_claude: one answer from Claude (API), on their credit.' : ''}`
+    ? `Tools (haus_ + word). Read: ${t.read.join(', ')}. Speak: ${t.speak.join(', ')}. Their decision: ${t.ask.join('')}. Work: ${t.work.join(', ')}. Board: ${t.board.join(', ')}. Handoff: ${t.handoff.join(', ')}. Also: status, propose_setup, friction (what in Haus slowed or confused you; kept on this PC), diagnostics.${c.askClaude ? ' ask_claude: one answer from Claude (API), on their credit.' : ''}`
     : `Tools you can use (haus_ + word): ${CAN_UNVERIFIED.join(', ')}. The board, notes, questions, drafts, status and plan steps open once the person reconnects you (Haus, "Connect AI").`;
   const caps = `Limits: ${c.writes} writes, ${c.reads} reads${c.searches ? `, ${c.searches} searches` : ''} a minute; post ${STORE.maxText} characters; ${STORE.maxPlansWaiting} plans, ${STORE.maxAsksWaiting} questions, ${STORE.maxDraftsWaiting} draft cards waiting; notes ${STORE.maxNotes}; plan ${STORE.maxSteps} steps.`;
   return [`${CAN_HEAD} (Haus ${c.version}, now):`, who, lvl, tap, tools, caps].join('\n');

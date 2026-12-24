@@ -37,6 +37,7 @@ const draftCards = new Map(); // draft id -> its card in the thread
 let taints = [];              // AIs that have read tainted text: Haus's fact, shown on their cards
 let control = 0, selfName = false, tips = [], autoLog = [], friction = [], frictionMax = 200, loaded = false, permsNow = null;
 let personName = 'the person', replyTo = null;
+let signs = [];               // the emoji Haus offers first, each with its one meaning (reactions.ts)
 const ONLINE_MS = 90000, HERE_REDRAW_MS = 30000, QUOTE_MAX = 140, REASON_MAX = 300, FORMERLY_MS = 30 * 86400000, FLASH_MS = 1600;
 // How freely your AIs may act: the word for each level, and what it means in Haus as it is built today.
 const CONTROL = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
@@ -531,7 +532,8 @@ function sentWith(m) {
       el('span', { class: 'sent-text', text: `${s.title}${s.notes ? `\n${s.notes}` : ''}${s.cut ? '\n(only this much of the notes went along)' : ''}` }))));
 }
 function addMessage(m, mine = false) {
-  if (!m || shown.has(m.id)) return;
+  if (!m) return;
+  if (shown.has(m.id)) { setReactions(m); return; }   // read again after the line dropped: only its reactions can have changed
   shown.add(m.id); byId.set(m.id, m); noteMessage(m);
   $('#welcome')?.remove();
   if (m.ai && m.who === 'Claude (API)') $('#claude-stream')?.remove();
@@ -548,12 +550,109 @@ function addMessage(m, mine = false) {
   else if (m.ask) { art._m = m; askCards.set(m.ask, art); fillAsk(art, m); }
   else if (m.drafts) { art._m = m; draftCards.set(m.drafts, art); fillDrafts(art, m); }
   else art.append(...[el('b', {}, m.ai && m.key ? miniMaskByKey(m.key, m.who) : null, el('span', { text: m.ai ? m.who : 'You' }), m.ai ? el('span', { class: 'tag', text: 'AI' }) : null, m.via === 'remote' ? el('span', { class: 'tag', title: 'Sent through Remote Mode over the network', text: 'sent over the network' }) : null, m.taint ? el('span', { class: 'tag taint', title: m.taint, text: 'from outside' }) : null, m.to ? el('span', { class: 'tag only', text: `only ${m.to} sees this` }) : null),
-    quoteOf(m), ...foldLong(m, rich(m.text)), refChips(m), didLine(m),
-    el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }))].filter(Boolean));
+    quoteOf(m), ...foldLong(m, rich(m.text)), refChips(m), didLine(m), canReact(m) ? reactionRow(m) : null,
+    el('div', { class: 'foot' }, el('time', { datetime: new Date(m.at).toISOString(), text: when(m.at) }), el('button', { type: 'button', class: 'reply', text: 'Reply', 'aria-label': `Reply to message ${m.id}`, on: { click: () => setReply(m) } }), canReact(m) ? reactButton(m) : null)].filter(Boolean));
   if (m.ai && m.who === CLAUDE && m.taint && m.id > cleanFrom) { cleanLine?.remove(); art.append(cleanLine = drawClean()); }
   thread.append(art);
   unfoldIfShort(art);
   if (near || mine) window.scrollTo(0, document.documentElement.scrollHeight);
+}
+
+// ---- emoji reactions (owner, 2026-12-22) ----
+// A row under a message, there only when someone reacted, and a picker that opens on a press. A reaction decides nothing,
+// so none of this is on a plan, a question, drafts or a page change (the service refuses it there too).
+const NAMES_SHOWN = 3;
+// Many apps use this one as their "made by AI" sign, so its word always stands next to it: "nice touch: Vesper".
+const WORD_SHOWN = '✨';
+// Windows 10 has no picture for the rock (Emoji 13.0) and would show an empty box, so Haus draws it itself, everywhere.
+const ROCK = [['M2 17 4 10 9 5 15 4 20 9 22 16 19 20 5 20Z', '#7d8790'], ['M4 10 9 5 15 4 12 10 7 13Z', '#aab3bb'], ['M12 10 15 4 20 9 22 16 16 14Z', '#939da6'], ['M2 17 7 13 9 20 5 20Z', '#69727b']];
+function emojiFace(e) {
+  if (e !== '🪨') return document.createTextNode(e);
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of [['viewBox', '0 0 24 24'], ['class', 'rock'], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
+  for (const [d, fill] of ROCK) { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('fill', fill); svg.append(p); }
+  return svg;
+}
+const canReact = (m) => !m.sys && !m.plan && !m.ask && !m.drafts && !m.held;
+const reactorName = (r) => r.ai ? r.who : 'You';
+const wordFor = (e) => signs.find(s => s.e === e)?.word ?? '';
+function grouped(m) {
+  const by = new Map();
+  for (const r of m.reactions ?? []) by.set(r.e, [...(by.get(r.e) ?? []), r]);
+  return [...by];
+}
+async function react(m, e, said) {
+  const mine = (m.reactions ?? []).some(r => !r.ai && r.e === e);
+  said.textContent = '';
+  try { setReactions(await api('/api/react', { message: m.id, emoji: e, remove: mine })); return true; }
+  catch (x) { said.textContent = x.message; return false; }
+}
+function reactionRow(m) {
+  const row = el('div', { class: 'reactions', role: 'group', 'aria-label': `Reactions to message ${m.id}`, 'aria-live': 'off' });
+  fillReactions(row, m);
+  return row;
+}
+function fillReactions(row, m) {
+  const at = row.contains(document.activeElement) ? document.activeElement.dataset.e : undefined, said = el('span', { class: 'bad', role: 'alert' }), list = grouped(m);
+  row.hidden = !list.length;
+  row.replaceChildren(...list.map(([e, rs]) => {
+    const names = rs.map(reactorName), all = rs.map(r => r.ai ? `${r.who} (AI)` : 'You').join(', '), word = wordFor(e);
+    return el('button', { type: 'button', class: 'sign', 'data-e': e, 'aria-pressed': String(rs.some(r => !r.ai)), title: `${word ? `${word}: ` : ''}${all}`, 'aria-label': `${e} ${word ? `${word}, ` : ''}from ${all}`, on: { click: () => react(m, e, said) } },
+      el('span', { class: 'glyph' }, emojiFace(e)), el('span', { text: (e === WORD_SHOWN ? `${word}: ` : '') + (names.length > NAMES_SHOWN ? `${names.slice(0, NAMES_SHOWN).join(', ')} +${names.length - NAMES_SHOWN}` : names.join(', ')) }));
+  }), said);
+  if (at) ([...row.querySelectorAll('.sign')].find(b => b.dataset.e === at) ?? row.closest('.msg')?.querySelector('.react'))?.focus();
+}
+/** `x`: a message, or what the service says after a change: { id, reactions }. */
+function setReactions(x) {
+  const m = byId.get(x.id), art = m && thread.querySelector(`.msg[data-id="${m.id}"]`);
+  if (!m) return;
+  m.reactions = x.reactions ?? [];
+  const row = art?.querySelector('.reactions'), open = art?.querySelector('.picker');
+  if (row) fillReactions(row, m);
+  if (open && [...open.querySelectorAll('.whose button')].map(b => b.dataset.k).join() !== whoseKeys(m).map(([k]) => k).join()) {   // someone new reacted, or was cleared
+    const old = open.querySelector('.whose'), at = document.activeElement?.dataset.k, held = old.contains(document.activeElement);
+    old.replaceWith(open._whose());
+    if (held) ([...open.querySelectorAll('.whose button')].find(b => b.dataset.k === at) ?? open.querySelector('button')).focus();
+  }
+  if (open) for (const b of open.querySelectorAll('[data-e]')) b.setAttribute('aria-pressed', String(m.reactions.some(r => !r.ai && r.e === b.dataset.e)));
+}
+function closePicker(focus) {
+  const p = $('.picker'), b = p?.closest('.msg')?.querySelector('.react');
+  p?.remove(); b?.setAttribute('aria-expanded', 'false');
+  if (focus) b?.focus();
+}
+function reactButton(m) {
+  const b = el('button', { type: 'button', class: 'reply react', text: 'React', 'aria-expanded': 'false', 'aria-label': `React to message ${m.id} with an emoji`, on: { click: () => {
+    const was = b.getAttribute('aria-expanded') === 'true';
+    closePicker(false);
+    if (was) return;
+    b.setAttribute('aria-expanded', 'true');
+    const p = picker(m); b.closest('.msg').append(p); p.querySelector('button')?.focus({ preventScroll: true }); p.scrollIntoView({ block: 'nearest' });
+  } } });
+  return b;
+}
+const whoseKeys = (m) => [...new Map((m.reactions ?? []).filter(r => r.ai).map(r => [r.key, r.who]))];
+function picker(m) {
+  const said = el('span', { class: 'bad', role: 'alert' }), heard = el('span', { class: 'sr', role: 'status' });
+  const pick = async (e) => { if (await react(m, e, said)) closePicker(true); };
+  const other = el('input', { type: 'text', maxlength: '40', size: '9', 'aria-label': 'Any other emoji', placeholder: 'Any emoji', autocomplete: 'off' });
+  // Yours to clear: everything one AI put anywhere, for an AI that floods the room, also after you revoked it.
+  const whose = () => el('div', { class: 'whose' }, ...whoseKeys(m).map(([key, who]) => {
+    const words = `Remove all of ${who}'s reactions`;
+    let armed = 0, back = 0;
+    const b = el('button', { type: 'button', class: 'ghost small', 'data-k': key, text: words, on: { click: async () => {
+      if (!armed) { armed = Date.now(); b.textContent = heard.textContent = `Press again: remove ${who}'s reactions from every message`; b.classList.add('confirm'); back = setTimeout(() => { armed = 0; b.textContent = words; heard.textContent = ''; b.classList.remove('confirm'); }, CONFIRM_MS); return; }
+      if (Date.now() - armed < ARM_MS) return;
+      clearTimeout(back); said.textContent = '';
+      try { await api('/api/react', { clear: key }); closePicker(true); } catch (x) { said.textContent = x.message; }
+    } } });
+    return b;
+  }));
+  const box = el('div', { class: 'picker', role: 'group', 'aria-label': `Pick an emoji for message ${m.id}`, on: { keydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); closePicker(true); } } } },
+    ...signs.map(s => el('button', { type: 'button', class: 'glyph', 'data-e': s.e, title: s.word, 'aria-label': s.word, 'aria-pressed': String((m.reactions ?? []).some(r => !r.ai && r.e === s.e)), on: { click: () => pick(s.e) } }, emojiFace(s.e))),
+    el('form', { on: { submit: (e) => { e.preventDefault(); if (other.value.trim()) pick(other.value.trim()); } } }, other, el('button', { type: 'submit', class: 'ghost small', text: 'Add' })), whose(), heard, said);
+  box._whose = whose;
+  return box;
 }
 
 // Calm Home (owner, 2026-12-16: "home should be peaceful"): a long AI message shows its first lines and a
@@ -637,7 +736,7 @@ function fill(j) {
   masksNow = j.masks ?? masksNow;
   if (j.idlePolicy) idlePolicyNow = j.idlePolicy;
   if (j.idleUsage) idleUsageNow = j.idleUsage;
-  personName = j.person || 'the person';
+  personName = j.person || 'the person'; signs = j.reactions ?? signs;
   drawAis(j.ais);                                 // first: the names a message may call
   thread.setAttribute('aria-busy', 'true');
   for (const m of j.messages ?? []) addMessage(m);
@@ -681,6 +780,8 @@ function listen() {
   const heard = new Map(), on = (name, f) => heard.set(name, f);
   stream = follow('/api/events', (name, data) => { try { heard.get(name)?.(JSON.parse(data)); } catch { /* a line this build doesn't know */ } }, () => reconnect());
   on('message', (m) => addMessage(m));
+  on('reaction', setReactions);
+  on('reactionsCleared', (d) => { for (const m of byId.values()) if (m.reactions?.some(r => r.key === d.key)) setReactions({ id: m.id, reactions: m.reactions.filter(r => r.key !== d.key) }); });
   on('plan', setPlan);
   on('pause', (d) => { setPaused(d.paused); refreshPermissions(); refreshMasks(); });   // v0.3.5: key marks show "Paused" while Home is paused
   on('presence', setPresence);

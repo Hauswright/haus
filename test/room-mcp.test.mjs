@@ -62,7 +62,7 @@ test('initialize: protocol version echoed, tools offered, named as Haus', async 
 
 test('tools/list: the room, plans, setup, the board, handoff notes, diagnostics; and no tool that signs, pauses or quits', async () => {
   const { tools } = (await c.ask('tools/list')).result;
-  assert.deepEqual(tools.map(t => t.name).sort(), ['haus_ask', 'haus_ask_claude', 'haus_changes', 'haus_check_plan', 'haus_choose_name', 'haus_diagnostics', 'haus_draft_from_talk', 'haus_friction', 'haus_notes_read', 'haus_notes_write', 'haus_plan_step', 'haus_plans', 'haus_post', 'haus_propose_plan', 'haus_propose_setup', 'haus_read_room', 'haus_route', 'haus_search', 'haus_status', 'haus_task_add', 'haus_task_update', 'haus_tasks', 'haus_wait_for_message']);
+  assert.deepEqual(tools.map(t => t.name).sort(), ['haus_ask', 'haus_ask_claude', 'haus_changes', 'haus_check_plan', 'haus_choose_name', 'haus_diagnostics', 'haus_draft_from_talk', 'haus_friction', 'haus_notes_read', 'haus_notes_write', 'haus_plan_step', 'haus_plans', 'haus_post', 'haus_propose_plan', 'haus_propose_setup', 'haus_react', 'haus_read_room', 'haus_route', 'haus_search', 'haus_status', 'haus_task_add', 'haus_task_update', 'haus_tasks', 'haus_wait_for_message']);
   for (const t of tools) { assert.equal(t.inputSchema.type, 'object'); assert.ok(t.description.length > 20); }
   assert.ok(!tools.some(t => /sign|decide|approve|pause|resume|quit|connect/i.test(t.name)));
 });
@@ -77,6 +77,16 @@ test('haus_post writes into the room as the AI; haus_read_room reads it back wit
   assert.match((await c.tool('haus_read_room', { since: 2 })).content[0].text, /\(no new messages\)/);
   const empty = await c.tool('haus_post', { text: '   ' });
   assert.equal(empty.isError, true); assert.match(empty.content[0].text, /empty/);
+});
+
+test('haus_react puts an emoji on a message, shown with it and told once to the AI it was for', async () => {
+  const theirs = home.room.messages().find(m => !m.ai), own = home.room.messages().find(m => m.ai);
+  assert.equal((await c.tool('haus_react', { message: theirs.id, emoji: '🙏' })).content[0].text, `put 🙏 on #${theirs.id}. A reaction is never an approval or a go-ahead.`);
+  home.room.react('you', false, own.id, '👍');
+  const read = (await c.tool('haus_read_room', { brief: false })).content[0].text;
+  assert.match(read, /reactions: 🙏 thanks: you/); assert.match(read, new RegExp(`New reactions to your messages: #${own.id} 👍 like it: the person\\. A reaction is never an approval`));
+  assert.doesNotMatch((await c.tool('haus_read_room', { brief: false })).content[0].text, /New reactions/);
+  assert.equal((await c.tool('haus_react', { message: theirs.id, emoji: '✅' })).isError, true);
 });
 
 test('a plan: proposed by the tool, signed only by the person, then seen as signed', async () => {
