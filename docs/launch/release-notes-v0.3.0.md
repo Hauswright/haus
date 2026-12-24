@@ -19,8 +19,7 @@ This is an early preview: expect rough edges, and there is no promised schedule 
 - `SHA256.txt`: check the installer first. In PowerShell: `Get-FileHash .\Haus-v0.3.0-setup.exe -Algorithm SHA256`.
 
 > **Not code-signed yet.** Windows SmartScreen may say "Windows protected your PC" (unknown publisher).
-> If the SHA-256 matches `SHA256.txt`, click **More info**, then **Run anyway**. A signed build will replace
-> this one once Microsoft approves the signing certificate; this page will say when.
+> If the SHA-256 matches `SHA256.txt`, click **More info**, then **Run anyway**. A signed build is planned.
 
 Linux and macOS: `git clone`, then `npm ci && npm start` (Node 22.5 or newer). macOS is untested.
 

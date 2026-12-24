@@ -31,8 +31,7 @@ work to each other. Each AI gets its own key and its own key mark, a visual iden
 2. Run it (installs for your user only, no admin prompt), then open Haus from the Start menu. Start Haus before your AI apps.
 3. The setup guide walks you through connecting an AI app and making its key mark.
 **Not code-signed yet.** Windows may say "Windows protected your PC" (unknown publisher). Check the installer
-against `SHA256.txt`; if it matches, click More info, then Run anyway. A signed build replaces this one once
-Microsoft approves the signing certificate.
+against `SHA256.txt`; if it matches, click More info, then Run anyway. A signed build is planned.
 Linux and macOS: build from source (`npm ci && npm start`, Node 22.5 or newer).
 
 **Status.** v0.3.0 is an early preview, the first public release. There is no promised schedule for what comes next. It is tested on Linux and on a real Windows 10 PC. Windows 11 and macOS are untested. Haus is free and Apache-2.0 licensed.
