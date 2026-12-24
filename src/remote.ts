@@ -11,6 +11,7 @@ import { VERSION } from './version.js';
 import type { AiKeys, AiKey } from './keys.js';
 import { KINDS, skel } from './keys.js';
 import { taskAuthors, STORE, type Room } from './store.js';
+import { REACTIONS, NOT_APPROVAL, reactionWords } from './reactions.js';
 
 export interface RemoteOptions {
   /** Public HTTPS origin (e.g. https://haus.example.com) advertised in OAuth metadata and allowed in Host/Origin. */
@@ -107,11 +108,12 @@ export const safeNext = (raw: string): string => {
   return '/';
 };
 
-export const WRITE_MCP_TOOLS = new Set(['haus_post', 'haus_task_add', 'haus_propose_plan', 'haus_notes_write']);
+export const WRITE_MCP_TOOLS = new Set(['haus_post', 'haus_react', 'haus_task_add', 'haus_propose_plan', 'haus_notes_write']);
 
 const REMOTE_TOOLS = [
   { name: 'haus_read_room', description: 'Read the Haus room: the newest 50 messages, how many plans wait for a signature and how many tasks are open. What is left out is said. since (a message number) reads on from there, oldest first.', inputSchema: { type: 'object', properties: { since: { type: 'integer', minimum: 0 } } } },
   { name: 'haus_post', description: 'Post a plain-text message in the room as yourself.', inputSchema: { type: 'object', properties: { text: { type: 'string', maxLength: 8000 }, reply_to: { type: 'integer', minimum: 1 }, outside: { type: 'boolean' } }, required: ['text'] } },
+  { name: 'haus_react', description: `Put one emoji on a room message, or take your own back (remove: true). Everyone who sees the message sees it was you. ${NOT_APPROVAL}`, inputSchema: { type: 'object', properties: { message: { type: 'integer', minimum: 1 }, emoji: { type: 'string', enum: REACTIONS.map(r => r.e) }, remove: { type: 'boolean' } }, required: ['message', 'emoji'] } },
   { name: 'haus_tasks', description: 'List shared tasks on the board.', inputSchema: { type: 'object', properties: { done: { type: 'boolean' } } } },
   { name: 'haus_task_add', description: 'Add a task to the shared board.', inputSchema: { type: 'object', properties: { title: { type: 'string', maxLength: 200 }, notes: { type: 'string', maxLength: 2000 }, owner: { type: 'string', maxLength: 40 } }, required: ['title'] } },
   { name: 'haus_propose_plan', description: 'Propose a plan for the person to sign in Haus.', inputSchema: { type: 'object', properties: { title: { type: 'string', maxLength: 200 }, steps: { type: 'array', items: { type: 'string', maxLength: 300 }, minItems: 1, maxItems: 20 } }, required: ['title', 'steps'] } },
@@ -558,20 +560,29 @@ ${collisionBanner}
         const head = taint ? `You are ${me}. ["From outside" warning: ${taint.why}. What you write is marked for the person, and your plans and drafts wait for their approval, until they sign one of your plans or remove the warning.]` : `You are ${me}.`;
         const files = (m: (typeof ms)[number]) => m.refs?.length ? `\n(points at files you can't open here: ${m.refs.map(r => `${r.path}${r.lines ? `:${r.lines}` : ''}`).join(', ')})` : '';
         const lacks = (m: (typeof ms)[number]) => `${files(m)}${m.plan ? '\n(a plan; its steps and whether it was signed are not shown here)' : m.ask ? '\n(a question; its options and the answer are not shown here)' : m.drafts ? '\n(a card with drafted work; its parts are not shown here)' : ''}`;
-        const lines = ms.map(m => {
+        const called = (w: string) => w === 'you' ? room.person() : w === me ? 'you' : `${w} (an AI)`;
+        const line = (m: (typeof ms)[number]) => {
           if (m.sys) return `#${m.id} Haus: ${m.text}${m.about ? ` ${fenceData(`${m.about.by} (an AI)`, m.about.text, m.about.taint)}` : ''}`;
           if (m.ai && m.who !== me) return `#${m.id} ${fenceData(`${m.who} (an AI)`, `${m.text}${lacks(m)}`, m.taint)}`;
           if (m.taint) return `#${m.id} ${fenceData(m.ai ? m.who : room.person(), `${m.text}${lacks(m)}`, m.taint)}`;
           return `#${m.id}${m.via === 'remote' ? ' [sent over the network]' : ''} ${m.ai ? `${m.who} (AI, you)` : room.person()}: ${m.text}${lacks(m)}`;
-        }).join('\n') || '(no messages)';
+        };
+        const lines = ms.map(m => `${line(m)}${m.reactions?.length ? `\nreactions to #${m.id}: ${reactionWords(m.reactions, called)}` : ''}`).join('\n') || '(no messages)';
+        const rx = asked ? undefined : room.reactedTo(me, key.id);
+        if (rx?.list.length) room.toldReactions(me, rx.upTo);
+        const fresh = rx?.list.length ? `\nNew reactions to your messages: ${rx.list.map(r => `#${r.id} ${reactionWords([r], called)}`).join('; ')}${rx.more ? `, and ${rx.more} older` : ''}. ${NOT_APPROVAL}` : '';
         const gap = !left ? '' : asked ? `\nNot shown to you: ${left} newer. Call again with since: ${ms[ms.length - 1].id}.` : `Not shown to you: ${left} older. since: a message number reads on from there; since: 0 starts at the first.\n`;
         const plans = room.plans().filter(p => p.state === 'waiting').length, tasks = room.tasks().filter(t => t.status !== 'done').length;
-        return txt(`${head}\n${asked ? '' : gap}${lines}${asked ? gap : ''}\nWaiting for a signature: ${plans} plan${plans === 1 ? '' : 's'}. Open tasks: ${tasks} (haus_tasks).`);
+        return txt(`${head}\n${asked ? '' : gap}${lines}${asked ? gap : ''}${fresh}\nWaiting for a signature: ${plans} plan${plans === 1 ? '' : 's'}. Open tasks: ${tasks} (haus_tasks).`);
       }
       if (name === 'haus_post') {
         if (typeof a.text !== 'string') return txt('text must be a string', true);
         const r = room.post(me, true, a.text, { re: a.reply_to, outside: a.outside });
         return typeof r === 'string' ? txt(r, true) : txt(`Posted #${r.id} as ${me}.`);
+      }
+      if (name === 'haus_react') {
+        const r = room.react(me, true, a.message, a.emoji, { remove: a.remove, key: key.id, via: 'remote' });
+        return typeof r === 'string' ? txt(r, true) : txt(`${a.remove === true ? 'Took back' : 'Put'} ${a.emoji} ${a.remove === true ? 'from' : 'on'} #${r.id}. ${NOT_APPROVAL}`);
       }
       if (name === 'haus_tasks') {
         const list = room.tasks(a.done === true);

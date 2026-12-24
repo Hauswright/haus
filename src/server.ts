@@ -19,6 +19,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { platform, release, arch, homedir } from 'node:os';
 import { CSP } from './safe.js';
+import { REACTIONS, type Reaction } from './reactions.js';
 import { Room, aiToken, dataDir, plain, aiName, fold, PERSONS_TASK, CONTROL_WORDS, CONTROL, STORE, MODES, EXTRA_IDS, INSTITUTION_MAX_LEVEL, LEVEL_CAPPED, type Message, type Task, type ExtraId, type HausMode, type PageDid, type SentTask } from './store.js';
 import { AiKeys, KEY_ID, KINDS, RECONNECT, formerly, skel, type AiKey } from './keys.js';
 import { openInstallKey, SealedStoreError, setHomePassword, turnOffHomePassword, unlockWithPassword, hasHomePassword, type OpenedInstallKey } from './seal.js';
@@ -574,6 +575,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       tell('claudeApi', st);
       return { ok: false as const, status: 502, error: `Haus could not put Claude's reply in the room: ${msg}`, claudeApi: st };
     }
+    if (!ask && r.react && r.reactTo !== undefined && apiFp) try { room.react(CLAUDE_API_NAME, true, r.reactTo, r.react, { key: apiFp }); } catch { /* not saved (a full disk): the answer stands without it */ }
     lastAi = { who: CLAUDE_API_NAME, at: Date.now(), verified: true };
     tell('presence', lastAi);
     const st = claudeApi.status();
@@ -844,7 +846,9 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
       const got = verified ? room.got(me) : [], seenNow = verified ? room.seen(me) : 0;
       // Every way an AI is handed a message goes through here: a tainted one taints a verified AI (round 11). What Haus noted
       // about Claude's page stays out: "not saved, because something private was in view" is for the person only.
-      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && chainRead(slot, askChain.get(m.id)!), { ...m, did: undefined, lines: undefined, held: undefined, sent: undefined, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
+      // Reactions go along as who and which emoji, no key ids or times.
+      const reacted = (l: readonly Reaction[]) => l.map(r => ({ who: r.who, e: r.e }));
+      const flag = (m: Message) => (verified && room.handed(me, m), verified && askChain.has(m.id) && !room.wrote(m, me) && chainRead(slot, askChain.get(m.id)!), { ...m, did: undefined, lines: undefined, held: undefined, sent: undefined, reactions: m.reactions ? reacted(m.reactions) : undefined, ...(verified && m.id > seenNow && !room.wrote(m, me) && !got.includes(m.id) ? { unread: true } : {}),
         ...(verified && room.addresses(me, m) ? { mention: true } : {}), ...(m.to ? { direct: true } : {}) });
       // Tasks, plans and notes written by a tainted AI taint the AI they are handed to as well (round 12, M1).
       const giveTasks = <T extends { id: number; taint?: string; by?: string }>(l: T[]) => { if (verified) for (const t of l) room.handedRecord(me, t, `task ${t.id}`); return l; };
@@ -893,15 +897,17 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         let list = asked !== null ? all.slice(0, 100) : all.slice(seen === 0 ? -30 : -100);
         const left = all.length - list.length;
         if (asked === null && !list.length) list = room.messages(0, 5, me);
-        const notes = verified ? room.notes(me) : undefined;
+        const notes = verified ? room.notes(me) : undefined, rx = asked === null && key ? room.reactedTo(me, key.id) : undefined;
         const out = { you: me, verified, ...(verified ? {} : { notice: RECONNECT }), here: here(),
           messages: list.map(flag), ...(left ? { left: { count: left, since: asked !== null ? list[list.length - 1].id : from, newer: asked !== null } } : {}),
+          ...(rx?.list.length ? { reacted: { list: rx.list, more: rx.more } } : {}),
           plans: givePlans(room.plans().filter(p => p.state === 'waiting' || Date.now() - p.at < 86_400_000)), last: room.lastId(), seen, unread: was.count, mentions: was.mentions,
           asks: verified ? room.asks().filter(a => a.by === me && a.state === 'waiting') : [],
           drafts: verified ? room.drafts().filter(d => d.by === me && d.state === 'waiting').map(d => d.id) : [],
           control: room.levelFor(me), canName: canName(), can: can(), canNews: canNews(can()),
           ...(verified && room.taintOf(me) ? { taint: room.taintOf(me) } : {}),
           board: room.board(me), notes: notes && room.notesMine(me) ? { at: notes.at, size: notes.text.length } : null };
+        if (rx?.list.length) room.toldReactions(me, rx.upTo);
         if (verified) room.markSeen(me, asked !== null && left ? list[list.length - 1].id : room.lastId());           // written a moment later, together (store.ts)
         json(res, 200, out); return;
       }
@@ -913,7 +919,8 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const c = room.catchUp(me);
         const short = (m: Message) => { const long = m.text.length > CATCHUP_LINE; return { ...flag(m), text: long ? `${m.text.slice(0, CATCHUP_LINE).trimEnd()}...` : m.text, ...(long ? { cut: true } : {}), about: undefined, refs: undefined }; };
         const calls = c.calls.map(short), tail = c.tail.map(short);
-        const out = { you: me, verified, here: here(), ...c, calls, tail, ...(room.taintOf(me) ? { taint: room.taintOf(me) } : {}), board: room.board(me), canName: canName(), can: can(), canNews: canNews(can()) };
+        const rx = room.reactedTo(me, key?.id);   // said again by the full read, which is what marks them as told
+        const out = { you: me, verified, here: here(), ...c, calls, tail, ...(rx.list.length ? { reacted: { list: rx.list, more: rx.more } } : {}), ...(room.taintOf(me) ? { taint: room.taintOf(me) } : {}), board: room.board(me), canName: canName(), can: can(), canNews: canNews(can()) };
         room.looked(me);
         json(res, 200, out); return;
       }
@@ -1000,6 +1007,12 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         const j = b as { text?: unknown; reply_to?: unknown; refs?: unknown; outside?: unknown } | undefined;
         const said = j ? room.post(me, true, j.text, { re: j.reply_to, refs: j.refs, outside: j.outside, unverified: !verified, ...(verified && chained(slot) ? { first: (id: number) => chainMsg(id, inChain.get(slot)!) } : {}) }) : 'send JSON';
         answer(res, said); return;
+      }
+      // An emoji on a message, or its own taken back (reactions.ts). Nothing is posted, nobody is woken.
+      if (req.method === 'POST' && path === '/ai/react') {
+        const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { message?: unknown; emoji?: unknown; remove?: unknown };
+        const r = room.react(me, true, j.message, j.emoji, { remove: j.remove, key: key?.id });
+        answer(res, typeof r === 'string' ? r : { id: r.id, reactions: reacted(r.reactions) }); return;
       }
       // v0.4.3: ask Claude API for an answer. The request is posted as this AI, and the answer as a reply to it; neither
       // is ever the person's words. It spends the person's API credit, so it waits for their permission, and every
@@ -1245,7 +1258,7 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
         return gone;
       };
       if (req.method === 'GET' && path === '/api/room') {
-        json(res, 200, { version: VERSION, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
+        json(res, 200, { version: VERSION, reactions: REACTIONS, messages: room.messages(0, 300), plans: room.plans(), paused: room.paused(), ai: lastAi, look: look(), setup: room.setup() ?? null, control: room.control(),
           tasks: room.tasks(true).map(withPlans), notes: room.notesForPerson(), canQuit: !!opts.onQuit, dataDir: opts.dir ?? dataDir(), ais: ais(), person: room.person(), asks: room.asks(),
           drafts: room.drafts(), auto: room.autoLog(50), autoSigned: room.autoSigned().map(p => p.id), selfName: room.selfName(), aisHidden: room.aisHidden(), taints: room.taints(), tips: room.tips(), friction: room.friction(), frictionMax: STORE.maxFriction,
           permissions: permissionsView(), claudeApi: claudeApi.status(), masks: masksView(), handoffs: room.handoffs(), mode: room.modeView(),
@@ -1664,6 +1677,13 @@ export function startServer(opts: ServerOptions = {}): Promise<HausServer> {
           if (!claudeApi.inFlight()) answerPerson(); else if (askedBy) personNext.push(posted.id);
         }
         return;
+      }
+      // Your emoji on a message, or yours taken back. It decides nothing and asks Claude API nothing.
+      if (req.method === 'POST' && path === '/api/react') {
+        const j = (b && typeof b === 'object' && !Array.isArray(b) ? b : {}) as { message?: unknown; emoji?: unknown; remove?: unknown; clear?: unknown };
+        // clear: every reaction of one connection, taken away by you.
+        if (j.clear !== undefined) { answer(res, room.clearReactions(j.clear)); return; }
+        answer(res, room.react('you', false, j.message, j.emoji, { remove: j.remove })); return;
       }
       // The name you go by in the room. Yours to set; an AI has no route to it.
       if (req.method === 'POST' && path === '/api/person') {

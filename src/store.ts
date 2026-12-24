@@ -8,6 +8,7 @@ import { log } from './log.js';
 import { WorkRecord, WORK_RECORD_FILE, RECORD, type RecordCheck } from './worklog.js';
 /** How many of its own reports an AI may add to the work record in an hour (see Room.record). */
 export const RECORD_CAP = { reported: 120, windowMs: 3_600_000 } as const;
+import { cleanReactions, oneEmoji, REACTIONS, REACTION_LIMITS, saneTime, type Reaction } from './reactions.js';
 import type { Entry, How, Checkpoint } from './audit.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -47,7 +48,8 @@ export interface Message { id: number; who: Who; ai: boolean; text: string; at: 
   /** on a line Haus wrote because an AI did something (handed a task on): that AI. The line is not news to it. */ actor?: string;
   /** taint (round 11, from Gemini's review): why this text may carry instructions from outside the room */ taint?: string;
   /** #59 G2: set to 'remote' when posted through the Remote Mode network gate */ via?: 'remote';
-  /** v0.4.3: what Claude (API) did besides answering, as Haus did it (never its own claim) */ did?: PageDid[]; /** lines its page change adds and takes away */ lines?: [number, number]; /** which waiting change (Notes.held.at) */ held?: number }
+  /** v0.4.3: what Claude (API) did besides answering, as Haus did it (never its own claim) */ did?: PageDid[]; /** lines its page change adds and takes away */ lines?: [number, number]; /** which waiting change (Notes.held.at) */ held?: number;
+  /** emoji on this message (reactions.ts): never an approval, never news that wakes anyone */ reactions?: Reaction[] }
 export interface SentTask { task: number; title: string; notes: string; by: string[]; /** the task it was asked about; the others are Claude's own open tasks, shown to it too */ asked?: true; /** only the start of the notes goes along */ cut?: true }
 export type PageDid = 'page-waits' | 'page-busy' | 'page-moved' | 'page-long' | 'page-cut' | 'page-two' | 'page-odd' | 'later' | 'later-odd' | 'later-full' | 'later-board' | 'later-private';
 export type PlanState = 'waiting' | 'signed' | 'declined';
@@ -150,6 +152,15 @@ const cleanDid = (m: Message): Message => {
   if (!known.length) return rest;
   return { ...rest, did: known, ...(Array.isArray(lines) && lines.length === 2 && lines.every(x => Number.isSafeInteger(x) && x >= 0) ? { lines } : {}), ...(Number.isSafeInteger(held) ? { held } : {}) };
 };
+/** A line by Haus, and a message that carries something to decide (a plan, a question, drafts, a change to Claude's page),
+ *  takes no reactions in any state: a thumbs up next to Sign or Keep could be taken for one. */
+export const takesReactions = (m: Message): boolean => !m.sys && !m.plan && !m.ask && !m.drafts && !m.held;
+export const REACT_NOT_HERE = 'Reactions go on ordinary messages, not on plans, questions, drafts, page changes or lines by Haus: those need a real decision.';
+const cleanReacted = (m: Message): Message => {
+  if (!m || typeof m !== 'object' || m.reactions === undefined) return m;
+  const { reactions, ...rest } = m, ok = takesReactions(m) ? cleanReactions(reactions, name) : [];
+  return ok.length ? { ...rest, reactions: ok } : rest;
+};
 export interface PageText { text: string; at: number; by?: 'you'; alone?: true; outside?: true; salt?: string; /** its entry could not be written to the work record, so there is nothing to compare it with */ unrecorded?: true }
 /** What the person's own page gets: no salt, and whether the text is the one the work record says was last kept or saved. */
 export type PageCheck = 'match' | 'differs' | 'unknown';
@@ -233,7 +244,7 @@ export const IDLE_DEFAULT: IdlePolicy = { timeoutMinutes: 15, maxCalls: 20 };
 export interface Taint { ai: string; key?: string; why: string; at: number }
 // What one AI has read: `id` the message it read up to; `got` messages past that which a wait or the changes feed
 // already handed it; `seq` how far it read the changes feed; `at` when it last read.
-export interface Seen { ai: string; id: number; got?: number[]; seq?: number; at?: number; key?: string }
+export interface Seen { ai: string; id: number; got?: number[]; seq?: number; /** the newest reaction to its own messages it was told of */ rx?: number; at?: number; key?: string }
 export const PERSON = 'the person';
 export interface PostMore { /** told the message's number before anyone hears of the message */ first?: (id: number) => void; /** from a connection Haus can't tell apart (the old shared key) */ unverified?: boolean; /** explicit key id (e.g. Claude API key fingerprint) */ key?: string; plan?: string; ask?: string; drafts?: string; to?: string; re?: unknown; refs?: unknown; /** the text draws on content from outside the room */ outside?: unknown; /** #59 G2: message arrived via Remote Mode network gate */ via?: 'remote'; did?: PageDid[]; lines?: [number, number]; held?: number }
 // Your AI suggests how your Home should look and how freely it may act (owner, 2026-12-13: "have your AI's as they
@@ -264,7 +275,7 @@ export const INSTITUTION_MAX_LEVEL = CONTROL.actAndTell;
 export const LEVEL_CAPPED = 'Institution mode stops at level 2 ("act and tell me"). The person who runs this Haus can allow levels 3 and 4 on the Security tab, under "How Haus runs".';
 /** The tips the page may show once and retire (v0.2.10). The page names one when its feature was used. */
 export const TIPS = ['sign', 'ask', 'board', 'direct', 'drafts', 'level', 'reply', 'name', 'guide'] as const;
-export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
+export type RoomEvent = { kind: 'message'; data: Message } | { kind: 'reaction'; data: { id: number; reactions: Reaction[] } } | { kind: 'reactionsCleared'; data: { key: string } } | { kind: 'plan'; data: Plan } | { kind: 'pause'; data: { paused: boolean } }
   | { kind: 'task'; data: Task } | { kind: 'notes'; data: PageView } | { kind: 'ask'; data: Ask } | { kind: 'person'; data: { name: string } }
   | { kind: 'drafts'; data: DraftSet } | { kind: 'control'; data: { control: number } } | { kind: 'auto'; data: AutoRecord; /** a plan Haus signed: its words, for the log */ text?: { title: string; steps: string[] } }
   | { kind: 'autoseen'; data: AutoRecord[] }
@@ -561,7 +572,7 @@ export class Room {
         }
         const j = loaded ? JSON.parse(loaded.text) : null;
         if (j && j.v === 1 && Array.isArray(j.messages) && Array.isArray(j.plans)) {
-          j.messages = j.messages.map(cleanDid);
+          j.messages = j.messages.map(cleanDid).map(cleanReacted);
           if (loaded?.needsMigration) pendingMigrateText = loaded.text;
           const top = j.messages.reduce((n: number, m: Message) => Math.max(n, Number(m?.id) || 0), 0);
           // A room from v0.1 has no board, notes or read marks yet: they start empty.
@@ -570,7 +581,7 @@ export class Room {
             nextTask: Math.max(Number(j.nextTask) || 1, tasks.reduce((n, t) => Math.max(n, t.id), 0) + 1),
             notes: Array.isArray(j.notes) ? j.notes.filter((n: Notes) => n && typeof n.ai === 'string' && typeof n.text === 'string').map(cleanPage) : [],
             seen: Array.isArray(j.seen) ? j.seen.filter((x: Seen) => x && typeof x.ai === 'string' && Number.isInteger(x.id))
-              .map((x: Seen) => ({ ai: x.ai, id: x.id, ...(Array.isArray(x.got) ? { got: x.got.filter(Number.isInteger).slice(-STORE.maxGot) } : {}), ...(Number.isInteger(x.seq) ? { seq: x.seq } : {}), ...(Number.isFinite(x.at) ? { at: x.at } : {}) })) : [],
+              .map((x: Seen) => ({ ai: x.ai, id: x.id, ...(Array.isArray(x.got) ? { got: x.got.filter(Number.isInteger).slice(-STORE.maxGot) } : {}), ...(Number.isInteger(x.seq) ? { seq: x.seq } : {}), ...(Number.isSafeInteger(x.rx) ? { rx: saneTime(x.rx!) } : {}), ...(Number.isFinite(x.at) ? { at: x.at } : {}) })) : [],
             // A room from before v0.2.10 has no questions, no feed of changes and no name for the person: they start empty.
             asks: Array.isArray(j.asks) ? j.asks.filter((a: Ask) => a && typeof a.id === 'string' && typeof a.by === 'string' && typeof a.question === 'string' && Array.isArray(a.options)) : [],
             changes: Array.isArray(j.changes) ? j.changes.filter((c: Change) => c && Number.isInteger(c.seq) && typeof c.by === 'string' && typeof c.what === 'string').slice(-STORE.maxChanges) : [],
@@ -684,6 +695,8 @@ export class Room {
         }
       }
     }
+    for (const m of this.#s.messages) for (const r of m.reactions ?? []) this.#lastReact = Math.max(this.#lastReact, r.at);
+    for (const x of this.#s.seen ?? []) this.#lastReact = Math.max(this.#lastReact, x.rx ?? 0);
     // N2 & M6: migrate an existing v0.2 plain patina-secret at startup using the already-opened keyInfo.
     if (existsSync(join(dir, 'patina-secret'))) {
       this.#patinaSecretCache = patinaSecretFor(dir, this.#keyInfo, (notice) => this.#sealNotices.push(notice));
@@ -802,6 +815,65 @@ export class Room {
     this.#push(m);
     return m;
   }
+  /** Puts an emoji on a message, or takes one's own back. It tells the open page and nothing else: no new line, no entry in
+   *  the changes feed, no unread count, so it wakes no AI and asks Claude (API) nothing. `key`: an AI's own connection. */
+  react(who: Who, ai: boolean, id: unknown, emoji: unknown, more: { remove?: unknown; key?: string; via?: 'remote' } = {}): { id: number; reactions: Reaction[] } | string {
+    const by = ai ? name(who) : 'you';
+    if (ai && !more.key) return 'only an AI with a connection of its own can react';
+    if (more.remove !== undefined && more.remove !== null && typeof more.remove !== 'boolean') return 'remove is true or false';
+    const m = Number.isInteger(id) ? this.message(id as number) : undefined;
+    // A message for another AI alone and one that isn't there get the same answer: the refusal tells nothing.
+    if (!m || (ai && !this.sees(m, by))) return `there is no message #${String(id).slice(0, 12)} you can see`;
+    if (!takesReactions(m)) return REACT_NOT_HERE;
+    const e = oneEmoji(emoji, ai);
+    if (!e) return ai ? `emoji is one of: ${REACTIONS.map(r => `${r.e} (${r.word})`).join(', ')}` : 'pick one emoji';
+    const was = m.reactions ?? [], own = (r: Reaction) => ai ? r.ai && r.key === more.key : !r.ai, there = was.some(r => own(r) && r.e === e);
+    if (there === (more.remove !== true)) return { id: m.id, reactions: was };
+    let now: Reaction[];
+    if (more.remove === true) {
+      now = was.filter(r => !(own(r) && r.e === e));
+      // Its time is remembered only when the author was told of it: one never seen is news when it comes back.
+      const at = was.find(r => own(r) && r.e === e)!.at;
+      if (m.ai && (this.#seenOf(m.who)?.rx ?? 0) >= at) this.#putBefore.set(`${m.id} ${more.key ?? ''} ${e}`, at);
+      if (this.#putBefore.size > REACTION_LIMITS.remembered) this.#putBefore.delete(this.#putBefore.keys().next().value!);
+    }
+    else {
+      const max = ai ? REACTION_LIMITS.perAi : REACTION_LIMITS.person;
+      if (was.filter(own).length >= max) return `${max} of your reactions are on that message already; take one back first`;
+      if (ai && was.filter(r => r.ai).length >= REACTION_LIMITS.perMessage) return 'that message has no room for more reactions';
+      // Always later than the one before, so "new since you looked" holds within one millisecond and when the clock is set back.
+      // One put back after it was taken away keeps its first time: taking it off and on again is not news each time.
+      const first = this.#putBefore.get(`${m.id} ${more.key ?? ''} ${e}`);
+      if (first === undefined) this.#lastReact = Math.max(Date.now(), this.#lastReact + 1);
+      now = [...was, { who: by, ai, e, at: first ?? this.#lastReact, ...(ai ? { key: more.key } : {}), ...(more.via === 'remote' || !ai && this.overNetwork ? { via: 'remote' as const } : {}) }];
+    }
+    const put = (l: Reaction[]) => { if (l.length) m.reactions = l; else delete m.reactions; };
+    put(now);
+    try { this.#save(); } catch (x) { put(was); throw x; }
+    this.#emit({ kind: 'reaction', data: { id: m.id, reactions: now } });
+    return { id: m.id, reactions: now };
+  }
+  #lastReact = 0;
+  #putBefore = new Map<string, number>();   // in memory: after a restart one repeat is possible
+  /** The person takes away every reaction one connection put anywhere, also after it was revoked. No AI has a way here. */
+  clearReactions(key: unknown): { key: string; cleared: number } | string {
+    if (typeof key !== 'string' || !key) return 'say whose: the key id of the connection';
+    const had = this.#s.messages.filter(m => m.reactions?.some(r => r.key === key)).map(m => [m, m.reactions!] as const);
+    if (!had.length) return { key, cleared: 0 };
+    let cleared = 0;
+    for (const [m, was] of had) { const left = was.filter(r => r.key !== key); cleared += was.length - left.length; if (left.length) m.reactions = left; else delete m.reactions; }
+    try { this.#save(); } catch (x) { for (const [m, was] of had) m.reactions = was; throw x; }
+    this.#emit({ kind: 'reactionsCleared', data: { key } });
+    return { key, cleared };
+  }
+  /** Reactions others put on this AI's own messages since it last read the room in full, oldest first. */
+  reactedTo(ai: string, key: string | undefined): { list: { id: number; who: string; e: string }[]; more: number; upTo: number } {
+    const n = name(ai), from = this.#seenOf(n)?.rx ?? 0;
+    const all = !key ? [] : this.#s.messages.filter(m => m.ai && m.key === key && this.sees(m, n)).flatMap(m => (m.reactions ?? []).filter(r => r.at > from && r.key !== key).map(r => ({ id: m.id, who: r.who, e: r.e, at: r.at }))).sort((a, b) => a.at - b.at);
+    const list = all.slice(-REACTION_LIMITS.shownNew);
+    return { list: list.map(({ at: _at, ...r }) => r), more: all.length - list.length, upTo: all.at(-1)?.at ?? from };
+  }
+  toldReactions(ai: string, upTo: number) { const had = this.#mark(name(ai)); if (upTo > (had.rx ?? 0)) { had.rx = upTo; this.#here(had, true); } }
   // A line Haus writes when the person decided something. It wakes waiting AIs like the person's own words do.
   #sys(kind: SysKind, text: string, more: { for?: string; about?: Message['about']; actor?: string; clean?: true; sent?: SentTask[] } = {}): Message {
     const m: Message = { id: this.#s.next++, who: 'haus', ai: false, text, at: Date.now(), sys: kind, ...(more.sent?.length ? { sent: more.sent } : {}), ...(more.actor ? { actor: more.actor } : {}), ...(more.clean ? { clean: true } : {}),
@@ -1941,7 +2013,7 @@ export class Room {
     const o = name(old), n = name(neu), s = this.#s;
     if (o === n) return;
     const sw = (x: string) => x === o ? n : x;
-    for (const m of s.messages) { if (m.ai && m.who === o) m.who = n; if (m.actor === o) m.actor = n; if (m.to === o) m.to = n; if (m.for === o) m.for = n; if (m.about?.by === o) m.about.by = n; }
+    for (const m of s.messages) { if (m.ai && m.who === o) m.who = n; if (m.actor === o) m.actor = n; if (m.to === o) m.to = n; if (m.for === o) m.for = n; if (m.about?.by === o) m.about.by = n; for (const r of m.reactions ?? []) if (r.ai && r.who === o) r.who = n; }
     for (const p of s.plans) p.by = sw(p.by);
     for (const a of s.asks) a.by = sw(a.by);
     for (const d of s.drafts) { d.by = sw(d.by); for (const i of d.items) i.owner = sw(i.owner); }
