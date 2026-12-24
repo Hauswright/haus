@@ -107,7 +107,7 @@ test('through the app: a plan goes in as proposed (witnessed), signed by you, it
     const cookie = String(launchRes.headers.get('set-cookie')).split(';')[0];
     const localToken = /#s=([a-f0-9]{64})/.exec(await launchRes.text())?.[1];
     const person = { cookie, 'x-haus-session': localToken, 'content-type': 'application/json', origin: base };
-    const minted = srv.keys.mint('claude-desktop'); assert.ok(typeof minted !== 'string');
+    const minted = srv.keys.mint('claude-desktop'); assert.ok(typeof minted !== 'string'); srv.keys.setCap(minted.key.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     const k = minted.key;
     const mm = srv.room.mintMask({ aiKeyId: k.id, aiName: k.name }); assert.ok(typeof mm !== 'string', String(mm));
     const ai = { authorization: `Bearer ${k.key}`, 'content-type': 'application/json' };

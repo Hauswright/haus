@@ -24,7 +24,7 @@ test('A3/M8 idle limit: server-decided from lastPersonAt (unmarked writes + read
   let base = 'http://127.0.0.1:4397';
   try {
     let postHdr = await launch(base, srv.launchSecret);
-    const minted = srv.keys.mint('claude-desktop');
+    const minted = srv.keys.mint('claude-desktop'); srv.keys.setCap(minted.key.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     assert.ok(typeof minted !== 'string');
     const aiKey = minted.key;
     const mm = srv.room.mintMask({ aiKeyId: aiKey.id, aiName: aiKey.name, archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });
@@ -186,7 +186,7 @@ test('M8 real --mcp path: unmarked haus_post calls through stdio MCP hit idle_pa
   let mcp;
   try {
     const postHdr = await launch(base, srv.launchSecret);
-    const minted = srv.keys.mint('claude-desktop');
+    const minted = srv.keys.mint('claude-desktop'); srv.keys.setCap(minted.key.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     assert.ok(typeof minted !== 'string');
     const aiKey = minted.key;
     const mm = srv.room.mintMask({ aiKeyId: aiKey.id, aiName: aiKey.name, archetype: 'aperture', material: 'glass', rhythm: 'sweep', writeMark: 'diamond', origin: 'true_reflection' });

@@ -213,6 +213,7 @@ test('on a full disk, Pause and Revoke also hold through Lock and Unlock', async
   try {
     let me = await unlock();
     const gone = gate.home().keys.mint('other', 'Helper').key, low = gate.home().keys.mint('other', 'Second').key; mintAllTestMasks(gate.home());
+    gate.home().keys.setCap(low.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one before the disk filled
     for (const full of [true, false]) {
       if (full) back = noSaving(dir);
       if (full) { assert.equal((await call('/api/pause', me, { paused: true })).status, 200); assert.equal((await call(`/api/keys/${gone.id}`, me, { revoke: true })).status, 200); assert.equal((await call(`/api/keys/${low.id}`, me, { limit: 0 })).status, 200); }

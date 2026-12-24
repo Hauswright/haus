@@ -242,6 +242,14 @@ export interface SetupProposal { id: string; by: string; look: Record<string, un
 // 4 (owner, 2026-12-13): the AIs act without asking, except on the vault (vault.ts). Only the person sets a level.
 export const CONTROL_WORDS = ['ask me first', 'suggest', 'act and tell me', 'free in my space', 'full freedom'];
 export const CONTROL = { max: 4, actAndTell: 2, fullFreedom: 4 } as const;
+// v0.5.0 (owner, 2026-12-19: "start lower, or read no matter what"; his card of 2026-12-22: "Read and talk only"):
+// the lowest step, below level 0, and one AI's own, never the setting for all. Every new connection starts on it
+// (keys.ts `mint`) and stays there until the person raises it. On it Haus answers this AI's reads and takes its
+// messages in the room; every other call of its is refused (server.ts and remote.ts, one gate each). It is kept as
+// that connection's own limit, so it is saved with the key and comes back after a restart and after Lock and Unlock.
+export const TALK_ONLY = -1;
+export const TALK_ONLY_WORDS = 'read and talk only';
+export const TALK_ONLY_REFUSED = 'You can read and talk only here for now: Haus answers your reads and takes your messages in the room (haus_post), and refuses everything else. Every new AI starts this way. Only the person can raise it, in Haus (Permissions tab); no tool does. If you need more, say so in the room.';
 /** v0.3.3 (owner, 12-18): two ways to run Haus. Institution (the default): the extras below are off, their routes
  *  answer "not found" before any of their code runs, and AI freedom stops at level 2. Everyday: the extras can be
  *  turned on, each still off until the owner turns it on. Only extras that exist in this build are listed here. */
@@ -435,6 +443,8 @@ export class Room {
   #folded = new Map<number, string>();        // message id -> its text as a search reads it, made when it is written
   #foldedPlans = new WeakMap<Plan, string>();
   /** How freely this one AI may act right now: the level the person set for all, or its own lower limit. */
+  /** Is this AI on the lowest step (TALK_ONLY)? It may read and post; the service refuses its other calls. */
+  talkOnly(ai: string): boolean { return this.#caps(name(ai)) === TALK_ONLY; }
   levelFor(ai: string): number { const cap = this.#caps(name(ai)); return Number.isInteger(cap) ? Math.max(0, Math.min(this.control(), cap as number)) : this.control(); }
   #dir: string;
   #keyInfo: OpenedInstallKey;

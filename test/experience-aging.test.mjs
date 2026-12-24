@@ -111,7 +111,7 @@ test('live server: structured AI handoffs + human verification drive the signed-
   try {
     const cookie = String((await req('GET', `/?t=${home.launchSecret}`)).headers['set-cookie']).split(';')[0];
     const me = (method, path, body) => req(method, path, { headers: { Cookie: cookie, 'X-Haus-Session': home.localToken, ...(method !== 'GET' ? { Origin: origin } : {}) }, body });
-    const ag = home.keys.mint('other', 'Antigravity');
+    const ag = home.keys.mint('other', 'Antigravity'); home.keys.setCap(ag.key.id, null);   // v0.5.0: a new AI reads and talks only; the person raised this one
     const agKeyId = ag.key.id;
     const agHeaders = { Authorization: `Bearer ${ag.key.key}` };
 

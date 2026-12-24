@@ -16,7 +16,7 @@
 import { renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { dataDir, plain, fold, reservedName } from './store.js';
+import { dataDir, plain, fold, reservedName, TALK_ONLY } from './store.js';
 
 /** The Claude API lane's name in the room (claude-api.ts CLAUDE_API_NAME). No connection may read like it: lines sent
  *  to that lane alone would reach it (outside review, 2026-12-17, Low). */
@@ -30,7 +30,9 @@ export type Kind = keyof typeof KINDS | 'other';
 // The key itself never changes with the name: the connection is the same one, under a new name.
 export interface Former { name: string; at: number; by: 'ai' | 'person' }
 // `cap` (owner, 2026-12-13): the freedom level the person limits this one connection to (0 to 3), whatever level
-// they set for all. Optional for any AI, never set by Haus on its own, and only the person changes it.
+// they set for all. Only the person changes it. v0.5.0: Haus sets it once, to TALK_ONLY (-1, read and talk only),
+// when it makes a new connection; nothing in Haus but the person's own action raises it from there. A stored limit
+// that can't be read as one (not a whole number from -1 to 3) loads as TALK_ONLY, never as "no limit".
 // `model`: the model card (models.ts) the person connected it from, if they did.
 export interface AiKey { id: string; name: string; kind: Kind; key: string; at: number; chose?: number; was?: Former[]; cap?: number; model?: string }
 /** A connection the person revoked: its id, the names it had (the last one first), and when. Kept for good. */
@@ -79,7 +81,7 @@ const MODEL_RUN = /^(?=.*(?:claude|opus|sonnet|haiku|anthropic|gemini|gemma|goog
 /** The same for names that claim to be the person or Haus ("HausAdmin", "TheOwner"). */
 const PERSON_RUN = /^(?:the|my|your|haus|sys|system|official|real)*(?:haus|owner|person|admin|administrator|moderator|system|verified|trusted)(?:ai|bot|\d)*$/;
 export const CAP_MAX = 3;
-const validCap = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) <= CAP_MAX;
+const validCap = (c: unknown): c is number => Number.isInteger(c) && (c as number) >= TALK_ONLY && (c as number) <= CAP_MAX;
 /** A name an AI gives itself: a few plain words, so a name can't carry a sentence to the AIs that read it. */
 // A name an AI gives itself is plain Latin letters and digits (round 12, M3): no table of look-alikes covers every
 // script, so an AI's own pick stays where the skeleton can see every letter. Names the person types may be any script.
@@ -136,7 +138,7 @@ export class AiKeys {
         seen.add(k.id); seen.add(skel(k.name));
         const was = Array.isArray(k.was) ? k.was.filter(w => w && typeof w.name === 'string' && !!w.name && w.name.length <= KEYS.maxName && Number.isFinite(w.at) && (w.by === 'ai' || w.by === 'person')).slice(-KEYS.maxWas).map(w => ({ name: w.name, at: w.at, by: w.by })) : [];
         this.#keys.push({ id: k.id, name: k.name, kind: k.kind, key: k.key, at: Number(k.at) || 0, ...(Number.isFinite(k.chose) ? { chose: k.chose } : {}), ...(was.length ? { was } : {}),
-          ...(validCap(k.cap) ? { cap: k.cap } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
+          ...(validCap(k.cap) ? { cap: k.cap } : k.cap !== undefined && k.cap !== null ? { cap: TALK_ONLY } : {}), ...(typeof k.model === 'string' && /^[a-z0-9-]{1,40}$/.test(k.model) ? { model: k.model } : {}) });
       }
       this.#legacy = j.legacy === true;
       if (Array.isArray(j.retired)) for (const r of j.retired as Retired[]) {
@@ -250,7 +252,8 @@ export class AiKeys {
     if (once) return `${once.name} went by that name before; pick another for this AI`;
     if (this.#keys.length >= KEYS.max) return `Haus keeps ${KEYS.max} AI connections at most. Revoke one you no longer use first.`;
     const id = randomBytes(8).toString('hex');
-    const key: AiKey = { id, name: wanted, kind, key: `${id}.${randomBytes(32).toString('hex')}`, at: Date.now() };
+    // A new connection is made on the lowest step, in the same write as its key: there is no moment in which it has more.
+    const key: AiKey = { id, name: wanted, kind, key: `${id}.${randomBytes(32).toString('hex')}`, at: Date.now(), cap: TALK_ONLY };
     this.#keys.push(key); this.#save();
     return { key: { ...key }, made: true };
   }
@@ -299,7 +302,7 @@ export class AiKeys {
     this.#fresh();
     const k = this.#keys.find(x => x.id === id);
     if (!k) return 'no such connection';
-    if (cap !== null && !validCap(cap)) return `limit is a level from 0 to ${CAP_MAX}, or null for no separate limit`;
+    if (cap !== null && !validCap(cap)) return `limit is a level from 0 to ${CAP_MAX}, ${TALK_ONLY} for read and talk only, or null for no separate limit`;
     if (cap === null) delete k.cap; else k.cap = cap;
     if (model && /^[a-z0-9-]{1,40}$/.test(model)) k.model = model;
     this.#save();

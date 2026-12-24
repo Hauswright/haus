@@ -803,6 +803,21 @@ try {
     assert.ok(home.keys.list().some(k => k.id === extra.id), 'one press cuts nothing off');
     await page.click('#perm-yes'); await page.waitForSelector(`#perm-limit-${extra.id}`, { state: 'detached' });
     assert.ok(!home.keys.list().some(k => k.id === extra.id));
+    // v0.5.0: a new AI starts at "read and talk only"; its row says so; you give it more in the same control, and it is logged in words
+    const fresh = home.keys.mint('other', 'Newcomer').key; home.keys.setCap(fresh.id, -1);   // as Haus makes it (the fixture above raises the AIs of the other steps)
+    await page.click('#connect-tab'); await page.click('#permissions-tab');
+    await page.waitForSelector(`#perm-limit-${fresh.id}`);
+    assert.equal(await page.inputValue(`#perm-limit-${fresh.id}`), '-1');
+    assert.match(await page.textContent(`#perm-row-ai-${fresh.id}`), /Reads and talks only, as every new AI does/);
+    const asFresh = (path, body) => fetch(B + path, { method: 'POST', headers: { authorization: `Bearer ${fresh.key}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await asFresh('/ai/plans', { title: 'not yet', steps: ['one step'], dry_run: true })).status, 403); assert.equal((await asFresh('/ai/messages', { text: 'Hello, I am new here.' })).status, 200);
+    await page.screenshot({ path: `${SHOTS}/9h-new-ai-read-and-talk-only.png`, fullPage: true });
+    await page.selectOption(`#perm-limit-${fresh.id}`, '0'); await said(`ai-${fresh.id}`, 'saved');
+    assert.equal(home.keys.byId(fresh.id).cap, 0); assert.deepEqual([log().from, log().to], ['read and talk only', 'at most level 0']);
+    assert.equal((await asFresh('/ai/plans', { title: 'now it may', steps: ['one step'], dry_run: true })).status, 200);
+    assert.match(await page.textContent(`#perm-row-ai-${fresh.id}`), /Works at level 0/);
+    home.keys.revoke(fresh.id); await page.click('#connect-tab'); await page.click('#permissions-tab');
+    await page.waitForSelector(`#perm-limit-${fresh.id}`, { state: 'detached' });
     // nothing left to reset: the button says so instead of claiming it undid something
     assert.equal(await page.isDisabled('#perm-reset-all'), true); assert.match(await page.textContent('#perm-said'), /^Nothing to reset/);
     // Institution mode: levels 3 and 4 can't be picked, and self-naming has a way to where it is allowed
